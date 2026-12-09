@@ -180,15 +180,11 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 			}
 		}
 		drift.ReadinessPlan = &plan
-		if _, err := ComposeHostedDNSPhase(drift, proposal, stage.direction); err == nil {
-			t.Fatal("rebound a changed publication requirement", stage.direction)
-		}
+		testkit.WantErr(t, testkit.Err(ComposeHostedDNSPhase(drift, proposal, stage.direction)), "rebound a changed publication requirement", stage.direction)
 		changedOwner := proposal
 		changedOwner.Records = slices.Clone(proposal.Records)
 		changedOwner.Records[0].TTL++
-		if _, err := ComposeHostedDNSPhase(stage.base, changedOwner, stage.direction); err == nil {
-			t.Fatal("borrowed a different DNS record", stage.direction)
-		}
+		testkit.WantErr(t, testkit.Err(ComposeHostedDNSPhase(stage.base, changedOwner, stage.direction)), "borrowed a different DNS record", stage.direction)
 	}
 	testkit.Require(t, !(len(proposal.Physical) != 2 || len(proposal.Eligible) != 1 || len(proposal.Before.Routes) != 1 || len(proposal.After.Routes) != 2 ||
 		len(proposal.BaseProbes) != 2 || len(proposal.PathProbes) != 2 || proposal.After.Owner != proposal.Before.Owner || proposal.Base != src.Publication), "wrong physical, route, TLS or probe coverage")
@@ -220,9 +216,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		out.InputSnapshot.HostedAddressReservations[0].Physical.Targets[0].EdgeID = "another-edge"
 		testkit.Require(t, !sameHostedFleetCustody(handoff.Inherited, out.InputSnapshot.HostedAddressReservations, handoff.Publication), "replacement physical identity accepted")
 		handoff.EffectiveHolds = nil
-		if _, err := CompileHostedFleetHandoff(next, handoff); err == nil {
-			t.Fatal("retained an address without its current hold")
-		}
+		testkit.WantErr(t, testkit.Err(CompileHostedFleetHandoff(next, handoff)), "retained an address without its current hold")
 	})
 	needed := 1
 	if withAlias {
@@ -311,8 +305,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 	next.Intent.DNS = append(slices.Clone(next.Intent.DNS), DNSIntent{Hostname: "note.example.test", Type: "TXT", Values: []string{"new"}, TTL: 60})
 	next.Intent.Generation = "independent-txt"
 	next.RuntimeSnapshot.IntentGeneration = next.Intent.Generation
-	withTXT, _, err := CompileHostedPathTransition(next, src)
-	mustNoErr(t, err)
+	withTXT, _ := testkit.Must2(CompileHostedPathTransition(next, src))(t)
 	nextForward := withTXT.DNSArtifact
 	nextForward.ScopeKey = GlobalScopeKey
 	if e := ValidateScopedHostedPublicationTransition(intermediate.DNSArtifact, nextForward); e == nil {

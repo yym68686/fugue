@@ -14,8 +14,7 @@ import (
 
 func testSigningKey(t *testing.T) (string, string) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	testkit.NoErr(t, err)
+	publicKey, privateKey := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	return base64.RawStdEncoding.EncodeToString(privateKey), base64.RawStdEncoding.EncodeToString(publicKey)
 }
 
@@ -38,8 +37,7 @@ func TestTrafficOverrideSignatureRejectsTamperingAndAcceptsPreviousKey(t *testin
 	}
 	privateKey1, publicKey1 := testSigningKey(t)
 	privateKey2, publicKey2 := testSigningKey(t)
-	signed, err := Sign(override, privateKey1, "traffic-override-key-1")
-	testkit.NoErr(t, err)
+	signed := testkit.Must(Sign(override, privateKey1, "traffic-override-key-1"))(t)
 	testkit.NoErr(t, Verify(signed, publicKey1, "traffic-override-key-1"))
 	tampered := signed
 	tampered.Answers = []string{"192.0.2.11"}

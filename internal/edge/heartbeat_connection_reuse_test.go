@@ -48,12 +48,8 @@ func TestHeartbeatSuccessReusesConnectionWithoutRepeatingPost(t *testing.T) {
 			for range 2 {
 				mustNoErr(t, service.HeartbeatOnce(context.Background()))
 			}
-			if posts.Load() != 2 {
-				t.Fatalf("heartbeat POST count = %d, want exactly 2", posts.Load())
-			}
-			if connections.Load() != 1 {
-				t.Fatalf("successful heartbeats opened %d connections, want one reused connection", connections.Load())
-			}
+			testkit.Requiref(t, posts.Load() == 2, "heartbeat POST count = %d, want exactly 2", posts.Load())
+			testkit.Requiref(t, connections.Load() == 1, "successful heartbeats opened %d connections, want one reused connection", connections.Load())
 		})
 	}
 }
@@ -120,7 +116,5 @@ func TestHeartbeatSuccessDoesNotWaitForStalledOptionalBody(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("optional body held heartbeat for %s", elapsed)
 	}
-	if posts.Load() != 1 {
-		t.Fatalf("POST replayed: %d", posts.Load())
-	}
+	testkit.Requiref(t, posts.Load() == 1, "POST replayed: %d", posts.Load())
 }

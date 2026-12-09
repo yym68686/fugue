@@ -20,8 +20,7 @@ import (
 
 func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {
 	path := writeTempFile(t, tcpFixture)
-	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: path, ProcTCP6Path: path,
-		PodName: "pod", Namespace: "tenant", FailClosed: true})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: path, ProcTCP6Path: path, PodName: "pod", Namespace: "tenant", FailClosed: true})
 	mux := http.NewServeMux()
 	srv.register(mux)
 	for i := 0; i < 2; i++ {
@@ -44,9 +43,7 @@ func TestReadOnlyObservationPreservesPreStopLifecycle(t *testing.T) {
 	default:
 	}
 	testkit.Require(t, !(srv.metrics.PreStopRequests != 0 || srv.metrics.EarlyExitTotal != 0 || srv.metrics.ObserverErrors != 0), "observation changed prestop metrics")
-	if outcome := srv.waitForDrainAfterSignal(context.Background(), time.Millisecond); outcome != "no_prestop_request" {
-		t.Fatalf("termination was bypassed: %s", outcome)
-	}
+	testkit.Equal(t, srv.waitForDrainAfterSignal(context.Background(), time.Millisecond), "no_prestop_request", "termination was bypassed")
 }
 
 func TestReadOnlyObservationFailsClosed(t *testing.T) {
@@ -68,9 +65,7 @@ func TestReadOnlyObservationFailsClosed(t *testing.T) {
 
 func TestTCPObservationRejectsIncompleteInput(t *testing.T) {
 	for _, input := range []string{"", "\n", "sl invalid header st\n", "0: 0100007F:1F90 0100007F:C001 01\n"} {
-		if _, err := parseTCPEntries(strings.NewReader(input)); err == nil {
-			t.Fatalf("incomplete observation accepted: %q", input)
-		}
+		testkit.WantErrf(t, testkit.Err(parseTCPEntries(strings.NewReader(input))), "incomplete observation accepted: %q", input)
 	}
 }
 
@@ -89,9 +84,7 @@ func TestParseTCPEntriesIPv4AndStates(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcpFixture))
 	testkit.NoErrf(t, err, "parse tcp entries: %v", err)
 	testkit.Requiref(t, len(entries) == 4, "expected 4 entries, got %d", len(entries))
-	if entries[0].LocalPort != 8080 || entries[0].State != tcpStateEstablished {
-		t.Fatalf("unexpected first entry %+v", entries[0])
-	}
+	testkit.Requiref(t, !(entries[0].LocalPort != 8080 || entries[0].State != tcpStateEstablished), "unexpected first entry %+v", entries[0])
 	testkit.Require(t, tcpStateActive(entries[0].State), "ESTABLISHED should be active")
 	testkit.Require(t, !tcpStateActive(entries[1].State), "LISTEN should not be active")
 	testkit.Require(t, !tcpStateActive(entries[2].State), "TIME_WAIT should not be active")
@@ -102,9 +95,7 @@ func TestParseTCPEntriesIPv6(t *testing.T) {
 	entries, err := parseTCPEntries(strings.NewReader(tcp6Fixture))
 	testkit.NoErrf(t, err, "parse tcp6 entries: %v", err)
 	testkit.Requiref(t, len(entries) == 1, "expected 1 entry, got %d", len(entries))
-	if entries[0].LocalPort != 9000 || entries[0].State != tcpStateEstablished {
-		t.Fatalf("unexpected tcp6 entry %+v", entries[0])
-	}
+	testkit.Requiref(t, !(entries[0].LocalPort != 9000 || entries[0].State != tcpStateEstablished), "unexpected tcp6 entry %+v", entries[0])
 }
 
 func TestServerObserveFiltersPortsAndActiveStates(t *testing.T) {
@@ -196,10 +187,7 @@ func TestDrainRestartsQuietPeriodAfterObserverError(t *testing.T) {
 		timeout  time.Duration
 		want     string
 		waitedMS int64
-	}{
-		{"recovery", 10 * time.Second, "idle", 4000},
-		{"deadline before fresh quiet period", 3 * time.Second, "timeout", 3000},
-	} {
+	}{{"recovery", 10 * time.Second, "idle", 4000}, {"deadline before fresh quiet period", 3 * time.Second, "timeout", 3000}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ipv4 := writeTempFile(t, idle)
 			ipv6 := writeTempFile(t, idle)
@@ -255,9 +243,7 @@ func TestDrainSampleLogsAreThrottledButCompleteIsAlwaysLogged(t *testing.T) {
 	result := srv.drain(context.Background())
 	testkit.Requiref(t, result.Reason == "timeout", "expected timeout, got %+v", result)
 	output := logs.String()
-	if count := strings.Count(output, "fugue_drain_sample"); count != 1 {
-		t.Fatalf("expected one throttled sample log, got %d in\n%s", count, output)
-	}
+	testkit.Equal(t, strings.Count(output, "fugue_drain_sample"), 1, "expected one throttled sample log, got")
 	testkit.Requiref(t, !(!strings.Contains(output, "fugue_drain_complete reason=timeout") || !strings.Contains(output, "final_tcp_states=ESTABLISHED:2")), "missing complete log in\n%s", output)
 }
 
@@ -295,9 +281,7 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/namespaces/tenant-demo/events" {
 			t.Fatalf("unexpected event request %s %s", r.Method, r.URL.String())
 		}
-		if got := r.Header.Get("Authorization"); got != "Bearer test-token" {
-			t.Fatalf("unexpected authorization header %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer test-token", "unexpected authorization header")
 		testkit.NoErr(t, json.NewDecoder(r.Body).Decode(&eventPayload), "decode event payload")
 		w.WriteHeader(http.StatusCreated)
 	}))
@@ -373,9 +357,7 @@ func TestPreStopResponseClosesConnection(t *testing.T) {
 	})
 	rw := httptest.NewRecorder()
 	srv.handlePreStop(rw, httptest.NewRequest("GET", "/drain/prestop", nil))
-	if got := rw.Header().Get("Connection"); got != "close" {
-		t.Fatalf("expected Connection: close, got %q", got)
-	}
+	testkit.Equal(t, rw.Header().Get("Connection"), "close", "expected Connection: close, got")
 	if got := rw.Header().Get("Content-Length"); got != strconv.Itoa(rw.Body.Len()) {
 		t.Fatalf("expected Content-Length %d, got %q", rw.Body.Len(), got)
 	}
@@ -412,9 +394,7 @@ func TestTerminationSignalWaitsForLatePreStopDrain(t *testing.T) {
 
 	select {
 	case outcome := <-done:
-		if outcome != "drain_complete" {
-			t.Fatalf("expected drain_complete, got %s", outcome)
-		}
+		testkit.Requiref(t, outcome == "drain_complete", "expected drain_complete, got %s", outcome)
 	case <-time.After(time.Second):
 		t.Fatal("signal wait did not return after preStop completed")
 	}

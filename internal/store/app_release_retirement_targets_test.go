@@ -16,9 +16,7 @@ func TestReleaseRetirementTargetsDeduplicateAppsAndExcludeServingHistory(t *test
 		{Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusServing},
 	} {
 		r.TenantID, r.AppID = app.TenantID, app.ID
-		if _, err := s.CreateAppRelease(r); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(r)))
 	}
 	if targets, err := s.ListAppReleaseRetirementTargets(context.Background()); err != nil || len(targets) != 0 {
 		t.Fatal("serving history scheduled for retirement", targets, err)
@@ -28,9 +26,7 @@ func TestReleaseRetirementTargetsDeduplicateAppsAndExcludeServingHistory(t *test
 		if role == model.AppReleaseRolePrevious {
 			status = model.AppReleaseStatusDraining
 		}
-		if _, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: role, Status: status}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: role, Status: status})))
 	}
 	targets, err := s.ListAppReleaseRetirementTargets(context.Background())
 	testkit.Require(t, !(err != nil || len(targets) != 1 || targets[0].AppID != app.ID || targets[0].TenantID != app.TenantID), "target discovery lost isolation or deduplication", targets, err)

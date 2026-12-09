@@ -96,8 +96,7 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 	defer server.Close()
 	for range 2 {
 		var stdout, stderr bytes.Buffer
-		err := runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap-fixture", "admin", "cluster", "node-policy", "set", "node-new", "--edge", "on", "--edge-group", "edge-group-fixture", "--json"}, &stdout, &stderr)
-		mustNoErr(t, err)
+		testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap-fixture", "admin", "cluster", "node-policy", "set", "node-new", "--edge", "on", "--edge-group", "edge-group-fixture", "--json"}, &stdout, &stderr))
 		var result map[string]any
 		mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 		if result["edge_ready"] != true {

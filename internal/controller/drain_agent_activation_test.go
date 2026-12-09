@@ -32,16 +32,13 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			testkit.Require(t, found, "fixture has no drain agent")
 			live["status"] = map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1}
 			objectMapField(live, "metadata")["generation"] = 1
-			liveData, err := json.Marshal(live)
-			mustNoErr(t, err)
+			liveData := testkit.Must(json.Marshal(live))(t)
 			var liveDeployment kubeDeployment
 			mustNoErr(t, json.Unmarshal(liveData, &liveDeployment))
 			managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
 			guardClient := managedAppLiveGuardClient(t, managed, liveDeployment, true, true, nil)
-			if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), guardClient, managed.Metadata.Namespace, managed, app, "", runtime.SchedulingConstraints{}); err != nil {
-				t.Fatalf("no-op helper update failed guard: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), guardClient, managed.Metadata.Namespace, managed, app, "", runtime.SchedulingConstraints{})), "no-op helper update failed guard")
 			client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) { return okJSONResponse(string(liveData)), nil })}}
 			got := svc.preserveManagedAppServingDeploymentTemplate(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app, objects)
 			prepared := firstManagedAppDeploymentObject(got, runtime.RuntimeAppResourceName(app))

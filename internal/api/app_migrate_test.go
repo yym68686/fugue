@@ -20,22 +20,13 @@ func TestMigrateAppDryRunChecksRuntimeVisibility(t *testing.T) {
 	owner := mustCreateTenant(t, s, "Runtime Owner")
 	consumer := mustCreateTenant(t, s, "Runtime Consumer")
 	project := mustCreateProject(t, s, consumer.ID, "demo", "")
-	targetRuntime, _, err := s.CreateRuntime(owner.ID, "owner-private-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(owner.ID, "owner-private-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, consumer.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(consumer.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: model.DefaultManagedRuntimeID,
-		Replicas:  1,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(consumer.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-		"dry_run":           true,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID, "dry_run": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Impact model.AppMoveImpact `json:"impact"`
@@ -61,33 +52,21 @@ func TestMigrateAppDryRunRejectsManifestOnlyTrackedImage(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Image Integrity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	source, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
 	imageRef := "registry.example/demo:latest"
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     imageRef,
-		RuntimeID: source.ID,
-		Replicas:  1,
-	})
-	mustNoErr(t, err)
-	if _, err := s.UpsertImage(model.Image{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: imageRef, RuntimeID: source.ID, Replicas: 1}))(t)
+	testkit.NoErr(t, testkit.Err(s.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
 		ImageRef:        imageRef,
 		CanonicalDigest: "sha256:" + strings.Repeat("a", 64),
 		LifecycleState:  model.ImageLifecycleAvailable,
-	}); err != nil {
-		t.Fatalf("upsert manifest-only image: %v", err)
-	}
+	})), "upsert manifest-only image")
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": target.ID,
-		"dry_run":           true,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": target.ID, "dry_run": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Impact model.AppMoveImpact `json:"impact"`
@@ -113,42 +92,24 @@ func TestMigrateAppRejectsUnlocalizedManagedPostgres(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Dependency Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	source, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: source.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:    "demo",
-			User:        "demo",
-			Password:    "secret",
-			ServiceName: "demo-postgres",
-			RuntimeID:   source.ID,
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: source.ID},
+	}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	dryRun := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": target.ID,
-		"dry_run":           true,
-	})
+	dryRun := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": target.ID, "dry_run": true})
 	mustStatus(t, dryRun, http.StatusOK)
-	if !strings.Contains(dryRun.Body.String(), "managed Postgres must be localized") {
-		t.Fatalf("expected localization dependency in dry-run, got %s", dryRun.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(dryRun.Body.String(), "managed Postgres must be localized"), "expected localization dependency in dry-run, got %s", dryRun.Body.String())
 
-	actual := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": target.ID,
-	})
+	actual := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": target.ID})
 	mustStatus(t, actual, http.StatusBadRequest)
-	if !strings.Contains(actual.Body.String(), "managed Postgres must be localized") {
-		t.Fatalf("expected actionable localization error, got %s", actual.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(actual.Body.String(), "managed Postgres must be localized"), "expected actionable localization error, got %s", actual.Body.String())
 }
 
 func TestMigrateAppRejectsStatefulFailoverBlockers(t *testing.T) {
@@ -157,31 +118,22 @@ func TestMigrateAppRejectsStatefulFailoverBlockers(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Migrate Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: runtimeObj.ID,
 		Replicas:  1,
 		Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"},
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo"},
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": "runtime_owned_1",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": "runtime_owned_1"})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	body := recorder.Body.String()
-	for _, want := range []string{
-		"live transfer is blocked by persistent storage",
-		"replicated operator-backed storage before failover",
-	} {
+	for _, want := range []string{"live transfer is blocked by persistent storage", "replicated operator-backed storage before failover"} {
 		testkit.Requiref(t, strings.Contains(body, want), "expected response to contain %q, got %s", want, body)
 	}
 }
@@ -192,30 +144,17 @@ func TestMigrateAppRequiresManagedPostgresLocalization(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Migrate Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: sourceRuntime.ID,
-		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-		},
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo"}}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "managed Postgres must be localized"), "expected localization dependency response, got %s", recorder.Body.String())
-	ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperationsByApp(tenant.ID, true, app.ID))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no app operation before database localization, got %+v", ops)
 }
 
@@ -232,11 +171,9 @@ func TestCreateAppRejectsSharedProjectRWXPersistentStorage(t *testing.T) {
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
 		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:        model.AppPersistentStorageModeSharedProjectRWX,
-			StorageSize: "1Gi",
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"},
-			},
+			Mode:          model.AppPersistentStorageModeSharedProjectRWX,
+			StorageSize:   "1Gi",
+			Mounts:        []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 			SharedSubPath: "argus/sessions/demo",
 		},
 	})
@@ -249,12 +186,10 @@ func TestMigrateAppAllowsMovableRWOPersistentStorage(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Migrate Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
@@ -262,18 +197,13 @@ func TestMigrateAppAllowsMovableRWOPersistentStorage(t *testing.T) {
 			Mode:             model.AppPersistentStorageModeMovableRWO,
 			StorageClassName: "fast-rwo",
 			StorageSize:      "1Gi",
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"},
-			},
+			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "\"operation\""), "expected operation response body, got %s", recorder.Body.String())
 }
@@ -284,26 +214,14 @@ func TestMigrateAppRejectsExternalRuntimeForManagedPostgres(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Migrate Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-external-1", model.RuntimeTypeExternalOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-external-1", model.RuntimeTypeExternalOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: sourceRuntime.ID,
-		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-		},
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo"}}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid input"), "expected invalid input response body, got %s", recorder.Body.String())
 }
@@ -312,17 +230,13 @@ func TestMigrateAppRecoversFailedImportedAppBaseline(t *testing.T) {
 	t.Parallel()
 
 	s, server, _, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
-	targetRuntime, _, err := s.CreateRuntime(app.TenantID, "tenant-vps-1", model.RuntimeTypeExternalOwned, "https://vps.example.com", nil)
-	mustNoErr(t, err)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(app.TenantID, "tenant-vps-1", model.RuntimeTypeExternalOwned, "https://vps.example.com", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "tenant-admin", []string{"app.write", "app.migrate"})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
 
-	ops, err := s.ListOperationsByApp(app.TenantID, false, app.ID)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 
 	var migrateOp model.Operation
 	found := false
@@ -355,23 +269,17 @@ func TestMigrateAppOfflineDedicatedVolumeKeepsSourceAndStoppedState(t *testing.T
 	tenant := mustCreateTenant(t, s, "offline-test")
 	raiseManagedTestCap(t, s, tenant.ID)
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	source, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, key := mustCreateAPIKey(t, s, tenant.ID, "migrator", []string{"app.migrate", "app.write"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		Image: "example.test/worker:v1", RuntimeID: source.ID, Replicas: 1,
 		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "source-local", StorageSize: "10Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-	})
-	mustNoErr(t, err)
-	if _, err := s.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: app.Spec.Image, CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable}); err != nil {
-		t.Fatal(err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(s.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: app.Spec.Image, CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable})))
 	stopped := app.Spec
 	stopped.Replicas = 0
-	app, err = s.SyncObservedManagedAppBaseline(app.ID, stopped, nil)
-	mustNoErr(t, err)
+	app = testkit.Must(s.SyncObservedManagedAppBaseline(app.ID, stopped, nil))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	path := "/v1/apps/" + app.ID + "/migrate"
 	request := map[string]any{"target_runtime_id": target.ID, "offline_storage_class_name": "target-network", "dry_run": true}
@@ -381,19 +289,16 @@ func TestMigrateAppOfflineDedicatedVolumeKeepsSourceAndStoppedState(t *testing.T
 	}
 	mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &preflight))
 	testkit.Requiref(t, preflight.Impact.Pass, "offline preflight blocked: %+v", preflight.Impact)
-	unchanged, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	unchanged := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, !(unchanged.Spec.PersistentStorage.Mode != model.AppPersistentStorageModeDedicatedPVC || unchanged.Spec.PersistentStorage.StorageClassName != "source-local"), "dry run changed source volume")
 	request["dry_run"] = false
 	rec = mustJSONRequest(t, server, http.MethodPost, path, key, request, http.StatusAccepted)
 	rec = mustJSONRequest(t, server, http.MethodPost, path, key, request, http.StatusAccepted)
-	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(ops) != 1 || ops[0].DesiredSpec == nil), "expected one operation: %+v", ops)
 	desired := ops[0].DesiredSpec
 	testkit.Requiref(t, !(desired.Replicas != 0 || desired.PersistentStorage.Mode != model.AppPersistentStorageModeMovableRWO || desired.PersistentStorage.StorageClassName != "target-network" || desired.PersistentStorage.StorageSize != "10Gi"), "unexpected desired state: %+v", desired)
-	unchanged, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	unchanged = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, !(unchanged.Spec.RuntimeID != source.ID || unchanged.Spec.PersistentStorage.StorageClassName != "source-local"), "queued operation changed source app")
 }
 
@@ -402,16 +307,13 @@ func TestMigrateAppOfflineVolumeRejectsRunningApp(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "offline-test")
 	raiseManagedTestCap(t, s, tenant.ID)
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	source, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, key := mustCreateAPIKey(t, s, tenant.ID, "migrator", []string{"app.migrate"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		Image: "example.test/worker:v1", RuntimeID: source.ID, Replicas: 1,
 		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "source-local", StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/migrate", key, map[string]any{"target_runtime_id": target.ID, "offline_storage_class_name": "target-network", "dry_run": true}, http.StatusBadRequest)
 }

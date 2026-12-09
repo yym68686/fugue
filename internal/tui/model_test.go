@@ -144,9 +144,7 @@ func TestCacheCoalescesAndCopies(t *testing.T) {
 	close(release)
 	wg.Wait()
 	close(values)
-	if calls.Load() != 1 {
-		t.Fatalf("duplicate loads %d", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 1, "duplicate loads %d", calls.Load())
 	for s := range values {
 		s.Tables[0].Rows[0].Cells[0] = "changed"
 	}

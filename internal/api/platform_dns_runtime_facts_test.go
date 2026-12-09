@@ -164,10 +164,8 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-identity"}}
 			accept := func(claims platformcontrol.PlatformComponentIdentityClaims, set model.PlatformExpectedConsumerSet, sequence, generation, fence int64) {
 				t.Helper()
-				token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute)
-				mustNoErr(t, err)
-				claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-				mustNoErr(t, err)
+				token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute))(t)
+				claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(ring, token, now))(t)
 				h := trustedPlatformHeartbeatRequest(t, claims, set, now, sequence, generation, fence, "independent-authority-receipt")
 				h.LKGGeneration = set.ExpectedGeneration
 				h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}

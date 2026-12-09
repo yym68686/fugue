@@ -29,23 +29,17 @@ func TestBufferedPolicyLimitsReturn413And408InsteadOfClientCancel(t *testing.T) 
 	r.TransferEncoding = []string{"chunked"}
 	w := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w, r)
-	if w.Code != 413 || hits.Load() != 0 {
-		t.Fatalf("status=%d hits=%d", w.Code, hits.Load())
-	}
+	testkit.Requiref(t, !(w.Code != 413 || hits.Load() != 0), "status=%d hits=%d", w.Code, hits.Load())
 	recoveryNoReservation(t, s)
 	edge := httptest.NewServer(s.ProxyHandler())
 	defer edge.Close()
-	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(edge.URL, "http://"), time.Second)
-	mustNoErr(t, err)
+	conn := testkit.Must(net.DialTimeout("tcp", strings.TrimPrefix(edge.URL, "http://"), time.Second))(t)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(4 * time.Second))
 	io.WriteString(conn, "POST /v1/tasks HTTP/1.1\r\nHost: app.example.test\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n")
-	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "POST"})
-	mustNoErr(t, err)
+	response := testkit.Must(http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "POST"}))(t)
 	defer response.Body.Close()
-	if response.StatusCode != 408 || hits.Load() != 0 {
-		t.Fatalf("status=%d hits=%d", response.StatusCode, hits.Load())
-	}
+	testkit.Requiref(t, !(response.StatusCode != 408 || hits.Load() != 0), "status=%d hits=%d", response.StatusCode, hits.Load())
 }
 
 func TestBodyBufferRecoveryRetainsLimitWithoutRoutePolicy(t *testing.T) {
@@ -69,9 +63,7 @@ func TestBodyBufferRecoveryRetainsLimitWithoutRoutePolicy(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			s.ProxyHandler().ServeHTTP(w, r)
-			if w.Code != 413 || received.Load() > 1024 || (!unknown && hits.Load() != 0) {
-				t.Fatalf("status=%d hits=%d bytes=%d", w.Code, hits.Load(), received.Load())
-			}
+			testkit.Requiref(t, !(w.Code != 413 || received.Load() > 1024 || (!unknown && hits.Load() != 0)), "status=%d hits=%d bytes=%d", w.Code, hits.Load(), received.Load())
 			recoveryNoReservation(t, s)
 		})
 	}
@@ -133,9 +125,7 @@ func TestBodyBufferMidReadResourceFailureDoesNotReplayOrBlameClient(t *testing.T
 	r.Header.Set("Accept", "text/event-stream")
 	w := httptest.NewRecorder()
 	s.ProxyHandler().ServeHTTP(w, r)
-	if w.Code != 503 || hits.Load() != 0 {
-		t.Fatalf("status=%d hits=%d", w.Code, hits.Load())
-	}
+	testkit.Requiref(t, !(w.Code != 503 || hits.Load() != 0), "status=%d hits=%d", w.Code, hits.Load())
 	f := recoverySummary(t, l)
 	testkit.Requiref(t, !(f["platform_error_class"] != "edge_body_buffer" || f["request_body_buffer_stream_fallback"] != false || f["request_body_buffer_reason"] != "disk_reserve_threshold"), "facts=%v", f)
 	testkit.Require(t, strings.Contains(l.String(), "client_canceled=false"), "resource failure blamed client")

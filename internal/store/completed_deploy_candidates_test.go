@@ -19,14 +19,13 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	insert := func(id, owner, kind, status string, at time.Time) {
 		t.Helper()
-		_, err := s.db.ExecContext(t.Context(), `INSERT INTO fugue_operations
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `INSERT INTO fugue_operations
  (id, tenant_id, app_id, type, status, execution_mode, requested_by_type, requested_by_id,
   created_at, updated_at, completed_at, desired_spec_json, desired_source_json)
  VALUES ($1,$2,$3,$4,$5,'managed','system','fixture',$6,$6,$7,
    '{"image":"registry.example.test/app:candidate","replicas":1}',
    '{"desired_source":{"type":"github-public","repo_url":"https://github.com/example/source"},"config_base_spec":{"env":{"SHOULD_NOT_RETURN":"large"}}}')`,
-			id, owner, app, kind, status, now, at)
-		mustNoErr(t, err)
+			id, owner, app, kind, status, now, at)))
 	}
 	count := CompletedDeployCandidatePageSize*2 + 3
 	for i := 0; i < count; i++ {
@@ -40,8 +39,7 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 	seen := map[string]bool{}
 	var cursor *CompletedDeployCursor
 	for {
-		page, err := s.ListCompletedDeployCandidates(t.Context(), tenant, app, now.Add(-time.Minute), cursor)
-		mustNoErr(t, err)
+		page := testkit.Must(s.ListCompletedDeployCandidates(t.Context(), tenant, app, now.Add(-time.Minute), cursor))(t)
 		testkit.Require(t, len(page) <= CompletedDeployCandidatePageSize, "unbounded page")
 		for _, op := range page {
 			if !strings.HasPrefix(op.ID, "candidate-") || seen[op.ID] || op.ConfigBaseSpec != nil || op.DesiredSource == nil {

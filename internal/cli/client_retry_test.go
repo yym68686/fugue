@@ -27,13 +27,7 @@ func (fn retryRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error
 func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 	t.Parallel()
 
-	client, err := newClientWithOptions("https://api.example.com", "token", clientOptions{
-		RequireToken:   true,
-		ReadRetryCount: 2,
-		ReadRetryDelay: time.Millisecond,
-		RequestTimeout: 5 * time.Second,
-	})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions("https://api.example.com", "token", clientOptions{RequireToken: true, ReadRetryCount: 2, ReadRetryDelay: time.Millisecond, RequestTimeout: 5 * time.Second}))(t)
 
 	attempts := 0
 	client.httpClient = &http.Client{
@@ -51,8 +45,7 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 		Timeout: 5 * time.Second,
 	}
 
-	app, err := client.GetApp("app_123")
-	mustNoErr(t, err)
+	app := testkit.Must(client.GetApp("app_123"))(t)
 	testkit.Requiref(t, attempts == 2, "expected one retry, got %d attempts", attempts)
 	testkit.Requiref(t, !(app.ID != "app_123" || app.Name != "demo"), "unexpected app %+v", app)
 }
@@ -60,11 +53,7 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	t.Parallel()
 
-	client, err := newClientWithOptions("https://api.example.com", "token", clientOptions{
-		RequireToken:   true,
-		RequestTimeout: time.Nanosecond,
-	})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions("https://api.example.com", "token", clientOptions{RequireToken: true, RequestTimeout: time.Nanosecond}))(t)
 	if client.httpClient == nil || client.httpClient.Timeout != time.Nanosecond {
 		t.Fatalf("expected API client timeout to remain configured, got %#v", client.httpClient)
 	}
@@ -83,16 +72,11 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	client.dataObjectHTTPClient = &http.Client{
 		Transport: retryRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			objectAttempts++
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{},
-				Body:       io.NopCloser(strings.NewReader("")),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}),
 	}
 
-	req, err := http.NewRequest(http.MethodPut, "https://r2.example.com/bucket/object", strings.NewReader("body"))
-	mustNoErr(t, err)
+	req := testkit.Must(http.NewRequest(http.MethodPut, "https://r2.example.com/bucket/object", strings.NewReader("body")))(t)
 	mustNoErr(t, client.doDataObjectRequest(req))
 	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
 	testkit.Requiref(t, objectAttempts == 1, "expected one data object attempt, got %d", objectAttempts)
@@ -110,11 +94,7 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{
-		RequireToken:   true,
-		RequestTimeout: 10 * time.Millisecond,
-	})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: 10 * time.Millisecond}))(t)
 
 	if _, err := client.InspectUploadTemplate(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
 		t.Fatalf("inspect upload: %v", err)
@@ -142,12 +122,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 			t.Parallel()
 			archive := []byte("slow chunk")
 			digest := fmt.Sprintf("%x", sha256.Sum256(archive))
-			session := model.SourceUploadSession{
-				ID:        "upload_123",
-				SHA256:    digest,
-				SizeBytes: int64(len(archive)),
-				ChunkSize: 4 << 20,
-			}
+			session := model.SourceUploadSession{ID: "upload_123", SHA256: digest, SizeBytes: int64(len(archive)), ChunkSize: 4 << 20}
 			var chunks atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if strings.HasSuffix(r.URL.Path, "/chunks/0") {
@@ -166,11 +141,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 			}))
 			defer server.Close()
 
-			client, err := newClientWithOptions(server.URL, "token", clientOptions{
-				RequireToken:             true,
-				RequestTimeout:           tt.requestTimeout,
-				SourceUploadChunkTimeout: tt.chunkTimeout,
-			})
+			client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: tt.requestTimeout, SourceUploadChunkTimeout: tt.chunkTimeout})
 			mustNoErr(t, err)
 			_, err = client.resumeUploadSession(session, archive)
 			if tt.wantTimeout {

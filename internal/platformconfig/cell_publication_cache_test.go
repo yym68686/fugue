@@ -16,11 +16,9 @@ func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicatio
 	req.Intent.PublicationRole, req.Policy.PublicationRole = PublicationRoleCellRoutes, PublicationRoleCellRoutes
 	req.Intent.DNSConsumers, req.RuntimeSnapshot.DNSConsumers = nil, nil
 	req.Policy.TLSReadiness = &ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 4096, MaxConcurrency: 8}
-	topology, err := TrafficConsumerTopologyFromIntent(req.Intent)
-	mustNoErr(t, err)
+	topology := testkit.Must(TrafficConsumerTopologyFromIntent(req.Intent))(t)
 	req.Policy.ConsumerTopologyDigest, _ = Digest(topology)
-	out, err := Compile(req)
-	mustNoErr(t, err)
+	out := testkit.Must(Compile(req))(t)
 	parent := BuildReleaseSetArtifact(out.ReleaseSet, []string{"route", "tls"}, req.CreatedAt)
 	p := CellRoutePublicationInput{Parent: parent, Route: out.RouteArtifact, TLS: out.TLSArtifact}
 	for i, a := range []*model.PlatformArtifact{&p.Parent, &p.Route, &p.TLS} {
@@ -32,8 +30,7 @@ func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicatio
 		a.ContentHash, _ = Digest(a.Content)
 	}
 	p.Reference = CellRoutePublicationReference{AuthorityCellID: req.Intent.AuthorityCellID, ReleaseSetID: p.Parent.ID, ReleaseSetDigest: p.Parent.ContentHash, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, RouteArtifactID: p.Route.ID, RouteArtifactDigest: p.Route.ContentHash, TLSArtifactID: p.TLS.ID, TLSArtifactDigest: p.TLS.ContentHash}
-	raw, err := json.Marshal(p)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(p))(t)
 	mustNoErr(t, json.Unmarshal(raw, &p))
 	mustNoErr(t, ValidateCellRoutePublication(p))
 	return p

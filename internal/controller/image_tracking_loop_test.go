@@ -25,11 +25,8 @@ func newImageTrackingLoopFixture(t *testing.T) (*store.Store, model.App) {
 	st, tenant, project, _ := newImageTrackingSyncTestStore(t)
 	image := "registry.example.test/service:image-111111111111"
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/service:main", ResolvedImageRef: image}
-	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-service", "", model.AppSpec{Image: image, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source)
-	mustNoErr(t, err)
-	if _, err := st.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: source.ImageRef, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	app := testkit.Must(st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-service", "", model.AppSpec{Image: image, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source))(t)
+	testkit.NoErr(t, testkit.Err(st.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: source.ImageRef, Enabled: true})))
 	return st, app
 }
 
@@ -139,24 +136,18 @@ func TestImageTrackingWorkerCoalescesTicksAndJoinsCanceledCheck(t *testing.T) {
 		t.Helper()
 		select {
 		case got := <-started:
-			if got != want {
-				t.Fatalf("resolver start=%d, want %d", got, want)
-			}
+			testkit.Requiref(t, got == want, "resolver start=%d, want %d", got, want)
 		case <-time.After(time.Second):
 			t.Fatalf("resolver check %d did not start", want)
 		}
 	}
 	waitStart(1)
 	time.Sleep(20 * time.Millisecond)
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("checks overlapped while first was blocked: calls=%d", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "checks overlapped while first was blocked: calls")
 	close(releaseFirst)
 	waitStart(2)
 	time.Sleep(20 * time.Millisecond)
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("ticks accumulated overlapping checks: calls=%d", got)
-	}
+	testkit.Equal(t, calls.Load(), 2, "ticks accumulated overlapping checks: calls")
 	stopped := make(chan struct{})
 	go func() { stop(); close(stopped) }()
 	select {
@@ -175,16 +166,11 @@ func TestImageTrackingWorkerCoalescesTicksAndJoinsCanceledCheck(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("stop did not join the registry check")
 	}
-	if calls.Load() != 2 || triggers.Load() != 1 {
-		t.Fatalf("calls=%d triggers=%d; canceled scan must not wake operation workers", calls.Load(), triggers.Load())
-	}
-	checks, err := st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID})
-	mustNoErr(t, err)
+	testkit.Requiref(t, !(calls.Load() != 2 || triggers.Load() != 1), "calls=%d triggers=%d; canceled scan must not wake operation workers", calls.Load(), triggers.Load())
+	checks := testkit.Must(st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID}))(t)
 	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Decision != model.AppImageTrackingDecisionAlreadyDeployed), "leadership cancellation recorded an image decision: %+v", checks)
-	tracking, err := st.ImageTracking().GetAppImageTracking(app.TenantID, false, app.ID)
-	mustNoErr(t, err)
-	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
-	mustNoErr(t, err)
+	tracking := testkit.Must(st.ImageTracking().GetAppImageTracking(app.TenantID, false, app.ID))(t)
+	ops := testkit.Must(st.ListOperationsByApp(app.TenantID, true, app.ID))(t)
 	running, _, _, _, errorAt, _ := svc.imageTrackingMetrics.SyncSnapshot()
 	testkit.Requiref(t, !(tracking.LastError != "" || len(ops) != 0 || !errorAt.IsZero() || running), "cancellation left failure or work behind: tracking=%+v operations=%+v", tracking, ops)
 }
@@ -218,8 +204,7 @@ func TestImageTrackingWorkerRetriesAfterRegistryTimeout(t *testing.T) {
 		}
 	}
 	stop()
-	checks, err := st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID})
-	mustNoErr(t, err)
+	checks := testkit.Must(st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID}))(t)
 	seen := map[string]bool{}
 	for _, check := range checks {
 		seen[check.Decision] = true

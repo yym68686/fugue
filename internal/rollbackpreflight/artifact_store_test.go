@@ -19,11 +19,7 @@ func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing
 
 	now := time.Date(2026, 7, 11, 11, 0, 0, 0, time.UTC)
 	requirements := requirementsForTest()
-	inventory := ArtifactStoreInventory{
-		SourceID:   "platform-store-primary",
-		ObservedAt: now,
-		ValidFor:   5 * time.Minute,
-	}
+	inventory := ArtifactStoreInventory{SourceID: "platform-store-primary", ObservedAt: now, ValidFor: 5 * time.Minute}
 	for _, requirement := range requirements {
 		if requirement.Kind == platformsafety.RollbackAssetKindImageDigest {
 			continue
@@ -166,18 +162,10 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 				ValidFor:     5 * time.Minute,
 			}
 			test.mutate(&inventory, t)
-			observations := CollectArtifactStoreObservations(
-				[]platformsafety.RollbackAssetRequirement{requirement},
-				inventory,
-				testKeyring(),
-			)
+			observations := CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
 				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
-			result := platformsafety.EvaluateRollbackAssetPreflight(
-				[]platformsafety.RollbackAssetRequirement{requirement},
-				Evidence(observations),
-				now,
-			)
+			result := platformsafety.EvaluateRollbackAssetPreflight([]platformsafety.RollbackAssetRequirement{requirement}, Evidence(observations), now)
 			testkit.Requiref(t, !(result.Pass || len(result.Checks) != 1), "artifact store observation must fail closed: %+v", result)
 		})
 	}
@@ -205,20 +193,12 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 		ObservedAt:   now,
 		ValidFor:     5 * time.Minute,
 	}
-	observations := CollectArtifactStoreObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement},
-		inventory,
-		testKeyring(),
-	)
+	observations := CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "newest fresh LKG must supersede older expired history: %+v", observations)
 
 	latest.SnapshotProvenance.Signature = "invalid"
 	inventory.LKGSnapshots = []model.PlatformLKGSnapshot{older, latest}
-	observations = CollectArtifactStoreObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement},
-		inventory,
-		testKeyring(),
-	)
+	observations = CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStateFail ||
 		!strings.Contains(observations[0].Detail, platformsafety.InvariantLKGSignature)), "latest corrupt LKG must not be hidden by older history: %+v", observations)
 }
@@ -230,10 +210,7 @@ func artifactStoreFixture(
 	expiresAt time.Time,
 ) (model.PlatformArtifact, model.PlatformArtifactContent, model.PlatformLKGSnapshot) {
 	t.Helper()
-	contentMap := map[string]any{
-		"generation": requirement.Identity,
-		"kind":       requirement.Kind,
-	}
+	contentMap := map[string]any{"generation": requirement.Identity, "kind": requirement.Kind}
 	artifact := model.PlatformArtifact{
 		ID:                 "artifact-" + requirement.Identity,
 		ArtifactKind:       requirement.Kind,
@@ -287,18 +264,10 @@ func requirementsForTest() []platformsafety.RollbackAssetRequirement {
 		{
 			Kind: platformsafety.RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64),
 		},
-		{
-			Kind: platformsafety.RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7",
-		},
-		{
-			Kind: platformsafety.RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7",
-		},
-		{
-			Kind: platformsafety.RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7",
-		},
-		{
-			Kind: platformsafety.RollbackAssetKindNodeDesiredState, ScopeKey: "node:edge-a", Reference: "node-updater", Identity: "node_gen_7",
-		},
+		{Kind: platformsafety.RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7"},
+		{Kind: platformsafety.RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7"},
+		{Kind: platformsafety.RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7"},
+		{Kind: platformsafety.RollbackAssetKindNodeDesiredState, ScopeKey: "node:edge-a", Reference: "node-updater", Identity: "node_gen_7"},
 	}
 }
 

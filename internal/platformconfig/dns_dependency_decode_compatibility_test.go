@@ -93,9 +93,7 @@ func TestDNSDependencyDecodePreservesTypedViewsAndErrors(t *testing.T) {
 			before, _ := json.Marshal(a)
 			want, oldErr := independentDNSDependencyEvidence(a)
 			got, newErr := platformconfig.DecodeDNSRouteDependencyEvidence(a)
-			if fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got) {
-				t.Fatalf("typed views changed: old error=%v new error=%v results equal=%t", oldErr, newErr, reflect.DeepEqual(want, got))
-			}
+			testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got)), "typed views changed: old error=%v new error=%v results equal=%t", oldErr, newErr, reflect.DeepEqual(want, got))
 			var cost platformconfig.DNSDependencyDecodeCost
 			observed, observedErr := platformconfig.DecodeDNSRouteDependencyEvidenceObserved(a, &cost)
 			testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(observedErr) || !reflect.DeepEqual(want, observed) || cost.Attempts != 1 || (cost.Rejected == 1) != (oldErr != nil)), "observed decoder changed results or rejection: cost=%+v old=%v observed=%v", cost, oldErr, observedErr)

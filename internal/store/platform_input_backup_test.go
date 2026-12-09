@@ -30,17 +30,14 @@ func inputBackupFixtureWithEvidence(t *testing.T, evidence []byte) ([]inputBacku
 	full = append(full, evidence...)
 	full = append(full, ']')
 	frameSHA, evidenceSHA := sharedHash(sha256.Sum256(frame)), sharedHash(sha256.Sum256(evidence))
-	layout, err := encodeSeparatedLayout([]separatedPart{{Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 1, Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 2, Size: 1}})
-	mustNoErr(t, err)
+	layout := testkit.Must(encodeSeparatedLayout([]separatedPart{{Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 1, Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 2, Size: 1}}))(t)
 	rawPack := append(append([]byte(nil), frame...), evidence...)
 	codec := inputChunkEncoder{}
-	pack, err := codec.encode(rawPack)
-	mustNoErr(t, err)
+	pack := testkit.Must(codec.encode(rawPack))(t)
 	witness := inputBackupPackWitness{ID: 7, Hash: sharedHash(sha256.Sum256(rawPack)), StoredHash: sharedHash(sha256.Sum256(pack)), Size: len(rawPack), StoredSize: len(pack)}
 	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	component := func(id int64, raw []byte, offset int) *inputBackupComponent {
-		recipe, err := encodeSharedRecipe([]sharedRecipeRef{{ID: id, Size: len(raw)}}, len(raw))
-		mustNoErr(t, err)
+		recipe := testkit.Must(encodeSharedRecipe([]sharedRecipeRef{{ID: id, Size: len(raw)}}, len(raw)))(t)
 		return &inputBackupComponent{Digest: sharedHash(sha256.Sum256(raw)), Size: int64(len(raw)), CreatedAt: created, Recipes: [][]byte{recipe}, Objects: []inputBackupObject{{ID: id, Hash: sharedHash(sha256.Sum256(raw)), PackID: 7, Size: len(raw), Offset: offset}}, Packs: []inputBackupPackWitness{witness}}
 	}
 	c := CompilerInputBackupContract{Schema: CompilerInputBackupSchema, Digest: sharedHash(sha256.Sum256(full)), ExpectedLogicalBytes: int64(len(full)), MaxEncodedBytes: inputBackupStreamLimit}
@@ -137,9 +134,7 @@ func TestCompilerInputBackupExactReconstructionAndCorruption(t *testing.T) {
 		}
 	}
 	c.MaxEncodedBytes = int64(len(wire) - 1)
-	if _, err := DecodeCompilerInputBackup(t.Context(), bytes.NewReader(wire), c, io.Discard); err == nil {
-		t.Fatal("stream budget exceeded")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeCompilerInputBackup(t.Context(), bytes.NewReader(wire), c, io.Discard)), "stream budget exceeded")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := DecodeCompilerInputBackup(ctx, bytes.NewReader(wire), c, io.Discard); !errors.Is(err, context.Canceled) {
@@ -172,9 +167,7 @@ func TestCompilerInputBackupCancellationDoesNotWaitForBlockedReceiver(t *testing
 	cancel()
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Error("blocked receiver cancellation lost", err)
-		}
+		testkit.Check(t, errors.Is(err, context.Canceled), "blocked receiver cancellation lost", err)
 	case <-time.After(time.Second):
 		t.Error("blocked receiver retained source execution")
 	}
@@ -199,9 +192,7 @@ func TestCompilerInputBackupShortWriteAndInvalidContract(t *testing.T) {
 
 func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	s := separatedTestStore(t)
-	if _, err := s.db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(schemamigrate.CompilerInputZeroTempSQL)))
 	snapshot := separatedFixture(t)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
@@ -212,9 +203,7 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	roleName := model.NewID("input_backup_reader")
 	role := quotePostgresIntegrationIdentifier(t, roleName)
 	password := postgresFixturePassword()
-	if _, err = s.db.Exec(`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '` + password + `'; GRANT USAGE ON SCHEMA public TO ` + role + `; GRANT SELECT ON ALL TABLES IN SCHEMA public TO ` + role + `; REVOKE SELECT ON fugue_platform_input_chunks FROM ` + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '`+password+`'; GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT ON ALL TABLES IN SCHEMA public TO `+role+`; REVOKE SELECT ON fugue_platform_input_chunks FROM `+role)))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`DROP OWNED BY ` + role + `; DROP ROLE ` + role); err != nil {
 			t.Error(err)
@@ -257,7 +246,5 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_try_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&acquired); err != nil || !acquired {
 		t.Fatal("export leaked reader barrier", err)
 	}
-	if _, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID)))
 }

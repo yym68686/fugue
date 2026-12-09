@@ -14,9 +14,7 @@ func TestPolicyCannotAuthorizeDeletionOrWeakenProtection(t *testing.T) {
 		IntervalSeconds: 300, SourcePageRows: 2, HistoryDays: 7, MinimumVerifiedVersions: 3,
 		UnusedUploadHours: 24, UnreferencedUploadDays: 30, WarningFreePercent: 20, PressureFreePercent: 15, CriticalFreePercent: 10}
 	raw, _ := json.Marshal(p)
-	if _, err := ParsePolicy(raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ParsePolicy(raw)))
 	for _, change := range []func(*Policy){
 		func(p *Policy) { p.Mode = "enforce" },
 		func(p *Policy) { p.Mode = "" },
@@ -34,14 +32,10 @@ func TestPolicyCannotAuthorizeDeletionOrWeakenProtection(t *testing.T) {
 		changed := p
 		change(&changed)
 		changedJSON, _ := json.Marshal(changed)
-		if _, err := ParsePolicy(changedJSON); err == nil {
-			t.Fatalf("unsafe policy accepted: %s", changedJSON)
-		}
+		testkit.WantErrf(t, testkit.Err(ParsePolicy(changedJSON)), "unsafe policy accepted: %s", changedJSON)
 	}
 	for _, extra := range []string{`,"tables":["fugue_apps"]}`, `,"delete_unknown":true}`, `} {}`} {
-		if _, err := ParsePolicy(append(append([]byte{}, raw[:len(raw)-1]...), []byte(extra)...)); err == nil {
-			t.Fatal("unknown fields or trailing document accepted")
-		}
+		testkit.WantErr(t, testkit.Err(ParsePolicy(append(append([]byte{}, raw[:len(raw)-1]...), []byte(extra)...))), "unknown fields or trailing document accepted")
 	}
 	var production struct {
 		Lifecycle Policy `json:"storageLifecycle"`

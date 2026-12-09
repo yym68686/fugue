@@ -26,12 +26,7 @@ import (
 func TestFilesystemUsageFromStatfsCountsReservedBlocksAsUnavailable(t *testing.T) {
 	t.Parallel()
 
-	stats := syscall.Statfs_t{
-		Blocks: 1_000,
-		Bfree:  400,
-		Bavail: 100,
-		Bsize:  4_096,
-	}
+	stats := syscall.Statfs_t{Blocks: 1_000, Bfree: 400, Bavail: 100, Bsize: 4_096}
 	total, used, free, err := filesystemUsageFromStatfs(stats)
 	testkit.NoErrf(t, err, "filesystem usage from statfs: %v", err)
 	testkit.Requiref(t, !(total != 4_096_000 || free != 409_600 || used != 3_686_400), "filesystem usage total=%d used=%d free=%d, want total=4096000 used=3686400 free=409600", total, used, free)
@@ -50,9 +45,7 @@ func TestMetricsEndpointExposesReplicationAndHydrateCounters(t *testing.T) {
 	rec := httptest.NewRecorder()
 	cache.ServeHTTP(rec, req)
 	testkit.Requiref(t, rec.Code == http.StatusOK, "metrics status = %d, want 200", rec.Code)
-	if got := rec.Header().Get("Content-Type"); got != "text/plain; version=0.0.4" {
-		t.Fatalf("metrics content type = %q", got)
-	}
+	testkit.Equal(t, rec.Header().Get("Content-Type"), "text/plain; version=0.0.4", "metrics content type")
 	body := rec.Body.String()
 	for _, want := range []string{
 		"fugue_image_cache_replication_total 2",
@@ -95,8 +88,7 @@ func TestDigestAwarePeerReplicationSkipsExistingBlobs(t *testing.T) {
 		manifestDir: filepath.Join(storeDir, "manifests"),
 		registry:    registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
 	}
-	configPath, err := imageCacheBlobStorePath(storeDir, configDigest)
-	testkit.NoErr(t, err)
+	configPath := testkit.Must(imageCacheBlobStorePath(storeDir, configDigest))(t)
 	testkit.NoErr(t, os.MkdirAll(filepath.Dir(configPath), 0o755))
 	testkit.NoErr(t, os.WriteFile(configPath, configBody, 0o600))
 
@@ -104,9 +96,7 @@ func TestDigestAwarePeerReplicationSkipsExistingBlobs(t *testing.T) {
 	testkit.NoErr(t, cache.ensureLocalManifestTreeWithStats(context.Background(), source.URL, "demo", "latest", map[string]struct{}{}, &stats), "digest-aware replication")
 	testkit.Requiref(t, stats.bytesSkipped == int64(len(configBody)), "skipped bytes = %d, want %d", stats.bytesSkipped, len(configBody))
 	testkit.Requiref(t, stats.bytesTransferred == int64(len(layerBody)), "transferred bytes = %d, want %d", stats.bytesTransferred, len(layerBody))
-	if _, err := cache.checkLocalImageGraph(context.Background(), "demo", "latest", true); err != nil {
-		t.Fatalf("replicated graph verification: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(cache.checkLocalImageGraph(context.Background(), "demo", "latest", true)), "replicated graph verification")
 }
 
 func TestReplicationBlobRequiresAuthAndSupportsRange(t *testing.T) {
@@ -114,8 +104,7 @@ func TestReplicationBlobRequiresAuthAndSupportsRange(t *testing.T) {
 	storeDir := t.TempDir()
 	body := []byte("0123456789")
 	digest := "sha256:" + fmt.Sprintf("%x", sha256.Sum256(body))
-	path, err := imageCacheBlobStorePath(storeDir, digest)
-	testkit.NoErr(t, err)
+	path := testkit.Must(imageCacheBlobStorePath(storeDir, digest))(t)
 	testkit.NoErr(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	testkit.NoErr(t, os.WriteFile(path, body, 0o600))
 	cache := &imageCache{storeDir: storeDir, managementToken: "secret"}
@@ -192,26 +181,19 @@ func TestHydrateDeduplicatesConcurrentRequests(t *testing.T) {
 		t.Fatal("expected first hydrate copy to start")
 	}
 	time.Sleep(50 * time.Millisecond)
-	if got := copies.Load(); got != 1 {
-		t.Fatalf("expected one in-flight copy before release, got %d", got)
-	}
+	testkit.Equal(t, copies.Load(), 1, "expected one in-flight copy before release, got")
 
 	close(releaseCopy)
 	for range waiters {
 		testkit.NoErr(t, <-errs, "hydrate returned error")
 	}
-	if got := copies.Load(); got != 1 {
-		t.Fatalf("expected concurrent hydrates to share one copy, got %d", got)
-	}
+	testkit.Equal(t, copies.Load(), 1, "expected concurrent hydrates to share one copy, got")
 }
 
 func TestManagementAPIRejectsUnauthenticatedRemoteRequests(t *testing.T) {
 	t.Parallel()
 
-	cache := &imageCache{
-		managementToken: "secret",
-		manifestDir:     filepath.Join(t.TempDir(), "manifests"),
-	}
+	cache := &imageCache{managementToken: "secret", manifestDir: filepath.Join(t.TempDir(), "manifests")}
 	req := httptest.NewRequest(http.MethodGet, "/fugue/cache/v1/inventory", nil)
 	req.RemoteAddr = "198.51.100.10:43210"
 	recorder := httptest.NewRecorder()
@@ -311,9 +293,7 @@ func TestManagementReplicateReportsCopyFailure(t *testing.T) {
 	rec := httptest.NewRecorder()
 	cache.ServeHTTP(rec, req)
 	testkit.Requiref(t, rec.Code == http.StatusBadGateway, "replicate copy failure status = %d, want %d; body=%q", rec.Code, http.StatusBadGateway, rec.Body.String())
-	if statuses.Load() != 1 {
-		t.Fatalf("failed copy report count = %d, want 1", statuses.Load())
-	}
+	testkit.Requiref(t, statuses.Load() == 1, "failed copy report count = %d, want 1", statuses.Load())
 }
 
 func TestManagementRepoTargetPreservesRepositoryPathWithoutRegistryHost(t *testing.T) {
@@ -388,9 +368,7 @@ func TestHydrateLimitsConcurrentCopiesAcrossTargets(t *testing.T) {
 		t.Fatal("second copy started before the hydrate slot was released")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if got := copies.Load(); got != 1 {
-		t.Fatalf("copies before release = %d, want 1", got)
-	}
+	testkit.Equal(t, copies.Load(), 1, "copies before release")
 
 	close(releaseFirst)
 	testkit.NoErr(t, <-firstErr, "first hydrate returned error")
@@ -546,11 +524,7 @@ func TestImageCacheRejectsNonRegistryPathsWithoutPanic(t *testing.T) {
 	cache := &imageCache{registry: registry.New()}
 	for _, path := range []string{"", "*", "v2", "/", "/sitemap.xml", "/.well-known/security.txt"} {
 		t.Run(path, func(t *testing.T) {
-			req := &http.Request{
-				Method: http.MethodGet,
-				URL:    &url.URL{Path: path},
-				Header: http.Header{},
-			}
+			req := &http.Request{Method: http.MethodGet, URL: &url.URL{Path: path}, Header: http.Header{}}
 			rec := httptest.NewRecorder()
 
 			cache.ServeHTTP(rec, req)
@@ -568,9 +542,7 @@ func TestImageCacheStillServesRegistryAPIBase(t *testing.T) {
 	cache.ServeHTTP(rec, req)
 
 	testkit.Requiref(t, rec.Code == http.StatusOK, "status = %d, want %d", rec.Code, http.StatusOK)
-	if got := rec.Header().Get("Docker-Distribution-API-Version"); got != "registry/2.0" {
-		t.Fatalf("Docker-Distribution-API-Version = %q, want registry/2.0", got)
-	}
+	testkit.Equal(t, rec.Header().Get("Docker-Distribution-API-Version"), "registry/2.0", "Docker-Distribution-API-Version")
 }
 
 func TestBlobMissProxiesUpstreamWithoutHydrate(t *testing.T) {
@@ -588,8 +560,7 @@ func TestBlobMissProxiesUpstreamWithoutHydrate(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	upstreamURL, err := url.Parse(upstream.URL)
-	testkit.NoErr(t, err)
+	upstreamURL := testkit.Must(url.Parse(upstream.URL))(t)
 	var copies atomic.Int32
 	cache := &imageCache{
 		registry:     registry.New(),
@@ -606,13 +577,9 @@ func TestBlobMissProxiesUpstreamWithoutHydrate(t *testing.T) {
 	cache.ServeHTTP(rec, req)
 
 	testkit.Requiref(t, rec.Code == http.StatusPartialContent, "status = %d, want %d; body=%q", rec.Code, http.StatusPartialContent, rec.Body.String())
-	if got := rec.Body.String(); got != "hello layer" {
-		t.Fatalf("body = %q", got)
-	}
+	testkit.Equal(t, rec.Body.String(), "hello layer", "body")
 	testkit.Requiref(t, upstreamRange == "bytes=0-10", "upstream Range = %q", upstreamRange)
-	if got := copies.Load(); got != 0 {
-		t.Fatalf("copyImage calls = %d, want 0", got)
-	}
+	testkit.Equal(t, copies.Load(), 0, "copyImage calls")
 }
 
 func TestProxyRegistryPullLimitsConcurrentStreams(t *testing.T) {
@@ -711,12 +678,7 @@ func TestManifestMissProxiesPeerAndHydratesInBackground(t *testing.T) {
 			if got := r.URL.Query().Get("image_ref"); got != "registry.fugue.internal:5000/fugue-apps/demo:image-test" {
 				t.Errorf("image_ref query = %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"image_locations": []imageLocation{{
-					CacheEndpoint: peer.URL,
-					Status:        "present",
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"image_locations": []imageLocation{{CacheEndpoint: peer.URL, Status: "present"}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/image-locations":
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -778,9 +740,7 @@ func TestManifestMissProxiesPeerAndHydratesInBackground(t *testing.T) {
 	if blobRec.Code != http.StatusPartialContent {
 		t.Fatalf("blob status = %d, want %d; body=%q", blobRec.Code, http.StatusPartialContent, blobRec.Body.String())
 	}
-	if got := blobRec.Body.String(); got != "hello layer" {
-		t.Fatalf("blob body = %q", got)
-	}
+	testkit.Equal(t, blobRec.Body.String(), "hello layer", "blob body")
 	testkit.Requiref(t, peerRange == "bytes=0-10", "peer Range = %q", peerRange)
 	close(releaseCopy)
 	select {
@@ -799,8 +759,7 @@ func TestLocalOnlyRegistryPullDoesNotCascade(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	testkit.NoErr(t, err)
+	upstreamURL := testkit.Must(url.Parse(upstream.URL))(t)
 
 	var copies atomic.Int32
 	cache := &imageCache{
@@ -819,12 +778,8 @@ func TestLocalOnlyRegistryPullDoesNotCascade(t *testing.T) {
 	cache.ServeHTTP(rec, req)
 
 	testkit.Requiref(t, rec.Code == http.StatusNotFound, "status = %d, want %d; body=%q", rec.Code, http.StatusNotFound, rec.Body.String())
-	if got := upstreamHits.Load(); got != 0 {
-		t.Fatalf("upstream hits = %d, want 0", got)
-	}
-	if got := copies.Load(); got != 0 {
-		t.Fatalf("copyImage calls = %d, want 0", got)
-	}
+	testkit.Equal(t, upstreamHits.Load(), 0, "upstream hits")
+	testkit.Equal(t, copies.Load(), 0, "copyImage calls")
 }
 
 func TestManagementVerifyRequiresCompleteOCIReferences(t *testing.T) {
@@ -862,9 +817,7 @@ func TestManagementVerifyRequiresCompleteOCIReferences(t *testing.T) {
 	}
 
 	storeDir := t.TempDir()
-	complete := &imageCache{
-		registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
-	}
+	complete := &imageCache{registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir)))}
 	writeTestImageCacheBlob(t, storeDir, []byte(configBody))
 	writeTestImageCacheBlob(t, storeDir, []byte(layerBody))
 	put := httptest.NewRequest(http.MethodPut, "http://image-cache.test/v2/fugue-apps/demo/manifests/image-complete", strings.NewReader(manifest))
@@ -923,12 +876,8 @@ func TestManagementVerifyRejectsRemoteFallbackWhenLocalGraphIsMissing(t *testing
 	cache.ServeHTTP(rec, req)
 
 	testkit.Requiref(t, rec.Code == http.StatusNotFound, "remote-only verification status = %d, want %d; body=%s", rec.Code, http.StatusNotFound, rec.Body.String())
-	if got := upstreamHits.Load(); got != 0 {
-		t.Fatalf("management verification reached upstream %d times", got)
-	}
-	if got := copyCalls.Load(); got != 0 {
-		t.Fatalf("management verification attempted hydration %d times", got)
-	}
+	testkit.Equal(t, upstreamHits.Load(), 0, "management verification reached upstream")
+	testkit.Equal(t, copyCalls.Load(), 0, "management verification attempted hydration")
 }
 
 func TestManagementManifestInventoryDistinguishesIncompleteAndCompleteImageGraph(t *testing.T) {
@@ -985,11 +934,7 @@ func TestManagementManifestInventoryReportsManifestBodyBytesForAliases(t *testin
 	manifest := []byte(testImageCacheManifest(configDigest, layerDigest))
 	manifestDigest := manifestBodyDigest(manifest)
 
-	put := httptest.NewRequest(
-		http.MethodPut,
-		"http://image-cache.test/v2/fugue-apps/demo/manifests/image-alias",
-		bytes.NewReader(manifest),
-	)
+	put := httptest.NewRequest(http.MethodPut, "http://image-cache.test/v2/fugue-apps/demo/manifests/image-alias", bytes.NewReader(manifest))
 	put.Header.Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
 	putRec := httptest.NewRecorder()
 	cache.ServeHTTP(putRec, put)
@@ -1020,10 +965,7 @@ func TestManagementManifestInventoryReportsMissingBlobWithoutGraphBytes(t *testi
 		writeConfig   bool
 		writeLayer    bool
 		missingObject string
-	}{
-		{name: "config", writeLayer: true, missingObject: "config"},
-		{name: "layer", writeConfig: true, missingObject: "layer"},
-	} {
+	}{{name: "config", writeLayer: true, missingObject: "config"}, {name: "layer", writeConfig: true, missingObject: "layer"}} {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -1101,19 +1043,14 @@ func TestManagementManifestInventoryRedactsUnclassifiedGraphFailures(t *testing.
 			http.Error(w, secretResponse, http.StatusInternalServerError)
 		}),
 	}
-	manifest := []byte(testImageCacheManifest(
-		testImageCacheBlobDigest([]byte("{}")),
-		testImageCacheBlobDigest([]byte("layer")),
-	))
+	manifest := []byte(testImageCacheManifest(testImageCacheBlobDigest([]byte("{}")), testImageCacheBlobDigest([]byte("layer"))))
 	testkit.NoErr(t, cache.persistManifest("fugue-apps/demo", "image-error", "application/vnd.oci.image.manifest.v1+json", manifest), "persist manifest fixture")
 
 	inventory, err := cache.managementManifestInventory()
 	testkit.NoErrf(t, err, "unclassified graph failure inventory: %v", err)
 	testkit.Requiref(t, len(inventory) == 1, "unclassified graph failure records = %d, want one bounded record: %+v", len(inventory), inventory)
 	entry := inventory[0]
-	if entry["graph_status"] != "incomplete" {
-		t.Fatalf("graph_status = %#v, want incomplete", entry["graph_status"])
-	}
+	testkit.Requiref(t, entry["graph_status"] == "incomplete", "graph_status = %#v, want incomplete", entry["graph_status"])
 	if _, ok := entry["graph_failure_reason"]; ok {
 		t.Fatalf("unclassified failure exposed a reason: %+v", entry)
 	}
@@ -1132,10 +1069,7 @@ func TestManagementManifestInventoryRedactsUnclassifiedGraphFailures(t *testing.
 func assertBoundedIncompleteManifestInventory(t *testing.T, entry map[string]any, wantReason string, forbiddenValues ...string) {
 	t.Helper()
 
-	wantKeys := map[string]struct{}{
-		"repo": {}, "target": {}, "digest": {},
-		"graph_status": {}, "graph_failure_reason": {}, "modified_at": {},
-	}
+	wantKeys := map[string]struct{}{"repo": {}, "target": {}, "digest": {}, "graph_status": {}, "graph_failure_reason": {}, "modified_at": {}}
 	testkit.Requiref(t, len(entry) == len(wantKeys), "incomplete inventory keys = %v, want only bounded identity/status fields", entry)
 	for key := range entry {
 		if _, ok := wantKeys[key]; !ok {
@@ -1159,9 +1093,7 @@ func TestCopyImageForcesLocalOnlyOnSourceAndDestination(t *testing.T) {
 	// Copy and manifest repair use the default HTTP transport. Closing another
 	// test's httptest server can close its idle connections during this copy.
 	storeDir := t.TempDir()
-	sourceCache := &imageCache{
-		registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
-	}
+	sourceCache := &imageCache{registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir)))}
 	configDigest := writeTestImageCacheBlob(t, storeDir, []byte("{}"))
 	layerDigest := writeTestImageCacheBlob(t, storeDir, []byte("x"))
 	manifest := testImageCacheManifest(configDigest, layerDigest)
@@ -1174,10 +1106,7 @@ func TestCopyImageForcesLocalOnlyOnSourceAndDestination(t *testing.T) {
 	}
 
 	destinationDir := t.TempDir()
-	destinationCache := &imageCache{
-		storeDir: destinationDir,
-		registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(destinationDir))),
-	}
+	destinationCache := &imageCache{storeDir: destinationDir, registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(destinationDir)))}
 	var nonLocalSource atomic.Int32
 	var nonLocalDestination atomic.Int32
 	var destinationProxyHits atomic.Int32
@@ -1205,33 +1134,23 @@ func TestCopyImageForcesLocalOnlyOnSourceAndDestination(t *testing.T) {
 	active.Store(true)
 	err := copyImage(context.Background(), strings.TrimPrefix(source.URL, "http://")+"/fugue-apps/demo:image-copy", strings.TrimPrefix(destination.URL, "http://")+"/fugue-apps/demo:image-copy", 1)
 	testkit.NoErrf(t, err, "copy image: %v", err)
-	if got := nonLocalSource.Load(); got != 0 {
-		t.Fatalf("source requests without local-only marker = %d", got)
-	}
+	testkit.Equal(t, nonLocalSource.Load(), 0, "source requests without local-only marker")
 	if got := nonLocalDestination.Load(); got != 0 || destinationProxyHits.Load() != 0 {
 		t.Fatalf("destination requests bypassed local-only marker: non_local=%d proxy=%d", got, destinationProxyHits.Load())
 	}
-	if _, err := destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true); err != nil {
-		t.Fatalf("destination image graph incomplete after copy: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true)), "destination image graph incomplete after copy")
 	missingBlobPath, err := imageCacheBlobStorePath(destinationDir, layerDigest)
 	testkit.NoErrf(t, err, "destination blob path: %v", err)
 	testkit.NoErr(t, os.Remove(missingBlobPath), "remove destination blob")
-	if _, err := destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true); err == nil {
-		t.Fatal("expected destination graph with retained manifest and missing blob to be incomplete")
-	}
+	testkit.WantErr(t, testkit.Err(destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true)), "expected destination graph with retained manifest and missing blob to be incomplete")
 	testkit.NoErr(t, destinationCache.ensureLocalManifest(context.Background(), strings.TrimPrefix(source.URL, "http://"), "fugue-apps/demo", "image-copy"), "repair manifest-only destination graph")
-	if _, err := destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true); err != nil {
-		t.Fatalf("destination image graph incomplete after repair: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(destinationCache.checkLocalImageGraph(context.Background(), "fugue-apps/demo", "image-copy", true)), "destination image graph incomplete after repair")
 }
 
 func newLocalOnlyRoundTripperTestClient(t *testing.T) (*http.Client, *http.Transport) {
 	t.Helper()
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		t.Fatalf("http.DefaultTransport type = %T, want *http.Transport", http.DefaultTransport)
-	}
+	testkit.Requiref(t, ok, "http.DefaultTransport type = %T, want *http.Transport", http.DefaultTransport)
 	transport := defaultTransport.Clone()
 	t.Cleanup(transport.CloseIdleConnections)
 	return &http.Client{Transport: localOnlyRoundTripper{base: transport}}, transport
@@ -1241,16 +1160,12 @@ func TestLocalOnlyRoundTripperRejectsCrossHostRedirect(t *testing.T) {
 	t.Parallel()
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(imageCacheLocalOnlyHeader) != "1" {
-			t.Errorf("redirected request local-only header = %q, want 1", r.Header.Get(imageCacheLocalOnlyHeader))
-		}
+		testkit.Checkf(t, r.Header.Get(imageCacheLocalOnlyHeader) == "1", "redirected request local-only header = %q, want 1", r.Header.Get(imageCacheLocalOnlyHeader))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(upstream.Close)
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(imageCacheLocalOnlyHeader) != "1" {
-			t.Errorf("initial request local-only header = %q, want 1", r.Header.Get(imageCacheLocalOnlyHeader))
-		}
+		testkit.Checkf(t, r.Header.Get(imageCacheLocalOnlyHeader) == "1", "initial request local-only header = %q, want 1", r.Header.Get(imageCacheLocalOnlyHeader))
 		http.Redirect(w, r, upstream.URL+"/v2/fugue-apps/demo/blobs/sha256:test", http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(redirect.Close)
@@ -1294,9 +1209,7 @@ func TestLocalOnlyRoundTripperAllowsSameHostRedirect(t *testing.T) {
 			http.Redirect(w, r, "/final", http.StatusTemporaryRedirect)
 			return
 		}
-		if r.URL.Path != "/final" || r.Header.Get(imageCacheLocalOnlyHeader) != "1" {
-			t.Fatalf("same-host redirected request path=%q local-only=%q", r.URL.Path, r.Header.Get(imageCacheLocalOnlyHeader))
-		}
+		testkit.Requiref(t, !(r.URL.Path != "/final" || r.Header.Get(imageCacheLocalOnlyHeader) != "1"), "same-host redirected request path=%q local-only=%q", r.URL.Path, r.Header.Get(imageCacheLocalOnlyHeader))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(server.Close)
@@ -1377,18 +1290,9 @@ func TestManifestMissMarksPeerMissingWithoutRecursiveProxy(t *testing.T) {
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/image-locations":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"image_locations": []imageLocation{{
-					TenantID:      "tenant-1",
-					RuntimeID:     "runtime-1",
-					CacheEndpoint: peer.URL,
-					Status:        "present",
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"image_locations": []imageLocation{{TenantID: "tenant-1", RuntimeID: "runtime-1", CacheEndpoint: peer.URL, Status: "present"}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/image-locations":
-			if err := r.ParseForm(); err != nil {
-				t.Fatalf("parse form: %v", err)
-			}
+			testkit.NoErr(t, r.ParseForm(), "parse form")
 			reports = append(reports, r.Form)
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -1419,9 +1323,7 @@ func TestManifestMissMarksPeerMissingWithoutRecursiveProxy(t *testing.T) {
 	cache.ServeHTTP(rec, req)
 
 	testkit.Requiref(t, rec.Code == http.StatusNotFound, "status = %d, want %d; body=%q", rec.Code, http.StatusNotFound, rec.Body.String())
-	if got := peerHits.Load(); got != 1 {
-		t.Fatalf("peer hits = %d, want 1", got)
-	}
+	testkit.Equal(t, peerHits.Load(), 1, "peer hits")
 	foundMissingPeer := false
 	for _, report := range reports {
 		if report.Get("status") == "missing" && report.Get("cache_endpoint") == peer.URL {
@@ -1447,9 +1349,7 @@ func TestManifestReferencedTargetsIncludesDockerSchemaV1Layers(t *testing.T) {
 		"sha256:1111111111111111111111111111111111111111111111111111111111111111",
 		"sha256:2222222222222222222222222222222222222222222222222222222222222222",
 	} {
-		if got[digest] != registryTargetBlob {
-			t.Fatalf("digest %s kind = %q, want %q; targets=%v", digest, got[digest], registryTargetBlob, targets)
-		}
+		testkit.Requiref(t, got[digest] == registryTargetBlob, "digest %s kind = %q, want %q; targets=%v", digest, got[digest], registryTargetBlob, targets)
 	}
 }
 
@@ -1466,8 +1366,7 @@ func TestHydrateEnsuresManifestWhenCopyDoesNotPopulateTag(t *testing.T) {
 		_, _ = io.WriteString(w, manifest)
 	}))
 	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	testkit.NoErr(t, err)
+	upstreamURL := testkit.Must(url.Parse(upstream.URL))(t)
 
 	cache := &imageCache{
 		registry:       registry.New(),
@@ -1509,8 +1408,7 @@ func TestHydrateEnsuresManifestListChildrenBeforeTag(t *testing.T) {
 		}
 	}))
 	t.Cleanup(upstream.Close)
-	upstreamURL, err := url.Parse(upstream.URL)
-	testkit.NoErr(t, err)
+	upstreamURL := testkit.Must(url.Parse(upstream.URL))(t)
 
 	cache := &imageCache{
 		registry:       registry.New(),
@@ -1538,14 +1436,9 @@ func TestImageCachePersistsManifestsAcrossRegistryRestart(t *testing.T) {
 
 	storeDir := t.TempDir()
 	manifestDir := filepath.Join(storeDir, "_manifests")
-	cache := &imageCache{
-		registry:    registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
-		manifestDir: manifestDir,
-	}
+	cache := &imageCache{registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))), manifestDir: manifestDir}
 	const manifest = `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","size":2},"layers":[]}`
-	if got := writeTestImageCacheBlob(t, storeDir, []byte("{}")); got != "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a" {
-		t.Fatalf("config blob digest = %s", got)
-	}
+	testkit.Equal(t, writeTestImageCacheBlob(t, storeDir, []byte("{}")), "sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", "config blob digest")
 	manifestDigest := manifestBodyDigest([]byte(manifest))
 	put := httptest.NewRequest(http.MethodPut, "http://image-cache.test/v2/fugue-apps/demo/manifests/image-test", strings.NewReader(manifest))
 	put.Header.Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
@@ -1568,10 +1461,7 @@ func TestImageCachePersistsManifestsAcrossRegistryRestart(t *testing.T) {
 	testkit.NoErr(t, err)
 	testkit.Requiref(t, len(files) == 2, "persisted manifests = %d, want 2", len(files))
 
-	restarted := &imageCache{
-		registry:    registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))),
-		manifestDir: manifestDir,
-	}
+	restarted := &imageCache{registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir))), manifestDir: manifestDir}
 	testkit.NoErr(t, restarted.loadPersistedManifests(), "load persisted manifests")
 	for _, target := range []string{"image-test", manifestDigest} {
 		head := httptest.NewRequest(http.MethodHead, "http://image-cache.test/v2/fugue-apps/demo/manifests/"+target, nil)
@@ -1708,9 +1598,7 @@ func TestImageCachePruneProtectsManifestListChildren(t *testing.T) {
 			break
 		}
 	}
-	if !foundProtected {
-		t.Fatalf("expected referenced child skip detail, got %+v", result.SkippedManifests)
-	}
+	testkit.Requiref(t, foundProtected, "expected referenced child skip detail, got %+v", result.SkippedManifests)
 	testkit.Require(t, cache.localManifestAvailable("fugue-apps/demo", childDigest), "referenced child manifest was removed")
 }
 
@@ -1770,12 +1658,8 @@ func TestImageCachePruneBudgetKeepsChildWhenParentSurvives(t *testing.T) {
 
 	result := postImageCachePrune(t, cache, fmt.Sprintf(`{"dry_run":false,"allow_delete":true,"include_unreferenced_blobs":true,"targets":[{"repo":"fugue-apps/demo","target":"%s"},{"repo":"fugue-apps/demo","target":"%s"}],"max_delete_bytes":"%d"}`, childDigest, "image-index", budget))
 	testkit.Requiref(t, !result.Deleted, "prune deleted data while parent graph survived: %+v", result)
-	if _, err := os.Stat(childPath); err != nil {
-		t.Fatalf("child journal was removed: %v", err)
-	}
-	if _, err := os.Stat(parentPath); err != nil {
-		t.Fatalf("parent journal was removed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(childPath)), "child journal was removed")
+	testkit.NoErr(t, testkit.Err(os.Stat(parentPath)), "parent journal was removed")
 	for _, digest := range []string{configDigest, layerDigest} {
 		if _, err := os.Stat(imageCacheBlobPath(storeDir, digest)); err != nil {
 			t.Fatalf("child blob %s was removed: %v", digest, err)
@@ -1788,21 +1672,14 @@ func TestImageCachePruneBudgetKeepsChildWhenParentSurvives(t *testing.T) {
 			break
 		}
 	}
-	if !foundProtected {
-		t.Fatalf("expected budget-surviving parent to protect child, got %+v", result.SkippedManifests)
-	}
+	testkit.Requiref(t, foundProtected, "expected budget-surviving parent to protect child, got %+v", result.SkippedManifests)
 }
 
 func TestImageCacheStreamsBlobUploadToDisk(t *testing.T) {
 	t.Parallel()
 
 	storeDir := t.TempDir()
-	cache := &imageCache{
-		storeDir: storeDir,
-		registry: registry.New(registry.WithBlobHandler(
-			registry.NewDiskBlobHandler(storeDir),
-		)),
-	}
+	cache := &imageCache{storeDir: storeDir, registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir)))}
 	firstChunk := bytes.Repeat([]byte("a"), 256*1024)
 	secondChunk := bytes.Repeat([]byte("b"), 256*1024)
 	blob := append(append([]byte(nil), firstChunk...), secondChunk...)
@@ -1829,9 +1706,7 @@ func TestImageCacheStreamsBlobUploadToDisk(t *testing.T) {
 	if got := putRec.Header().Get("Docker-Content-Digest"); got != digest {
 		t.Fatalf("Docker-Content-Digest = %q, want %q", got, digest)
 	}
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, digest)); err != nil {
-		t.Fatalf("expected blob to be stored on disk: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, digest))), "expected blob to be stored on disk")
 	if _, err := os.Stat(cache.blobUploadDataPath(uploadID)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected upload data to be removed, stat err=%v", err)
 	}
@@ -1858,12 +1733,7 @@ func TestImageCacheCompletesBlobUploadWithPutBody(t *testing.T) {
 	t.Parallel()
 
 	storeDir := t.TempDir()
-	cache := &imageCache{
-		storeDir: storeDir,
-		registry: registry.New(registry.WithBlobHandler(
-			registry.NewDiskBlobHandler(storeDir),
-		)),
-	}
+	cache := &imageCache{storeDir: storeDir, registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir)))}
 	blob := []byte("single put body")
 	digest := testImageCacheBlobDigest(blob)
 	uploadLocation, _ := startImageCacheBlobUpload(t, cache, "fugue-apps/demo")
@@ -1890,12 +1760,7 @@ func TestImageCacheRejectsBlobUploadDigestMismatch(t *testing.T) {
 	t.Parallel()
 
 	storeDir := t.TempDir()
-	cache := &imageCache{
-		storeDir: storeDir,
-		registry: registry.New(registry.WithBlobHandler(
-			registry.NewDiskBlobHandler(storeDir),
-		)),
-	}
+	cache := &imageCache{storeDir: storeDir, registry: registry.New(registry.WithBlobHandler(registry.NewDiskBlobHandler(storeDir)))}
 	blob := []byte("actual blob")
 	wrongDigest := testImageCacheBlobDigest([]byte("different blob"))
 	uploadLocation, uploadID := startImageCacheBlobUpload(t, cache, "fugue-apps/demo")
@@ -1921,13 +1786,7 @@ func TestImageCachePruneSkipsDeleteBelowWatermark(t *testing.T) {
 	cache := &imageCache{
 		storeDir:    storeDir,
 		manifestDir: filepath.Join(storeDir, "_manifests"),
-		diskLimit: imageCacheDiskLimit{
-			Enabled:              true,
-			HighWatermarkPercent: 100,
-			LowWatermarkPercent:  99,
-			MinFreeBytes:         0,
-			MaxDeleteBytesPerRun: 1 << 20,
-		},
+		diskLimit:   imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 100, LowWatermarkPercent: 99, MinFreeBytes: 0, MaxDeleteBytesPerRun: 1 << 20},
 	}
 	layerDigest := writeTestImageCacheBlob(t, storeDir, []byte("layer-a"))
 	configDigest := writeTestImageCacheBlob(t, storeDir, []byte("{}"))
@@ -1938,9 +1797,7 @@ func TestImageCachePruneSkipsDeleteBelowWatermark(t *testing.T) {
 
 	testkit.Requiref(t, !result.Deleted, "expected prune to skip deletion below watermark, got %+v", result)
 	testkit.Requiref(t, result.SkippedReason == "below_watermark", "skipped_reason = %q, want below_watermark", result.SkippedReason)
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, layerDigest)); err != nil {
-		t.Fatalf("expected layer blob to remain: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, layerDigest))), "expected layer blob to remain")
 	records, err := cache.managementManifestRecords()
 	testkit.NoErrf(t, err, "manifest records: %v", err)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Target != "image-a"), "expected manifest to remain, got %+v", records)
@@ -1953,13 +1810,7 @@ func TestImageCachePruneDeletesUnreferencedBlobsBelowWatermarkWhenIncluded(t *te
 	cache := &imageCache{
 		storeDir:    storeDir,
 		manifestDir: filepath.Join(storeDir, "_manifests"),
-		diskLimit: imageCacheDiskLimit{
-			Enabled:              true,
-			HighWatermarkPercent: 100,
-			LowWatermarkPercent:  99,
-			MinFreeBytes:         0,
-			MaxDeleteBytesPerRun: 1 << 20,
-		},
+		diskLimit:   imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 100, LowWatermarkPercent: 99, MinFreeBytes: 0, MaxDeleteBytesPerRun: 1 << 20},
 	}
 	orphanDigest := writeTestImageCacheBlob(t, storeDir, []byte("orphan-layer"))
 
@@ -2160,25 +2011,19 @@ func TestImageCachePruneDefersWhenContentMutationIsActive(t *testing.T) {
 		t.Fatalf("put manifest: status=%d body=%q", putResponse.Code, putResponse.Body.String())
 	}
 	testkit.NoErr(t, cache.persistManifest("fugue-apps/synthetic", "git-deadbeef-build-operation", "application/vnd.oci.image.manifest.v1+json", []byte(manifest)))
-	records, err := cache.managementManifestRecords()
-	testkit.NoErr(t, err)
+	records := testkit.Must(cache.managementManifestRecords())(t)
 	generation, inactive := cache.contentSnapshot()
-	plan, err := cache.planImageCachePrune(imageCachePruneRequest{
+	plan := testkit.Must(cache.planImageCachePrune(imageCachePruneRequest{
 		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "git-deadbeef-build-operation", Digest: manifestDigest}},
 		allowDelete: true, requestMaxBytes: 1 << 30,
-	}, records, map[string]struct{}{})
-	testkit.NoErr(t, err)
+	}, records, map[string]struct{}{}))(t)
 	plan.contentGeneration, plan.contentSnapshotValid = generation, inactive
 	finishMutation := cache.beginContentMutation()
 	testkit.NoErr(t, cache.executeImageCachePrunePlan(&plan))
 	finishMutation()
 	testkit.Requiref(t, !(plan.ExecutionStatus != "deferred" || plan.SkippedReason != "content_changed" || plan.Deleted), "expected safe deferral before any mutation, got %+v", plan)
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, configDigest)); err != nil {
-		t.Fatalf("config blob was removed during active mutation: %v", err)
-	}
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, layerDigest)); err != nil {
-		t.Fatalf("layer blob was removed during active mutation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, configDigest))), "config blob was removed during active mutation")
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, layerDigest))), "layer blob was removed during active mutation")
 }
 
 func TestImageCacheBatchPruneDryRunDoesNotMutateFilesystem(t *testing.T) {
@@ -2188,13 +2033,7 @@ func TestImageCacheBatchPruneDryRunDoesNotMutateFilesystem(t *testing.T) {
 	cache := &imageCache{
 		storeDir:    storeDir,
 		manifestDir: filepath.Join(storeDir, "_manifests"),
-		diskLimit: imageCacheDiskLimit{
-			Enabled:              true,
-			HighWatermarkPercent: 100,
-			LowWatermarkPercent:  99,
-			MinFreeBytes:         0,
-			MaxDeleteBytesPerRun: 1 << 30,
-		},
+		diskLimit:   imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 100, LowWatermarkPercent: 99, MinFreeBytes: 0, MaxDeleteBytesPerRun: 1 << 30},
 	}
 	layerDigest := writeTestImageCacheBlob(t, storeDir, []byte("layer-a"))
 	configDigest := writeTestImageCacheBlob(t, storeDir, []byte("{}"))
@@ -2206,9 +2045,7 @@ func TestImageCacheBatchPruneDryRunDoesNotMutateFilesystem(t *testing.T) {
 	testkit.Requiref(t, !result.Deleted, "dry-run unexpectedly deleted data: %+v", result)
 	testkit.Requiref(t, result.SelectedCount == 1, "selected_count = %d, want 1; result=%+v", result.SelectedCount, result)
 	testkit.Requiref(t, result.PlannedDeleteBytes > 0, "planned_delete_bytes = %d, want positive; result=%+v", result.PlannedDeleteBytes, result)
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, layerDigest)); err != nil {
-		t.Fatalf("expected layer blob to remain after dry-run: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, layerDigest))), "expected layer blob to remain after dry-run")
 	records, err := cache.managementManifestRecords()
 	testkit.NoErrf(t, err, "manifest records: %v", err)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Target != "image-a"), "expected manifest to remain after dry-run, got %+v", records)
@@ -2238,9 +2075,7 @@ func TestImageCachePruneAllowDeleteFalseDoesNotMutateFilesystem(t *testing.T) {
 
 	testkit.Requiref(t, !result.Deleted, "allow_delete=false unexpectedly deleted data: %+v", result)
 	testkit.Requiref(t, result.SkippedReason == "allow_delete_false", "skipped_reason = %q, want allow_delete_false", result.SkippedReason)
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, layerDigest)); err != nil {
-		t.Fatalf("expected layer blob to remain: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, layerDigest))), "expected layer blob to remain")
 	records, err := cache.managementManifestRecords()
 	testkit.NoErrf(t, err, "manifest records: %v", err)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Target != "image-a"), "expected manifest to remain, got %+v", records)
@@ -2280,13 +2115,7 @@ func TestImageCachePruneBudgetExhaustedBeforeManifestDelete(t *testing.T) {
 	cache := &imageCache{
 		storeDir:    storeDir,
 		manifestDir: filepath.Join(storeDir, "_manifests"),
-		diskLimit: imageCacheDiskLimit{
-			Enabled:              true,
-			HighWatermarkPercent: 0.01,
-			LowWatermarkPercent:  0.01,
-			MinFreeBytes:         0,
-			MaxDeleteBytesPerRun: 1,
-		},
+		diskLimit:   imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 0.01, LowWatermarkPercent: 0.01, MinFreeBytes: 0, MaxDeleteBytesPerRun: 1},
 	}
 	layerDigest := writeTestImageCacheBlob(t, storeDir, []byte("layer-a"))
 	configDigest := writeTestImageCacheBlob(t, storeDir, []byte("{}"))
@@ -2297,22 +2126,14 @@ func TestImageCachePruneBudgetExhaustedBeforeManifestDelete(t *testing.T) {
 
 	testkit.Requiref(t, !result.Deleted, "budget-exhausted prune unexpectedly deleted data: %+v", result)
 	testkit.Requiref(t, result.BudgetExhausted, "budget_exhausted = false, want true; result=%+v", result)
-	if _, err := os.Stat(imageCacheBlobPath(storeDir, layerDigest)); err != nil {
-		t.Fatalf("expected layer blob to remain: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(imageCacheBlobPath(storeDir, layerDigest))), "expected layer blob to remain")
 }
 
 func TestImageCacheDiskLimitNormalizationClampsPercentages(t *testing.T) {
 	t.Parallel()
 
 	cache := &imageCache{
-		diskLimit: imageCacheDiskLimit{
-			Enabled:              true,
-			HighWatermarkPercent: 150,
-			LowWatermarkPercent:  125,
-			MinFreeBytes:         -1,
-			MaxDeleteBytesPerRun: 0,
-		},
+		diskLimit: imageCacheDiskLimit{Enabled: true, HighWatermarkPercent: 150, LowWatermarkPercent: 125, MinFreeBytes: -1, MaxDeleteBytesPerRun: 0},
 	}
 	limit := cache.normalizedDiskLimit()
 
@@ -2326,10 +2147,7 @@ func TestEffectiveImageCacheMinFreeBytesClampsToReachableLowWatermark(t *testing
 	t.Parallel()
 
 	const giB = int64(1024 * 1024 * 1024)
-	limit := imageCacheDiskLimit{
-		LowWatermarkPercent: 45,
-		MinFreeBytes:        50 * giB,
-	}
+	limit := imageCacheDiskLimit{LowWatermarkPercent: 45, MinFreeBytes: 50 * giB}
 	totalBytes := int64(42 * giB)
 	want := totalBytes - int64(float64(totalBytes)*0.45)
 
@@ -2350,9 +2168,7 @@ func TestHydrateMarksMissingPeerLocationStale(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/image-locations":
-			if got := r.URL.Query().Get("image_ref"); got != "registry.fugue.internal:5000/fugue-apps/demo:image-missing" {
-				t.Fatalf("image_ref query = %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("image_ref"), "registry.fugue.internal:5000/fugue-apps/demo:image-missing", "image_ref query")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"image_locations": []imageLocation{{
 					TenantID:          "tenant-1",
@@ -2365,9 +2181,7 @@ func TestHydrateMarksMissingPeerLocationStale(t *testing.T) {
 				}},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/image-locations":
-			if err := r.ParseForm(); err != nil {
-				t.Fatalf("parse form: %v", err)
-			}
+			testkit.NoErr(t, r.ParseForm(), "parse form")
 			reports = append(reports, r.Form)
 			w.WriteHeader(http.StatusOK)
 		default:
@@ -2410,9 +2224,7 @@ func TestReportRegistryWriteReportsLogicalImageLocation(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodPost, "method = %s, want POST", r.Method)
 		testkit.Requiref(t, r.URL.Path == "/v1/image-locations", "path = %s, want /v1/image-locations", r.URL.Path)
-		if got := r.Header.Get("Authorization"); got != "Bearer token" {
-			t.Fatalf("Authorization = %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "Authorization")
 		testkit.NoErr(t, r.ParseForm(), "parse form")
 		reported <- r.Form
 		w.WriteHeader(http.StatusOK)
@@ -2442,21 +2254,14 @@ func TestReportRegistryWriteReportsLogicalImageLocation(t *testing.T) {
 			t.Fatal("expected image location reports")
 		}
 	}
-	for _, imageRef := range []string{
-		"registry.fugue.internal:5000/fugue-apps/demo:git-abc123",
-		"registry.fugue.internal:5000/fugue-apps/demo@" + manifestDigest,
-	} {
+	for _, imageRef := range []string{"registry.fugue.internal:5000/fugue-apps/demo:git-abc123", "registry.fugue.internal:5000/fugue-apps/demo@" + manifestDigest} {
 		form := seen[imageRef]
 		testkit.Requiref(t, form != nil, "missing image location report for %s; got %v", imageRef, seen)
 		if got := form.Get("digest"); got != manifestDigest {
 			t.Fatalf("digest for %s = %q, want %q", imageRef, got, manifestDigest)
 		}
-		if got := form.Get("status"); got != "present" {
-			t.Fatalf("status = %q", got)
-		}
-		if got := form.Get("cache_endpoint"); got != "http://10.0.0.2:5000" {
-			t.Fatalf("cache_endpoint = %q", got)
-		}
+		testkit.Equal(t, form.Get("status"), "present", "status")
+		testkit.Equal(t, form.Get("cache_endpoint"), "http://10.0.0.2:5000", "cache_endpoint")
 	}
 }
 
@@ -2483,12 +2288,8 @@ func TestReportIncludesClusterNodeIdentity(t *testing.T) {
 
 	select {
 	case form := <-reported:
-		if got := form.Get("cache_endpoint"); got != "http://10.0.0.2:5000" {
-			t.Fatalf("cache_endpoint = %q", got)
-		}
-		if got := form.Get("cluster_node_name"); got != "worker-2" {
-			t.Fatalf("cluster_node_name = %q, want worker-2", got)
-		}
+		testkit.Equal(t, form.Get("cache_endpoint"), "http://10.0.0.2:5000", "cache_endpoint")
+		testkit.Equal(t, form.Get("cluster_node_name"), "worker-2", "cluster_node_name")
 	case <-time.After(time.Second):
 		t.Fatal("expected image location report")
 	}
@@ -2572,17 +2373,9 @@ func testImageCacheManifest(configDigest string, layerDigests ...string) string 
 func TestFetchKubernetesPodNodeName(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodGet, "method = %s, want GET", r.Method)
-		if got := r.URL.Path; got != "/api/v1/namespaces/fugue-system/pods/fugue-image-cache-abc" {
-			t.Fatalf("path = %s", got)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer service-account-token" {
-			t.Fatalf("Authorization = %q", got)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"spec": map[string]any{
-				"nodeName": "worker-image-1",
-			},
-		})
+		testkit.Equal(t, r.URL.Path, "/api/v1/namespaces/fugue-system/pods/fugue-image-cache-abc", "path")
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer service-account-token", "Authorization")
+		_ = json.NewEncoder(w).Encode(map[string]any{"spec": map[string]any{"nodeName": "worker-image-1"}})
 	}))
 	t.Cleanup(server.Close)
 
@@ -2594,15 +2387,9 @@ func TestFetchKubernetesPodNodeName(t *testing.T) {
 func TestFetchKubernetesPodNodeNameByHostIP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodGet, "method = %s, want GET", r.Method)
-		if got := r.URL.Path; got != "/api/v1/namespaces/fugue-system/pods" {
-			t.Fatalf("path = %s", got)
-		}
-		if got := r.URL.Query().Get("labelSelector"); got != "app.kubernetes.io/component=image-cache" {
-			t.Fatalf("labelSelector = %q", got)
-		}
-		if got := r.Header.Get("Authorization"); got != "Bearer service-account-token" {
-			t.Fatalf("Authorization = %q", got)
-		}
+		testkit.Equal(t, r.URL.Path, "/api/v1/namespaces/fugue-system/pods", "path")
+		testkit.Equal(t, r.URL.Query().Get("labelSelector"), "app.kubernetes.io/component=image-cache", "labelSelector")
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer service-account-token", "Authorization")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"items": []map[string]any{
 				{

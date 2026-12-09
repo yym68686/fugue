@@ -18,8 +18,7 @@ func physicalPolicyFixture() DNSQueryPolicy {
 
 func TestPhysicalDNSQueryPolicyRequiresCompleteExplicitOptIn(t *testing.T) {
 	policy := physicalPolicyFixture()
-	raw, err := json.Marshal(policy)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(policy))(t)
 	var decoded DNSQueryPolicy
 	mustNoErr(t, json.Unmarshal(raw, &decoded))
 	for _, name := range []string{"null_routes", "partial_route", "unknown_route_field", "unknown_policy_field", "omitted_cooldown", "omitted_budget", "null_budget"} {

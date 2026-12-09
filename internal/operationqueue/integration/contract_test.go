@@ -76,11 +76,7 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 		Ports:     []int{6379},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:           model.AppSourceTypeDockerImage,
-		ImageRef:       "redis:7-alpine",
-		ComposeService: "redis",
-	}, model.AppRoute{})
+	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create redis service: %v", err)
 
 	appSpec := app.Spec
@@ -207,11 +203,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 		Ports:     []int{6379},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:           model.AppSourceTypeDockerImage,
-		ImageRef:       "redis:7-alpine",
-		ComposeService: "redis",
-	}, model.AppRoute{})
+	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create redis service: %v", err)
 
 	redisSpec := redis.Spec
@@ -245,11 +237,7 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	})
 	testkit.NoErrf(t, err, "create app deploy: %v", err)
 
-	deleteOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID: tenant.ID,
-		Type:     model.OperationTypeDelete,
-		AppID:    app.ID,
-	})
+	deleteOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID})
 	testkit.NoErrf(t, err, "create queued delete: %v", err)
 
 	var q operationqueue.Queue

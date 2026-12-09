@@ -65,8 +65,7 @@ func previousDNSCellPlanValidation(artifact model.PlatformArtifact) error {
 }
 
 func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
-	compiled, err := Compile(dnsReadinessFixture())
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(dnsReadinessFixture()))(t)
 	for _, field := range []string{"policy", "readiness_plan", "cell_dns_source", "cell_route_publications", "previous_traffic_publication", "unrelated"} {
 		for index, value := range []any{nil, false, 1, "invalid", []any{}, []any{nil}, map[string]any{}, map[string]any{"publication_role": PublicationRoleCellDNS}, map[string]any{"dns_query_policy": map[string]any{"ranking_mode": "active"}}} {
 			t.Run(fmt.Sprintf("%s/%d", field, index), func(t *testing.T) {
@@ -89,8 +88,7 @@ func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
 	}
 }
 func TestDNSCellPlanDecodeReuseDoesNotCacheAcrossCalls(t *testing.T) {
-	compiled, err := Compile(dnsReadinessFixture())
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(dnsReadinessFixture()))(t)
 	a := compiled.DNSArtifact
 	mustNoErr(t, ValidateDNSCellPlan(a))
 	plan := a.Content["readiness_plan"].(map[string]any)

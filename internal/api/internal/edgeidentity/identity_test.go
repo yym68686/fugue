@@ -56,11 +56,7 @@ func TestAuthorizationScopeAndMetrics(t *testing.T) {
 		`fugue_node_updater_edge_identity_lookup_total{outcome="missing"} 1.000000`,
 		`fugue_node_updater_edge_identity_lookup_total{outcome="error"} 1.000000`,
 	} {
-		if !strings.Contains(metrics.String(), want) {
-			t.Errorf("missing metric %q in %s", want, metrics.String())
-		}
+		testkit.Checkf(t, strings.Contains(metrics.String(), want), "missing metric %q in %s", want, metrics.String())
 	}
-	if strings.Count(metrics.String(), "{method=") != 3 || strings.Count(metrics.String(), "{outcome=") != 3 {
-		t.Fatalf("unexpected metric series in %s", metrics.String())
-	}
+	testkit.Requiref(t, !(strings.Count(metrics.String(), "{method=") != 3 || strings.Count(metrics.String(), "{outcome=") != 3), "unexpected metric series in %s", metrics.String())
 }

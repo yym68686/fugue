@@ -18,13 +18,7 @@ func TestSchemaMigratorDoesNotLinkSharedProductPackages(t *testing.T) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		dependencies[strings.TrimSpace(line)] = struct{}{}
 	}
-	for _, forbidden := range []string{
-		"fugue/internal/store",
-		"fugue/internal/api",
-		"fugue/internal/controller",
-		"fugue/cmd/fugue-api",
-		"fugue/cmd/fugue-controller",
-	} {
+	for _, forbidden := range []string{"fugue/internal/store", "fugue/internal/api", "fugue/internal/controller", "fugue/cmd/fugue-api", "fugue/cmd/fugue-controller"} {
 		if _, exists := dependencies[forbidden]; exists {
 			t.Fatalf("schema migrator links forbidden shared product package %q", forbidden)
 		}

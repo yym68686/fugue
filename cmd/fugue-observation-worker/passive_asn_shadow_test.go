@@ -77,9 +77,7 @@ func TestPassiveASNShadowRequiresAPIOwnershipAndFreshInputs(t *testing.T) {
 			if want.status == "empty" {
 				want.classification = "reference_unavailable"
 			}
-			if got != want {
-				t.Fatalf("result = %+v, want %s", got, tt.status)
-			}
+			testkit.Requiref(t, got == want, "result = %+v, want %s", got, tt.status)
 		})
 	}
 }
@@ -115,18 +113,14 @@ func TestPassiveASNEnrollmentOnlyDoesNotRequireAnyDataPorts(t *testing.T) {
 }
 
 func shadowRoute(now time.Time, id string) evidence.RouteNode {
-	return evidence.RouteNode{ID: id, GroupID: "test-group", IPv4: "192.0.2.10",
-		RouteBundleVersion: "fixture", Healthy: true, LastHeartbeatAt: &now}
+	return evidence.RouteNode{ID: id, GroupID: "test-group", IPv4: "192.0.2.10", RouteBundleVersion: "fixture", Healthy: true, LastHeartbeatAt: &now}
 }
 
 func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 	now := time.Now().UTC()
 	inputs := observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNAPIWriter,
-		Nodes: []evidence.RouteNode{shadowRoute(now, "private-front-a"), shadowRoute(now, "private-front-b"),
-			shadowRoute(now.Add(-2*time.Minute), "private-stale-front")},
-		Mappings: []platformconfig.DNSClientPolicy{
-			{NodeID: "private-dns-asn"}, {NodeID: "private-dns-wire"}, {NodeID: "private-dns-read"}, {NodeID: "private-dns-denied"},
-		}}
+		Nodes:    []evidence.RouteNode{shadowRoute(now, "private-front-a"), shadowRoute(now, "private-front-b"), shadowRoute(now.Add(-2*time.Minute), "private-stale-front")},
+		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "private-dns-asn"}, {NodeID: "private-dns-wire"}, {NodeID: "private-dns-read"}, {NodeID: "private-dns-denied"}}}
 	store := shadowStoreStub{inputs: inputs, ready: true, candidates: func(_ context.Context, id string) ([]evidence.DNSCandidate, error) {
 		if id == "private-dns-denied" {
 			return nil, errors.New("private query details")
@@ -147,9 +141,7 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 		},
 		dns: func(_ context.Context, id string) (backendproof.DNSObservation, error) {
 			testkit.Check(t, id != "private-dns-denied", "a missing DNS admission reached the backend")
-			return backendproof.DNSObservation{Proof: checkpoint.DNSProof{
-				WireVerified: id == "private-dns-asn" || id == "private-dns-wire", Verified: id == "private-dns-asn",
-			}}, nil
+			return backendproof.DNSObservation{Proof: checkpoint.DNSProof{WireVerified: id == "private-dns-asn" || id == "private-dns-wire", Verified: id == "private-dns-asn"}}, nil
 		},
 	}
 	shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
@@ -192,8 +184,7 @@ func TestPassiveASNShadowBoundsConcurrentReads(t *testing.T) {
 			return backendreader.FrontResult{Status: "ready"}, nil
 		}
 	}}
-	shadow := &passiveASNShadow{store: shadowStoreStub{inputs: inputs, ready: true},
-		connect: func() passiveShadowBackends { return backend }}
+	shadow := &passiveASNShadow{store: shadowStoreStub{inputs: inputs, ready: true}, connect: func() passiveShadowBackends { return backend }}
 	finished := make(chan passiveShadowResult, 1)
 	go func() { finished <- shadow.collect(ctx, now) }()
 	for range 4 {
@@ -221,8 +212,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 	identities := map[string]edgequality.PassiveEdgeIdentity{}
 	for i, node := range inputs.Nodes {
 		identities[node.ID] = edgequality.PassiveEdgeIdentity{GroupID: node.GroupID, IPv4: node.IPv4, Bundle: node.RouteBundleVersion,
-			Front: &edgequality.PassiveFrontIdentity{ProcessStartedAt: observed.Add(-time.Hour), IPv4: node.IPv4,
-				Backend: model.EdgeClientNetworkBackend{PodUID: node.ID, PodVersion: "17"}}}
+			Front: &edgequality.PassiveFrontIdentity{ProcessStartedAt: observed.Add(-time.Hour), IPv4: node.IPv4, Backend: model.EdgeClientNetworkBackend{PodUID: node.ID, PodVersion: "17"}}}
 		for bucket := 1; bucket <= 3; bucket++ {
 			for c := range 3 {
 				at := observed.Add(-time.Duration(bucket) * 5 * time.Minute).Add(time.Second)
@@ -237,8 +227,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 			}
 		}
 	}
-	attribution, err := evidence.SelectAttribution(inputs.Mappings, observed, nil, time.Time{})
-	testkit.NoErr(t, err)
+	attribution := testkit.Must(evidence.SelectAttribution(inputs.Mappings, observed, nil, time.Time{}))(t)
 	baseline := evidence.ClassifyClosedWindows(windows, identities, attribution, "", observed)
 	if baseline.Witness == nil || !baseline.Witness.Meaningful || len(baseline.Current) != 1 || baseline.Current[0].Preferred != inputs.Nodes[1].ID {
 		t.Fatalf("test must exercise a real classification: %+v", baseline.Current)

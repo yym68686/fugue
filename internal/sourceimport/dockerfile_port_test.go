@@ -13,8 +13,7 @@ func TestDetectDockerfilePortSignalMarksExposeAsPublic(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
 
-	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
-	mustNoErr(t, err)
+	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 8080 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8080/true", port, exposesPublicService)
 }
 
@@ -24,8 +23,7 @@ func TestDetectDockerfilePortSignalFallsBackWithoutExpose(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nCMD [\"/app\"]\n"), 0o644))
 
-	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
-	mustNoErr(t, err)
+	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 80 || exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 80/false", port, exposesPublicService)
 }
 
@@ -41,8 +39,7 @@ EXPOSE ${PORT}
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte(dockerfile), 0o644))
 
-	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
-	mustNoErr(t, err)
+	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 8032 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8032/true", port, exposesPublicService)
 }
 
@@ -56,8 +53,7 @@ EXPOSE $SERVICE_PORT/tcp
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte(dockerfile), 0o644))
 
-	port, exposesPublicService, err := detectDockerfilePortSignal(repoDir, "Dockerfile")
-	mustNoErr(t, err)
+	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 9090 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 9090/true", port, exposesPublicService)
 }
 

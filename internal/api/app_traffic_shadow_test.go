@@ -21,9 +21,7 @@ func TestAppTrafficShadowProposalPreservesExactSignedRevision(t *testing.T) {
 	if err != nil || proposal.Plan == nil || proposal.Plan.Content["policy_revision"] != json.Number(revision) {
 		t.Fatalf("signed revision changed on decode: %+v, %v", proposal.Plan, err)
 	}
-	if _, err := decodeAppTrafficShadowProposal(json.RawMessage(`{} {}`)); err == nil {
-		t.Fatal("accepted multiple shadow proposal documents")
-	}
+	testkit.WantErr(t, testkit.Err(decodeAppTrafficShadowProposal(json.RawMessage(`{} {}`))), "accepted multiple shadow proposal documents")
 }
 
 func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
@@ -41,21 +39,16 @@ func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 		{ID: "old", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080"},
 		{ID: "new", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080"},
 	}
-	routes, err := calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now)
-	mustNoErr(t, err)
+	routes := testkit.Must(calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now))(t)
 	got := routes[0]
 	testkit.Requiref(t, !(got.Hostname != prior.Hostname || got.PathPrefix != prior.PathPrefix || got.ExcludedEdgeIDs[0] != "excluded" ||
 		got.DeploymentGeneration != "deploy-next" || got.CacheNamespace != "app_deploy-next" || got.Upstreams[0].Weight != 70 ||
 		got.Upstreams[1].ReleaseID != "new" || got.Upstreams[1].Weight != 30 || prior.Upstreams[0].Weight != 100), "unexpected application traffic proposal: %+v", got)
 	facts[1].Status = model.EdgeRouteStatusUnavailable
-	if _, err := calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now); err == nil {
-		t.Fatal("computed the requested weights without a ready candidate")
-	}
+	testkit.WantErr(t, testkit.Err(calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now)), "computed the requested weights without a ready candidate")
 	facts[1].Status = model.EdgeRouteStatusActive
 	facts[1].TenantID = "other"
-	if _, err := calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now); err == nil {
-		t.Fatal("accepted a foreign release")
-	}
+	testkit.WantErr(t, testkit.Err(calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now)), "accepted a foreign release")
 }
 
 func TestAppTrafficShadowRouteScopeIncludesSharedHostAuthority(t *testing.T) {
@@ -65,10 +58,7 @@ func TestAppTrafficShadowRouteScopeIncludesSharedHostAuthority(t *testing.T) {
 			map[string]any{"app_id": "sibling", "tenant_id": "tenant", "hostname": "example.test", "path_prefix": "/other"},
 			map[string]any{"app_id": "foreign", "tenant_id": "other", "hostname": "other.example.test"},
 		},
-		"tls_allowlist": []any{
-			map[string]any{"hostname": "example.test", "status": "verified"},
-			map[string]any{"hostname": "other.example.test", "status": "verified"},
-		},
+		"tls_allowlist":  []any{map[string]any{"hostname": "example.test", "status": "verified"}, map[string]any{"hostname": "other.example.test", "status": "verified"}},
 		"cache_policies": []any{map[string]any{"id": "images", "kind": "disabled"}},
 	}}
 	w := store.AppTrafficShadowWork{AppID: "app", TenantID: "tenant"}
@@ -167,13 +157,9 @@ func TestAppTrafficShadowReadsOnlySelectedWorkload(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case discovery + "/endpointslices":
-			if r.URL.Query().Get("labelSelector") != "kubernetes.io/service-name="+candidate.ServiceName {
-				t.Errorf("observed endpoints without the Service selector")
-			}
+			testkit.Checkf(t, r.URL.Query().Get("labelSelector") == "kubernetes.io/service-name="+candidate.ServiceName, "observed endpoints without the Service selector")
 		case nsPath + "/pods":
-			if r.URL.Query().Get("labelSelector") != runtime.FugueLabelAppID+"="+app.ID {
-				t.Errorf("observed Pods without the application selector")
-			}
+			testkit.Checkf(t, r.URL.Query().Get("labelSelector") == runtime.FugueLabelAppID+"="+app.ID, "observed Pods without the application selector")
 		}
 		_ = json.NewEncoder(w).Encode(data)
 	}))

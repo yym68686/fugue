@@ -47,17 +47,14 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 	if changed, err := commit(changedIntent); err != nil || changed {
 		t.Fatalf("standby worker wrote an answer: changed=%t err=%v", changed, err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta (key,value) VALUES('hosted-dns-flatten/v1/writer','worker')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_meta (key,value) VALUES('hosted-dns-flatten/v1/writer','worker')`)))
 	if changed, err := commit(record); err != nil || changed {
 		t.Fatalf("stale answer changed current intent: changed=%t err=%v", changed, err)
 	}
 	if changed, err := commit(changedIntent); err != nil || !changed {
 		t.Fatalf("current answer did not commit: changed=%t err=%v", changed, err)
 	}
-	current, err := s.GetDNSRecord(zone.ID, record.ID)
-	mustNoErr(t, err)
+	current := testkit.Must(s.GetDNSRecord(zone.ID, record.ID))(t)
 	testkit.Requiref(t, !(current.TTL != 420 || current.FlattenTarget != "new.example.net" ||
 		len(current.FlattenedA) != 1 || current.FlattenedA[0] != "1.1.1.1" ||
 		!current.UpdatedAt.After(changedIntent.UpdatedAt)), "wrong persisted intent or answer: %+v", current)
@@ -66,18 +63,13 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 	}
 	suspended := zone
 	suspended.Status = model.HostedZoneStatusSuspended
-	suspended, err = s.UpdateHostedZoneStatus(suspended)
-	mustNoErr(t, err)
+	suspended = testkit.Must(s.UpdateHostedZoneStatus(suspended))(t)
 	if changed, err := commit(current); err != nil || changed {
 		t.Fatalf("suspended zone accepted an answer: changed=%t err=%v", changed, err)
 	}
 	suspended.Status = zone.Status
-	if _, err := s.UpdateHostedZoneStatus(suspended); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.DeleteDNSRecord(zone.ID, record.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateHostedZoneStatus(suspended)))
+	testkit.NoErr(t, testkit.Err(s.DeleteDNSRecord(zone.ID, record.ID)))
 	if changed, err := commit(current); err != nil || changed {
 		t.Fatalf("observation recreated a deleted record: changed=%t err=%v", changed, err)
 	}
@@ -92,12 +84,10 @@ func TestHostedDNSZonesAreTenantScoped(t *testing.T) {
 	putHostedDNSTestZone(t, s, a, "example.com")
 	putHostedDNSTestZone(t, s, b, "example.net")
 
-	zones, err := s.ListHostedZones(a, false)
-	mustNoErr(t, err)
+	zones := testkit.Must(s.ListHostedZones(a, false))(t)
 	testkit.Requiref(t, !(len(zones) != 1 || zones[0].ZoneName != "example.com"), "expected tenant scoped zones, got %+v", zones)
 
-	allZones, err := s.ListHostedZones("", true)
-	mustNoErr(t, err)
+	allZones := testkit.Must(s.ListHostedZones("", true))(t)
 	testkit.Requiref(t, len(allZones) == 2, "expected platform admin to see both zones, got %+v", allZones)
 }
 
@@ -114,9 +104,7 @@ func TestHostedDNSPatchKeepsObservationCommittedWhileWaitingForZone(t *testing.T
 	worker, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer worker.Rollback()
-	if _, err := worker.ExecContext(ctx, `SELECT 1 FROM fugue_dns_zones WHERE id=$1 FOR UPDATE`, zone.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(worker.ExecContext(ctx, `SELECT 1 FROM fugue_dns_zones WHERE id=$1 FOR UPDATE`, zone.ID)))
 	type patchResult struct {
 		record model.DNSRecord
 		err    error
@@ -144,10 +132,8 @@ WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fug
 			t.Fatal("patch did not wait for the zone lock")
 		}
 	}
-	if _, err := worker.ExecContext(ctx, `UPDATE fugue_dns_records SET flattened_a_json='["1.1.1.1"]',
-flatten_status='resolved', last_resolved_at=clock_timestamp(), updated_at=clock_timestamp() WHERE id=$1`, record.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(worker.ExecContext(ctx, `UPDATE fugue_dns_records SET flattened_a_json='["1.1.1.1"]',
+flatten_status='resolved', last_resolved_at=clock_timestamp(), updated_at=clock_timestamp() WHERE id=$1`, record.ID)))
 	mustNoErr(t, worker.Commit())
 	select {
 	case got := <-finished:
@@ -228,12 +214,9 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 		Status: model.DNSRecordStatusActive,
 	})
 
-	deleted, err := s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com")
-	mustNoErr(t, err)
+	deleted := testkit.Must(s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com"))(t)
 	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0].ID != managed.ID), "expected only managed source ref record to be deleted, got %+v", deleted)
-	if _, err := s.GetDNSRecord(zone.ID, manual.ID); err != nil {
-		t.Fatalf("manual record must survive source ref delete: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.GetDNSRecord(zone.ID, manual.ID)), "manual record must survive source ref delete")
 }
 
 func createHostedDNSTestTenant(t *testing.T, s *Store, name string) string {
@@ -251,7 +234,7 @@ func newHostedDNSTestStore(t *testing.T) *Store {
 func putHostedDNSTestZone(t *testing.T, s *Store, tenantID, zoneName string) model.HostedZone {
 	t.Helper()
 	now := time.Now().UTC()
-	zone, err := s.PutHostedZone(model.HostedZone{
+	zone := testkit.Must(s.PutHostedZone(model.HostedZone{
 		TenantID:            tenantID,
 		ZoneName:            zoneName,
 		Status:              model.HostedZoneStatusActive,
@@ -259,14 +242,12 @@ func putHostedDNSTestZone(t *testing.T, s *Store, tenantID, zoneName string) mod
 		ExpectedNameservers: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"},
 		CreatedAt:           now,
 		UpdatedAt:           now,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return zone
 }
 
 func putHostedDNSTestRecord(t *testing.T, s *Store, zone model.HostedZone, record model.DNSRecord) model.DNSRecord {
 	t.Helper()
-	out, err := s.PutDNSRecord(zone, record, false)
-	mustNoErr(t, err)
+	out := testkit.Must(s.PutDNSRecord(zone, record, false))(t)
 	return out
 }

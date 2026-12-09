@@ -14,20 +14,16 @@ import (
 func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) {
 	fixed, first := fixedRotationFixture(t)
 	for i, op := range []string{"prepare", "commit"} {
-		if _, err := testNodeWorkerWrite(t, fixed, first, op, first.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, fixed, first, op, first.CreatedAt.Add(time.Duration(i)*time.Second))))
 	}
 	active := selectedRotation(t, fixed, "a")
-	original, err := os.ReadFile(fixed.fixedWorkerBindingsPath())
-	testkit.NoErr(t, err)
+	original := testkit.Must(os.ReadFile(fixed.fixedWorkerBindingsPath()))(t)
 	overlap := fixed
 	var d workerTransportDeclaration
 	testkit.NoErr(t, json.Unmarshal([]byte(fixed.WorkerTransport), &d))
 	d.Schema, d.HTTP, d.HTTPS = isolatedWorkerOverlapSchema, 38080, 38443
 	d.Retained[0] = workerPin(active)
-	raw, err := json.Marshal(d)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(d))(t)
 	overlap.WorkerTransport = string(raw)
 	selectedRotation(t, overlap, "a")
 
@@ -38,8 +34,7 @@ func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) 
 	next.CandidateProcess, next.CandidateWorkerUID = NodeWorkerProcessDigest("overlap-edge", "overlap-caddy"), "00000000-0000-4000-8000-000000000010"
 	next.Candidate = ActivationRepairRelease{"b", "overlap.p2", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
 	next.FixedRotation, next.FixedTransport = false, false
-	next, err = next.Seal()
-	testkit.NoErr(t, err)
+	next = testkit.Must(next.Seal())(t)
 	for i, op := range []string{"prepare", "commit"} {
 		if _, err := testNodeWorkerWrite(t, overlap, next, op, next.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("%s: %v", op, err)
@@ -56,9 +51,7 @@ func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) 
 		t.Fatal("lost overlap binding fell back to a retained slot")
 	}
 	testkit.NoErr(t, os.Rename(overlapPath+".unavailable", overlapPath))
-	if _, err := testNodeWorkerWrite(t, overlap, next, "rollback", next.CreatedAt.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, overlap, next, "rollback", next.CreatedAt.Add(2*time.Second))))
 	if got := selectedRotation(t, overlap, "a"); next.Progress(got) != NodeWorkerReverted {
 		t.Fatalf("rollback lost the pinned predecessor: %+v", got)
 	}
@@ -73,13 +66,11 @@ func fixedRotationFixture(t *testing.T) (Config, NodeWorkerJournal) {
 	var d workerTransportDeclaration
 	testkit.NoErr(t, json.Unmarshal([]byte(cfg.WorkerTransport), &d))
 	d.Schema, d.Candidate, d.HTTP, d.HTTPS = fixedWorkerRotationSchema, workerImagePin{}, 0, 0
-	raw, err := json.Marshal(d)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(d))(t)
 	cfg.WorkerTransport = string(raw)
 	j.FixedTransport, j.FixedRotation = true, true
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
-	j, err = j.Seal()
-	testkit.NoErr(t, err)
+	j = testkit.Must(j.Seal())(t)
 	return cfg, j
 }
 
@@ -99,12 +90,8 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	}
 	legacy := cfg
 	legacy.WorkerTransport = strings.Replace(legacy.WorkerTransport, fixedWorkerRotationSchema, "fugue.worker-transport-fixed/v1", 1)
-	if _, err := testNodeWorkerWrite(t, legacy, first, "prepare", first.CreatedAt); err == nil {
-		t.Fatal("legacy Front accepted a rotation journal")
-	}
-	if _, err := testNodeWorkerWrite(t, cfg, first, "prepare", first.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, legacy, first, "prepare", first.CreatedAt)), "legacy Front accepted a rotation journal")
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, first, "prepare", first.CreatedAt)))
 	if _, err := os.Stat(cfg.fixedWorkerBindingsPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("prepare updated listener bindings: %v", err)
 	}
@@ -125,13 +112,9 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 			return now
 		})
 	testkit.Require(t, err != nil, "interrupted commit succeeded")
-	if _, err := os.Stat(cfg.fixedWorkerBindingsPath()); err != nil {
-		t.Fatal("injected interruption did not reach the first rename:", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(cfg.fixedWorkerBindingsPath())), "injected interruption did not reach the first rename")
 	selectedRotation(t, cfg, "b")
-	if _, err := testNodeWorkerWrite(t, cfg, first, "commit", now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, first, "commit", now.Add(time.Second))))
 	active := selectedRotation(t, cfg, "a")
 	testkit.Require(t, !(first.Progress(active) != NodeWorkerActivated || active.WorkerImageDigest != first.Candidate.WorkerImageDigest), "new A was not selected after the durable CAS")
 
@@ -140,8 +123,7 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	second.PredecessorProcess, second.PredecessorWorkerUID = first.CandidateProcess, first.CandidateWorkerUID
 	second.CandidateProcess, second.CandidateWorkerUID = NodeWorkerProcessDigest("second-edge", "second-caddy"), "00000000-0000-4000-8000-000000000008"
 	second.Candidate = ActivationRepairRelease{"b", "next-b.p1", strings.Repeat("e", 40), "sha256:" + strings.Repeat("e", 64)}
-	second, err = second.Seal()
-	testkit.NoErr(t, err)
+	second = testkit.Must(second.Seal())(t)
 	for i, op := range []string{"prepare", "commit", "rollback"} {
 		if _, err := testNodeWorkerWrite(t, cfg, second, op, second.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
 			t.Fatalf("second rotation %s: %v", op, err)
@@ -156,18 +138,14 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	if _, _, _, ok := NewService(cfg, nil).selectedWorker(cfg); ok {
 		t.Fatal("fell back to a stale port after loss of the rotation binding")
 	}
-	if _, err := ObserveFixedWorkerRotation(cfg, first.Recipient); err == nil {
-		t.Fatal("preflight accepted a serving activation without its durable binding")
-	}
+	testkit.WantErr(t, testkit.Err(ObserveFixedWorkerRotation(cfg, first.Recipient)), "preflight accepted a serving activation without its durable binding")
 }
 
 func TestFixedRotationDrainOnlyRetainsAndClosesExactPreviousRelease(t *testing.T) {
 	cfg, j := fixedRotationFixture(t)
 	cfg.WorkerDrainGrantPath, cfg.WorkerDrainFrontUID = cfg.ActiveSlotFile+".grant", j.Recipient.PodUID
 	for i, op := range []string{"prepare", "commit"} {
-		if _, err := testNodeWorkerWrite(t, cfg, j, op, j.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, op, j.CreatedAt.Add(time.Duration(i)*time.Second))))
 	}
 	active := selectedRotation(t, cfg, "a")
 	testkit.NoErr(t, cfg.prepareWorkerTransport())

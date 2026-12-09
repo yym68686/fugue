@@ -36,9 +36,7 @@ func TestEdgeRequestBodyPolicyRejectsKnownOversizeBeforeOrigin(t *testing.T) {
 	service.ProxyHandler().ServeHTTP(recorder, req)
 
 	testkit.Requiref(t, recorder.Code == http.StatusRequestEntityTooLarge, "expected 413, got %d body=%q", recorder.Code, recorder.Body.String())
-	if originRequests.Load() != 0 {
-		t.Fatalf("expected content-length preflight before origin, got %d origin requests", originRequests.Load())
-	}
+	testkit.Requiref(t, originRequests.Load() == 0, "expected content-length preflight before origin, got %d origin requests", originRequests.Load())
 }
 
 func TestEdgeRequestBodyPolicyRejectsChunkedOversizeWhileStreaming(t *testing.T) {
@@ -90,10 +88,7 @@ func TestEdgeRequestBodyPolicyLeavesOtherMultipartRoutesUnchanged(t *testing.T) 
 	for _, test := range []struct {
 		path string
 		body string
-	}{
-		{path: "/protected-upload", body: "1234"},
-		{path: "/ordinary-upload", body: "ordinary multipart payload"},
-	} {
+	}{{path: "/protected-upload", body: "1234"}, {path: "/ordinary-upload", body: "ordinary multipart payload"}} {
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro"+test.path, strings.NewReader(test.body))
 		req.Header.Set("Content-Type", "multipart/form-data; boundary=test")
@@ -142,17 +137,13 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 		result <- recorder
 	}()
 
-	if _, err := writer.Write([]byte("a")); err != nil {
-		t.Fatalf("write first request byte: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Write([]byte("a"))), "write first request byte")
 	select {
 	case <-originStartedReading:
 	case <-time.After(2 * time.Second):
 		t.Fatal("origin did not receive the first byte before the client finished; request appears buffered")
 	}
-	if _, err := writer.Write([]byte("remaining")); err != nil {
-		t.Fatalf("write remaining request body: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Write([]byte("remaining"))), "write remaining request body")
 	mustNoErr(t, writer.Close())
 	recorder := <-result
 	testkit.Requiref(t, recorder.Code == http.StatusCreated, "expected streamed request to succeed, got %d body=%q", recorder.Code, recorder.Body.String())
@@ -256,16 +247,12 @@ func TestEdgeRequestBodyPolicyInterruptsBlockedClientBodyRead(t *testing.T) {
 	defer edgeServer.Close()
 
 	edgeAddress := strings.TrimPrefix(edgeServer.URL, "http://")
-	connection, err := net.DialTimeout("tcp", edgeAddress, time.Second)
-	mustNoErr(t, err)
+	connection := testkit.Must(net.DialTimeout("tcp", edgeAddress, time.Second))(t)
 	defer connection.Close()
-	if _, err := io.WriteString(connection, "POST /upload HTTP/1.1\r\nHost: demo.fugue.pro\r\nTransfer-Encoding: chunked\r\nContent-Type: multipart/form-data; boundary=test\r\nConnection: close\r\n\r\n1\r\nx\r\n"); err != nil {
-		t.Fatalf("write partial request body: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(io.WriteString(connection, "POST /upload HTTP/1.1\r\nHost: demo.fugue.pro\r\nTransfer-Encoding: chunked\r\nContent-Type: multipart/form-data; boundary=test\r\nConnection: close\r\n\r\n1\r\nx\r\n")), "write partial request body")
 
 	started := time.Now()
-	response, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodPost})
-	mustNoErr(t, err)
+	response := testkit.Must(http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodPost}))(t)
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusRequestTimeout {
 		body, _ := io.ReadAll(response.Body)
@@ -281,10 +268,7 @@ func newRequestBodyPolicyTestService(t *testing.T, backendURL string, policy mod
 	bundle := testBundle("routegen_request_body_policy")
 	bundle.Routes[0].UpstreamURL = backendURL
 	bundle.Routes[0].RequestBodyPolicies = []model.EdgeRequestBodyPolicy{policy}
-	service := NewService(config.EdgeConfig{
-		APIURL:    "https://api.example.invalid",
-		EdgeToken: "edge-secret",
-	}, log.New(ioDiscard{}, "", 0))
+	service := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret"}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncSuccess(bundle, `"routegen_request_body_policy"`, time.Now().UTC(), false)
 	return service
 }

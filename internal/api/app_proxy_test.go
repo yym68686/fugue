@@ -37,9 +37,7 @@ func TestMaybeHandleAppProxyUsesCustomDomainLookup(t *testing.T) {
 	expectedTarget := server.primaryCustomDomainTarget(app)
 	resolver.cname[hostname] = expectedTarget + "."
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{
-		"hostname": hostname,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{"hostname": hostname})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var result struct {
@@ -53,9 +51,7 @@ func TestMaybeHandleAppProxyUsesCustomDomainLookup(t *testing.T) {
 	server.Handler().ServeHTTP(proxied, request)
 	mustStatus(t, proxied, http.StatusServiceUnavailable)
 
-	if _, err := storeState.GetAppDomain(hostname); err != nil {
-		t.Fatalf("expected custom domain to be stored: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(storeState.GetAppDomain(hostname)), "expected custom domain to be stored")
 }
 
 func TestMaybeHandleAppProxyReturnsLiveFailureDetailsWhenReplicasAreUnavailable(t *testing.T) {
@@ -63,8 +59,7 @@ func TestMaybeHandleAppProxyReturnsLiveFailureDetailsWhenReplicasAreUnavailable(
 
 	_, server, _, _, app, _ := setupAppDomainTestServer(t)
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedMap))(t)
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.Message = "image pull backoff"
 	managed.Status.ReadyReplicas = 0
@@ -95,20 +90,16 @@ func TestMaybeHandleAppProxyReturnsDisabledWhenDesiredReplicasAreZero(t *testing
 
 	stateStore, server, _, _, app, _ := setupAppDomainTestServer(t)
 	replicas := 0
-	scaleOp, err := stateStore.CreateOperation(model.Operation{
+	scaleOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        app.TenantID,
 		Type:            model.OperationTypeScale,
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "test-key",
 		AppID:           app.ID,
 		DesiredReplicas: &replicas,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperation(scaleOp.ID, "", "disabled"); err != nil {
-		t.Fatalf("complete disable operation: %v", err)
-	}
-	app, err = stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(scaleOp.ID, "", "disabled")), "complete disable operation")
+	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 
 	req := httptest.NewRequest(http.MethodGet, "http://"+app.Route.Hostname+"/healthz", nil)
 	req.Host = app.Route.Hostname

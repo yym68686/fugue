@@ -96,8 +96,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 		recordPodDrainObservation(podDrainObservation{Namespace: "tenant-observation", Pod: fmt.Sprintf("pod-%d", i),
 			StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "complete", ActiveConnections: 43})
 	}
-	raw, err := Snapshot(context.Background())
-	testkit.NoErr(t, err)
+	raw := testkit.Must(Snapshot(context.Background()))(t)
 	snapshot := raw.(map[string]any)
 	latest := snapshot["latest"].([]podDrainObservation)
 	failures := snapshot["recent_failures"].([]podDrainObservation)
@@ -107,9 +106,7 @@ func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T
 		found = found || item.Pod == failure.Pod && item.Cause == failure.Cause && item.ActiveConnections == -1
 	}
 	testkit.Require(t, found, "successful polls displaced failure evidence")
-	if _, err := json.Marshal(snapshot); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(json.Marshal(snapshot)))
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := Snapshot(ctx); !errors.Is(err, context.Canceled) {

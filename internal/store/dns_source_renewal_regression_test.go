@@ -15,12 +15,9 @@ import (
 // explicit dynamic source authorization and retains its immutable baseline.
 func TestDNSDynamicSourceIdenticalVerifiedRenewal(t *testing.T) {
 	state, child := dnsSourceObservationFixture(t, true)
-	previous, err := platformconfig.DecodePreviousTrafficPublication(child)
-	mustNoErr(t, err)
+	previous := testkit.Must(platformconfig.DecodePreviousTrafficPublication(child))(t)
 	state.PlatformArtifacts = append(state.PlatformArtifacts, previous.DNS)
-	if err = validateCellDNSReferencesInState(&state, child, celldns.Keys()); err != nil {
-		t.Fatal("baseline invalid", err)
-	}
+	testkit.NoErr(t, validateCellDNSReferencesInState(&state, child, celldns.Keys()), "baseline invalid")
 	index := platformArtifactReleaseIndex(state.PlatformArtifactReleases, previous.Reference.ReleaseID)
 	testkit.Require(t, index >= 0, "original full release missing")
 	old := state.PlatformArtifactReleases[index]
@@ -40,8 +37,7 @@ func TestDNSDynamicSourceIdenticalVerifiedRenewal(t *testing.T) {
 			lane.Version++
 		}
 	}
-	err = validateCellDNSReferencesInState(&state, child, celldns.Keys())
-	mustNoErr(t, err)
+	testkit.NoErr(t, validateCellDNSReferencesInState(&state, child, celldns.Keys()))
 }
 
 // Advance a signed source to a different immutable parent and route/TLS
@@ -77,8 +73,7 @@ func TestDNSDynamicSourceAdvanceAndHistoricalBoundaries(t *testing.T) {
 	for _, scenario := range []string{"authorized advance", "static reference", "failed source retains LKG", "missing history", "rolled back history", "failed history", "unverified previous", "wrong history fence", "wrong history parent", "future history", "frozen source", "failed only source", "rolled back source", "foreign producer", "tampered current route", "expired only LKG"} {
 		t.Run(scenario, func(t *testing.T) {
 			state, child := dnsSourceObservationFixture(t, true)
-			previous, err := platformconfig.DecodePreviousTrafficPublication(child)
-			mustNoErr(t, err)
+			previous := testkit.Must(platformconfig.DecodePreviousTrafficPublication(child))(t)
 			state.PlatformArtifacts = append(state.PlatformArtifacts, previous.DNS)
 			artifacts, next := advancedDNSRouteSource(t, *previous)
 			state.PlatformArtifacts = append(state.PlatformArtifacts, artifacts...)

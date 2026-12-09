@@ -4,10 +4,7 @@ import "testing"
 import "fugue/internal/testkit"
 
 func TestNormalizeAppZeroDowntimePolicyDefaultsSafeCanary(t *testing.T) {
-	policy := NormalizeAppZeroDowntimePolicy(&AppZeroDowntimePolicy{
-		Enabled: true,
-		Mode:    AppZeroDowntimeModeSafe,
-	})
+	policy := NormalizeAppZeroDowntimePolicy(&AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeSafe})
 	testkit.Requiref(t, !(policy == nil || !policy.Enabled), "expected enabled policy, got %+v", policy)
 	testkit.Requiref(t, !(policy.Mode != AppZeroDowntimeModeSafe || policy.Strategy != AppZeroDowntimeStrategyStableCandidate), "unexpected safe policy defaults: %+v", policy)
 	if policy.Canary == nil || !policy.Canary.Enabled || policy.Canary.InitialWeight != 1 || policy.Canary.MaxWeight != 100 {
@@ -21,11 +18,7 @@ func TestValidateAppZeroDowntimePolicyRejectsInvalidSafeCanary(t *testing.T) {
 		Enabled:  true,
 		Mode:     AppZeroDowntimeModeSafe,
 		Strategy: AppZeroDowntimeStrategyStableCandidate,
-		Canary: &AppRolloutCanarySpec{
-			Enabled:       true,
-			InitialWeight: 101,
-			MaxWeight:     100,
-		},
+		Canary:   &AppRolloutCanarySpec{Enabled: true, InitialWeight: 101, MaxWeight: 100},
 	}
 	testkit.Require(t, ValidateAppZeroDowntimePolicy(policy) != nil, "expected invalid safe canary to fail validation")
 }
@@ -33,10 +26,7 @@ func TestValidateAppZeroDowntimePolicyRejectsInvalidSafeCanary(t *testing.T) {
 func TestAppSafeZeroDowntimeRolloutEnabled(t *testing.T) {
 	spec := AppSpec{}
 	testkit.Require(t, !AppSafeZeroDowntimeRolloutEnabled(spec), "safe rollout should be disabled by default")
-	spec.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{
-		Enabled: true,
-		Mode:    AppZeroDowntimeModeDrainOnly,
-	}}
+	spec.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeDrainOnly}}
 	testkit.Require(t, !AppSafeZeroDowntimeRolloutEnabled(spec), "drain_only should not enable safe rollout")
 	spec.Continuity.ZeroDowntime.Mode = AppZeroDowntimeModeSafe
 	testkit.Require(t, AppSafeZeroDowntimeRolloutEnabled(spec), "safe zero downtime policy should enable safe rollout")
@@ -47,10 +37,7 @@ func TestAppZeroDowntimeEnabledForEveryEnabledMode(t *testing.T) {
 	testkit.Require(t, !AppZeroDowntimeEnabled(spec), "zero downtime should be disabled by default")
 
 	for _, mode := range []string{AppZeroDowntimeModeDrainOnly, AppZeroDowntimeModeSafe} {
-		spec.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{
-			Enabled: true,
-			Mode:    mode,
-		}}
+		spec.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: mode}}
 		testkit.Requiref(t, AppZeroDowntimeEnabled(spec), "enabled %s policy should enable zero downtime", mode)
 	}
 
@@ -73,14 +60,9 @@ func TestServingAppsRequireZeroDowntimeByDefault(t *testing.T) {
 	background := AppSpec{NetworkMode: AppNetworkModeBackground, Ports: []int{8080}, Replicas: 1}
 	testkit.Require(t, !AppZeroDowntimeRequired(background), "background workload should not receive the serving-app default")
 
-	background.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{
-		Enabled: true,
-		Mode:    AppZeroDowntimeModeDrainOnly,
-	}}
+	background.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeDrainOnly}}
 	testkit.Require(t, !AppZeroDowntimeRequired(background), "configured policy without a serving Service must not be reported as effective")
-	if got := AppZeroDowntimeRequirementSource(background); got != "" {
-		t.Fatalf("non-serving policy should have no effective requirement source, got %q", got)
-	}
+	testkit.Equal(t, AppZeroDowntimeRequirementSource(background), "", "non-serving policy should have no effective requirement source, got")
 
 	service.Continuity = background.Continuity
 	testkit.Require(t, AppZeroDowntimeRequired(service), "configured policy should be effective for a serving app")

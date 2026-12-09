@@ -64,24 +64,19 @@ func TestManagedPostgresAutoMemoryBackoffsPostgres(t *testing.T) {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
-	db, err := sql.Open("pgx", address)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", address))(t)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	// Exclude the JSON/payload columns altogether: any accidental read of a
 	// full operation fails against this dedicated temp table.
-	if _, err := db.Exec(`CREATE TEMP TABLE fugue_operations (
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE TEMP TABLE fugue_operations (
 		tenant_id text NOT NULL, app_id text NOT NULL, service_id text NOT NULL,
 		type text NOT NULL, status text NOT NULL, requested_by_type text NOT NULL,
-		requested_by_id text NOT NULL, updated_at timestamptz NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+		requested_by_id text NOT NULL, updated_at timestamptz NOT NULL)`)))
 	now, ops, ids, want := autoMemoryBackoffFixture()
 	for _, op := range ops {
-		if _, err := db.Exec(`INSERT INTO fugue_operations VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-			op.TenantID, op.AppID, op.ServiceID, op.Type, op.Status, op.RequestedByType, op.RequestedByID, op.UpdatedAt); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_operations VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			op.TenantID, op.AppID, op.ServiceID, op.Type, op.Status, op.RequestedByType, op.RequestedByID, op.UpdatedAt)))
 	}
 	assertAutoMemoryBackoffs(t, &Store{db: db, databaseURL: address, dbReady: true}, now, ids, want)
 }

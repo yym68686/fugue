@@ -23,10 +23,9 @@ func TestPreserveProtectsRetainedAndTerminatingWorkloadSecrets(t *testing.T) {
 			return []map[string]any{{"spec": references("terminating-secret")}}, true, nil
 		},
 	}
-	err := Preserve(t.Context(), cluster, nil, "namespace", model.App{},
+	testkit.NoErr(t, Preserve(t.Context(), cluster, nil, "namespace", model.App{},
 		[]string{"current", "retained", "orphaned"}, []string{"current-secret", "retained-secret", "terminating-secret", "orphaned-secret"},
-		[]string{"owner=app"}, map[string]struct{}{"current": {}}, map[string]struct{}{"current": {}, "retained": {}}, protected)
-	testkit.NoErr(t, err)
+		[]string{"owner=app"}, map[string]struct{}{"current": {}}, map[string]struct{}{"current": {}, "retained": {}}, protected))
 	for _, name := range []string{"current-secret", "retained-secret", "terminating-secret"} {
 		if _, found := protected[name]; !found {
 			t.Errorf("referenced Secret %q is unprotected", name)

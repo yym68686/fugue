@@ -46,8 +46,7 @@ func TestApplicationDomainsAreBoundedCanonicalAndDetached(t *testing.T) {
 			mustNoErr(t, err)
 			normalized := NormalizePlatformIntent(in)
 			testkit.Require(t, d.ReservedHostnames[0] == "registry.example.test", "normalization mutated source")
-			first, err := PlatformIntentGeneration(in)
-			mustNoErr(t, err)
+			first := testkit.Must(PlatformIntentGeneration(in))(t)
 			again, _ := PlatformIntentGeneration(normalized)
 			testkit.Require(t, first == again, "ordering changed intent identity")
 			normalized.ApplicationDomains.DefaultDNSTTL++

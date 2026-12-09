@@ -116,9 +116,7 @@ func TestQualityContextReaderRebuildsAtProjectionBoundary(t *testing.T) {
 	third, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
 	testkit.Require(t, !(err != nil || second == third), "changed intent reused an earlier context", err)
 	projection.Policy.SchemaVersion = "unsupported"
-	if _, err := newDynamicQualityContextReader(projection, jobs)(jobs[0]); err == nil {
-		t.Fatal("invalid new policy reused a validated route")
-	}
+	testkit.WantErr(t, testkit.Err(newDynamicQualityContextReader(projection, jobs)(jobs[0])), "invalid new policy reused a validated route")
 }
 
 func TestQualityContextReaderDoesNotMutateProjection(t *testing.T) {
@@ -128,8 +126,7 @@ func TestQualityContextReaderDoesNotMutateProjection(t *testing.T) {
 	read := newDynamicQualityContextReader(projection, jobs)
 	values := []string{}
 	for _, job := range jobs {
-		value, err := read(job)
-		mustNoErr(t, err)
+		value := testkit.Must(read(job))(t)
 		values = append(values, value)
 	}
 	after, err := platformconfig.Digest(projection)
@@ -157,9 +154,7 @@ func BenchmarkQualityContextConsumers(b *testing.B) {
 						read = newDynamicQualityContextReader(projection, jobs)
 					}
 					for _, job := range jobs {
-						if _, err := read(job); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err(read(job)))
 					}
 				}
 			})

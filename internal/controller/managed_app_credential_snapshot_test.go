@@ -17,9 +17,7 @@ import (
 func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "snapshot recovery")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 	project := mustCreateProject(t, s, tenant.ID, "recovery", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "database-owner", "", model.AppSpec{
 		Image: "example.invalid/app:ready", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
@@ -30,9 +28,7 @@ func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
 	mustNoErr(t, err)
 	service := app.BackingServices[0]
-	if _, err := s.AssignManagedPostgresCredentialSecret(service, "persisted-credential"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.AssignManagedPostgresCredentialSecret(service, "persisted-credential")))
 	stop := errors.New("stop after credential identity reconciliation")
 	readCluster := false
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {

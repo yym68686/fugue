@@ -61,8 +61,7 @@ func TestStoppedDomainDiagnosisKeepsTLSReadyWithoutClaimingActiveRoute(t *testin
 	}
 	// A pure diagnosis of stopped intent must not need a runtime refresh or
 	// modify the existing valid domain/certificate to correct its status.
-	domain, err := state.GetAppDomain(host)
-	mustNoErr(t, err)
+	domain := testkit.Must(state.GetAppDomain(host))(t)
 	app.Spec.Replicas = 0
 	before, _ := json.Marshal(domain)
 	diagnosis := server.buildAppDomainDiagnosis(t.Context(), app, domain)
@@ -71,8 +70,7 @@ func TestStoppedDomainDiagnosisKeepsTLSReadyWithoutClaimingActiveRoute(t *testin
 		checks[check.Name] = check.Status
 	}
 	testkit.Require(t, !(checks["tls_ready"] != "pass" || checks["shared_tls_certificate"] != "pass" || checks["route_active"] != "fail"), checks)
-	after, err := state.GetAppDomain(host)
-	mustNoErr(t, err)
+	after := testkit.Must(state.GetAppDomain(host))(t)
 	raw, _ := json.Marshal(after)
 	testkit.Require(t, reflect.DeepEqual(before, raw), "route diagnosis modified TLS domain history")
 }

@@ -126,9 +126,7 @@ func testCellInheritsReservedAddress(t *testing.T, shared bool) {
 			testkit.Require(t, !slices.Contains(r.Values, addr), "cell offered held address")
 		}
 	}
-	if _, err := cellpublication.VerifyDNSArtifact(result.DNSArtifact, celldns.Keys()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cellpublication.VerifyDNSArtifact(result.DNSArtifact, celldns.Keys())))
 	if e = pc.ValidateDNSAuthorityHandoff(p.DNS, result.DNSArtifact, "dns-a"); e != nil {
 		t.Fatal(e)
 	}

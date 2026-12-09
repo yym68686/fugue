@@ -20,8 +20,7 @@ func benchmarkSymbolSection(b *testing.B) *elf.Section {
 	}
 	data := make([]byte, 192+size)
 	copy(data, header.Bytes())
-	f, err := elf.NewFile(bytes.NewReader(data))
-	testkit.NoErr(b, err)
+	f := testkit.Must(elf.NewFile(bytes.NewReader(data)))(b)
 	return f.Sections[1]
 }
 

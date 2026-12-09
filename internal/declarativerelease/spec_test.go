@@ -45,12 +45,8 @@ func TestRegistryAndIntentAreStrict(t *testing.T) {
 	mustNoErr(t, registry.Validate())
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	mustNoErr(t, intent.Validate())
-	if _, err := DecodeIntent(strings.NewReader(`{"apiVersion":"release.fugue.dev/v2","kind":"ProductionComponentIntent","component":"api","generation":1,"expectedPreviousConfigSha":"` + testSHA1 + `","expectedPreviousManifestSha":"` + testSHA1 + `","expectedPreviousOciRevision":"` + testSHA1 + `","expectedPreviousImageDigest":"` + testDigest + `","rollback":"previous-git-lkg","unknown":true}`)); err == nil {
-		t.Fatal("unknown intent field was accepted")
-	}
-	if _, err := DecodeIntent(strings.NewReader(`{"apiVersion":"release.fugue.dev/v2","kind":"ProductionComponentIntent","component":"api","generation":1,"expectedPreviousConfigSha":"` + testSHA1 + `","expectedPreviousManifestSha":"` + testSHA1 + `","expectedPreviousOciRevision":"` + testSHA1 + `","expectedPreviousImageDigest":"` + testDigest + `","rollback":"previous-git-lkg"}`)); err == nil {
-		t.Fatal("intent without explicit predecessor presence was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeIntent(strings.NewReader(`{"apiVersion":"release.fugue.dev/v2","kind":"ProductionComponentIntent","component":"api","generation":1,"expectedPreviousConfigSha":"`+testSHA1+`","expectedPreviousManifestSha":"`+testSHA1+`","expectedPreviousOciRevision":"`+testSHA1+`","expectedPreviousImageDigest":"`+testDigest+`","rollback":"previous-git-lkg","unknown":true}`))), "unknown intent field was accepted")
+	testkit.WantErr(t, testkit.Err(DecodeIntent(strings.NewReader(`{"apiVersion":"release.fugue.dev/v2","kind":"ProductionComponentIntent","component":"api","generation":1,"expectedPreviousConfigSha":"`+testSHA1+`","expectedPreviousManifestSha":"`+testSHA1+`","expectedPreviousOciRevision":"`+testSHA1+`","expectedPreviousImageDigest":"`+testDigest+`","rollback":"previous-git-lkg"}`))), "intent without explicit predecessor presence was accepted")
 	registry.Components[1].Concurrency = registry.Components[0].Concurrency
 	testkit.Require(t, registry.Validate() != nil, "non-component-scoped concurrency was accepted")
 }
@@ -134,11 +130,7 @@ func TestBuildPlanRequiresSameCommitIntent(t *testing.T) {
 	if _, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go"}); err == nil || !strings.Contains(err.Error(), "same-commit production intent") {
 		t.Fatalf("runtime-only change did not fail closed: %v", err)
 	}
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/api/server.go",
-		"deploy/releases/api/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected release plan: %+v", plan)
 	if len(plan.Releases[0].ChangedPaths) != 1 || plan.Releases[0].ChangedPaths[0] != "internal/api/server.go" {
 		t.Fatalf("unexpected API changed paths: %+v", plan.Releases[0].ChangedPaths)
@@ -164,11 +156,7 @@ func TestGuardianDeliveryIsExplicitAndGroupScoped(t *testing.T) {
 
 func TestBuildPlanTreatsGoTestsAsNonRuntime(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/api/server_test.go",
-		"cmd/fugue-api/main_test.go",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/api/server_test.go", "cmd/fugue-api/main_test.go"}))(t)
 	testkit.Requiref(t, len(plan.Releases) == 0, "Go tests selected runtime releases: %+v", plan.Releases)
 }
 
@@ -182,13 +170,7 @@ func TestBuildPlanAllowsMultiArtifactProductionAtom(t *testing.T) {
 	observer.Workload.FieldManager = "fugue-telemetry-observer-declarative"
 	observer.Concurrency = "fugue-production-telemetry-observer"
 	registry.Components = append(registry.Components, observer)
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"cmd/fugue-api/main.go",
-		"cmd/fugue-telemetry-agent/main.go",
-		"deploy/releases/api/intent.json",
-		"deploy/releases/telemetry/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "cmd/fugue-telemetry-agent/main.go", "deploy/releases/api/intent.json", "deploy/releases/telemetry/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry"), "unexpected multi-artifact release plan: %+v", plan.Releases)
 }
 
@@ -199,14 +181,13 @@ func TestBuildPlanAllowsSharedArtifactIntentAtom(t *testing.T) {
 	registry.Components[0].SourceRoots = append(registry.Components[0].SourceRoots, "internal/zz-api-only")
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/zz-telemetry-only")
 	registry.Components[1].Artifact = registry.Components[0].Artifact
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{
 		"internal/shared-runtime/runtime.go",
 		"internal/zz-api-only/runtime.go",
 		"internal/zz-telemetry-only/runtime.go",
 		"deploy/releases/api/intent.json",
 		"deploy/releases/telemetry/intent.json",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry"), "unexpected shared artifact release plan: %+v", plan.Releases)
 }
 
@@ -216,15 +197,10 @@ func TestBuildPlanSerializesGroupsThatShareOneArtifact(t *testing.T) {
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/shared-runtime")
 	registry.Components[1].Artifact = registry.Components[0].Artifact
 
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/shared-runtime/runtime.go",
-		"deploy/releases/api/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/shared-runtime/runtime.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "shared artifact was not serialized to API: %+v", plan.Releases)
 
-	plan, err = BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/telemetry/intent.json"})
-	mustNoErr(t, err)
+	plan = testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/telemetry/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "telemetry" || len(plan.Releases[0].ChangedPaths) != 0), "intent-only successor was not isolated: %+v", plan.Releases)
 }
 
@@ -232,11 +208,7 @@ func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
 	registry := testRegistry()
 	registry.Components[0].SourceRoots = append(registry.Components[0].SourceRoots, "internal/shared-runtime")
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/shared-runtime")
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/shared-runtime/runtime.go",
-		"deploy/releases/api/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/shared-runtime/runtime.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
 		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"})), "shared source was not serialized to the selected intent: %+v", plan.Releases)
 }
@@ -250,85 +222,59 @@ func TestManifestChangeAlsoRequiresSameCommitIntent(t *testing.T) {
 
 func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"cmd/fugue-api/main.go",
-		"deploy/releases/api/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"}))(t)
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	previous := current
 	previous.Generation = 1
 	previous.ExpectedPreviousConfigSHA = "3333333333333333333333333333333333333333"
 	previous.ExpectedPreviousManifestSHA = previous.ExpectedPreviousConfigSHA
 	previous.ExpectedPreviousOCIRevision = previous.ExpectedPreviousConfigSHA
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}))(t)
 	testkit.Requiref(t, !(!digestPattern.MatchString(bound.PlanDigest) || !digestPattern.MatchString(bound.Releases[0].IntentDigest)), "bound plan is missing canonical digests: %+v", bound)
-	if bound.Releases[0].Artifact.Repository != "ghcr.io/example/fugue-api" || bound.Releases[0].Concurrency != "fugue-production-api" {
-		t.Fatalf("bound plan lost static release mechanics: %+v", bound.Releases[0])
-	}
+	testkit.Requiref(t, !(bound.Releases[0].Artifact.Repository != "ghcr.io/example/fugue-api" || bound.Releases[0].Concurrency != "fugue-production-api"), "bound plan lost static release mechanics: %+v", bound.Releases[0])
 	current.Generation = 4
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}); err == nil {
-		t.Fatal("non-consecutive production atom was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})), "non-consecutive production atom was accepted")
 }
 
 func TestBindIntentsUsesPriorComponentAtomAcrossUnrelatedCommits(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"}))(t)
 	priorComponentSHA := "3333333333333333333333333333333333333333"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: priorComponentSHA, ExpectedPreviousManifestSHA: priorComponentSHA, ExpectedPreviousOCIRevision: priorComponentSHA, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": priorComponentSHA}); err != nil {
-		t.Fatalf("unrelated commits incorrectly broke the component predecessor binding: %v", err)
-	}
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}); err == nil {
-		t.Fatal("wrong previous component atom was accepted")
-	}
+	testkit.NoErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": priorComponentSHA})), "unrelated commits incorrectly broke the component predecessor binding")
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})), "wrong previous component atom was accepted")
 }
 
 func TestBindIntentsAllowsOneConsecutiveAttemptAgainstTheSameLKG(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	current := previous
 	current.Generation = 2
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"}))(t)
 	testkit.Requiref(t, !(len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG), "same-LKG attempt was not bound explicitly: %+v", bound.Releases)
 	current.ExpectedPreviousImageDigest = "sha256:" + strings.Repeat("c", 64)
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"}); err == nil {
-		t.Fatal("attempt with a changed LKG was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"})), "attempt with a changed LKG was accepted")
 }
 
 func TestBindIntentsAllowsExplicitFailedAtomSupersession(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "4444444444444444444444444444444444444444"}, SupersededIntents{"api": {failedSHA: previous}})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "4444444444444444444444444444444444444444"}, SupersededIntents{"api": {failedSHA: previous}}))(t)
 	if got := bound.Releases[0]; got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed atom supersession was not bound exactly: %+v", got)
 	}
 	current.SupersedesFailedConfigSHA = testSHA2
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "4444444444444444444444444444444444444444"}, SupersededIntents{"api": {failedSHA: previous}}); err == nil {
-		t.Fatal("wrong failed atom identity was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "4444444444444444444444444444444444444444"}, SupersededIntents{"api": {failedSHA: previous}})), "wrong failed atom identity was accepted")
 }
 
 func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"deploy/releases/api/intent.json",
-		"deploy/releases/telemetry/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json", "deploy/releases/telemetry/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	current := make(map[string]Intent, 2)
@@ -350,8 +296,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 		previousConfigSHA[component] = failedSHA
 		superseded[component] = map[string]Intent{failedSHA: prior}
 	}
-	bound, err := BindIntents(registry, plan, current, previous, previousConfigSHA, superseded)
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, current, previous, previousConfigSHA, superseded))(t)
 	testkit.Requiref(t, len(bound.Releases) == 2, "shared failed atom lost a component release: %+v", bound.Releases)
 	for _, release := range bound.Releases {
 		testkit.Requiref(t, !(release.SupersedesFailedConfigSHA != failedSHA || release.ExpectedPreviousConfigSHA != testSHA1), "component-scoped failed intent was not bound: %+v", release)
@@ -360,8 +305,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 
 func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -371,9 +315,8 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
 		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
 		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed preflight predecessor correction was not bound exactly: %+v", got)
@@ -381,21 +324,16 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 
 	wrongFailed := previous
 	wrongFailed.Generation = 1
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}}); err == nil {
-		t.Fatal("predecessor correction from a different failed intent was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "predecessor correction from a different failed intent was accepted")
 	current.ExpectedPreviousManifestSHA = staleSHA
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}}); err == nil {
-		t.Fatal("predecessor correction with split source identities was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}})), "predecessor correction with split source identities was accepted")
 }
 
 func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -405,9 +343,8 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
 		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
 		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: previous}})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: previous}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("live Guardian LKG repair was not bound exactly: %+v", got)
@@ -415,16 +352,13 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 
 	wrongFailed := previous
 	wrongFailed.Generation = 1
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}}); err == nil {
-		t.Fatal("live LKG repair from a different failed intent was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: wrongFailed}})), "live LKG repair from a different failed intent was accepted")
 }
 
 func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	liveSHA := "3333333333333333333333333333333333333333"
 	previousRepairSHA := "4444444444444444444444444444444444444444"
 	stable := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -437,9 +371,8 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 	current := stable
 	current.Generation = 4
 	current.SupersedesFailedConfigSHA = liveSHA
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
-		map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
+		map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}}))(t)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.SupersedesFailedConfigSHA != liveSHA || got.RetrySameLKG {
 		t.Fatalf("chained live workload repair was not bound exactly: %+v", got)
 	}
@@ -462,18 +395,14 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 
 func TestBindIntentsAllowsAbsentLKGRetry(t *testing.T) {
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"}))(t)
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}
 	current := previous
 	current.Generation = 2
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}))(t)
 	testkit.Requiref(t, !(len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG || bound.Releases[0].ExpectedPreviousPresent), "absent-LKG retry was not preserved: %+v", bound.Releases)
 	current.ExpectedPreviousConfigSHA = testSHA1
-	if _, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1}); err == nil {
-		t.Fatal("absent-LKG retry with a predecessor identity was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})), "absent-LKG retry with a predecessor identity was accepted")
 }
 
 func TestPublicRouteHealthProbeIsExactAndDataDriven(t *testing.T) {

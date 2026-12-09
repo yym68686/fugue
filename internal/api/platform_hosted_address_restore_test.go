@@ -81,9 +81,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			digest := "sha256:" + strings.Repeat("a", 64)
 			st := newStoreTestDatabase(t, fixture)
 			s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-restore-signing", BundleSigningKeyID: "key"})
-			policy := pc.NormalizePolicySnapshot(pc.PolicySnapshot{Scope: pc.GlobalScopeKey, Generation: "policy", DNSReadiness: &pc.DNSReadinessPolicy{
-				ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 1, MaxProbes: 10,
-			}})
+			policy := pc.NormalizePolicySnapshot(pc.PolicySnapshot{Scope: pc.GlobalScopeKey, Generation: "policy", DNSReadiness: &pc.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 1, MaxProbes: 10}})
 			policyDigest, err := pc.Digest(policy)
 			mustNoErr(t, err)
 			probe := pc.DNSReadinessProbe{EdgeID: "edge-a", EdgeGroupID: "cell-a", Address: "8.8.8.8", Hostname: "app.example.test", Path: "/", RouteDigest: digest}
@@ -100,8 +98,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 				}}}}
 			asJSON := func(v any) string {
 				t.Helper()
-				raw, err := json.Marshal(v)
-				mustNoErr(t, err)
+				raw := testkit.Must(json.Marshal(v))(t)
 				return string(raw)
 			}
 			var content map[string]any
@@ -124,9 +121,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			db := openStoreTestSQL(t, fixture)
 			insert := func(query string, args ...any) {
 				t.Helper()
-				if _, err := db.ExecContext(t.Context(), query, args...); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), query, args...)))
 			}
 			lane := platformsafety.ReleaseLaneKey(parent.ArtifactKind, parent.ScopeKey, "full")
 			insert(`INSERT INTO fugue_platform_artifact_releases

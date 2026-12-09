@@ -22,30 +22,10 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 		contentType string
 		contains    string
 	}{
-		{
-			name:        "button svg",
-			path:        "/button.svg",
-			contentType: "image/svg+xml; charset=utf-8",
-			contains:    "Deploy to",
-		},
-		{
-			name:        "yaml",
-			path:        "/openapi.yaml",
-			contentType: "application/yaml; charset=utf-8",
-			contains:    "openapi: 3.1.0",
-		},
-		{
-			name:        "json",
-			path:        "/openapi.json",
-			contentType: "application/json; charset=utf-8",
-			contains:    "\"openapi\": \"3.1.0\"",
-		},
-		{
-			name:        "docs",
-			path:        "/docs",
-			contentType: "text/html; charset=utf-8",
-			contains:    "/openapi.json",
-		},
+		{name: "button svg", path: "/button.svg", contentType: "image/svg+xml; charset=utf-8", contains: "Deploy to"},
+		{name: "yaml", path: "/openapi.yaml", contentType: "application/yaml; charset=utf-8", contains: "openapi: 3.1.0"},
+		{name: "json", path: "/openapi.json", contentType: "application/json; charset=utf-8", contains: "\"openapi\": \"3.1.0\""},
+		{name: "docs", path: "/docs", contentType: "text/html; charset=utf-8", contains: "/openapi.json"},
 	}
 
 	for _, tt := range tests {

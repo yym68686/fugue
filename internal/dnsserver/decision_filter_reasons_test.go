@@ -129,9 +129,7 @@ func TestDecisionPhysicalFilterReasonsReplayNewAndHistoricalReceipts(t *testing.
 			found = true
 		}
 	}
-	if !found {
-		t.Fatal("new receipt still misreports physical rejection", receipt.Records)
-	}
+	testkit.Require(t, found, "new receipt still misreports physical rejection", receipt.Records)
 	if replay, err := ReplayDNSDecision(receipt); err != nil || !replay.Matched {
 		t.Fatal("new diagnostic did not replay", err)
 	}
@@ -151,7 +149,5 @@ func TestDecisionPhysicalFilterReasonsReplayNewAndHistoricalReceipts(t *testing.
 	input.FilterReasonsVersion = dnsDecisionFilterReasonsVersion + 1
 	receipt.ReplayInput, _ = json.Marshal(input)
 	receipt.EvidenceDigest = dnsDecisionDigest(receipt)
-	if _, err := ReplayDNSDecision(receipt); err == nil {
-		t.Fatal("unknown diagnostic version accepted")
-	}
+	testkit.WantErr(t, testkit.Err(ReplayDNSDecision(receipt)), "unknown diagnostic version accepted")
 }

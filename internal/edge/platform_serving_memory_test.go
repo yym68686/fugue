@@ -27,19 +27,15 @@ func servingMemoryFixture(tb testing.TB) (*Service, model.EdgeRouteBundle, model
 			UpstreamURL: "http://origin:8080", TLSPolicy: model.EdgeRouteTLSPolicyPlatform,
 		})
 	}
-	compiled, err := platformconfig.Compile(req)
-	testkit.NoErr(tb, err)
-	projection, err := routeartifact.Project(compiled.RouteArtifact)
-	testkit.NoErr(tb, err)
-	bundle, err := routeartifact.MaterializeSnapshotForGroup(projection, "edge-group-test")
-	testkit.NoErr(tb, err)
+	compiled := testkit.Must(platformconfig.Compile(req))(tb)
+	projection := testkit.Must(routeartifact.Project(compiled.RouteArtifact))(tb)
+	bundle := testkit.Must(routeartifact.MaterializeSnapshotForGroup(projection, "edge-group-test"))(tb)
 	now := time.Now().UTC()
 	bundle.GeneratedAt, bundle.ValidUntil = now, now.Add(time.Hour)
 	s := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-test", CachePath: filepath.Join(tb.TempDir(), "routes.json"), CaddyEnabled: true}, nil)
 	s.recordSyncSuccess(bundle, "", now, false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
-	raw, err := json.Marshal(cacheFile{Version: cacheFileVersion, Bundle: bundle})
-	testkit.NoErr(tb, err)
+	raw := testkit.Must(json.Marshal(cacheFile{Version: cacheFileVersion, Bundle: bundle}))(tb)
 	testkit.NoErr(tb, os.WriteFile(s.Config.CachePath, raw, 0600))
 	return s, bundle, projection
 }
@@ -51,8 +47,7 @@ func BenchmarkServingValidationCycle(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		verified, err := preparePlatformServingProjection(projection, s.Config.EdgeGroupID)
-		testkit.NoErr(b, err)
+		verified := testkit.Must(preparePlatformServingProjection(projection, s.Config.EdgeGroupID))(b)
 		for range 4 {
 			testkit.NoErr(b, s.validatePlatformServingBundle(bundle, verified))
 		}
@@ -63,8 +58,7 @@ func TestServingProjectionReuseRechecksLiveState(t *testing.T) {
 	for _, change := range []string{"bundle", "index", "disk", "duplicate"} {
 		t.Run(change, func(t *testing.T) {
 			s, bundle, projection := servingMemoryFixture(t)
-			verified, err := preparePlatformServingProjection(projection, s.Config.EdgeGroupID)
-			mustNoErr(t, err)
+			verified := testkit.Must(preparePlatformServingProjection(projection, s.Config.EdgeGroupID))(t)
 			testkit.NoErr(t, s.validatePlatformServingBundle(bundle, verified))
 			switch change {
 			case "bundle":
@@ -78,9 +72,7 @@ func TestServingProjectionReuseRechecksLiveState(t *testing.T) {
 				cached := cacheFile{Version: cacheFileVersion, Bundle: bundle}
 				cached.Bundle.Signature = "corrupted-with-same-version"
 				raw, _ := json.Marshal(cached)
-				if err = os.WriteFile(s.Config.CachePath, raw, 0600); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, os.WriteFile(s.Config.CachePath, raw, 0600))
 			case "duplicate":
 				s.bundle.Routes[1] = s.bundle.Routes[0]
 			}

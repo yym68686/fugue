@@ -26,26 +26,18 @@ func TestSchemaStartupWithOccupiedServingTables(t *testing.T) {
 		t.Fatal("remote host overrides are not allowed")
 	}
 	ctx := context.Background()
-	if err := migrateSchema(ctx, dsn); err != nil {
-		t.Fatal("initial installation:", err)
-	}
-	db, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	testkit.NoErr(t, migrateSchema(ctx, dsn), "initial installation")
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
-	tx, err := db.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	// An open reader of the archive epoch, and ordinary concurrent writes
 	// against routes, release lanes, current consumer receipts and LKG rows.
-	if _, err = tx.ExecContext(ctx, "SELECT epoch FROM fugue_platform_input_archive_control WHERE singleton"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.ExecContext(ctx, `LOCK TABLE fugue_platform_artifacts, fugue_platform_artifact_releases,
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, "SELECT epoch FROM fugue_platform_input_archive_control WHERE singleton")))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `LOCK TABLE fugue_platform_artifacts, fugue_platform_artifact_releases,
 		fugue_platform_release_lanes, fugue_platform_lkg_snapshots, fugue_platform_lkg_snapshot_history,
 		fugue_platform_consumer_instances, fugue_platform_shadow_consumers,
-		fugue_platform_expected_consumer_sets IN ROW EXCLUSIVE MODE`); err != nil {
-		t.Fatal(err)
-	}
+		fugue_platform_expected_consumer_sets IN ROW EXCLUSIVE MODE`)))
 	scope := func() (int, error) {
 		var count int
 		e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger WHERE tgname='fugue_retired_consumer_root'
@@ -55,9 +47,7 @@ func TestSchemaStartupWithOccupiedServingTables(t *testing.T) {
 	if n, e := scope(); e != nil || n != 5 {
 		t.Fatalf("unexpected consumer guards before replay: %d,%v", n, e)
 	}
-	if err = migrateSchema(ctx, dsn); err != nil {
-		t.Fatal("startup during serving:", err)
-	}
+	testkit.NoErr(t, migrateSchema(ctx, dsn), "startup during serving")
 	if n, e := scope(); e != nil || n != 5 {
 		t.Fatalf("consumer guards after replay: %d,%v", n, e)
 	}

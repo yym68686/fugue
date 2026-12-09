@@ -77,7 +77,5 @@ func TestDNSContentCompactionRetainsSignedTransitionValidation(t *testing.T) {
 	after, err := platformconfig.Digest(a.Content)
 	testkit.Require(t, !(err != nil || before != after), "signed digest changed", err)
 	testkit.Require(t, platformsafety.EvaluateArtifactIntegrity(a, celldns.Keys()).Pass, "signature changed")
-	if _, err := cellpublication.VerifyDNSArtifact(a, celldns.Keys()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cellpublication.VerifyDNSArtifact(a, celldns.Keys())))
 }

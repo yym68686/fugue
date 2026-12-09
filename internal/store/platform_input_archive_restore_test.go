@@ -75,8 +75,7 @@ func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t
 				t.Fatal("restore changed immutable recovery metadata", err)
 			}
 			objects.failGet = true
-			got, err := s.GetPlatformCompilerInput(digest)
-			mustNoErr(t, err)
+			got := testkit.Must(s.GetPlatformCompilerInput(digest))(t)
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("restore changed the original canonical bytes", actual, err)
 			}
@@ -143,9 +142,7 @@ func TestCompilerInputArchiveHotRestoreDoesNotOverwriteConflictingStaging(t *tes
 	s := archiveTestStore(t)
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
 	conflict := []byte("synthetic conflicting stage")
-	if _, err := s.db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,$2,$3,$4)`, digest, inputChunkBatchSize, sharedHash(sha256.Sum256(conflict)), conflict); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,$2,$3,$4)`, digest, inputChunkBatchSize, sharedHash(sha256.Sum256(conflict)), conflict)))
 	if got, err := restoreCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget}); err == nil || got.Applied {
 		t.Fatal("conflicting staging was accepted", got, err)
 	}
@@ -172,16 +169,12 @@ func TestCompilerInputArchiveHotRestoreResumesAcrossCompressionChanges(t *testin
 	alternate.Write([]byte{1, 0, 0, 0, 0})
 	z, err := zlib.NewWriterLevel(&alternate, zlib.BestCompression)
 	mustNoErr(t, err)
-	if _, err = z.Write(raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(z.Write(raw)))
 	testkit.NoErr(t, z.Close())
 	stored := alternate.Bytes()
 	binary.BigEndian.PutUint32(stored[1:5], uint32(len(raw)))
 	testkit.Require(t, !bytes.Equal(stored, original), "fixture did not produce a different valid compression")
-	if _, err = s.db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,0,$2,$3)`, digest, sharedHash(sha256.Sum256(stored)), stored); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,0,$2,$3)`, digest, sharedHash(sha256.Sum256(stored)), stored)))
 	if got, err := restoreCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget}); err != nil || !got.Applied {
 		t.Fatal("valid differently compressed staging was not reusable", got, err)
 	}
@@ -194,22 +187,16 @@ func TestCompilerInputArchiveHotRestoreResumesAcrossCompressionChanges(t *testin
 func TestCompilerInputArchiveHotRestoreRequiresOriginalWholeDigest(t *testing.T) {
 	s := archiveTestStore(t)
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
-	m, _, err := verifiedArchiveSource(t.Context(), s.db, digest)
-	mustNoErr(t, err)
-	archive, err := compilerInputArchiveManifest(t.Context(), s.db, m, backend, "routed")
-	mustNoErr(t, err)
+	m, _ := testkit.Must2(verifiedArchiveSource(t.Context(), s.db, digest))(t)
+	archive := testkit.Must(compilerInputArchiveManifest(t.Context(), s.db, m, backend, "routed"))(t)
 	first := archive.Segments[0]
-	z, err := gzip.NewReader(bytes.NewReader(objects.objects[first.Key]))
-	mustNoErr(t, err)
-	raw, err := io.ReadAll(z)
-	mustNoErr(t, err)
+	z := testkit.Must(gzip.NewReader(bytes.NewReader(objects.objects[first.Key])))(t)
+	raw := testkit.Must(io.ReadAll(z))(t)
 	testkit.NoErr(t, z.Close())
 	raw[0] ^= 1
 	var compressed bytes.Buffer
 	w := gzip.NewWriter(&compressed)
-	if _, err = w.Write(raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(w.Write(raw)))
 	testkit.NoErr(t, w.Close())
 	stored := compressed.Bytes()
 	rawHash, storedHash := sharedHash(sha256.Sum256(raw)), sharedHash(sha256.Sum256(stored))
@@ -218,9 +205,7 @@ func TestCompilerInputArchiveHotRestoreRequiresOriginalWholeDigest(t *testing.T)
 	// Keep every segment independently self-consistent, but make the full
 	// stream differ from the immutable original digest. Segment-only checks
 	// must not be sufficient to publish the new local route.
-	if _, err = s.db.Exec(`UPDATE fugue_platform_input_archive_segments SET object_key=$2,segment_hash=$3,stored_hash=$4,stored_bytes=$5 WHERE content_hash=$1 AND ordinal=0`, digest, key, rawHash, storedHash, len(stored)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_archive_segments SET object_key=$2,segment_hash=$3,stored_hash=$4,stored_bytes=$5 WHERE content_hash=$1 AND ordinal=0`, digest, key, rawHash, storedHash, len(stored))))
 	if got, err := restoreCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget}); !errors.Is(err, ErrConflict) || got.Applied {
 		t.Fatal("self-consistent segment corruption bypassed the original digest", got, err)
 	}

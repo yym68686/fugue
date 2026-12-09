@@ -31,9 +31,7 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query)))
 	}
 	exec(appObservationSchema)
 	exec(`
@@ -65,9 +63,7 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 		"DELETE FROM fugue_automation_shadow.app_observations_v1",
 		"SELECT fugue_automation_shadow.invalidate_app_observation_v1()",
 	} {
-		if _, err := worker.ExecContext(ctx, query); err == nil {
-			t.Fatalf("worker can bypass the read projection: %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(worker.ExecContext(ctx, query)), "worker can bypass the read projection: %s", query)
 	}
 	reader := PostgresApps{DB: worker}
 	assertMissing := func() {
@@ -117,13 +113,10 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	t.Cleanup(func() { _ = state.Close() })
 	testkit.NoErr(t, state.BootstrapSchema())
 	testkit.NoErr(t, state.ReconcileAutomationShadowApps(ctx), "Controller without the worker schema")
-	admin, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	admin := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer admin.Close()
-	if _, err := admin.ExecContext(ctx, appObservationSchema); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, appObservationSchema)))
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `
 		INSERT INTO public.fugue_tenants(id,name,slug,status,created_at,updated_at)
 		VALUES ('tenant','Tenant','tenant','active',now(),now());
 		INSERT INTO public.fugue_projects(id,tenant_id,name,slug,created_at,updated_at)
@@ -138,9 +131,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 		SELECT 'policy-' || id, tenant_id, project_id, 'Policy for ' || id,
 		       'app_recovery','user','app',id,'shadow','[{"id":"rule"}]',1,now(),now()
 		FROM public.fugue_apps;
-	`); err != nil {
-		t.Fatal(err)
-	}
+	`)))
 	peer := store.New(dsn)
 	t.Cleanup(func() { _ = peer.Close() })
 	testkit.NoErr(t, peer.BootstrapSchema())
@@ -163,22 +154,16 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 		}
 	}
 
-	lock, err := admin.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	lock := testkit.Must(admin.BeginTx(ctx, nil))(t)
 	defer lock.Rollback()
-	if _, err := lock.ExecContext(ctx, "SELECT 1 FROM fugue_automation_shadow.app_observation_scan_v1 FOR UPDATE"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(lock.ExecContext(ctx, "SELECT 1 FROM fugue_automation_shadow.app_observation_scan_v1 FOR UPDATE")))
 	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx))
 	assertIDs(0, nil, nil)
 	testkit.NoErr(t, lock.Rollback())
 
-	appLock, err := admin.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	appLock := testkit.Must(admin.BeginTx(ctx, nil))(t)
 	defer appLock.Rollback()
-	if _, err := appLock.ExecContext(ctx, "UPDATE public.fugue_apps SET updated_at=now() WHERE id='app-02'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(appLock.ExecContext(ctx, "UPDATE public.fugue_apps SET updated_at=now() WHERE id='app-02'")))
 	if err := state.ReconcileAutomationShadowApps(ctx); err == nil || !strings.Contains(err.Error(), "failed for 1 app(s)") {
 		t.Fatalf("projection should report just the invalid record: %v", err)
 	}
@@ -186,9 +171,7 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 	testkit.NoErr(t, appLock.Commit())
 	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx), "replacement did not start on the next page")
 	assertIDs(15, []string{"app-17"}, []string{"app-01", "app-02"})
-	if _, err := admin.ExecContext(ctx, `UPDATE public.fugue_apps SET spec_json='{"replicas":1}' WHERE id='app-01'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `UPDATE public.fugue_apps SET spec_json='{"replicas":1}' WHERE id='app-01'`)))
 	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx))
 	assertIDs(17, []string{"app-01", "app-02", "app-17"}, nil)
 }

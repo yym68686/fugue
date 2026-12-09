@@ -38,8 +38,7 @@ func TestAppMailDNSAnswersJoinTXTChunksAndIgnoreCNAMEChainTargets(t *testing.T) 
 		"foreign.example.test. 60 IN TXT \"forged\"",
 		"_key.app.apps.example.test. 60 IN CNAME foreign.example.test.",
 	} {
-		rr, err := dns.NewRR(text)
-		testkit.NoErr(t, err)
+		rr := testkit.Must(dns.NewRR(text))(t)
 		response.Answer = append(response.Answer, rr)
 	}
 	values, err := dnsAnswerValues(response, "_key.app.apps.example.test", "TXT")
@@ -47,9 +46,7 @@ func TestAppMailDNSAnswersJoinTXTChunksAndIgnoreCNAMEChainTargets(t *testing.T) 
 	for len(response.Answer) < 40 {
 		response.Answer = append(response.Answer, response.Answer[0])
 	}
-	if _, err := dnsAnswerValues(response, "_key.app.apps.example.test", "TXT"); err == nil {
-		t.Fatal("unbounded answers accepted")
-	}
+	testkit.WantErr(t, testkit.Err(dnsAnswerValues(response, "_key.app.apps.example.test", "TXT")), "unbounded answers accepted")
 }
 
 func TestAppMailDNSObservationIsBoundedAndNeverTreatsResolverFailureAsReady(t *testing.T) {

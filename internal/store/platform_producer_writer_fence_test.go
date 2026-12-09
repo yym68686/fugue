@@ -31,9 +31,7 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 	defer cancel()
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, q, args...)))
 	}
 	apiName, guardianName := model.NewID("producer_api"), model.NewID("producer_guardian")
 	for _, name := range []string{apiName, guardianName} {
@@ -49,11 +47,9 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 	exec(`INSERT INTO fugue_platform_ownership.writer VALUES ('publication','api',1,$1,$2),('offline-recovery','api',1,$1,$2)`, apiName, guardianName)
 	connect := func(name string) *Store {
 		t.Helper()
-		parsed, err := url.Parse(address)
-		mustNoErr(t, err)
+		parsed := testkit.Must(url.Parse(address))(t)
 		parsed.User = url.UserPassword(name, routeHandoffFixturePassword)
-		db, err := sql.Open("pgx", parsed.String())
-		mustNoErr(t, err)
+		db := testkit.Must(sql.Open("pgx", parsed.String()))(t)
 		t.Cleanup(func() { _ = db.Close() })
 		role := quotePostgresIntegrationIdentifier(t, name)
 		exec(`GRANT USAGE ON SCHEMA fugue_platform_ownership TO ` + role)
@@ -64,12 +60,8 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 		return s
 	}
 	api, guardian := connect(apiName), connect(guardianName)
-	if _, err := api.db.ExecContext(ctx, `UPDATE fugue_platform_ownership.writer SET owner = 'guardian'`); err == nil {
-		t.Fatal("API can rewrite its own owner record")
-	}
-	if _, err := guardian.db.ExecContext(ctx, `SELECT fugue_platform_ownership.transfer_v1('publication',1,'api','guardian',$1)`, "sha256:"+strings.Repeat("f", 64)); err == nil {
-		t.Fatal("Guardian can assign itself owner")
-	}
+	testkit.WantErr(t, testkit.Err(api.db.ExecContext(ctx, `UPDATE fugue_platform_ownership.writer SET owner = 'guardian'`)), "API can rewrite its own owner record")
+	testkit.WantErr(t, testkit.Err(guardian.db.ExecContext(ctx, `SELECT fugue_platform_ownership.transfer_v1('publication',1,'api','guardian',$1)`, "sha256:"+strings.Repeat("f", 64))), "Guardian can assign itself owner")
 	roll := func(lane, from, to, receipt string, epoch int64, want sql.NullInt64) {
 		t.Helper()
 		var got sql.NullInt64

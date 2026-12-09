@@ -22,29 +22,17 @@ func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {
 	beforeGeneration := trafficepoch.EdgeRouteGeneration(route)
 	provenance := edgeRouteObservationTestProvenance()
 
-	routes := finalizeEdgeRouteDecisions(
-		[]model.EdgeRouteBinding{route},
-		map[string]model.App{app.ID: app},
-		map[string]managedAppObservationProvenance{app.ID: provenance},
-	)
+	routes := finalizeEdgeRouteDecisions([]model.EdgeRouteBinding{route}, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	testkit.Requiref(t, !(len(routes) != 1 || !strings.HasPrefix(routes[0].DecisionID, "decision_")), "expected decision id, got %+v", routes)
 	decisionID := routes[0].DecisionID
 	routes[0].DecisionID = ""
-	if !reflect.DeepEqual(routes[0], before) {
-		t.Fatalf("observability changed route behavior\nbefore=%+v\nafter=%+v", before, routes[0])
-	}
+	testkit.Requiref(t, reflect.DeepEqual(routes[0], before), "observability changed route behavior\nbefore=%+v\nafter=%+v", before, routes[0])
 	routes[0].DecisionID = decisionID
 	if got := trafficepoch.EdgeRouteGeneration(routes[0]); got != beforeGeneration {
 		t.Fatalf("decision metadata changed route generation: before=%s after=%s", beforeGeneration, got)
 	}
-	repeated := finalizeEdgeRouteDecisions(
-		[]model.EdgeRouteBinding{route},
-		map[string]model.App{app.ID: app},
-		map[string]managedAppObservationProvenance{app.ID: provenance},
-	)
-	if repeated[0].DecisionID != decisionID {
-		t.Fatalf("decision id is not stable: first=%s repeated=%s", decisionID, repeated[0].DecisionID)
-	}
+	repeated := finalizeEdgeRouteDecisions([]model.EdgeRouteBinding{route}, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
+	testkit.Requiref(t, repeated[0].DecisionID == decisionID, "decision id is not stable: first=%s repeated=%s", decisionID, repeated[0].DecisionID)
 }
 
 func TestEdgeRouteDecisionProvenanceDistinguishesIncidentClasses(t *testing.T) {
@@ -117,13 +105,7 @@ func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) 
 	app := edgeRouteObservationTestApp("deploying", "op_sensitive_value")
 	provenance := edgeRouteObservationTestProvenance()
 	provenance.evidence.AppObservationKey = "registry.example/private/image:secret"
-	provenance.sequence = managedAppObservationSequence{
-		RefreshStarted:   10,
-		ManagedAppsRead:  11,
-		KubeSnapshotRead: 12,
-		DurableAppsRead:  13,
-		RefreshCompleted: 14,
-	}
+	provenance.sequence = managedAppObservationSequence{RefreshStarted: 10, ManagedAppsRead: 11, KubeSnapshotRead: 12, DurableAppsRead: 13, RefreshCompleted: 14}
 	route := edgeRouteObservationTestRoute()
 	route.DeploymentGeneration = "deployment_op_sensitive_value"
 	route.DecisionID = edgeRouteDecisionID(edgeRouteDecisionMaterialFor(app, route, provenance))
@@ -173,9 +155,7 @@ func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
 	if got := strings.Count(output.String(), `"event_type":"edge_route_decision"`); got != 2 {
 		t.Fatalf("invariant decision material was deduplicated: got %d events: %s", got, output.String())
 	}
-	if !strings.Contains(output.String(), `"invariant_violations_json":"[\"current_image_mismatch\",\"image_missing\"]"`) {
-		t.Fatalf("missing persistable invariant material: %s", output.String())
-	}
+	testkit.Requiref(t, strings.Contains(output.String(), `"invariant_violations_json":"[\"current_image_mismatch\",\"image_missing\"]"`), "missing persistable invariant material: %s", output.String())
 	testkit.Requiref(t, reflect.DeepEqual(bundle, before), "persistence logging changed route/bundle behavior: before=%+v after=%+v", before, bundle)
 }
 
@@ -204,17 +184,8 @@ func edgeRouteObservationTestApp(phase, operationID string) model.App {
 		ID:        "app_observation",
 		TenantID:  "tenant_observation",
 		ProjectID: "project_observation",
-		Spec: model.AppSpec{
-			Image:     "registry/new",
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
-		Status: model.AppStatus{
-			Phase:            phase,
-			CurrentRuntimeID: model.DefaultManagedRuntimeID,
-			CurrentReplicas:  1,
-			LastOperationID:  operationID,
-		},
+		Spec:      model.AppSpec{Image: "registry/new", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:    model.AppStatus{Phase: phase, CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1, LastOperationID: operationID},
 	}
 }
 

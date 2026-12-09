@@ -2,6 +2,7 @@ package imagebilling
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"io"
 	"log"
 	"sync/atomic"
@@ -37,9 +38,7 @@ func TestBillingImageStorageRefreshSchedulerDebouncesRapidRequests(t *testing.T)
 	}
 
 	time.Sleep(80 * time.Millisecond)
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected one debounced refresh, got %d", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected one debounced refresh, got")
 }
 
 func TestBillingImageStorageRefreshSchedulerRunsTrailingRefreshAfterInFlightRequest(t *testing.T) {
@@ -79,7 +78,5 @@ func TestBillingImageStorageRefreshSchedulerRunsTrailingRefreshAfterInFlightRequ
 
 	release <- struct{}{}
 	time.Sleep(50 * time.Millisecond)
-	if got := calls.Load(); got != 2 {
-		t.Fatalf("expected two refreshes after trailing schedule, got %d", got)
-	}
+	testkit.Equal(t, calls.Load(), 2, "expected two refreshes after trailing schedule, got")
 }

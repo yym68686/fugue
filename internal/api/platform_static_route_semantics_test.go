@@ -36,8 +36,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			testkit.Require(t, !(err != nil || firstErr != nil || againErr != nil || firstDigest == "" || againDigest != firstDigest), "fixed input is not deterministic", err)
 			changed := static
 			changed.TTL = 300
-			next, err := projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil)
-			mustNoErr(t, err)
+			next := testkit.Must(projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil))(t)
 			testkit.Require(t, !(next.Intent.Generation == first.Intent.Generation || next.Intent.Routes[0].TTL != 300 || !reflect.DeepEqual(first.Policy, next.Policy)), "TTL update did not version intent independently", next.Intent)
 			// A business app owning the same hostname must not inherit static placement
 			// metadata merely because it appears in the signed base's platform list.
@@ -49,8 +48,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			owned.Routes[0].TargetGroupMode = model.EdgeRouteIntentGroupModeAllGroups
 			owned.Routes[0].PinnedEdgeGroupID = ""
 			apps := map[string]model.App{"app": {ID: "app", TenantID: "tenant", Spec: model.AppSpec{RuntimeID: "runtime", Replicas: 1}}}
-			business, err := projectBusinessRouteDraft(owned, apps, apps, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil)
-			mustNoErr(t, err)
+			business := testkit.Must(projectBusinessRouteDraft(owned, apps, apps, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil))(t)
 			if business.Intent.Routes[0].TTL != 0 || business.Intent.Routes[0].EdgeGroupMode != "all_healthy" {
 				b, _ := json.Marshal(business.Intent.Routes[0])
 				t.Fatal("static fields leaked into business-owned intent", string(b))

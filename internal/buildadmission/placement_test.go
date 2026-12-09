@@ -34,9 +34,7 @@ func TestEvaluatePlacementRequiresEligibleAllocationAbovePreviousOOM(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key := oomHistoryKey(app, OOMInputFingerprint(source, spec))
-			raw, err := json.Marshal(OOMHistory{Version: 1, BuilderOOMObservation: sourceimport.BuilderOOMObservation{
-				MemoryLimitBytes: limit, WorkloadProfile: tc.profile,
-			}})
+			raw, err := json.Marshal(OOMHistory{Version: 1, BuilderOOMObservation: sourceimport.BuilderOOMObservation{MemoryLimitBytes: limit, WorkloadProfile: tc.profile}})
 			testkit.NoErr(t, err)
 			admission := New(memoryCheckpoints{key: raw}, nil)
 			called := false
@@ -45,9 +43,7 @@ func TestEvaluatePlacementRequiresEligibleAllocationAbovePreviousOOM(t *testing.
 					called = true
 					deadline, bounded := ctx.Deadline()
 					testkit.Requiref(t, !(strategy != tc.strategy || stateful || previous != limit || !bounded || time.Until(deadline) > 8*time.Second), "unexpected probe input: %q %v %d, deadline %v", strategy, stateful, previous, deadline)
-					return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{
-						Eligible: tc.eligible, Allocation: model.BuilderResourceSnapshot{MemoryBytes: tc.allocation},
-					}}}, tc.probeErr
+					return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{Eligible: tc.eligible, Allocation: model.BuilderResourceSnapshot{MemoryBytes: tc.allocation}}}}, tc.probeErr
 				})
 			testkit.Requiref(t, !(!errors.Is(err, tc.wantErr) || called != (tc.strategy != "") || (reject != nil) != tc.wantReject), "called=%t rejection=%v error=%v", called, reject, err)
 			testkit.Requiref(t, !(reject != nil && (reject.PreviousOOMBytes != limit || reject.AllocatedBytes != tc.allocation)), "unexpected rejection evidence: %+v", reject)

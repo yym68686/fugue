@@ -64,17 +64,11 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 			testkit.Requiref(t, !(err != nil || got != want[route.Hostname+route.PathPrefix]), "candidate differs from group compiler: %s %s %s", group, route.Hostname, route.PathPrefix)
 			switch route.PathPrefix {
 			case "/disabled", "/offline":
-				if route.Status == model.EdgeRouteStatusActive || route.UpstreamURL != "" || len(route.Upstreams) != 0 {
-					t.Fatal("unavailable route regained an upstream")
-				}
+				testkit.Require(t, !(route.Status == model.EdgeRouteStatusActive || route.UpstreamURL != "" || len(route.Upstreams) != 0), "unavailable route regained an upstream")
 			case "/api":
-				if route.Streaming || route.CachePolicyID != "assets" || route.RuntimeClusterNode != "node" || route.ServicePort != 8081 || len(route.RequestBodyPolicies) != 1 {
-					t.Fatalf("child behavior lost: %+v", route)
-				}
+				testkit.Requiref(t, !(route.Streaming || route.CachePolicyID != "assets" || route.RuntimeClusterNode != "node" || route.ServicePort != 8081 || len(route.RequestBodyPolicies) != 1), "child behavior lost: %+v", route)
 			default:
-				if !route.Streaming {
-					t.Fatal("default streaming changed")
-				}
+				testkit.Require(t, route.Streaming, "default streaming changed")
 			}
 			testkit.Require(t, !(route.Hostname == "weighted.example.test" && (len(route.Upstreams) != 2 || route.Upstreams[0].Status != model.EdgeRouteStatusActive || route.Upstreams[0].Weight != 80 || route.Upstreams[1].Weight != 20)), "weighted eligibility lost")
 			testkit.Require(t, !(route.Hostname == "nocache.example.test" && route.CachePolicyID != ""), "disabled cache remained active")

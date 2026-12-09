@@ -14,8 +14,7 @@ import (
 func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testing.T) {
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	now := time.Now().UTC()
-	node, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Status: "healthy", Healthy: true})
-	mustNoErr(t, err)
+	node := testkit.Must(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Status: "healthy", Healthy: true}))(t)
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	testkit.Require(t, ok, "missing source identity")
 	candidate := model.EdgeDNSAnswerCandidate{IP: "93.184.216.34", EdgeID: "edge-a", EdgeGroupID: "edge-group-a", Country: "aa", Weight: 100, Healthy: true, RouteReady: true, TLSReady: true, DNSEligible: true, ServingGeneration: "legacy-serving", Score: 125}

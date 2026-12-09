@@ -212,9 +212,7 @@ func TestColdOfflineStopUsesNormalUIDBoundDeletionAndRetainsClaims(t *testing.T)
 					deletes++
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
-					if coldTestMap(body["preconditions"])["uid"] != "primary-uid" || body["gracePeriodSeconds"] != nil {
-						t.Fatal("source force deletion or missing UID", body)
-					}
+					testkit.Require(t, !(coldTestMap(body["preconditions"])["uid"] != "primary-uid" || body["gracePeriodSeconds"] != nil), "source force deletion or missing UID", body)
 					w.Write([]byte(`{}`))
 				default:
 					t.Error("unexpected source mutation/resource", r.Method, r.URL.Path)

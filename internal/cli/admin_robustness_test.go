@@ -14,11 +14,7 @@ func TestWriteRobustnessStatusShowsLKGServingConsumers(t *testing.T) {
 	status := model.RobustnessStatus{
 		GeneratedAt: time.Date(2026, 7, 9, 12, 0, 0, 0, time.UTC),
 		Pass:        true,
-		Checks: []model.RobustnessCheck{{
-			Name:     "platform_consumer_generation_inventory",
-			Pass:     true,
-			Severity: model.RobustnessSeverityInfo,
-		}},
+		Checks:      []model.RobustnessCheck{{Name: "platform_consumer_generation_inventory", Pass: true, Severity: model.RobustnessSeverityInfo}},
 		PlatformConsumers: []model.PlatformConsumerInstance{
 			{
 				ConsumerID:        "consumer-live",

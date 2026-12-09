@@ -123,7 +123,5 @@ func TestRouteDefaultsRetainSignedEdgeSelectionPolicy(t *testing.T) {
 	base, present, err := p.RouteDefaults()
 	testkit.Requiref(t, !(err != nil || !present || len(base.EdgeSelectionConstraints) != 1 || base.EdgeSelectionConstraints[0].Hostname != selection[0].Hostname), "signed Edge selection policy lost in producer projection: %+v %v", base, err)
 	selection[0].MinDistinctDomains = map[string]int{"country": 2}
-	if _, _, err := p.RouteDefaults(); err == nil {
-		t.Fatal("invalid signed Edge selection policy accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(p.RouteDefaults()), "invalid signed Edge selection policy accepted")
 }

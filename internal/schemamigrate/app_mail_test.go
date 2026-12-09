@@ -22,9 +22,7 @@ func TestAppMailMigrationPostgres(t *testing.T) {
 	testkit.NoErr(t, err)
 	defer control.Close()
 	schema := fmt.Sprintf("mail_schema_%d", time.Now().UnixNano())
-	if _, err = control.Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(control.Exec(`CREATE SCHEMA `+schema)))
 	defer control.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
 	query := u.Query()
 	query.Set("search_path", schema)
@@ -32,22 +30,16 @@ func TestAppMailMigrationPostgres(t *testing.T) {
 	db, err := sql.Open("pgx", u.String())
 	testkit.NoErr(t, err)
 	defer db.Close()
-	if _, err = db.Exec(`CREATE TABLE serving(id int PRIMARY KEY, body text);INSERT INTO serving VALUES(1,'retained')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE TABLE serving(id int PRIMARY KEY, body text);INSERT INTO serving VALUES(1,'retained')`)))
 	writer, err := db.Begin()
 	testkit.NoErr(t, err)
 	defer writer.Rollback()
-	if _, err = writer.Exec(`UPDATE serving SET body='still serving' WHERE id=1`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Exec(`UPDATE serving SET body='still serving' WHERE id=1`)))
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, MigrateAppMail(context.Background(), u.String()))
 	}
 	testkit.NoErr(t, writer.Commit())
-	if _, err = db.Exec(`INSERT INTO fugue_app_mail_bindings VALUES('app_test',1,'{"state":"revoked"}')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_app_mail_bindings VALUES('app_test',1,'{"state":"revoked"}')`)))
 	testkit.NoErr(t, MigrateAppMail(context.Background(), u.String()))
 	var state, serving string
 	if err = db.QueryRow(`SELECT body->>'state' FROM fugue_app_mail_bindings WHERE app_id='app_test'`).Scan(&state); err != nil || state != "revoked" {

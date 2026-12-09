@@ -73,8 +73,7 @@ func TestDNSAnswerStaticEdgeRequiresExplicitOwnedReadyRegistration(t *testing.T)
 
 func TestDNSAnswerStaticEdgeProbeFailureCannotUseOrdinaryHostProbe(t *testing.T) {
 	f, explain := dnsStaticEdgeTestFixture()
-	requirements, err := dnsAnswerStaticEdgeProbes(f, "app.example.test", explain, nil)
-	mustNoErr(t, err)
+	requirements := testkit.Must(dnsAnswerStaticEdgeProbes(f, "app.example.test", explain, nil))(t)
 	calls := 0
 	probes := probeDNSAnswerHostsWithStatic("app.example.test", []dnsAnswerCheckNode{{Answers: []string{"8.8.4.4"}}, {Answers: []string{"8.8.4.4"}}}, requirements, func(_ context.Context, p platformconfig.DNSReadinessProbe) dnsAnswerCheckHostProbe {
 		calls++

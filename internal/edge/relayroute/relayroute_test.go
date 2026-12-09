@@ -55,8 +55,7 @@ func TestOriginWindowAndSelector(t *testing.T) {
 
 func TestRelaySignedPolicy(t *testing.T) {
 	now := time.Unix(1500, 0)
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	testkit.NoErr(t, err)
+	pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	digest := "sha256:" + strings.Repeat("0", 64)
 	good := Policy{Schema: Schema, Generation: 1, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
 		Mode: "active", RelayPercent: 1, MaxConcurrent: 2,
@@ -77,9 +76,7 @@ func TestRelaySignedPolicy(t *testing.T) {
 	_ = json.Unmarshal(raw, &envelope)
 	envelope.Payload[0] = '['
 	raw, _ = json.Marshal(envelope)
-	if _, err := Verify(raw, pub, now); err == nil {
-		t.Fatal("tampered payload accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Verify(raw, pub, now)), "tampered payload accepted")
 	for _, change := range []func(*Policy){
 		func(p *Policy) { p.RelayPercent = 26 },
 		func(p *Policy) { p.Expires = now },
@@ -93,8 +90,6 @@ func TestRelaySignedPolicy(t *testing.T) {
 		bad.Endpoints = append([]Endpoint(nil), good.Endpoints...)
 		bad.Bindings = append([]Binding(nil), good.Bindings...)
 		change(&bad)
-		if _, err := Verify(sign(bad), pub, now); err == nil {
-			t.Fatalf("invalid policy accepted: %+v", bad)
-		}
+		testkit.WantErrf(t, testkit.Err(Verify(sign(bad), pub, now)), "invalid policy accepted: %+v", bad)
 	}
 }

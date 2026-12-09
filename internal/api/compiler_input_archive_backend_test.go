@@ -19,8 +19,7 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 	tenant, _ := db.CreateTenant("owner")
 	_, admin, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	_, owner, _ := db.CreateAPIKey(tenant.ID, "owner", []string{"storage.admin"})
-	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: "management-secret"})
-	mustNoErr(t, err)
+	secret := testkit.Must(db.SealObjectStorageSecret(model.DataBackendCredentials{Token: "management-secret"}))(t)
 	account := strings.Repeat("a", 32)
 	testkit.NoErr(t, db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}))
 	bucket := ""
@@ -41,9 +40,7 @@ func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.
 			}
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			bucket = body.Name
-			if !strings.HasPrefix(bucket, "fugue-platform-archive-") {
-				t.Error("archive bucket not isolated")
-			}
+			testkit.Check(t, strings.HasPrefix(bucket, "fugue-platform-archive-"), "archive bucket not isolated")
 		case strings.HasSuffix(path, "/lifecycle"):
 			result = map[string]any{"rules": []any{}}
 		case strings.HasSuffix(path, "/lock"):

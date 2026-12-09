@@ -24,9 +24,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
-	if _, err = holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290); UPDATE fugue_platform_input_archive_control SET writes_fenced=true WHERE singleton`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290); UPDATE fugue_platform_input_archive_control SET writes_fenced=true WHERE singleton`)))
 	snapshot, digest := chunkedInputFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -49,9 +47,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 		}
 	}
 	testkit.NoErr(t, holder.Commit())
-	if err = <-done; err != nil {
-		t.Fatal("queued writer did not continue in its original budget", err)
-	}
+	testkit.NoErr(t, <-done, "queued writer did not continue in its original budget")
 	var jsonRows, hotRows int
 	if err = s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1),(SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1)`, digest).Scan(&jsonRows, &hotRows); err != nil || jsonRows != 0 || hotRows == 0 {
 		t.Fatal("writer used stale pre-barrier fence state", jsonRows, hotRows, err)
@@ -80,9 +76,7 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
-	if _, err = holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`)))
 	changed := snapshot
 	changed.IntentGeneration += "-blocked"
 	blockedDigest, _ := platformconfig.RuntimeSnapshotDigest(changed)
@@ -98,9 +92,7 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, blockedDigest).Scan(&rows); err != nil || rows != 0 {
 		t.Fatal("canceled queued writer persisted bytes", rows, err)
 	}
-	if _, err = s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`, digest)))
 	if err = s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); !errors.Is(err, ErrConflict) {
 		t.Fatal("corrupt canonical local bytes were replaced or accepted", err)
 	}
@@ -126,15 +118,11 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 				settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: policy == "v4" || policy == "separated-budget-fallback"}
 			})
 			if fenced {
-				if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-					t.Fatal("arm actual database fence", err)
-				}
+				testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)), "arm actual database fence")
 			}
 			// Hide the old relation, retaining every fixture row for cleanup. New
 			// writers/readers must work without its name or any process cache.
-			if _, err := s.db.Exec(`ALTER TABLE fugue_platform_input_chunks RENAME TO fugue_platform_input_chunks_writer_hidden`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_input_chunks RENAME TO fugue_platform_input_chunks_writer_hidden`)))
 			t.Cleanup(func() {
 				if _, err := s.db.Exec(`ALTER TABLE fugue_platform_input_chunks_writer_hidden RENAME TO fugue_platform_input_chunks`); err != nil {
 					t.Error("restore disposable old relation", err)
@@ -167,21 +155,16 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("restart changed original full SHA", actual, err)
 			}
-			if err = restarted.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
-				t.Fatal("policy-disabled restart could not verify existing format", err)
-			}
+			testkit.NoErr(t, restarted.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest), "policy-disabled restart could not verify existing format")
 			// The shared contents table also stores signed artifact bodies. Input
 			// isolation must not indiscriminately prohibit their normal writes.
 			now := time.Now().UTC()
 			artifact := model.PlatformArtifact{Content: map[string]any{"normal_artifact": policy}, CreatedAt: now, UpdatedAt: now}
 			artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
 			mustNoErr(t, err)
-			artifactTx, err := db.BeginTx(t.Context(), nil)
-			mustNoErr(t, err)
+			artifactTx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 			defer artifactTx.Rollback()
-			if _, err = platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
-				t.Fatal("input fence blocked normal artifact payloads", err)
-			}
+			testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "input fence blocked normal artifact payloads")
 			testkit.NoErr(t, artifactTx.Commit())
 		})
 	}
@@ -225,9 +208,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, digest).Scan(&rows); err != nil || rows != 0 {
 		t.Fatal("policy toggle replaced the cold canonical representation", rows, err)
 	}
-	if _, err = copyCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget}); err != nil {
-		t.Fatal("explicit full-SHA hot preparation", err)
-	}
+	testkit.NoErr(t, testkit.Err(copyCompilerInputArchiveHot(t.Context(), s.db, objects, backend, CompilerInputArchiveHotOptions{Digest: digest, Apply: true, MaxStoredBytes: hotCopyTestBudget})), "explicit full-SHA hot preparation")
 	for _, chunks := range []bool{true, false} {
 		updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 			settings.Policy.CompilerInputChunks = chunks
@@ -236,9 +217,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 			t.Fatal("prepared input writer depended on archive", chunks, err)
 		}
 	}
-	if _, err = s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=decode('00','hex') WHERE content_hash=$1 AND ordinal=0`, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=decode('00','hex') WHERE content_hash=$1 AND ordinal=0`, digest)))
 	testkit.Require(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest) != nil, "normal writer concealed corrupt prepared bytes")
 	testkit.Require(t, reject.gets == 0, "corrupt local input was silently recovered", reject.gets)
 }

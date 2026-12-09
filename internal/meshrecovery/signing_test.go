@@ -11,12 +11,7 @@ import (
 
 func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
-	directory, err := SignPeerDirectory(PeerDirectory{
-		Generation: "meshgen-1",
-		Nodes: []MeshNode{
-			{NodeID: "node-a", MeshIP: "100.64.0.10"},
-		},
-	}, "signing-key", "key-1", time.Minute, now)
+	directory, err := SignPeerDirectory(PeerDirectory{Generation: "meshgen-1", Nodes: []MeshNode{{NodeID: "node-a", MeshIP: "100.64.0.10"}}}, "signing-key", "key-1", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.Requiref(t, directory.Signature != "", "expected signature")
 	testkit.NoErr(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)), "verify directory")
@@ -29,12 +24,7 @@ func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 
 func TestGenerationManifestSignatureExpiry(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
-	manifest, err := SignGenerationManifest(GenerationManifest{
-		Generation:     "meshgen-reset",
-		Mode:           GenerationModeReset,
-		LoginServer:    "https://mesh.example.test",
-		RejoinRequired: true,
-	}, "signing-key", "key-1", time.Minute, now)
+	manifest, err := SignGenerationManifest(GenerationManifest{Generation: "meshgen-reset", Mode: GenerationModeReset, LoginServer: "https://mesh.example.test", RejoinRequired: true}, "signing-key", "key-1", time.Minute, now)
 	testkit.NoErrf(t, err, "sign generation: %v", err)
 	if err := VerifyGenerationManifest(manifest, "signing-key", "key-1", now.Add(2*time.Minute)); !errors.Is(err, ErrExpiredManifest) {
 		t.Fatalf("expected expired manifest, got %v", err)
@@ -51,10 +41,7 @@ func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 	privateValue := "ed25519-private:" + base64.RawURLEncoding.EncodeToString(privateKey)
 	publicValue := "ed25519-public:" + base64.RawURLEncoding.EncodeToString(publicKey)
 
-	directory, err := SignPeerDirectory(PeerDirectory{
-		Generation: "meshgen-ed25519",
-		Nodes:      []MeshNode{{NodeID: "node-a"}},
-	}, privateValue, "key-ed25519", time.Minute, now)
+	directory, err := SignPeerDirectory(PeerDirectory{Generation: "meshgen-ed25519", Nodes: []MeshNode{{NodeID: "node-a"}}}, privateValue, "key-ed25519", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.NoErr(t, VerifyPeerDirectory(directory, publicValue, "key-ed25519", now), "verify directory with public key")
 	if _, err := SignPeerDirectory(directory, publicValue, "key-ed25519", time.Minute, now); !errors.Is(err, ErrUnsupportedSigningKey) {

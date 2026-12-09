@@ -50,8 +50,7 @@ func TestPrometheusMissingRequiredSeriesDegradesReport(t *testing.T) {
 	defer server.Close()
 	endpoint = server.URL
 	k := &kubeReader{client: server.Client(), publicClient: server.Client(), base: endpoint}
-	value, err := k.prometheus(context.Background(), livediagnostics.ProbeRequest{}, Collector{Service: &Service{Namespace: "system-test", Name: "metrics-test", Port: "http"}, Queries: map[string]string{"required": "absent_metric"}, RequiredQueries: []string{"required"}})
-	testkit.NoErr(t, err)
+	value := testkit.Must(k.prometheus(context.Background(), livediagnostics.ProbeRequest{}, Collector{Service: &Service{Namespace: "system-test", Name: "metrics-test", Port: "http"}, Queries: map[string]string{"required": "absent_metric"}, RequiredQueries: []string{"required"}}))(t)
 	partial, ok := value.(partialValue)
 	testkit.Requiref(t, !(!ok || !strings.Contains(strings.Join(partial.Gaps, ";"), "unavailable")), "missing evidence marked complete: %+v", value)
 }
@@ -66,8 +65,7 @@ func TestProcessSnapshotDeclaresMissingPermissionsAndDisabledAccounting(t *testi
 		testkit.NoErr(t, os.MkdirAll(filepath.Dir(filename), 0700))
 		testkit.NoErr(t, os.WriteFile(filename, []byte(value), 0600))
 	}
-	value, err := processSchedulingAt(context.Background(), livediagnostics.ProbeRequest{}, root)
-	testkit.NoErr(t, err)
+	value := testkit.Must(processSchedulingAt(context.Background(), livediagnostics.ProbeRequest{}, root))(t)
 	partial, ok := value.(partialValue)
 	testkit.Requiref(t, !(!ok || !strings.Contains(strings.Join(partial.Gaps, ";"), "accounting is disabled") || !strings.Contains(strings.Join(partial.Gaps, ";"), "io unavailable")), "unavailable counters were treated as zero: %+v", value)
 }
@@ -80,20 +78,16 @@ func TestCPUWindowRejectsRebootsAndCountsStealWithoutGuestDuplication(t *testing
 	}
 	a := makeEvidence(now, "boot-test", "cpu  100 0 20 100 0 0 0 10 50 0\ncpu0 0")
 	b := makeEvidence(now.Add(time.Second), "boot-test", "cpu  150 0 30 130 0 0 0 20 80 0\ncpu0 0")
-	summary, err := summarizeNodeWindow(a, b)
-	testkit.NoErr(t, err)
+	summary := testkit.Must(summarizeNodeWindow(a, b))(t)
 	testkit.Requiref(t, !(summary["cpu_tick_delta"] != uint64(100) || summary["cpu_time_percent"].(map[string]float64)["steal"] != 10), "wrong node window: %+v", summary)
 	b = makeEvidence(now.Add(time.Second), "different-boot", "cpu  150 0 30 130 0 0 0 20 80 0\ncpu0 0")
-	if _, err := summarizeNodeWindow(a, b); err == nil {
-		t.Fatal("mixed counters from different boot identities")
-	}
+	testkit.WantErr(t, testkit.Err(summarizeNodeWindow(a, b)), "mixed counters from different boot identities")
 }
 
 func TestProcessFaultWindowExcludesReusedAndRegressedCounters(t *testing.T) {
 	start := time.Unix(100, 0)
 	encode := func(source string, at time.Time, value any) livediagnostics.Evidence {
-		data, err := json.Marshal(value)
-		testkit.NoErr(t, err)
+		data := testkit.Must(json.Marshal(value))(t)
 		return livediagnostics.Evidence{Source: source, ObservedAt: at, Data: data}
 	}
 	before := []processFact{

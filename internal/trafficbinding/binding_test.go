@@ -17,12 +17,8 @@ func TestTrafficBindingRejectsMalformedAndAmbiguousScope(t *testing.T) {
 			switch mode {
 			case "neutral-cell":
 				b.EdgeGroupIDs = []string{"cell-a", "cell-b"}
-				if err := ValidateGroup(b, "cell-a", true); err != nil {
-					t.Fatal("exact neutral cell rejected", err)
-				}
-				if err := ValidateGroup(b, "cell-foreign", true); err == nil {
-					t.Fatal("neutral namespace bypassed signed cohort")
-				}
+				testkit.NoErr(t, ValidateGroup(b, "cell-a", true), "exact neutral cell rejected")
+				testkit.WantErr(t, ValidateGroup(b, "cell-foreign", true), "neutral namespace bypassed signed cohort")
 			case "unknown-schema":
 				b.Schema = "future"
 			case "zero-fence":

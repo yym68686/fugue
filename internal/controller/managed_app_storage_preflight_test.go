@@ -16,10 +16,7 @@ func TestValidatePersistentStorageClassMutationRejectsBoundClassChange(t *testin
 			http.NotFound(w, r)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"metadata": map[string]any{"name": "app-data"},
-			"spec":     map[string]any{"storageClassName": "longhorn", "volumeName": "pvc-bound"},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "app-data"}, "spec": map[string]any{"storageClassName": "longhorn", "volumeName": "pvc-bound"}})
 	}))
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-a"}

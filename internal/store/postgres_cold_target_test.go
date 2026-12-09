@@ -52,14 +52,10 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 			t.Fatalf("commit/retry %d: %v", i, err)
 		}
 	}
-	app, err := f.store.GetApp(f.app.ID)
-	mustNoErr(t, err)
+	app := testkit.Must(f.store.GetApp(f.app.ID))(t)
 	testkit.Require(t, !(app.Spec.RuntimeID != f.app.Spec.RuntimeID || app.Spec.Replicas != f.app.Spec.Replicas), "database commit overwrote application placement")
-	if _, err := f.store.CompleteManagedOperationWithResult(op.ID, "", "verified", &app.Spec, nil); err != nil {
-		t.Fatal(err)
-	}
-	service, err := f.store.GetBackingService(f.service.ID)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(f.store.CompleteManagedOperationWithResult(op.ID, "", "verified", &app.Spec, nil)))
+	service := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Require(t, !(service.Spec.Postgres.ServiceName != next.ServiceName || service.Spec.Postgres.EndpointServiceName != current.ServiceName), "completion reverted target")
 	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); !errors.Is(err, ErrConflict) {
 		t.Fatalf("completed lease reused: %v", err)

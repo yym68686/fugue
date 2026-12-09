@@ -29,9 +29,7 @@ func TestMetricSnapshotScrapeDoesNotWaitForRefresh(t *testing.T) {
 	go func() { var b strings.Builder; s.Write(&b, "test"); scraped <- b.String() }()
 	select {
 	case b := <-scraped:
-		if !strings.Contains(b, "sample 1") {
-			t.Fatal(b)
-		}
+		testkit.Require(t, strings.Contains(b, "sample 1"), b)
 	case <-time.After(time.Second):
 		t.Fatal("scrape blocked on collection")
 	}
@@ -39,7 +37,5 @@ func TestMetricSnapshotScrapeDoesNotWaitForRefresh(t *testing.T) {
 	<-done
 	var b strings.Builder
 	s.Write(&b, "test")
-	if !strings.Contains(b.String(), "sample 1") || !strings.Contains(b.String(), `fugue_metrics_snapshot_refresh_failed{component="test"} 1`) {
-		t.Fatal(b.String())
-	}
+	testkit.Require(t, !(!strings.Contains(b.String(), "sample 1") || !strings.Contains(b.String(), `fugue_metrics_snapshot_refresh_failed{component="test"} 1`)), b.String())
 }

@@ -26,9 +26,7 @@ func TestInventoryEpochReaderPreservesPositivePublicationAcrossRestart(t *testin
 	mustNoErr(t, err)
 	h := authorityInventoryHeartbeatFixture(group, "node-a", 0, 1, now, "reader-compatibility-heartbeat")
 	id := GroupInventoryProducerIdentity{CredentialID: "credential", TokenID: "token", NodeID: "node-a", GroupID: group}
-	if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now)))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	signer := &fixtureGroupSigner{keys: map[string][]byte{group: bytes.Repeat([]byte{0x56}, 32)}, validFor: time.Hour}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}

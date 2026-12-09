@@ -115,8 +115,7 @@ func BenchmarkDNSArtifactStorageReuseRetainedHeap(b *testing.B) {
 		rows[i] = map[string]any{"id": fmt.Sprintf("record-%d", i), "values": []any{fmt.Sprintf("synthetic-value-%d", i)}, "ttl": float64(60)}
 	}
 	previous.Content["records"] = rows
-	raw, err := json.Marshal(previous)
-	testkit.NoErr(b, err)
+	raw := testkit.Must(json.Marshal(previous))(b)
 	measure := func(reuse bool) uint64 {
 		runtime.GC()
 		var before, after runtime.MemStats
@@ -155,8 +154,7 @@ func BenchmarkDNSArtifactContentEquality(b *testing.B) {
 		rows[i] = map[string]any{"id": fmt.Sprintf("record-%d", i), "values": []any{fmt.Sprintf("synthetic-value-%d", i)}, "ttl": float64(60)}
 	}
 	previous.Content["records"] = rows
-	raw, err := json.Marshal(previous)
-	testkit.NoErr(b, err)
+	raw := testkit.Must(json.Marshal(previous))(b)
 	var next model.PlatformArtifact
 	testkit.NoErr(b, json.Unmarshal(raw, &next))
 	content := next.Content

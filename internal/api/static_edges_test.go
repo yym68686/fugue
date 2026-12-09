@@ -75,9 +75,7 @@ func TestStaticEdgeRegistrationEmptyListIsArray(t *testing.T) {
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges?tenant_id="+app.TenantID, platformAdminKey, nil, http.StatusOK)
 	var body map[string]json.RawMessage
 	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
-	if string(body["registrations"]) != "[]" {
-		t.Fatalf("empty list must be an array, got %s", body["registrations"])
-	}
+	testkit.Requiref(t, string(body["registrations"]) == "[]", "empty list must be an array, got %s", body["registrations"])
 }
 
 func TestStaticEdgeRegistrationTenantCredentialCannotCrossProjects(t *testing.T) {

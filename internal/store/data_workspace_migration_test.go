@@ -15,8 +15,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	tenant := mustCreateTenant(t, s, "workspace migration tenant")
 	newBackend := func(name string) model.DataBackend {
 		t.Helper()
-		b, err := s.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: name, Provider: model.DataBackendProviderS3, Bucket: name})
-		mustNoErr(t, err)
+		b := testkit.Must(s.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: name, Provider: model.DataBackendProviderS3, Bucket: name}))(t)
 		return b
 	}
 	source, target := newBackend("migration-source"), newBackend("migration-target")
@@ -45,10 +44,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	}
 	uncovered, err := s.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID, Version: "uncopied-content",
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName: "fixture", RelativePath: "uncopied", Kind: model.DataManifestEntryKindFile,
-			SHA256: strings.Repeat("b", 64), Size: 5,
-		}}},
+		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "uncopied", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("b", 64), Size: 5}}},
 	})
 	mustNoErr(t, err)
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID, uncovered.ID}); !errors.Is(err, ErrConflict) {
@@ -56,13 +52,8 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	}
 	// Clear the fixture row. The public delete command defers snapshot deletion
 	// while a migration is active.
-	if _, err := s.db.Exec(`UPDATE fugue_data_snapshots SET deleted_at=$2 WHERE id=$1`, uncovered.ID, now); err != nil {
-		t.Fatal(err)
-	}
-	activeUpload, err := s.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned,
-		Target: source.ID,
-	})
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_data_snapshots SET deleted_at=$2 WHERE id=$1`, uncovered.ID, now)))
+	activeUpload, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned, Target: source.ID})
 	mustNoErr(t, err)
 	if _, err := s.UpdateDataWorkspace(workspace.ID, tenant.ID, false, DataWorkspaceUpdate{StorageBackendID: &target.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("metadata update moved a workspace with an active transfer: %v", err)
@@ -70,12 +61,8 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cutover moved a workspace with an active upload: %v", err)
 	}
-	if _, err := s.CancelDataTransfer(activeUpload.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_data_transfers WHERE id=$1`, activeUpload.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CancelDataTransfer(activeUpload.ID)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_data_transfers WHERE id=$1`, activeUpload.ID)))
 	assertState := func(backend, status string, transfers int) model.DataWorkspace {
 		t.Helper()
 		current, err := s.GetDataWorkspace(workspace.ID, tenant.ID, false)
@@ -87,28 +74,16 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 		return current
 	}
 	assertState(source.ID, model.DataTransferStatusRunning, 1)
-	if _, err := s.db.Exec(`ALTER TABLE fugue_data_transfers ADD CONSTRAINT test_block_cutover CHECK (status <> 'completed')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID}); err == nil {
-		t.Fatal("cutover succeeded with a rejected terminal record")
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_data_transfers ADD CONSTRAINT test_block_cutover CHECK (status <> 'completed')`)))
+	testkit.WantErr(t, testkit.Err(s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID})), "cutover succeeded with a rejected terminal record")
 	assertState(source.ID, model.DataTransferStatusRunning, 1)
-	if _, err := s.db.Exec(`ALTER TABLE fugue_data_transfers DROP CONSTRAINT test_block_cutover`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_data_transfers DROP CONSTRAINT test_block_cutover`)))
+	testkit.NoErr(t, testkit.Err(s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID})))
 	cutover := assertState(target.ID, model.DataTransferStatusCompleted, 1)
-	targetOnly, err := s.CreateDataSnapshot(model.DataSnapshot{
+	targetOnly := testkit.Must(s.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID, Version: "added-after-cutover", CreatedAt: now.Add(-time.Hour),
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName: "fixture", RelativePath: "only-on-target", Kind: model.DataManifestEntryKindFile,
-			SHA256: strings.Repeat("a", 64), Size: 5,
-		}}},
-	})
-	mustNoErr(t, err)
+		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "fixture", RelativePath: "only-on-target", Kind: model.DataManifestEntryKindFile, SHA256: strings.Repeat("a", 64), Size: 5}}},
+	}))(t)
 	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("rollback lost a live target-only object: %v", err)
 	}
@@ -116,22 +91,12 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 		t.Fatalf("metadata update bypassed migration coverage: %v", err)
 	}
 	assertState(target.ID, model.DataTransferStatusCompleted, 1)
-	if _, err := s.DeleteDataSnapshot(workspace.ID, targetOnly.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`ALTER TABLE fugue_data_transfers ADD CONSTRAINT test_block_rollback CHECK (message NOT LIKE 'rollback of %')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); err == nil {
-		t.Fatal("rollback succeeded with a rejected terminal record")
-	}
+	testkit.NoErr(t, testkit.Err(s.DeleteDataSnapshot(workspace.ID, targetOnly.ID)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_data_transfers ADD CONSTRAINT test_block_rollback CHECK (message NOT LIKE 'rollback of %')`)))
+	testkit.WantErr(t, testkit.Err2(s.RollbackDataBackendMigration(cutover, transfer.ID)), "rollback succeeded with a rejected terminal record")
 	assertState(target.ID, model.DataTransferStatusCompleted, 1)
-	if _, err := s.db.Exec(`ALTER TABLE fugue_data_transfers DROP CONSTRAINT test_block_rollback`); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_data_transfers DROP CONSTRAINT test_block_rollback`)))
+	testkit.NoErr(t, testkit.Err2(s.RollbackDataBackendMigration(cutover, transfer.ID)))
 	assertState(source.ID, model.DataTransferStatusCompleted, 2)
 	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale rollback changed durable state: %v", err)

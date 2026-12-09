@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -24,20 +25,14 @@ import (
 func collector(t *testing.T) (*o.Store, string) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "fso-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	t.Cleanup(func() { os.RemoveAll(root) })
 	os.Chmod(root, 0700)
 	socket := filepath.Join(root, "o.sock")
 	s, e := o.NewStore(o.StoreConfig{NodeID: "edge-a", Directory: root})
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	ln, e := net.Listen("unix", socket)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
@@ -64,9 +59,7 @@ func records(t *testing.T, s *o.Store, id string) []o.Record {
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		v, e := s.Query(o.Query{RequestID: id, Since: time.Now().Add(-time.Minute), Until: time.Now(), Limit: 20})
-		if e != nil {
-			t.Fatal(e)
-		}
+		testkit.Require(t, e == nil, e)
 		for _, r := range v.Records {
 			if r.Finished {
 				return v.Records
@@ -83,9 +76,7 @@ func TestHTTP2DelayedBodyHasProtocolEvidenceWithoutPayload(t *testing.T) {
 	h := observation(t, socket, true)
 	readingBody := make(chan struct{})
 	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-		if r.ProtoMajor != 2 {
-			t.Error("protocol changed")
-		}
+		testkit.Check(t, r.ProtoMajor == 2, "protocol changed")
 		close(readingBody)
 		b, e := io.ReadAll(r.Body)
 		if e != nil {
@@ -112,25 +103,17 @@ func TestHTTP2DelayedBodyHasProtocolEvidenceWithoutPayload(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodPost, server.URL, pr)
 	req.Header.Set(o.CorrelationHeader, "forged-untrusted-value")
 	resp, e := server.Client().Do(req)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	got, e := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if e != nil || !bytes.Equal(got, payload) {
-		t.Fatal("body changed", e)
-	}
+	testkit.Require(t, !(e != nil || !bytes.Equal(got, payload)), "body changed", e)
 	id := resp.Header.Get("X-Fugue-Observation-ID")
-	if !o.ValidID(id) {
-		t.Fatal("missing ingress identity")
-	}
+	testkit.Require(t, o.ValidID(id), "missing ingress identity")
 	v := records(t, s, id)[0]
 	if !v.Coverage.HTTP2Frames || v.HTTP2 == nil || v.HTTP2.DataBytes != int64(len(payload)) || v.HTTP2.ConsumedBytes != int64(len(payload)) || v.HTTP2.FirstDataMS == nil || *v.HTTP2.FirstDataMS < 20 {
 		t.Fatalf("protocol evidence missing %+v", v.HTTP2)
 	}
-	if v.Body.FirstByteMS == nil || *v.Body.FirstByteMS < 20 || v.Correlation != "entry" || v.ApplicationRequestID != "app-fixture" {
-		t.Fatal(v)
-	}
+	testkit.Require(t, !(v.Body.FirstByteMS == nil || *v.Body.FirstByteMS < 20 || v.Correlation != "entry" || v.ApplicationRequestID != "app-fixture"), v)
 }
 
 type waitCapture struct {
@@ -200,9 +183,7 @@ func TestHTTP2SenderWaitHookSeesRealWindowBlock(t *testing.T) {
 	}
 	waits.mu.Lock()
 	defer waits.mu.Unlock()
-	if waits.begins == 0 || waits.grants == 0 {
-		t.Fatalf("no measured sender block: %+v", waits)
-	}
+	testkit.Requiref(t, !(waits.begins == 0 || waits.grants == 0), "no measured sender block: %+v", waits)
 }
 
 func TestHTTP1SSEFlushAndCancellationPreserved(t *testing.T) {
@@ -224,9 +205,7 @@ func TestHTTP1SSEFlushAndCancellationPreserved(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
 	resp, e := http.DefaultClient.Do(req)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	b := make([]byte, len("data: first\n\n"))
 	if _, e = io.ReadFull(resp.Body, b); e != nil {
 		t.Fatal(e)

@@ -16,9 +16,7 @@ func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {
 		[]string{"heartbeat-audit:revoked"},
 	)
 
-	server := NewServer(nil, nil, nil, ServerConfig{
-		HeartbeatAuditKeyring: configured,
-	})
+	server := NewServer(nil, nil, nil, ServerConfig{HeartbeatAuditKeyring: configured})
 	configured.PrimaryKey = "mutated-current-key"
 	configured.RevokedKeyIDs["heartbeat-audit:mutated"] = struct{}{}
 	delete(configured.RevokedKeyIDs, "heartbeat-audit:revoked")

@@ -16,11 +16,7 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 
 	stateStore, server, apiKey, firstApp := setupSearchTestServer(t)
 	for _, name := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {
-		if _, err := stateStore.CreateApp(firstApp.TenantID, firstApp.ProjectID, name, "", model.AppSpec{
-			Image:    "ghcr.io/example/" + name + ":latest",
-			Ports:    []int{8080},
-			Replicas: 1,
-		}); err != nil {
+		if _, err := stateStore.CreateApp(firstApp.TenantID, firstApp.ProjectID, name, "", model.AppSpec{Image: "ghcr.io/example/" + name + ":latest", Ports: []int{8080}, Replicas: 1}); err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}
 	}

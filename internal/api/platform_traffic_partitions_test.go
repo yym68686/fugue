@@ -21,13 +21,9 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-partition-signing", BundleSigningKeyID: "key"})
 	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}}})
-	if _, _, err := st.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(st.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"})))
 	_, consumers, nodes := pinnedDNSFixture()
-	if _, err := st.UpdateDNSHeartbeat(nodes[0]); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.UpdateDNSHeartbeat(nodes[0])))
 	now := time.Now().UTC()
 	r := platformconfig.CompileRequest{
 		Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "intent-old", Routes: []platformconfig.RouteIntent{
@@ -139,14 +135,12 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 	}
 	decodeRoutes := func(result platformconfig.CompileResult) []platformconfig.CompiledRoute {
 		t.Helper()
-		raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(result.RouteArtifact.Content["routes"]))(t)
 		var routes []platformconfig.CompiledRoute
 		mustNoErr(t, json.Unmarshal(raw, &routes))
 		return routes
 	}
-	old, err := platformconfig.Compile(r)
-	mustNoErr(t, err)
+	old := testkit.Must(platformconfig.Compile(r))(t)
 	previous := retainedTrafficSource{intent: r.Intent, policy: r.Policy, snapshot: r.RuntimeSnapshot,
 		parent:  model.PlatformArtifact{ID: "parent", ContentHash: "sha256:" + strings.Repeat("a", 64)},
 		route:   model.PlatformArtifact{ID: "route", ContentHash: "sha256:" + strings.Repeat("b", 64)},
@@ -167,8 +161,7 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 			p.RuntimeSnapshot.Releases = append([]platformconfig.ReleaseObservation(nil), r.RuntimeSnapshot.Releases...)
 			p.RuntimeSnapshot.Releases[0].UpstreamURL, p.RuntimeSnapshot.Releases[0].Status = tc.origin, tc.status
 			new(Server).captureRetainedTrafficPartitionsWithSource(t.Context(), &p, func() (retainedTrafficSource, error) { return previous, nil })
-			got, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-			mustNoErr(t, err)
+			got := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 			seen := map[string]bool{}
 			for _, route := range decodeRoutes(got) {
 				seen[route.AppID] = true
@@ -189,8 +182,7 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 
 func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T) {
 	s, r, _, _ := retainedTrafficAPIFixture(t)
-	source, err := s.readRetainedTrafficSource(context.Background(), "global")
-	mustNoErr(t, err)
+	source := testkit.Must(s.readRetainedTrafficSource(context.Background(), "global"))(t)
 	cutoff := time.Now().UTC().Add(10 * time.Second)
 	source.snapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{TenantID: "tenant-a", AppID: "app-a", ExpiresAt: cutoff}}
 	testkit.Require(t, source.expiry("tenant-a", "app-a").Equal(cutoff), "chained capture renewed prior evidence")
@@ -198,8 +190,7 @@ func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T
 	p := platformIntentProjectionResponse{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot, CapturedAt: *r.RuntimeSnapshot.CapturedAt}
 	s.captureRetainedTrafficPartitions(context.Background(), &p, 2*time.Hour)
 	testkit.Require(t, len(p.RuntimeSnapshot.RetainedTrafficPartitions) == 0, "evidence expires before safe observation windows")
-	result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	mustNoErr(t, err)
+	result := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(result.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)

@@ -41,9 +41,7 @@ func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {
 				switch r.URL.Path {
 				case routeIntentIdentityPath:
 					exchangeCalls.Add(1)
-					if r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer pod-bound-token" {
-						t.Error("unbound credential exchange")
-					}
+					testkit.Check(t, !(r.Method != "POST" || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "Bearer pod-bound-token"), "unbound credential exchange")
 					w.Header().Set("Cache-Control", "no-store")
 					id := map[string]any{"token": "cell-component-token", "component": "edge-control", "node_id": "node-a", "authority_id": "cell-a", "consumer_id": "edge-control:cell-a:node-a", "scope_key": "global", "artifact_kinds": []string{"edge_route_intent"}, "expires_at": now.Add(2 * time.Minute)}
 					id["scope_key"] = scope
@@ -80,9 +78,7 @@ func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {
 					}
 				case RouteIntentPathV1:
 					routeCalls.Add(1)
-					if r.Method != "GET" || r.URL.RawQuery != "edge_group_id=cell-a" || r.Header.Get("Authorization") != "Bearer cell-component-token" {
-						t.Error("Pod credential reached route source or authority changed")
-					}
+					testkit.Check(t, !(r.Method != "GET" || r.URL.RawQuery != "edge_group_id=cell-a" || r.Header.Get("Authorization") != "Bearer cell-component-token"), "Pod credential reached route source or authority changed")
 					w.Header().Set("ETag", strconv.Quote(snapshot.Generation))
 					w.Header().Set(RouteIntentGenerationHeader, snapshot.Generation)
 					json.NewEncoder(w).Encode(snapshot)
@@ -105,9 +101,7 @@ func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {
 			if mode == "valid" || mode == "no-release" || mode == "scoped-valid" || mode == "scoped-global-release" {
 				wantRoutes = 1
 			}
-			if exchangeCalls.Load() != 1 || routeCalls.Load() != wantRoutes {
-				t.Fatal("failed exchange reached route authority", exchangeCalls.Load(), routeCalls.Load())
-			}
+			testkit.Require(t, !(exchangeCalls.Load() != 1 || routeCalls.Load() != wantRoutes), "failed exchange reached route authority", exchangeCalls.Load(), routeCalls.Load())
 			if mode == "valid" {
 				config.IssuerFile = file
 				testkit.Require(t, ValidateRouteIntentClientConfig(config) != nil, "mixed issuer and Pod credentials accepted")
@@ -183,31 +177,23 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 	// 1st call: exchanges token and fetches full 200 snapshot.
 	got1, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got1.Generation != snapshot.Generation), "first fetch failed: got=%+v err=%v", got1, err)
-	if exchangeCalls.Load() != 1 || routeCalls.Load() != 1 || notModifiedCalls.Load() != 0 {
-		t.Fatalf("unexpected counts after 1st fetch: ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
-	}
+	testkit.Requiref(t, !(exchangeCalls.Load() != 1 || routeCalls.Load() != 1 || notModifiedCalls.Load() != 0), "unexpected counts after 1st fetch: ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
 
 	// 2nd call within TTL: reuses cached token and hits 304 Not Modified.
 	currentNow = currentNow.Add(30 * time.Second)
 	got2, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got2.Generation != snapshot.Generation), "second fetch failed: got=%+v err=%v", got2, err)
-	if exchangeCalls.Load() != 1 || routeCalls.Load() != 2 || notModifiedCalls.Load() != 1 {
-		t.Fatalf("expected cached token + 304, got ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
-	}
+	testkit.Requiref(t, !(exchangeCalls.Load() != 1 || routeCalls.Load() != 2 || notModifiedCalls.Load() != 1), "expected cached token + 304, got ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
 
 	// 3rd call: cached token rejected with 401 -> clears cache, re-exchanges, succeeds.
 	rejectToken.Store(true)
 	got3, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got3.Generation != snapshot.Generation), "third fetch after 401 failed: got=%+v err=%v", got3, err)
-	if exchangeCalls.Load() != 2 || notModifiedCalls.Load() != 2 {
-		t.Fatalf("expected re-exchange on 401, got ex=%d 304=%d", exchangeCalls.Load(), notModifiedCalls.Load())
-	}
+	testkit.Requiref(t, !(exchangeCalls.Load() != 2 || notModifiedCalls.Load() != 2), "expected re-exchange on 401, got ex=%d 304=%d", exchangeCalls.Load(), notModifiedCalls.Load())
 
 	// 4th call near expiry (within 30s refresh margin): proactively refreshes token.
 	currentNow = currentNow.Add(95 * time.Second)
 	got4, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got4.Generation != snapshot.Generation), "fourth fetch near expiry failed: got=%+v err=%v", got4, err)
-	if exchangeCalls.Load() != 3 {
-		t.Fatalf("expected proactive refresh near expiry, got ex=%d", exchangeCalls.Load())
-	}
+	testkit.Requiref(t, exchangeCalls.Load() == 3, "expected proactive refresh near expiry, got ex=%d", exchangeCalls.Load())
 }

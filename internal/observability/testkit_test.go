@@ -1,10 +1,9 @@
 package observability
 
 import "testing"
+import "fugue/internal/testkit"
 
 func mustNoErr(t testing.TB, err error) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 }

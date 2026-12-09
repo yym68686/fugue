@@ -30,12 +30,8 @@ func TestCredentialVaultEncryptsRotatesAndScopesToken(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || got != "secret-two"), "token after rotation %q %v", got, err)
 	other := p
 	other.TenantID = "another-tenant"
-	if _, err = vault.Token(other); err == nil {
-		t.Fatal("cross-tenant credential read allowed")
-	}
+	testkit.WantErr(t, testkit.Err(vault.Token(other)), "cross-tenant credential read allowed")
 	wrong := vault
 	wrong.Key = make([]byte, 32)
-	if _, err = wrong.Token(p); err == nil {
-		t.Fatal("wrong key decrypted credential")
-	}
+	testkit.WantErr(t, testkit.Err(wrong.Token(p)), "wrong key decrypted credential")
 }

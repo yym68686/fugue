@@ -18,9 +18,7 @@ func TestRunAppMetricsUsesObservabilityEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/metrics/summary":
-			if got := r.URL.Query().Get("since"); got != "30m" {
-				t.Fatalf("expected since=30m, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("since"), "30m", "expected since=30m, got")
 			writeDisabledObservabilityResponse(w, `{"metrics":[]}`)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -30,13 +28,12 @@ func TestRunAppMetricsUsesObservabilityEndpoint(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "metrics", "demo",
 		"--since", "30m",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "reason=observability is disabled", "metrics=0"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
@@ -60,11 +57,10 @@ func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "token", "app", "observability", "edge-route-decisions", "demo",
 		"--domain", "fugue.pro", "--since", "30m", "--limit", "25",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	for _, want := range []string{"domain=fugue.pro", "decisions=1", "missing_links=0"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "output missing %q: %s", want, stdout.String())
 	}
@@ -78,12 +74,8 @@ func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/metrics/query":
-			if got := r.URL.Query().Get("since"); got != "5m" {
-				t.Fatalf("expected since=5m, got %q", got)
-			}
-			if got := r.URL.Query().Get("query"); got != "p95 latency" {
-				t.Fatalf("expected query=p95 latency, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("since"), "5m", "expected since=5m, got")
+			testkit.Equal(t, r.URL.Query().Get("query"), "p95 latency", "expected query=p95 latency, got")
 			writeDisabledObservabilityResponse(w, `{"query":"p95 latency","metrics":[]}`)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -93,14 +85,13 @@ func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "metrics", "demo",
 		"--since", "5m",
 		"--query", "p95 latency",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "query=p95 latency", "metrics=0"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
@@ -115,15 +106,9 @@ func TestRunAppLogsQueryUsesObservabilityEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/logs/query":
-			if got := r.URL.Query().Get("grep"); got != "timeout" {
-				t.Fatalf("expected grep=timeout, got %q", got)
-			}
-			if got := r.URL.Query().Get("level"); got != "error" {
-				t.Fatalf("expected level=error, got %q", got)
-			}
-			if got := r.URL.Query().Get("trace_id"); got != "trace_123" {
-				t.Fatalf("expected trace_id=trace_123, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("grep"), "timeout", "expected grep=timeout, got")
+			testkit.Equal(t, r.URL.Query().Get("level"), "error", "expected level=error, got")
+			testkit.Equal(t, r.URL.Query().Get("trace_id"), "trace_123", "expected trace_id=trace_123, got")
 			writeDisabledObservabilityResponse(w, `{"logs":[]}`)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -133,15 +118,14 @@ func TestRunAppLogsQueryUsesObservabilityEndpoint(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "logs", "query", "demo",
 		"--grep", "timeout",
 		"--level", "error",
 		"--trace", "trace_123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "logs=0") || !strings.Contains(out, "observability_status=disabled") {
 		t.Fatalf("expected disabled observability log output, got %q", out)
 	}
@@ -166,15 +150,14 @@ func TestRunAppLogsQueryKeepsBusinessTableCompatibility(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "logs", "query", "demo",
 		"--table", "gateway_request_logs",
 		"--match", "status=500",
 		"--since", "1h",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "500"), "expected business table query output, got %q", stdout.String())
 }
 
@@ -186,15 +169,9 @@ func TestRunAppRequestsAndTracesUseObservabilityEndpoints(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/requests":
-			if got := r.URL.Query().Get("slow"); got != "true" {
-				t.Fatalf("expected slow=true, got %q", got)
-			}
-			if got := r.URL.Query().Get("errors"); got != "true" {
-				t.Fatalf("expected errors=true, got %q", got)
-			}
-			if got := r.URL.Query().Get("path"); got != "/v1/webhook/provider" {
-				t.Fatalf("expected exact request path, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("slow"), "true", "expected slow=true, got")
+			testkit.Equal(t, r.URL.Query().Get("errors"), "true", "expected errors=true, got")
+			testkit.Equal(t, r.URL.Query().Get("path"), "/v1/webhook/provider", "expected exact request path, got")
 			writeDisabledObservabilityResponse(w, `{"requests":[]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/traces/trace_123":
 			writeDisabledObservabilityResponse(w, `{"trace_id":"trace_123","spans":[]}`)
@@ -216,17 +193,11 @@ func TestRunAppRequestsAndTracesUseObservabilityEndpoints(t *testing.T) {
 	}, &requestsOut, &requestsErr); err != nil {
 		t.Fatalf("run app requests: %v stderr=%s", err, requestsErr.String())
 	}
-	if !strings.Contains(requestsOut.String(), "requests=0") {
-		t.Fatalf("expected request summary output, got %q", requestsOut.String())
-	}
+	testkit.Requiref(t, strings.Contains(requestsOut.String(), "requests=0"), "expected request summary output, got %q", requestsOut.String())
 
 	var tracesOut bytes.Buffer
 	var tracesErr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "traces", "demo", "trace_123",
-	}, &tracesOut, &tracesErr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "traces", "demo", "trace_123"}, &tracesOut, &tracesErr); err != nil {
 		t.Fatalf("run app traces: %v stderr=%s", err, tracesErr.String())
 	}
 	if out := tracesOut.String(); !strings.Contains(out, "trace_id=trace_123") || !strings.Contains(out, "spans=0") {
@@ -242,12 +213,8 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/requests/stream":
-			if got := r.URL.Query().Get("follow"); got != "true" {
-				t.Fatalf("expected follow=true, got %q", got)
-			}
-			if got := r.URL.Query().Get("limit"); got != "200" {
-				t.Fatalf("expected limit=200, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("follow"), "true", "expected follow=true, got")
+			testkit.Equal(t, r.URL.Query().Get("limit"), "200", "expected limit=200, got")
 			w.Header().Set("Content-Type", "text/event-stream")
 			events := []string{
 				`id: c0`,
@@ -272,14 +239,13 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "requests", "demo",
 		"--follow",
 		"--fields", "timestamp,status,duration,summary.stage",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
@@ -295,9 +261,7 @@ func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/diagnosis":
-			if got := r.URL.Query().Get("since"); got != "5m" {
-				t.Fatalf("expected since=5m, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("since"), "5m", "expected since=5m, got")
 			writeDisabledObservabilityResponse(w, `{"diagnosis":{"bottleneck":"unavailable","confidence":0,"evidence":["observability is disabled"],"next_actions":["enable observability"]}}`)
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -307,13 +271,12 @@ func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "diagnose", "demo",
 		"--window", "5m",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"bottleneck=unavailable", "evidence=observability is disabled", "next_action=enable observability"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
@@ -326,11 +289,7 @@ func TestAppObservabilityRequestFieldsFallbackToSummary(t *testing.T) {
 	row := map[string]any{
 		"timestamp":   "2026-04-20T00:00:01Z",
 		"status_code": 200,
-		"summary": map[string]any{
-			"model":    "gpt-5.5",
-			"provider": "primary",
-			"role":     "reader",
-		},
+		"summary":     map[string]any{"model": "gpt-5.5", "provider": "primary", "role": "reader"},
 	}
 
 	line := appObservabilityRequestFieldLine(row, appObservabilityRequestFields("timestamp,status,model,provider,role"))
@@ -343,9 +302,7 @@ func TestAppObservabilityRequestFieldsDistinguishTTFBAndTTFT(t *testing.T) {
 	fields := appObservabilityRequestFields("ttfb,ttft")
 	testkit.Requiref(t, !(len(fields) != 2 || fields[0] != "ttfb_ms" || fields[1] != "ttft_ms"), "unexpected timing field normalization: %#v", fields)
 	row := map[string]any{"ttfb_ms": float64(120), "ttft_ms": float64(340)}
-	if line := appObservabilityRequestFieldLine(row, fields); line != "120\t340" {
-		t.Fatalf("unexpected timing field line: %q", line)
-	}
+	testkit.Equal(t, appObservabilityRequestFieldLine(row, fields), "120\t340", "unexpected timing field line")
 }
 
 func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
@@ -358,21 +315,15 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 			writeObservabilityTestApp(w)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/metrics/summary":
 			seen["metrics"] = true
-			if got := r.URL.Query().Get("since"); got != "10m" {
-				t.Fatalf("expected since=10m, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("since"), "10m", "expected since=10m, got")
 			writeDisabledObservabilityResponse(w, `{"metrics":[{"name":"rpm","value":1}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/logs/query":
 			seen["logs"] = true
-			if got := r.URL.Query().Get("limit"); got != "3" {
-				t.Fatalf("expected logs limit=3, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("limit"), "3", "expected logs limit=3, got")
 			writeDisabledObservabilityResponse(w, `{"logs":[{"message":"hello"}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/requests":
 			seen["requests"] = true
-			if got := r.URL.Query().Get("limit"); got != "3" {
-				t.Fatalf("expected requests limit=3, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("limit"), "3", "expected requests limit=3, got")
 			writeDisabledObservabilityResponse(w, `{"requests":[{"request_id":"req_123"}]}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/observability/traces/trace_123":
 			seen["trace"] = true
@@ -388,15 +339,14 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"app", "observability", "export", "demo",
 		"--since", "10m",
 		"--limit", "3",
 		"--trace", "trace_123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	for _, key := range []string{"metrics", "logs", "requests", "trace", "diagnosis"} {
 		testkit.Requiref(t, seen[key], "expected %s endpoint to be queried", key)
 	}

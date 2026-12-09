@@ -18,9 +18,7 @@ func TestCompilePlatformConfigPersistsLineageAndReleaseSet(t *testing.T) {
 		"intent": map[string]any{
 			"generation": "intent-api-0001",
 			"scope":      "global",
-			"routes": []any{map[string]any{
-				"hostname": "app.fugue.pro", "upstream_url": "http://app:8080", "enabled": true,
-			}},
+			"routes":     []any{map[string]any{"hostname": "app.fugue.pro", "upstream_url": "http://app:8080", "enabled": true}},
 		},
 		"policy": map[string]any{
 			"generation":            "policy-api-0001",
@@ -46,9 +44,7 @@ func TestCompilePlatformConfigPersistsLineageAndReleaseSet(t *testing.T) {
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+response.RouteArtifact.ID+"/lineage", platformAdminKey, nil, http.StatusOK)
 	releaseLineage := performJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+response.ReleaseArtifact.ID+"/lineage", platformAdminKey, nil)
-	if releaseLineage.Code != http.StatusOK || !strings.Contains(releaseLineage.Body.String(), `"dependencies"`) {
-		t.Fatalf("release set lineage must expose child dependencies: %d %s", releaseLineage.Code, releaseLineage.Body.String())
-	}
+	testkit.Requiref(t, !(releaseLineage.Code != http.StatusOK || !strings.Contains(releaseLineage.Body.String(), `"dependencies"`)), "release set lineage must expose child dependencies: %d %s", releaseLineage.Code, releaseLineage.Body.String())
 	if forbidden := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", tenantKey, request); forbidden.Code != http.StatusForbidden {
 		t.Fatalf("tenant key must not compile platform config, got %d body=%s", forbidden.Code, forbidden.Body.String())
 	}
@@ -79,11 +75,8 @@ func TestReleaseSetReferenceValidationRequiresExistingValidatedChildren(t *testi
 		ArtifactKind: model.PlatformArtifactKindReleaseSet,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global", Key: "global"},
 		Generation:   "release-invalid-reference",
-		Content: map[string]any{
-			"artifact_ids":   []any{"missing-route"},
-			"artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle},
-		},
-		Metadata: map[string]string{"intent_digest": "sha256:intent", "policy_digest": "sha256:policy"},
+		Content:      map[string]any{"artifact_ids": []any{"missing-route"}, "artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle}},
+		Metadata:     map[string]string{"intent_digest": "sha256:intent", "policy_digest": "sha256:policy"},
 	}
 	result := server.validateReleaseSetReferences(artifact)
 	testkit.Requiref(t, !(result.Pass || !strings.Contains(result.Message, "unknown artifact")), "expected missing child rejection, got %+v", result)
@@ -91,24 +84,15 @@ func TestReleaseSetReferenceValidationRequiresExistingValidatedChildren(t *testi
 
 func TestReleaseSetPromotionRejectsMissingChildren(t *testing.T) {
 	stateStore, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	artifact, err := stateStore.CreatePlatformArtifact(model.PlatformArtifact{
+	artifact := testkit.Must(stateStore.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindReleaseSet,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global", Key: "global"},
 		Generation:   "release-promotion-invalid-reference",
-		Content: map[string]any{
-			"artifact_ids":   []any{"missing-route"},
-			"artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle},
-		},
-		Metadata: map[string]string{"intent_digest": "sha256:intent", "policy_digest": "sha256:policy"},
-	})
-	mustNoErr(t, err)
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifact.ID+"/release", platformAdminKey, map[string]any{
-		"release_channel": "full",
-		"idempotency_key": "release-invalid-reference",
-	})
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "unknown artifact") {
-		t.Fatalf("expected missing child rejection at promotion, got %d body=%s", response.Code, response.Body.String())
-	}
+		Content:      map[string]any{"artifact_ids": []any{"missing-route"}, "artifact_kinds": []any{model.PlatformArtifactKindEdgeRouteBundle}},
+		Metadata:     map[string]string{"intent_digest": "sha256:intent", "policy_digest": "sha256:policy"},
+	}))(t)
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifact.ID+"/release", platformAdminKey, map[string]any{"release_channel": "full", "idempotency_key": "release-invalid-reference"})
+	testkit.Requiref(t, !(response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "unknown artifact")), "expected missing child rejection at promotion, got %d body=%s", response.Code, response.Body.String())
 }
 
 func TestCompilePlatformConfigFailurePreservesPreviousImmutableArtifacts(t *testing.T) {
@@ -117,9 +101,7 @@ func TestCompilePlatformConfigFailurePreservesPreviousImmutableArtifacts(t *test
 		"intent": map[string]any{
 			"generation": "compile-recovery-intent-1",
 			"scope":      "global",
-			"routes": []any{map[string]any{
-				"hostname": "stable.fugue.pro", "upstream_url": "http://stable:8080", "enabled": true,
-			}},
+			"routes":     []any{map[string]any{"hostname": "stable.fugue.pro", "upstream_url": "http://stable:8080", "enabled": true}},
 		},
 		"policy": map[string]any{
 			"generation":            "compile-recovery-policy-1",
@@ -136,12 +118,9 @@ func TestCompilePlatformConfigFailurePreservesPreviousImmutableArtifacts(t *test
 	}
 	mustDecodeJSON(t, first, &firstResponse)
 
-	request["intent"].(map[string]any)["routes"] = []any{map[string]any{
-		"hostname": "changed.fugue.pro", "upstream_url": "http://changed:8080", "enabled": true,
-	}}
+	request["intent"].(map[string]any)["routes"] = []any{map[string]any{"hostname": "changed.fugue.pro", "upstream_url": "http://changed:8080", "enabled": true}}
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", platformAdminKey, request, http.StatusConflict)
-	retained, err := stateStore.GetPlatformArtifact(firstResponse.RouteArtifact.ID)
-	mustNoErr(t, err)
+	retained := testkit.Must(stateStore.GetPlatformArtifact(firstResponse.RouteArtifact.ID))(t)
 	testkit.Requiref(t, retained.Content["routes"].([]any)[0].(map[string]any)["hostname"] == "stable.fugue.pro", "failed compile changed retained artifact: %+v", retained.Content)
 }
 
@@ -176,26 +155,20 @@ func TestPlatformPolicyLKGBindsVerifiedTypedArtifact(t *testing.T) {
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/policy-lkg", platformAdminKey, nil)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), created.Artifact.ID) || !strings.Contains(response.Body.String(), "policy-lkg-api-1") {
-		t.Fatalf("unexpected policy LKG response: %d %s", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusOK || !strings.Contains(response.Body.String(), created.Artifact.ID) || !strings.Contains(response.Body.String(), "policy-lkg-api-1")), "unexpected policy LKG response: %d %s", response.Code, response.Body.String())
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/policy-lkg", tenantKey, nil, http.StatusForbidden)
 	candidate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
 		ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
 		Generation:   "policy-lkg-api-2",
-		Content: map[string]any{
-			"generation": "policy-lkg-api-2", "scope": "global", "dependency_order": []any{"route", "route"},
-		},
+		Content:      map[string]any{"generation": "policy-lkg-api-2", "scope": "global", "dependency_order": []any{"route", "route"}},
 	})
 	mustStatus(t, candidate, http.StatusCreated)
 	var draft model.PlatformArtifactResponse
 	mustDecodeJSON(t, candidate, &draft)
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusConflict)
 	retained := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/policy-lkg", platformAdminKey, nil)
-	if retained.Code != http.StatusOK || retained.Body.String() != response.Body.String() {
-		t.Fatalf("failed candidate changed verified policy: %d %s", retained.Code, retained.Body.String())
-	}
+	testkit.Requiref(t, !(retained.Code != http.StatusOK || retained.Body.String() != response.Body.String()), "failed candidate changed verified policy: %d %s", retained.Code, retained.Body.String())
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, created.Artifact.Provenance.KeyID)
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/policy-lkg", platformAdminKey, nil, http.StatusServiceUnavailable)
 }
@@ -205,17 +178,13 @@ func TestEnvironmentImportPersistsValidatedIntentWithoutPromotion(t *testing.T) 
 	t.Setenv("FUGUE_PLATFORM_ROUTES_JSON", `{"routes":[{"hostname":"import.example","upstream_url":"http://import:8080"}]}`)
 	t.Setenv("FUGUE_DNS_STATIC_RECORDS_JSON", `{"records":[{"name":"import.example","type":"A","values":["192.0.2.20"]}]}`)
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/import-env", admin, map[string]any{"generation": "env-import-api-1"})
-	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), "env-migration") {
-		t.Fatalf("expected immutable import draft, got %d %s", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), "env-migration")), "expected immutable import draft, got %d %s", response.Code, response.Body.String())
 	var result struct {
 		Artifact model.PlatformArtifact `json:"artifact"`
 	}
 	mustDecodeJSON(t, response, &result)
 	testkit.Requiref(t, !(result.Artifact.Status != model.PlatformArtifactStatusValidated || result.Artifact.ArtifactKind != model.PlatformArtifactKindPlatformIntent), "import draft was not validated platform intent: %+v", result.Artifact)
-	if _, err := state.GetPlatformLKG(model.PlatformArtifactKindPlatformIntent, "global"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.GetPlatformLKG(model.PlatformArtifactKindPlatformIntent, "global")))
 	if lkg, _ := state.GetPlatformLKG(model.PlatformArtifactKindPlatformIntent, "global"); lkg != nil {
 		t.Fatal("import must not promote a PlatformIntent LKG")
 	}
@@ -241,9 +210,7 @@ func TestCompilePlatformConfigFromValidatedArtifactsOnly(t *testing.T) {
 	mustNoErr(t, validatePlatformIntentArtifact(intent.Artifact))
 	mustNoErr(t, validatePlatformPolicyArtifact(policy.Artifact))
 	compiled := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile-from-artifacts", admin, map[string]any{"intent_artifact_id": intent.Artifact.ID, "policy_artifact_id": policy.Artifact.ID})
-	if compiled.Code != http.StatusCreated || !strings.Contains(compiled.Body.String(), "artifact-input.example") {
-		t.Fatalf("artifact compiler failed: %d %s", compiled.Code, compiled.Body.String())
-	}
+	testkit.Requiref(t, !(compiled.Code != http.StatusCreated || !strings.Contains(compiled.Body.String(), "artifact-input.example")), "artifact compiler failed: %d %s", compiled.Code, compiled.Body.String())
 	var firstReplay platformConfigCompileResponse
 	mustDecodeJSON(t, compiled, &firstReplay)
 	repeated := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile-from-artifacts", admin, map[string]any{"intent_artifact_id": intent.Artifact.ID, "policy_artifact_id": policy.Artifact.ID}, http.StatusCreated)
@@ -280,15 +247,12 @@ func TestPlatformIntentArtifactValidationUsesTypedIntentSchema(t *testing.T) {
 func TestReleaseSetConvergenceBlocksRequiredConsumers(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: "release-set-convergence", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
 		Scope: model.PlatformArtifactScope{ScopeType: "global"}, ScopeKey: "global", Generation: "route-1", Revision: 1,
 		Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1", EdgeGroupID: "group-1", Country: "US"}}},
-	})
-	mustNoErr(t, err)
-	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatalf("create expected set: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)), "create expected set")
 	result := server.validateReleaseSetConvergence(context.Background(), model.PlatformArtifact{ID: "release-set-convergence"})
 	testkit.Requiref(t, !(result.Pass || !strings.Contains(result.Message, "have not converged")), "expected convergence block, got %+v", result)
 }

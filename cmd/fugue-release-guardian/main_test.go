@@ -14,8 +14,7 @@ import (
 )
 
 func TestParseTargetsIsDataDrivenAndGroupScoped(t *testing.T) {
-	targets, err := parseTargets("edge-control,edge-pool-a,fugue-system,edge-control-alpha,fugue-fugue;edge-control,edge-pool-b,fugue-system,edge-control-beta,fugue-fugue")
-	testkit.NoErr(t, err)
+	targets := testkit.Must(parseTargets("edge-control,edge-pool-a,fugue-system,edge-control-alpha,fugue-fugue;edge-control,edge-pool-b,fugue-system,edge-control-beta,fugue-fugue"))(t)
 	testkit.Requiref(t, !(len(targets) != 2 || targets[0].Key.String() == targets[1].Key.String()), "targets=%+v", targets)
 }
 
@@ -44,8 +43,7 @@ func TestParseArtifactRetentionConfigIsBoundedAndDataDriven(t *testing.T) {
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_HISTORY", "48")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_MAXIMUM_DELETES", "256")
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_ARTIFACT_PRUNE_INTERVAL", "2m")
-	config, err := parseArtifactRetentionConfig()
-	testkit.NoErr(t, err)
+	config := testkit.Must(parseArtifactRetentionConfig())(t)
 	testkit.Requiref(t, !(config.Policy.MinimumAge != 36*time.Hour || config.Policy.MinimumHistory != 48 || config.Policy.MaximumDeletes != 256 || config.Interval != 2*time.Minute), "config=%+v", config)
 	for name, value := range map[string]string{
 		"FUGUE_RELEASE_GUARDIAN_ARTIFACT_MINIMUM_AGE":     "30m",
@@ -55,34 +53,26 @@ func TestParseArtifactRetentionConfigIsBoundedAndDataDriven(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, value)
-			if _, err := parseArtifactRetentionConfig(); err == nil {
-				t.Fatalf("accepted %s=%s", name, value)
-			}
+			testkit.WantErrf(t, testkit.Err(parseArtifactRetentionConfig()), "accepted %s=%s", name, value)
 		})
 	}
 }
 
 func TestParseCanaryRejectsUnboundedOrMalformedInput(t *testing.T) {
-	if _, err := parseProbe("edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,10"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(parseProbe("edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,10")))
 	for _, value := range []string{
 		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,1",
 		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,healthz,ok,10",
 		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok\nleak,10",
 	} {
-		if _, err := parseProbe(value); err == nil {
-			t.Fatalf("accepted %q", value)
-		}
+		testkit.WantErrf(t, testkit.Err(parseProbe(value)), "accepted %q", value)
 	}
 }
 
 func TestParseCanariesIsDataDrivenAndRejectsDuplicateTargets(t *testing.T) {
 	probes, err := parseProbes("edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10;edge-worker-de,de,192.0.2.1:443,platform.example,/healthz,ok,10")
 	testkit.Requiref(t, !(err != nil || len(probes) != 2 || probes[0].Key == probes[1].Key), "probes=%+v err=%v", probes, err)
-	if _, err := parseProbes("edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10;edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10"); err == nil {
-		t.Fatal("duplicate canary target was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(parseProbes("edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10;edge-control-de,de,192.0.2.1:443,platform.example,/healthz,ok,10")), "duplicate canary target was accepted")
 }
 
 func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *testing.T) {
@@ -92,12 +82,9 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 		keys:             []releaseguardian.Key{apiKey, workerKey},
 		monitorToKeys:    map[string][]releaseguardian.Key{"fugue-release-monitor-api": {apiKey}},
 		depServiceToKeys: map[string][]releaseguardian.Key{"svc-api-dep": {apiKey}},
-		workloadToKeys: map[string][]releaseguardian.Key{
-			"svc-api-deploy":    {apiKey},
-			"svc-worker-daemon": {workerKey},
-		},
-		workloadKnown:   true,
-		authorityGroups: map[string]struct{}{"edge-pool-a": {}},
+		workloadToKeys:   map[string][]releaseguardian.Key{"svc-api-deploy": {apiKey}, "svc-worker-daemon": {workerKey}},
+		workloadKnown:    true,
+		authorityGroups:  map[string]struct{}{"edge-pool-a": {}},
 	}
 
 	// Unrelated Pod / Deployment / Warning Event / EndpointSlice do not match any target or authority.
@@ -144,7 +131,5 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 
 	ready := true
 	slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-dep-1", Labels: map[string]string{discoveryv1.LabelServiceName: "svc-api-dep"}}, Endpoints: []discoveryv1.Endpoint{{Conditions: discoveryv1.EndpointConditions{Ready: &ready}}}}
-	if got := endpointSliceReadyCount(slice); got != 1 {
-		t.Fatalf("endpointSliceReadyCount=%d want 1", got)
-	}
+	testkit.Equal(t, endpointSliceReadyCount(slice), 1, "endpointSliceReadyCount")
 }

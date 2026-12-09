@@ -26,7 +26,7 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 		"TransferEdgeQualityRollupsToWorker": {},
 	}
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -78,7 +78,6 @@ func TestEdgeQualityWritesStayOnTheirDomainPorts(t *testing.T) {
 				return true
 			})
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

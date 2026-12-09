@@ -34,9 +34,7 @@ func TestPostgresTLSWorkerResumesFencedIssuance(t *testing.T) {
 	defer admin.Close()
 	run := func(query string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query)))
 	}
 	const password = "fugue-test-tls-issuer"
 	var systemID, databaseName string
@@ -96,15 +94,12 @@ else:
 	workerURL.User = url.UserPassword(postgresWorkerRole, password)
 	open := func() *PostgresWorker {
 		t.Helper()
-		w, err := OpenPostgresWorker(ctx, workerURL.String())
-		testkit.NoErr(t, err)
+		w := testkit.Must(OpenPostgresWorker(ctx, workerURL.String()))(t)
 		return w
 	}
 	worker := open()
 	defer worker.Close()
-	if _, err := worker.db.ExecContext(ctx, `SELECT FROM public.fugue_meta`); err == nil {
-		t.Fatal("issuer can read general metadata")
-	}
+	testkit.WantErr(t, testkit.Err(worker.db.ExecContext(ctx, `SELECT FROM public.fugue_meta`)), "issuer can read general metadata")
 	const tenant, project, app = "tls_tenant", "tls_project", "tls_app"
 	const zone, host = "example.test", "app.example.test"
 	run(`INSERT INTO public.fugue_tenants (id, name, slug, status, created_at, updated_at)
@@ -113,16 +108,9 @@ INSERT INTO public.fugue_projects (id, tenant_id, name, slug, created_at, update
 VALUES ('tls_project','tls_tenant','TLS project','tls-project',clock_timestamp(),clock_timestamp());
 INSERT INTO public.fugue_apps (id, tenant_id, project_id, name, spec_json, status_json, created_at, updated_at)
 VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp(),clock_timestamp());`)
-	if _, err := api.PutHostedZone(model.HostedZone{ZoneName: zone, TenantID: tenant, ProjectID: project,
-		Status: "active", DelegationStatus: "ready"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := api.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant, AppID: app,
-		Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual}); err != nil {
-		t.Fatal(err)
-	}
-	domain := tlsissuance.DomainPolicy{Hostname: host, TenantID: tenant, AppID: app, Mode: "dns-01", DNSZone: zone,
-		ValidationTargets: []string{"192.0.2.1:53"}}
+	testkit.NoErr(t, testkit.Err(api.PutHostedZone(model.HostedZone{ZoneName: zone, TenantID: tenant, ProjectID: project, Status: "active", DelegationStatus: "ready"})))
+	testkit.NoErr(t, testkit.Err(api.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant, AppID: app, Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual})))
+	domain := tlsissuance.DomainPolicy{Hostname: host, TenantID: tenant, AppID: app, Mode: "dns-01", DNSZone: zone, ValidationTargets: []string{"192.0.2.1:53"}}
 	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true,
 		DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720,
 		RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
@@ -210,18 +198,14 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	if _, err := replacement.RemoveIssuerDNSChallenge(ctx, proof, effect); !errors.Is(err, tlsissuance.ErrLeaseLost) {
 		t.Fatalf("stale proof removed current proof: %v", err)
 	}
-	if _, err := replacement.RemoveIssuerDNSChallenge(ctx, newer, effect); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(replacement.RemoveIssuerDNSChallenge(ctx, newer, effect)))
 	end := now.Add(90 * 24 * time.Hour)
 	cert := model.EdgeTLSCertificate{Hostname: host, AppID: app, TenantID: tenant, CertificatePEM: "fixture-chain",
 		PrivateKeyPEM: "fixture-key", CertificateSHA256: "fixture-sha", NotAfter: &end}
 	if _, err := replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "foreign-fingerprint", effect); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("wrong CAS allowed: %v", err)
 	}
-	if _, err := replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "", effect); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "", effect)))
 	if got, err := api.GetEdgeTLSCertificate(host); err != nil || got.CertificateSHA256 != cert.CertificateSHA256 {
 		t.Fatalf("serving API read: %v", err)
 	}

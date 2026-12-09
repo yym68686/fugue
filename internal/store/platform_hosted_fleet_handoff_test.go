@@ -81,9 +81,7 @@ func TestHostedCustodyHandoffRequiresExactActivationBinding(t *testing.T) {
 			} {
 				changed := pre
 				edit(&changed)
-				if _, err := hostedFleetHandoffOperation(artifact, changed, key); err == nil {
-					t.Fatal("changed predecessor, full, or positive verification evidence accepted")
-				}
+				testkit.WantErr(t, testkit.Err(hostedFleetHandoffOperation(artifact, changed, key)), "changed predecessor, full, or positive verification evidence accepted")
 			}
 		})
 	}

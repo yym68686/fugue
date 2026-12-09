@@ -122,8 +122,6 @@ func TestStaticEdgeHTTP3CachedPorts(t *testing.T) {
 		})
 	}
 	for _, alt := range []string{`h3="bad"`, `h3=":0"`, `h3=":65536"`, `h3=:443`, `h3="other.test:443"`, `h3-29=":443"`} {
-		if _, err := staticEdgeHTTP3Ports("example.test", alt); err == nil {
-			t.Fatalf("accepted unverified alternative %q", alt)
-		}
+		testkit.WantErrf(t, testkit.Err(staticEdgeHTTP3Ports("example.test", alt)), "accepted unverified alternative %q", alt)
 	}
 }

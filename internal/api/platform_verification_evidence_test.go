@@ -33,16 +33,12 @@ func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T
 	stateOnly.LocalProbeState = model.InvariantEvidenceStateStale
 	stateEvidence, stateValues, err = stateOnly.modelEvidence()
 	testkit.Requiref(t, !(err != nil || stateEvidence.LocalProbe), "stale evidence must remain non-passing without becoming invalid: evidence=%+v err=%v", stateEvidence, err)
-	if got := strings.Join(nonPassingPlatformVerificationEvidence(stateValues), ","); got != "local_probe=stale" {
-		t.Fatalf("unexpected non-passing evidence: %q", got)
-	}
+	testkit.Equal(t, strings.Join(nonPassingPlatformVerificationEvidence(stateValues), ","), "local_probe=stale", "unexpected non-passing evidence")
 
 	legacyFalse := false
 	stateOnly.LocalProbeState = model.InvariantEvidenceStatePass
 	stateOnly.LocalProbe = &legacyFalse
-	if _, _, err := stateOnly.modelEvidence(); err == nil {
-		t.Fatal("contradictory explicit state and legacy boolean must fail closed")
-	}
+	testkit.WantErr(t, testkit.Err2(stateOnly.modelEvidence()), "contradictory explicit state and legacy boolean must fail closed")
 }
 
 func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) {
@@ -76,9 +72,7 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 		AllowInitialLKG: true,
 		Evidence:        stale,
 	})
-	if blocked.Code != http.StatusConflict || !strings.Contains(blocked.Body.String(), "local_probe=stale") {
-		t.Fatalf("stale state must block with attributed conflict: status=%d body=%s", blocked.Code, blocked.Body.String())
-	}
+	testkit.Requiref(t, !(blocked.Code != http.StatusConflict || !strings.Contains(blocked.Body.String(), "local_probe=stale")), "stale state must block with attributed conflict: status=%d body=%s", blocked.Code, blocked.Body.String())
 
 	verified := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifact-releases/"+released.Release.ID+"/verify-lkg", platformAdminKey, platformArtifactVerifyLKGHTTPRequest{
 		FencingToken:    released.Release.FencingToken,

@@ -18,28 +18,18 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 	}
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test_runtime_fact_index")), "disposable loopback fact index database required")
-	db, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE fugue_audit_events (id text PRIMARY KEY,target_type text NOT NULL,target_id text NOT NULL,created_at timestamptz NOT NULL,metadata_json jsonb)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE TABLE fugue_audit_events (id text PRIMARY KEY,target_type text NOT NULL,target_id text NOT NULL,created_at timestamptz NOT NULL,metadata_json jsonb)`)))
 	defer db.Exec(`DROP TABLE fugue_audit_events`)
-	if _, err := db.ExecContext(ctx, `CREATE TABLE fugue_edge_performance_samples (id text PRIMARY KEY,sampled_at timestamptz NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE TABLE fugue_edge_performance_samples (id text PRIMARY KEY,sampled_at timestamptz NOT NULL)`)))
 	defer db.Exec(`DROP TABLE fugue_edge_performance_samples`)
-	if _, err := db.ExecContext(ctx, `INSERT INTO fugue_audit_events SELECT n::text,'platform_consumer','consumer-'||n,'2026-01-01'::timestamptz+n*interval '1 second',jsonb_build_object('release_set_id','release-'||(n/3)) FROM generate_series(1,50000)n`); err != nil {
-		t.Fatal(err)
-	}
-	writer, err := db.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `INSERT INTO fugue_audit_events SELECT n::text,'platform_consumer','consumer-'||n,'2026-01-01'::timestamptz+n*interval '1 second',jsonb_build_object('release_set_id','release-'||(n/3)) FROM generate_series(1,50000)n`)))
+	writer := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='1'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='1'`)))
 	buildCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, 1)
@@ -55,9 +45,7 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	testkit.Require(t, ready, "online builder did not start")
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='2'`); err != nil {
-		t.Fatal("online index blocked writer", err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_audit_events SET metadata_json=metadata_json WHERE id='2'`)), "online index blocked writer")
 	stop()
 	testkit.Require(t, <-done != nil, "canceled builder succeeded")
 	testkit.NoErr(t, writer.Commit())
@@ -77,15 +65,12 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 	for i := range before {
 		testkit.Require(t, before[i] == after[i], "idempotent migration rebuilt indexes")
 	}
-	if _, err := db.ExecContext(ctx, `ANALYZE fugue_audit_events`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `ANALYZE fugue_audit_events`)))
 	for _, q := range []struct{ query, index string }{
 		{`EXPLAIN SELECT id FROM fugue_audit_events WHERE target_type='platform_consumer' AND target_id='consumer-1' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[0].name},
 		{`EXPLAIN SELECT id FROM fugue_audit_events WHERE metadata_json @> '{"release_set_id":"release-1"}' ORDER BY created_at DESC,id DESC LIMIT 1`, runtimeFactIndexes[1].name},
 	} {
-		rows, err := db.QueryContext(ctx, q.query)
-		testkit.NoErr(t, err)
+		rows := testkit.Must(db.QueryContext(ctx, q.query))(t)
 		plan := ""
 		for rows.Next() {
 			var line string
@@ -99,12 +84,8 @@ func TestPlatformRuntimeFactIndexesPostgres(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events`).Scan(&count); err != nil || count != 50000 {
 		t.Fatal("migration changed audit history", count, err)
 	}
-	if _, err := db.ExecContext(ctx, `DROP INDEX idx_fugue_audit_target_history`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.ExecContext(ctx, `CREATE INDEX idx_fugue_audit_target_history ON fugue_audit_events(id)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `DROP INDEX idx_fugue_audit_target_history`)))
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE INDEX idx_fugue_audit_target_history ON fugue_audit_events(id)`)))
 	if err := MigratePlatformRuntimeFactIndexes(ctx, dsn); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatal("wrong index replaced", err)
 	}

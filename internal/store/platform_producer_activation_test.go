@@ -95,14 +95,11 @@ func TestProducerServingActivationPostgres(t *testing.T) {
 
 func (f reconfigurationFixture) setBaselineVerification(t *testing.T, verified bool) {
 	t.Helper()
-	r, err := f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID)
-	mustNoErr(t, err)
+	r := testkit.Must(f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID))(t)
 	r.VerificationState, r.VerifiedLKGGeneration = "", ""
 	if verified {
 		r.VerificationState, r.VerifiedLKGGeneration = model.PlatformArtifactVerificationStateVerified, r.Generation
 	}
 
-	_, err = pgUpdatePlatformArtifactReleaseVerification(context.Background(), f.s.db, r)
-
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(pgUpdatePlatformArtifactReleaseVerification(context.Background(), f.s.db, r)))
 }

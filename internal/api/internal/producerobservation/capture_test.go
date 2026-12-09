@@ -111,9 +111,7 @@ func TestCaptureParticipantCloseDoesNotWaitBehindAdmissionIO(t *testing.T) {
 	go func() { closed <- p.close(ctx) }()
 	select {
 	case err := <-closed:
-		if err == nil {
-			t.Error("pending admission was declared joined")
-		}
+		testkit.Check(t, err != nil, "pending admission was declared joined")
 	case <-time.After(2 * time.Second):
 		// Always release the fake I/O, even if a regression blocks the close.
 		close(db.admissionRelease)
@@ -203,9 +201,7 @@ func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 	go func() { closed <- p.close(ctx) }()
 	select {
 	case err := <-closed:
-		if err == nil {
-			t.Error("pending enrollment was declared joined")
-		}
+		testkit.Check(t, err != nil, "pending enrollment was declared joined")
 	case <-time.After(2 * time.Second):
 		close(db.extensionRelease)
 		<-result
@@ -213,9 +209,7 @@ func TestCaptureParticipantCloseJoinsPendingScopeEnrollment(t *testing.T) {
 	}
 	testkit.Require(t, db.closeCalls == 0, "durable close ran before scope enrollment joined")
 	close(db.extensionRelease)
-	if err := <-result; err != nil {
-		t.Fatal("closing canceled an already reserved attempt", err)
-	}
+	testkit.NoErr(t, <-result, "closing canceled an already reserved attempt")
 	if err := p.close(t.Context()); err != nil || len(db.exitScopes) != 2 {
 		t.Fatal("full dynamic roster did not close", err)
 	}
@@ -267,9 +261,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 			cancel()
 			testkit.Require(t, p.close(ctx) != nil, "close silently completed occupied work")
 			testkit.Require(t, !(db.closeCalls != 0 || len(db.works) != cap(finishes)), "close reached durable exit before local work joined")
-			if _, _, err := p.admit(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{}); err == nil {
-				t.Fatal("closing process admitted later work")
-			}
+			testkit.WantErr(t, testkit.Err2(p.admit(t.Context(), platformproducer.Scope, model.PlatformPublicationPrecondition{})), "closing process admitted later work")
 			for finish := range finishes {
 				wg.Go(func() {
 					if err := finish(t.Context()); (err != nil) != failedFinish {
@@ -304,8 +296,7 @@ func TestCaptureParticipantRefusesUncertainRegistrationAndLateInstall(t *testing
 
 func captureSnapshot(t *testing.T, capture *Capture) Observation {
 	t.Helper()
-	value, err := capture.Observe(t.Context())
-	testkit.NoErr(t, err)
+	value := testkit.Must(capture.Observe(t.Context()))(t)
 	return value.(Observation)
 }
 

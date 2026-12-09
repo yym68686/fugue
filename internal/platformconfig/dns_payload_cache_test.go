@@ -21,26 +21,18 @@ func TestDNSPayloadCacheRevalidatesInputAndReturnsOwnedTypedPayload(t *testing.T
 	second, err := cache(a)
 	testkit.Require(t, !(err != nil || second.ReadinessPlan.Probes[0].RouteDigest == "mutated"), "cached typed result was caller-mutable", err)
 	a.Content["readiness_plan"].(map[string]any)["records"] = []any{}
-	if _, err = cache(a); err == nil {
-		t.Fatal("prior validation accepted changed content")
-	}
+	testkit.WantErr(t, testkit.Err(cache(a)), "prior validation accepted changed content")
 	a.Metadata["intent_digest"] = "changed"
-	if _, err = cache(a); err == nil {
-		t.Fatal("cache key ignored actual typed envelope")
-	}
+	testkit.WantErr(t, testkit.Err(cache(a)), "cache key ignored actual typed envelope")
 	// Unsupported native payloads preserve uncached decoder semantics.
 	a.Content["foreign"] = make(chan int)
-	if _, err = cache(a); err == nil {
-		t.Fatal("unsupported payload behavior changed")
-	}
+	testkit.WantErr(t, testkit.Err(cache(a)), "unsupported payload behavior changed")
 }
 
 func BenchmarkDNSPayloadDecodeReuse(b *testing.B) {
 	a := largeDNSValidationArtifact(b)
 	session := platformconfig.DecodeDNSArtifact
-	if _, err := session(a); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, testkit.Err(session(a)))
 	for _, warm := range []bool{false, true} {
 		b.Run(fmt.Sprintf("reuse=%t", warm), func(b *testing.B) {
 			b.ReportAllocs()
@@ -49,9 +41,7 @@ func BenchmarkDNSPayloadDecodeReuse(b *testing.B) {
 				if !warm {
 					a.ID = fmt.Sprintf("uncached-payload-%d", i)
 				}
-				if _, err := session(a); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(session(a)))
 			}
 		})
 	}

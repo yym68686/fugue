@@ -335,15 +335,9 @@ func TestEdgeQualityRankRejectsStaleRollupResponses(t *testing.T) {
 	fresh := now.Add(-edgeQualityRollupBuilderInterval)
 	stale := now.Add(-4 * time.Hour)
 
-	testkit.Require(t, edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
-		Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &fresh}},
-	}, now), "expected recent rollup response to be fresh")
-	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
-		Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &stale}},
-	}, now), "expected stale rollup response to fall back to raw samples")
-	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{
-		Candidates: []model.EdgeQualityRankCandidate{{}},
-	}, now), "expected response without rollup timestamps to be stale")
+	testkit.Require(t, edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &fresh}}}, now), "expected recent rollup response to be fresh")
+	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &stale}}}, now), "expected stale rollup response to fall back to raw samples")
+	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{}}}, now), "expected response without rollup timestamps to be stale")
 }
 
 func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {

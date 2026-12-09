@@ -72,23 +72,18 @@ func FuzzCellPublicationBorrowedEnvelope(f *testing.F) {
 func BenchmarkCellPublicationEnvelope(b *testing.B) {
 	for _, padding := range []int{0, 256 << 10} {
 		p := cachedCellPublicationFixture(b, padding)
-		raw, err := json.Marshal(map[string]any{"policy": map[string]any{"publication_role": PublicationRoleCellDNS, "authority_cell_id": "dns-authority"}, "cell_route_publications": []CellRoutePublicationInput{p}})
-		testkit.NoErr(b, err)
+		raw := testkit.Must(json.Marshal(map[string]any{"policy": map[string]any{"publication_role": PublicationRoleCellDNS, "authority_cell_id": "dns-authority"}, "cell_route_publications": []CellRoutePublicationInput{p}}))(b)
 		for _, trial := range []struct {
 			name string
 			run  func([]byte) ([]CellRoutePublicationInput, PolicySnapshot, error)
 		}{{"copying", copyingCellRoutePublications}, {"current", decodeCellRoutePublications}} {
 			b.Run(fmt.Sprintf("padding-%d/%s", padding, trial.name), func(b *testing.B) {
-				if _, _, err := trial.run(raw); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err2(trial.run(raw)))
 				b.ReportAllocs()
 				b.SetBytes(int64(len(raw)))
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if _, _, err := trial.run(raw); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err2(trial.run(raw)))
 				}
 			})
 		}

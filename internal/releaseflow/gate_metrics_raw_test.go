@@ -17,8 +17,7 @@ func TestRawGateMetricsKeepScopedQueriesAndFiniteValues(t *testing.T) {
 		}
 		return []map[string]any{{"request_count": "12", "error_5xx_count": json.Number("3"), "edge_upstream_error_count": int64(6), "p95_ttfb_ms": math.NaN(), "p99_duration_ms": "+Inf"}}, nil
 	}}
-	row, err := metrics.QueryReleaseGateMetrics(t.Context(), `app\name`, " release'name ", "candidate", time.Minute)
-	testkit.NoErr(t, err)
+	row := testkit.Must(metrics.QueryReleaseGateMetrics(t.Context(), `app\name`, " release'name ", "candidate", time.Minute))(t)
 	for key, want := range map[string]float64{"request_count": 12, "error_5xx_rate": 0.25, "edge_upstream_error_rate": 0.5, "p95_ttfb_ms": 0, "p99_duration_ms": 0} {
 		if got := row[key]; got != want {
 			t.Errorf("%s = %v, want %v", key, got, want)

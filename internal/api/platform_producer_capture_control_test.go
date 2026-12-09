@@ -69,8 +69,7 @@ func captureControlFixture(t *testing.T) (platformproducer.CaptureDeferralContro
 	at := time.Now().UTC().Add(-time.Second)
 	policy := model.PlatformPublicationPrecondition{ArtifactID: "synthetic-policy", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "synthetic-release", FencingToken: 1}
 	original := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "control-http-alpha", RequestedAt: at, ExpiresAt: at.Add(time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: platformproducer.Scope, Policy: policy}}}
-	record, err := platformproducer.PrepareCaptureDeferral(original, nil, platformproducer.CaptureDeferralObservation{At: at, Authorities: map[string]model.PlatformPublicationPrecondition{platformproducer.Scope: policy}, InFlight: map[string]uint64{platformproducer.Scope: 0}})
-	mustNoErr(t, err)
+	record := testkit.Must(platformproducer.PrepareCaptureDeferral(original, nil, platformproducer.CaptureDeferralObservation{At: at, Authorities: map[string]model.PlatformPublicationPrecondition{platformproducer.Scope: policy}, InFlight: map[string]uint64{platformproducer.Scope: 0}}))(t)
 	return platformproducer.CaptureDeferralControlRequest{SchemaVersion: platformproducer.CaptureDeferralControlSchema, OperationID: original.OperationID, RequestDigest: record.RequestDigest, Action: "release"}, record
 }
 

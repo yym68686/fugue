@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -8,8 +9,7 @@ import (
 func TestBackupPolicyRequestMapValidatesSchedule(t *testing.T) {
 	t.Parallel()
 
-	req, err := backupPolicyRequestMap(backupPolicyOptions{Schedule: "0 */6 * * *"}, true)
-	mustNoErr(t, err)
+	req := testkit.Must(backupPolicyRequestMap(backupPolicyOptions{Schedule: "0 */6 * * *"}, true))(t)
 	if got := req["schedule"]; got != "0 */6 * * *" {
 		t.Fatalf("expected schedule to be preserved, got %v", got)
 	}
@@ -22,10 +22,7 @@ func TestBackupPolicyRequestMapValidatesSchedule(t *testing.T) {
 func TestBackupRunRequestMapOmitsDefaultTargetWhenPolicyIsSet(t *testing.T) {
 	t.Parallel()
 
-	req := backupRunRequestMap(backupRunOptions{
-		PolicyID:   "tenant-policy",
-		TargetType: "control-plane-db",
-	})
+	req := backupRunRequestMap(backupRunOptions{PolicyID: "tenant-policy", TargetType: "control-plane-db"})
 	if _, ok := req["target"]; ok {
 		t.Fatalf("policy-backed run must not send an ignored default target: %+v", req)
 	}

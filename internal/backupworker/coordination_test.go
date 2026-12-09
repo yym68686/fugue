@@ -44,9 +44,7 @@ func TestCoordinationClearForHandoff(t *testing.T) {
 			if tc.expired {
 				renewed = metav1.NewMicroTime(now.Add(-time.Hour))
 			}
-			lease := coordinationv1.Lease{Spec: coordinationv1.LeaseSpec{
-				HolderIdentity: &tc.holder, RenewTime: &renewed, LeaseDurationSeconds: &duration,
-			}}
+			lease := coordinationv1.Lease{Spec: coordinationv1.LeaseSpec{HolderIdentity: &tc.holder, RenewTime: &renewed, LeaseDurationSeconds: &duration}}
 			reads := 0
 			clear, err := config.CoordinationClearForHandoff(t.Context(), handoffLeaseReader{lease: lease, found: tc.found}, now, func(_ context.Context, id string) (model.BackupRun, error) {
 				reads++

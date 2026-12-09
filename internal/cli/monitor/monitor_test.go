@@ -13,11 +13,7 @@ import (
 
 func TestSessionSkipsUnchangedSnapshotsAndPause(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
-	snapshot := Snapshot{
-		Title:      "Operation op_123",
-		ObservedAt: now,
-		Summary:    []string{"operation_id=op_123", "status=running"},
-	}
+	snapshot := Snapshot{Title: "Operation op_123", ObservedAt: now, Summary: []string{"operation_id=op_123", "status=running"}}
 	var session Session
 	testkit.Require(t, session.Accept(snapshot), "expected first snapshot to render")
 	testkit.Require(t, !session.Accept(snapshot), "expected unchanged snapshot to be skipped")
@@ -37,10 +33,7 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 			{
 				Title:   "nodes",
 				Headers: []string{"NODE", "STATUS", "CPU"},
-				Rows: [][]string{
-					{"z-node", "degraded", "90%"},
-					{"a-node", "ready", "42%"},
-				},
+				Rows:    [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}},
 			},
 		},
 	}
@@ -51,9 +44,7 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 	testkit.Requiref(t, !strings.Contains(out, "z-node"), "expected filter to hide z-node, got %q", out)
 	narrow := NewRenderer(34, terminal.Palette{}).Render(snapshot)
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
-		if utf8.RuneCountInString(line) > 34 {
-			t.Fatalf("expected narrow render line <= 34 cells, got %d %q in\n%s", utf8.RuneCountInString(line), line, narrow)
-		}
+		testkit.Requiref(t, utf8.RuneCountInString(line) <= 34, "expected narrow render line <= 34 cells, got %d %q in\n%s", utf8.RuneCountInString(line), line, narrow)
 	}
 }
 
@@ -64,11 +55,7 @@ func TestSnapshotWithErrorPreservesLastScreen(t *testing.T) {
 		Title:      "Project demo",
 		ObservedAt: now,
 		Summary:    []string{"project=demo", "apps=1"},
-		Sections: []Section{{
-			Title:   "apps",
-			Headers: []string{"APP", "STATUS"},
-			Rows:    [][]string{{"web", "ready"}},
-		}},
+		Sections:   []Section{{Title: "apps", Headers: []string{"APP", "STATUS"}, Rows: [][]string{{"web", "ready"}}}},
 	})
 	snapshot := session.SnapshotWithError(errors.New("temporary 502"), now.Add(time.Second))
 	out := NewRenderer(80, terminal.Palette{}).Render(snapshot)

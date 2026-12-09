@@ -16,9 +16,7 @@ func TestCompilerInputWriterQueueRespectsCallerDeadline(t *testing.T) {
 	locker, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer locker.Rollback()
-	if _, err = locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`)))
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("deadline-%d", time.Now().UnixNano()), PolicyGeneration: "policy"}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
@@ -28,13 +26,9 @@ func TestCompilerInputWriterQueueRespectsCallerDeadline(t *testing.T) {
 	go func() { done <- s.EnsurePlatformCompilerInputContext(ctx, snapshot, digest) }()
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatal("queued writer ignored caller deadline", err)
-		}
+		testkit.Require(t, errors.Is(err, context.DeadlineExceeded), "queued writer ignored caller deadline", err)
 		failure := compilerInputWriterStats.diagnosticSnapshot()["last_failure"].(compilerInputWriterFailure)
-		if failure.Phase != "writer_barrier" || failure.DeadlineSource != "parent_deadline_observed" || failure.WriterBudgetAfterBeginMS < 0 || failure.WriterBudgetAfterBarrierMS != -1 || failure.WriterStateAtFailure != "deadline_exceeded" || failure.ParentStateAtFailure != "deadline_exceeded" {
-			t.Fatal("actual PostgreSQL queue deadline was not distinguished from persistence/cleanup", failure)
-		}
+		testkit.Require(t, !(failure.Phase != "writer_barrier" || failure.DeadlineSource != "parent_deadline_observed" || failure.WriterBudgetAfterBeginMS < 0 || failure.WriterBudgetAfterBarrierMS != -1 || failure.WriterStateAtFailure != "deadline_exceeded" || failure.ParentStateAtFailure != "deadline_exceeded"), "actual PostgreSQL queue deadline was not distinguished from persistence/cleanup", failure)
 	case <-time.After(2 * time.Second):
 		_ = locker.Rollback()
 		<-done
@@ -51,9 +45,7 @@ func TestCompilerInputWriterSurvivesQueueBeyondLegacyDeadline(t *testing.T) {
 	locker, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer locker.Rollback()
-	if _, err = locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`)))
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("queued-write-%d", time.Now().UnixNano()), PolicyGeneration: "policy"}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, err)
@@ -67,11 +59,8 @@ func TestCompilerInputWriterSurvivesQueueBeyondLegacyDeadline(t *testing.T) {
 	case <-time.After(31 * time.Second):
 	}
 	testkit.NoErr(t, locker.Rollback())
-	if err = <-done; err != nil {
-		t.Fatal("bounded queued write failed", err)
-	}
-	stored, err := s.GetPlatformCompilerInput(digest)
-	mustNoErr(t, err)
+	testkit.NoErr(t, <-done, "bounded queued write failed")
+	stored := testkit.Must(s.GetPlatformCompilerInput(digest))(t)
 	if actual, err := platformconfig.RuntimeSnapshotDigest(stored); err != nil || actual != digest {
 		t.Fatal("queued write changed the verified input", err)
 	}
@@ -81,9 +70,7 @@ func TestCompilerInputWriterDiagnosticComponentDeadline(t *testing.T) {
 	s := separatedTestStore(t)
 	// The guarded helper above permits only a disposable loopback fugue_test DB.
 	// Delay actual component INSERT work, after the writer has acquired its lock.
-	if _, err := s.db.Exec(`CREATE FUNCTION fugue_test_writer_component_delay() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$; CREATE TRIGGER fugue_test_writer_component_delay BEFORE INSERT ON fugue_platform_input_components FOR EACH ROW EXECUTE FUNCTION fugue_test_writer_component_delay()`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE FUNCTION fugue_test_writer_component_delay() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$; CREATE TRIGGER fugue_test_writer_component_delay BEFORE INSERT ON fugue_platform_input_components FOR EACH ROW EXECUTE FUNCTION fugue_test_writer_component_delay()`)))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`DROP TRIGGER fugue_test_writer_component_delay ON fugue_platform_input_components; DROP FUNCTION fugue_test_writer_component_delay()`); err != nil {
 			t.Error(err)

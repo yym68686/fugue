@@ -15,11 +15,7 @@ func TestControlPlanePodTemplatesBindSourceCommitToExistingImageTags(t *testing.
 		template   string
 		annotation string
 	}{
-		{
-			name:       "api",
-			template:   "deployment.yaml",
-			annotation: `fugue.pro/source-commit: {{ .Values.api.image.tag | quote }}`,
-		},
+		{name: "api", template: "deployment.yaml", annotation: `fugue.pro/source-commit: {{ .Values.api.image.tag | quote }}`},
 		{
 			name:       "controller",
 			template:   "controller-deployment.yaml",
@@ -29,8 +25,7 @@ func TestControlPlanePodTemplatesBindSourceCommitToExistingImageTags(t *testing.
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join("..", "..", "deploy", "helm", "fugue", "templates", test.template)
-			encoded, err := os.ReadFile(path)
-			testkit.NoErr(t, err)
+			encoded := testkit.Must(os.ReadFile(path))(t)
 			body := string(encoded)
 			testkit.Requiref(t, strings.Count(body, test.annotation) == 1, "%s must contain exactly one source-commit binding", path)
 			templateStart := strings.Index(body, "  template:\n")

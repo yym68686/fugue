@@ -14,8 +14,7 @@ func verifiedMonitorFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManife
 	t.Helper()
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	prepareCluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), prepareCluster, plan, "api", receipt, rendered, time.Now().UTC())
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), prepareCluster, plan, "api", receipt, rendered, time.Now().UTC()))(t)
 	executeCluster := &fakeCluster{observations: []Observation{lkg}, health: []Observation{forward}}
 	terminal := Execute(context.Background(), executeCluster, plan, prepared, rendered.Forward, rendered.LKG)
 	testkit.Requiref(t, terminal.Status == "verified", "terminal fixture is not verified: %+v", terminal)
@@ -24,31 +23,24 @@ func verifiedMonitorFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManife
 
 func TestMonitorRecordBindsVerifiedForwardAndExactLKG(t *testing.T) {
 	plan, receipt, rendered, prepared, terminal, _, _ := verifiedMonitorFixture(t)
-	record, err := NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG)
-	mustNoErr(t, err)
+	record := testkit.Must(NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG))(t)
 	mustNoErr(t, record.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG))
 	tampered := record
 	tampered.LKGManifestDigest = "sha256:" + strings.Repeat("9", 64)
 	testkit.Require(t, tampered.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG) != nil, "tampered monitor LKG binding was accepted")
 	failed := terminal
 	failed.Status = "compensated"
-	if _, err := NewMonitorRecord(plan, receipt, prepared, failed, rendered.Forward, rendered.LKG); err == nil {
-		t.Fatal("non-verified terminal result was persisted as an active monitor record")
-	}
+	testkit.WantErr(t, testkit.Err(NewMonitorRecord(plan, receipt, prepared, failed, rendered.Forward, rendered.LKG)), "non-verified terminal result was persisted as an active monitor record")
 }
 
 func TestRecordedExecutionPlanRetainsDigestValidationWithoutTransientFreshnessWindow(t *testing.T) {
 	plan, _, rendered, prepared, _, _, _ := verifiedMonitorFixture(t)
 	prepared.PreparedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	prepared.PlanDigest = ""
-	unsigned, err := CanonicalJSON(prepared)
-	mustNoErr(t, err)
+	unsigned := testkit.Must(CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digestOf(unsigned)
-	raw, err := CanonicalJSON(prepared)
-	mustNoErr(t, err)
-	if _, err := DecodeRecordedExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG); err != nil {
-		t.Fatalf("durable verified plan was rejected solely because its prewrite time is old: %v", err)
-	}
+	raw := testkit.Must(CanonicalJSON(prepared))(t)
+	testkit.NoErr(t, testkit.Err(DecodeRecordedExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG)), "durable verified plan was rejected solely because its prewrite time is old")
 	if _, err := DecodeExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG); err == nil || !strings.Contains(err.Error(), "stale") {
 		t.Fatalf("transient executor accepted an old prewrite plan: %v", err)
 	}
@@ -87,9 +79,7 @@ func TestMonitorStateDoesNotCountPublicRouteOnlyFailureTowardRollback(t *testing
 
 func TestContinuousRollbackRestoresOnlyRecordedComponentLKG(t *testing.T) {
 	plan, receipt, rendered, prepared, terminal, lkg, forward := verifiedMonitorFixture(t)
-	if _, err := NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG)))
 	cluster := &fakeCluster{observations: []Observation{forward}, health: []Observation{lkg}}
 	result := RestoreMonitoredLKG(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "continuous-health-threshold-lkg-restored" || result.LKGApplyCount != 1 || cluster.applies != 1 || cluster.deleteCreated != 1), "continuous rollback result=%+v applies=%d deleteCreated=%d", result, cluster.applies, cluster.deleteCreated)
@@ -129,10 +119,7 @@ func TestContinuousRollbackAcceptsOnlyAdapterVerifiedEmergencyDrift(t *testing.T
 
 func TestContinuousRepairReassertsStableForwardFromExactPredecessorLKG(t *testing.T) {
 	plan, _, rendered, prepared, _, lkg, forward := verifiedMonitorFixture(t)
-	cluster := &fakeCluster{
-		observations: []Observation{lkg, lkg},
-		health:       []Observation{forward},
-	}
+	cluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{forward}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-stable-forward-repaired" ||
 		result.ForwardApplyCount != 1 || cluster.dryRuns != 1 || cluster.applies != 1 || cluster.rollbackDriftChecks != 0), "stable repair result=%+v dryRuns=%d applies=%d emergencyChecks=%d", result, cluster.dryRuns, cluster.applies, cluster.rollbackDriftChecks)
@@ -201,10 +188,7 @@ func TestCurrentAnchorRepairDoesNotUseHistoricalLKG(t *testing.T) {
 		testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "continuous-repair-forward-already-converged" || cluster.applies != 0), "exact current repair was not verified: %+v", result)
 	})
 	t.Run("historical LKG alone does not authorize writes", func(t *testing.T) {
-		cluster := &fakeCluster{
-			observations: []Observation{lkg, lkg}, cas: []Observation{lkg},
-			rollbackDriftErrors: []error{errors.New("unreviewed drift")},
-		}
+		cluster := &fakeCluster{observations: []Observation{lkg, lkg}, cas: []Observation{lkg}, rollbackDriftErrors: []error{errors.New("unreviewed drift")}}
 		result := repair(cluster)
 		testkit.Requiref(t, !(result.Reason != "continuous-repair-live-identity-unreviewed" || cluster.applies != 0 || cluster.rollbackDriftChecks != 1), "unbound historical predecessor authorized a write: %+v", result)
 	})

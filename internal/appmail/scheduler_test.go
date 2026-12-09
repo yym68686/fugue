@@ -1,6 +1,7 @@
 package appmail
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -8,9 +9,7 @@ import (
 
 func TestSchedulerMetricsExposeObservedMailState(t *testing.T) {
 	var scheduler Scheduler
-	scheduler.observation.Store(&schedulerObservation{
-		Seeded: true, Provider: true, Checked: time.Unix(1000, 0), ProviderRead: time.Unix(995, 0),
-	})
+	scheduler.observation.Store(&schedulerObservation{Seeded: true, Provider: true, Checked: time.Unix(1000, 0), ProviderRead: time.Unix(995, 0)})
 	var output strings.Builder
 	scheduler.WriteMetrics(&output)
 	for _, want := range []string{
@@ -20,8 +19,6 @@ func TestSchedulerMetricsExposeObservedMailState(t *testing.T) {
 		"fugue_controller_app_mail_last_check_timestamp_seconds 1000.000000\n",
 		"fugue_controller_app_mail_provider_read_timestamp_seconds 995.000000\n",
 	} {
-		if !strings.Contains(output.String(), want) {
-			t.Fatalf("missing %q from %s", want, output.String())
-		}
+		testkit.Requiref(t, strings.Contains(output.String(), want), "missing %q from %s", want, output.String())
 	}
 }

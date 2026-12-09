@@ -136,13 +136,12 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 		}
 		// Inputs come from the signed desired publication, not from the
 		// Worker proof endpoint. The observer obtains its own live proof.
-		fixture, err := json.Marshal(struct {
+		fixture := testkit.Must(json.Marshal(struct {
 			Route                    model.EdgeRouteBinding
 			Version, EdgeID, GroupID string
 			NotBefore                time.Time
 			Ready                    bool
-		}{bundle.Routes[0], bundle.Version, s.Config.EdgeID, s.Config.EdgeGroupID, started, ready})
-		mustNoErr(t, err)
+		}{bundle.Routes[0], bundle.Version, s.Config.EdgeID, s.Config.EdgeGroupID, started, ready}))(t)
 		cmd := exec.CommandContext(t.Context(), observer, "-test.run", "^TestOriginVIPRetirementThroughLiveCaddy$", "-test.v", "-test.timeout=15s")
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+observerCA, "FUGUE_TEST_VIP_OBSERVER_CASE="+string(fixture))
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -153,8 +152,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 	}
 	request := func(method string, proof bool) *http.Response {
 		t.Helper()
-		req, err := http.NewRequestWithContext(t.Context(), method, "https://"+route.Hostname+"/", nil)
-		mustNoErr(t, err)
+		req := testkit.Must(http.NewRequestWithContext(t.Context(), method, "https://"+route.Hostname+"/", nil))(t)
 		if method == http.MethodHead {
 			req.Header.Set(routeproof.RequestHeader, "1")
 			req.Header.Set(routeproof.NonceHeader, "0123456789abcdef0123456789abcdef")
@@ -162,8 +160,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 				req.Header.Set(routeproof.OriginDispatchAuthorizationHeader, routeproof.OriginDispatchAuthorization(s.RouteBundleSource.OriginDispatchProofKey, req.Header.Get(routeproof.NonceHeader), req.Host, req.URL.Path))
 			}
 		}
-		res, err := client.Do(req)
-		mustNoErr(t, err)
+		res := testkit.Must(client.Do(req))(t)
 		return res
 	}
 	probe := func(auth, ready bool) {
@@ -208,10 +205,8 @@ func testVIPStreamingPOST(t *testing.T, client *http.Client, host, namespace, wa
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/stream", strings.NewReader("one VIP dispatch"))
-	mustNoErr(t, err)
-	res, err := client.Do(req)
-	mustNoErr(t, err)
+	req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/stream", strings.NewReader("one VIP dispatch")))(t)
+	res := testkit.Must(client.Do(req))(t)
 	defer res.Body.Close()
 	first := "data: " + wantPod + "\n\n"
 	buf := make([]byte, len(first))
@@ -233,8 +228,7 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 	t.Helper()
 	var listeners []net.Listener
 	for range 2 {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		mustNoErr(t, err)
+		l := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 		t.Cleanup(func() { l.Close() })
 		listeners = append(listeners, l)
 	}
@@ -250,10 +244,7 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 		ingress = "11.0.0.2:443" // bound to loopback in the isolated K3s container
 		mustNoErr(t, os.WriteFile(observerCA, []byte(cert+"\n"), 0o600))
 	}
-	for name, content := range map[string]string{
-		"tls.crt": cert, "tls.key": key,
-		"admin.json": fmt.Sprintf(`{"admin":{"listen":%q,"config":{"persist":false}},"apps":{}}`, admin),
-	} {
+	for name, content := range map[string]string{"tls.crt": cert, "tls.key": key, "admin.json": fmt.Sprintf(`{"admin":{"listen":%q,"config":{"persist":false}},"apps":{}}`, admin)} {
 		mustNoErr(t, os.WriteFile(filepath.Join(state, name), []byte(content), 0o600))
 	}
 	logPath := filepath.Join(state, "caddy.log")

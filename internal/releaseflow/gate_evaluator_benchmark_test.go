@@ -35,11 +35,7 @@ func BenchmarkReleaseGateEvaluator(b *testing.B) {
 		UpstreamURL: upstream.URL,
 		Status:      model.AppReleaseStatusReady,
 	}
-	policy := evaluator.NormalizePolicy(&model.AppReleaseGatePolicy{
-		WindowSeconds:        60,
-		MinCandidateRequests: 10,
-		Max5xxRate:           0.01,
-	})
+	policy := evaluator.NormalizePolicy(&model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.01})
 
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {

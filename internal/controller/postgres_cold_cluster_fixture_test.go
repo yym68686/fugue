@@ -65,9 +65,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	mustNoErr(t, err)
 	plan := coldStateName("fixture")
 	wanted := &coldPostgresState{ServiceID: "fixture", SeedName: claim, TargetClass: f.storageClass, TargetSize: "512Mi", Image: pod.Spec.Containers[0].Image}
-	if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/persistentvolumeclaims", "application/json", coldSeedPVC(ns, wanted), nil); err != nil {
-		t.Fatalf("new seed claim required: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/persistentvolumeclaims", "application/json", coldSeedPVC(ns, wanted), nil)), "new seed claim required")
 	seedClaim, found, err := c.getPersistentVolumeClaim(ctx, ns, claim)
 	testkit.Require(t, !(err != nil || !found || seedClaim.Metadata.UID == "" || seedClaim.Spec.StorageClassName != f.storageClass), "seed claim is not bound to the declared storage class and identity")
 	checkClaim := func() {

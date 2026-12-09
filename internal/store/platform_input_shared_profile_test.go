@@ -86,8 +86,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 	if dsn := os.Getenv("FUGUE_PROFILE_SOURCE_DATABASE_URL"); dsn != "" {
 		u, err := url.Parse(dsn)
 		testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "offline loopback source only")
-		db, err := openPostgresDatabase(dsn)
-		mustNoErr(t, err)
+		db := testkit.Must(openPostgresDatabase(dsn))(t)
 		defer db.Close()
 		source = &Store{db: db, databaseURL: dsn, dbReady: true}
 	}
@@ -102,18 +101,14 @@ func TestSharedInputProfileStream(t *testing.T) {
 		if source != nil {
 			var key string
 			mustNoErr(t, source.db.QueryRow(`SELECT content_hash FROM fugue_platform_input_manifests WHERE size_bytes>90000000 ORDER BY created_at LIMIT 1 OFFSET $1`, sample).Scan(&key))
-			snapshot, err := source.GetPlatformCompilerInput(key)
-			mustNoErr(t, err)
-			raw, err = platformconfig.EncodeRuntimeSnapshot(snapshot)
-			mustNoErr(t, err)
+			snapshot := testkit.Must(source.GetPlatformCompilerInput(key))(t)
+			raw = testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 			n = uint32(len(raw))
 		} else {
 			mustNoErr(t, binary.Read(os.Stdin, binary.BigEndian, &n))
 			testkit.Require(t, !(n < 1 || n > 200<<20), "sample outside bound")
 			raw = make([]byte, n)
-			if _, err := io.ReadFull(os.Stdin, raw); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(io.ReadFull(os.Stdin, raw)))
 		}
 		snapshot, err := platformconfig.DecodeRuntimeSnapshotJSON(raw)
 		mustNoErr(t, err)
@@ -135,8 +130,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		t.Logf("format=%s logical=%d selections=%d unique_evidence=%d", os.Getenv("FUGUE_INPUT_PROFILE_FORMAT"), n, len(snapshot.DNSSelections), len(unique))
 		v2 := 0
 		for offset := 0; offset < len(raw); offset += inputChunkBytes - inputCodecHeaderBytes {
-			b, err := encoder.encode(raw[offset:min(offset+inputChunkBytes-inputCodecHeaderBytes, len(raw))])
-			mustNoErr(t, err)
+			b := testkit.Must(encoder.encode(raw[offset:min(offset+inputChunkBytes-inputCodecHeaderBytes, len(raw))]))(t)
 			v2 += len(b)
 		}
 		v2Time := time.Since(start)
@@ -148,14 +142,12 @@ func TestSharedInputProfileStream(t *testing.T) {
 		writeTime := time.Since(start)
 		t.Logf("write_queries=%d simulated_query_delay=%s", tracer.queries.Load(), tracer.delay)
 		start = time.Now()
-		got, err := s.GetPlatformCompilerInput(digest)
-		mustNoErr(t, err)
+		got := testkit.Must(s.GetPlatformCompilerInput(digest))(t)
 		readTime := time.Since(start)
 		var rebuilt bytes.Buffer
 		testkit.Require(t, !(platformconfig.WriteRuntimeSnapshot(&rebuilt, got) != nil || !bytes.Equal(rebuilt.Bytes(), raw)), "roundtrip bytes differ")
 		start = time.Now()
-		_, err = s.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })))
 		selectTime := time.Since(start)
 		var packs, objects, recipes, relations int64
 		testkit.NoErr(t, s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&packs))

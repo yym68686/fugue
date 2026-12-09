@@ -22,9 +22,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	testkit.NoErr(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE fugue_platform_artifacts (id text PRIMARY KEY, updated_at timestamptz NOT NULL, content_json jsonb NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE TABLE fugue_platform_artifacts (id text PRIMARY KEY, updated_at timestamptz NOT NULL, content_json jsonb NOT NULL)`)))
 	cleanup := func() {
 		if _, err := db.Exec(`DROP TABLE IF EXISTS fugue_platform_artifacts`); err != nil {
 			t.Error(err)
@@ -33,9 +31,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	}
 	t.Cleanup(cleanup)
 	// Duplicate timestamps exercise the deterministic id tie-breaker.
-	if _, err := db.ExecContext(ctx, `INSERT INTO fugue_platform_artifacts SELECT n::text, '2026-01-01'::timestamptz + (n / 3) * interval '1 second', jsonb_build_object('value',repeat(md5(n::text),40)) FROM generate_series(1,10000) n`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `INSERT INTO fugue_platform_artifacts SELECT n::text, '2026-01-01'::timestamptz + (n / 3) * interval '1 second', jsonb_build_object('value',repeat(md5(n::text),40)) FROM generate_series(1,10000) n`)))
 	const resultSQL = `SELECT md5(string_agg(id || content_json::text, ',' ORDER BY updated_at DESC, id ASC)) FROM (SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500) selected`
 	var before, after string
 	testkit.NoErr(t, db.QueryRowContext(ctx, resultSQL).Scan(&before))
@@ -45,17 +41,13 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	writer, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='1'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='1'`)))
 	buildCtx, stopBuild := context.WithCancel(ctx)
 	build := make(chan error, 1)
 	go func() { build <- MigratePlatformArtifactReadIndex(buildCtx, dsn) }()
 	defer stopBuild()
 	waitForIndexBuild(t, ctx, db)
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='2'`); err != nil {
-		t.Fatalf("concurrent write blocked: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='2'`)), "concurrent write blocked")
 	stopBuild()
 	testkit.Require(t, <-build != nil, "canceled builder succeeded")
 	testkit.NoErr(t, writer.Commit())
@@ -71,8 +63,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	testkit.Require(t, oidBefore == oidAfter, "idempotent migration rebuilt a valid index")
 	testkit.NoErr(t, db.QueryRowContext(ctx, resultSQL).Scan(&after))
 	testkit.Require(t, before == after, "index migration changed ordered data")
-	rows, err := db.QueryContext(ctx, `EXPLAIN SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500`)
-	testkit.NoErr(t, err)
+	rows := testkit.Must(db.QueryContext(ctx, `EXPLAIN SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500`))(t)
 	var plan string
 	for rows.Next() {
 		var line string
@@ -81,9 +72,7 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	}
 	testkit.NoErr(t, rows.Close())
 	testkit.Requiref(t, !(!strings.Contains(plan, platformArtifactReadIndexName) || strings.Contains(plan, "Sort")), "unexpected plan: %s", plan)
-	if _, err := db.ExecContext(ctx, `DROP INDEX `+platformArtifactReadIndexName+`; CREATE INDEX `+platformArtifactReadIndexName+` ON fugue_platform_artifacts(id)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `DROP INDEX `+platformArtifactReadIndexName+`; CREATE INDEX `+platformArtifactReadIndexName+` ON fugue_platform_artifacts(id)`)))
 	if err := MigratePlatformArtifactReadIndex(ctx, dsn); err == nil || !strings.Contains(err.Error(), "unexpected definition") {
 		t.Fatalf("mismatched definition was not rejected: %v", err)
 	}

@@ -39,11 +39,7 @@ func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
 	interval := 30 * time.Second
 	firstSlot := time.Unix(30, 0).UTC()
 	first, deferred := automationShadowPolicyBatch(policies, firstSlot, interval)
-	second, secondDeferred := automationShadowPolicyBatch(
-		policies,
-		firstSlot.Add(interval),
-		interval,
-	)
+	second, secondDeferred := automationShadowPolicyBatch(policies, firstSlot.Add(interval), interval)
 	testkit.Requiref(t, !(len(first) != maxAutomationShadowPoliciesPerRun ||
 		len(second) != maxAutomationShadowPoliciesPerRun ||
 		deferred != 3 ||

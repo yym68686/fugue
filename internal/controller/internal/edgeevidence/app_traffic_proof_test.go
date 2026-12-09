@@ -45,8 +45,7 @@ func appTrafficObserverFixture(t *testing.T, now time.Time) (Observer, model.App
 		{Role: model.AppReleaseRoleStable, ReleaseID: stable.ID, Weight: 80, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: stable.UpstreamURL, ServicePort: 8080, RuntimeID: stable.RuntimeID, DeploymentGeneration: stable.ResolvedImageRef},
 		{Role: model.AppReleaseRoleCandidate, ReleaseID: candidate.ID, Weight: 20, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: candidate.UpstreamURL, ServicePort: 8080, RuntimeID: candidate.RuntimeID, DeploymentGeneration: candidate.ResolvedImageRef},
 	}}
-	digest, err := routeproof.AppTrafficDigest(route)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(routeproof.AppTrafficDigest(route))(t)
 	base := model.EdgeNode{ID: "edge-1", EdgeGroupID: "group-1", Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 10, RouteBundleVersion: "bundle-1", CaddyAppliedVersion: "bundle-1", PublicIPv4: "203.0.113.9", LastHeartbeatAt: &heartbeat}
 	proof := routeprobe.Proof{Digest: "sha256:" + strings.Repeat("b", 64), AppTrafficDigest: digest, Version: base.RouteBundleVersion, EdgeID: base.ID, GroupID: base.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(time.Minute)}
 	observer := Observer{Nodes: staticEdgeNodeLister{nodes: []model.EdgeNode{base}}, Traffic: &fixture, Now: func() time.Time { return now }, Probe: func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
@@ -75,8 +74,7 @@ func TestSafeRolloutEdgeObserverRequiresExactApplicationTrafficProof(t *testing.
 			observer.Probe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				return proof, nil
 			}
-			observation, err := observer.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute))
-			testkit.NoErr(t, err)
+			observation := testkit.Must(observer.ObserveOnce(context.Background(), app, release, 20, now.Add(-time.Minute)))(t)
 			testkit.Requiref(t, observation.Ready == (name == "matching proof"), "observation=%+v", observation)
 		})
 	}
@@ -161,9 +159,7 @@ func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
 	route := fixture.Route
 	testkit.Require(t, !(len(route.Upstreams) != 1 || fixture.NotBefore.IsZero() || route.Hostname != "app.example.test"), "invalid isolated VIP fixture")
 	upstream := route.Upstreams[0]
-	app := model.App{ID: route.AppID, TenantID: route.TenantID, Route: &model.AppRoute{
-		Hostname: route.Hostname, PathPrefix: route.PathPrefix, ServicePort: upstream.ServicePort,
-	}}
+	app := model.App{ID: route.AppID, TenantID: route.TenantID, Route: &model.AppRoute{Hostname: route.Hostname, PathPrefix: route.PathPrefix, ServicePort: upstream.ServicePort}}
 	release := model.AppRelease{ID: upstream.ReleaseID, AppID: route.AppID, TenantID: route.TenantID,
 		RuntimeID: upstream.RuntimeID, UpstreamURL: upstream.UpstreamURL, ResolvedImageRef: upstream.DeploymentGeneration,
 		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, PromotedAt: &fixture.NotBefore,
@@ -367,8 +363,7 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 	if path == "" {
 		t.Skip("set FUGUE_APP_TRAFFIC_PROOF_INPUT to a fresh metadata-only snapshot")
 	}
-	raw, err := os.ReadFile(path)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile(path))(t)
 	var input struct {
 		App      model.App              `json:"app"`
 		Policy   model.AppTrafficPolicy `json:"policy"`
@@ -392,8 +387,7 @@ func TestSafeRolloutLiveAppTrafficProof(t *testing.T) {
 	if input.Machines != nil {
 		observer.Membership = &rolloutMembershipFixture{machines: input.Machines}
 	}
-	got, err := observer.ObserveOnce(context.Background(), input.App, target, input.Weight, time.Time{})
-	testkit.NoErr(t, err)
+	got := testkit.Must(observer.ObserveOnce(context.Background(), input.App, target, input.Weight, time.Time{}))(t)
 	result, _ := json.Marshal(got.Summary)
 	t.Log(string(result))
 	testkit.Require(t, !(!got.Ready || got.RequiredNodes == 0 || got.ReadyNodes != got.RequiredNodes), "live Edge app traffic proof did not match release metadata")
@@ -520,8 +514,7 @@ func TestSafeRolloutHostnameExclusionRequiresAppliedAuthenticatedProofAndServing
 				}
 				return p, nil
 			}
-			got, err := o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute))
-			testkit.NoErr(t, err)
+			got := testkit.Must(o.ObserveOnce(context.Background(), a, r, 20, now.Add(-time.Minute)))(t)
 			testkit.Requiref(t, !(excludedCalls == 0 || got.Ready != (mode == "excluded and serving")), "mode=%s observation=%+v calls=%d", mode, got, excludedCalls)
 			testkit.Requiref(t, !(got.Ready && (got.Summary["serving_nodes"] != 1 || got.Summary["excluded_nodes"] != 1)), "capacity and exclusions conflated: %+v", got)
 		})

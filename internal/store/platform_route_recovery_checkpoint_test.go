@@ -31,9 +31,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	defer cancel()
 	exec := func(db *sql.DB, q string, args ...any) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, q, args...)))
 	}
 	sqlState := func(err error, code string) {
 		t.Helper()
@@ -42,11 +40,9 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	}
 	connect := func(name string) *sql.DB {
 		t.Helper()
-		u, err := url.Parse(address)
-		mustNoErr(t, err)
+		u := testkit.Must(url.Parse(address))(t)
 		u.User = url.UserPassword(name, routeHandoffFixturePassword)
-		db, err := sql.Open("pgx", u.String())
-		mustNoErr(t, err)
+		db := testkit.Must(sql.Open("pgx", u.String()))(t)
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
@@ -99,9 +95,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	inFlight, err := apiDB.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer inFlight.Rollback()
-	if _, err := inFlight.ExecContext(ctx, legacyWrite, rawKey, activeClaim); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(inFlight.ExecContext(ctx, legacyWrite, rawKey, activeClaim)))
 	_, err = admin.ExecContext(ctx, arm, []string{route})
 	sqlState(err, "55P03")
 	mustNoErr(t, inFlight.Commit())
@@ -228,26 +222,22 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		},
 	}
 	digest := platformproducer.OfflineRecoveryDigest(hold)
-	body, err := json.Marshal(platformproducer.OfflineRecoveryObservation{
+	body := testkit.Must(json.Marshal(platformproducer.OfflineRecoveryObservation{
 		EdgeID: hold.EdgeID, DeclarationDigest: digest, LastSuccess: now, LastAttempt: now,
 		ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	exec(apiDB, legacyWrite, observationCheckpointKey(platformproducer.OfflineRecoveryKey(hold)), string(body))
 	exec(admin, arm, []string{digest})
 	physical := platformconfig.HostedAddressHold{EdgeID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, Address: hold.PublicIPv4}
 	proposal := platformconfig.HostedScopeProposal{Physical: []platformconfig.HostedAddressHold{physical}, Eligible: []platformconfig.HostedAddressHold{physical}}
-	hosted, err := admin.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	mustNoErr(t, err)
+	hosted := testkit.Must(admin.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead}))(t)
 	defer hosted.Rollback()
 	for _, statement := range []string{
 		`CREATE TEMP TABLE fugue_edge_nodes(id text PRIMARY KEY, edge_group_id text, public_ipv4 text, public_ipv6 text)`,
 		`CREATE TEMP TABLE fugue_platform_consumer_retirements(consumer_id text, artifact_kind text, scope_key text)`,
 		`INSERT INTO pg_temp.fugue_edge_nodes VALUES('edge-a','edge-group-a','192.0.2.1','')`,
 	} {
-		if _, err := hosted.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(hosted.ExecContext(ctx, statement)))
 	}
 	mustNoErr(t, pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, true))
 	if err := pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, false); !errors.Is(err, ErrConflict) {

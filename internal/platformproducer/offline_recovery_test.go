@@ -22,9 +22,7 @@ func TestHoldWithoutRecoveryCannotBeReleasedByRuntimeProofOrDate(t *testing.T) {
 	testkit.Require(t, !(err != nil || len(retained) != 1), "indefinite hold was removed", retained, err)
 	raw, _ := json.Marshal(map[string]any{"captured_at": at, "observations": []OfflineRecoveryObservation{o}})
 	parent := model.PlatformArtifact{Metadata: map[string]string{OfflineRecoveryMetadata: string(raw)}, Provenance: model.PlatformArtifactProvenance{SignedAt: at.Add(time.Second)}}
-	if _, err := PublicationOfflineHolds(parent, []OfflineEdge{h}); err == nil {
-		t.Fatal("signed stale recovery evidence removed an indefinite hold")
-	}
+	testkit.WantErr(t, testkit.Err(PublicationOfflineHolds(parent, []OfflineEdge{h})), "signed stale recovery evidence removed an indefinite hold")
 }
 
 func recoveryHold() OfflineEdge {
@@ -49,8 +47,7 @@ func TestOfflineWorkerTargetIsBoundToCurrentProofAndSignedReplay(t *testing.T) {
 	testkit.Require(t, !o.Ready(h, at), "a running image alone is not a receipt for the selected release")
 	code.WorkerReleaseDigest = target.ReleaseDigest
 	testkit.Require(t, o.Ready(h, at), "fresh evidence for the exact Worker target did not admit it")
-	raw, err := json.Marshal(map[string]any{"captured_at": at, "observations": []OfflineRecoveryObservation{o}})
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(map[string]any{"captured_at": at, "observations": []OfflineRecoveryObservation{o}}))(t)
 	parent := model.PlatformArtifact{Metadata: map[string]string{OfflineRecoveryMetadata: string(raw)}, Provenance: model.PlatformArtifactProvenance{SignedAt: at}}
 	if holds, err := PublicationOfflineHolds(parent, []OfflineEdge{h}); err != nil || len(holds) != 0 {
 		t.Fatalf("replay did not honor its own signed target: %v, %v", holds, err)
@@ -59,9 +56,7 @@ func TestOfflineWorkerTargetIsBoundToCurrentProofAndSignedReplay(t *testing.T) {
 	newTarget.ReleaseDigest = "sha256:" + strings.Repeat("f", 64)
 	h.Recovery.WorkerTarget = &newTarget
 	testkit.Require(t, !o.Ready(h, at), "new signed target reused an older checkpoint")
-	if _, err := PublicationOfflineHolds(parent, []OfflineEdge{h}); err == nil {
-		t.Fatal("signed evidence was accepted with a different declaration")
-	}
+	testkit.WantErr(t, testkit.Err(PublicationOfflineHolds(parent, []OfflineEdge{h})), "signed evidence was accepted with a different declaration")
 
 	h, o, at = singleRecoveryFixture(t)
 	h.Recovery.WorkerTarget = &target
@@ -186,7 +181,5 @@ func TestPublicationOfflineHoldsPinsRecoveryEvidence(t *testing.T) {
 	out, err := PublicationOfflineHolds(parent, []OfflineEdge{h})
 	testkit.Require(t, !(err != nil || len(out) != 0), "pinned proof did not recover candidate", out, err)
 	parent.Provenance.SignedAt = at.Add(-time.Minute)
-	if _, err = PublicationOfflineHolds(parent, []OfflineEdge{h}); err == nil {
-		t.Fatal("future evidence accepted")
-	}
+	testkit.WantErr(t, testkit.Err(PublicationOfflineHolds(parent, []OfflineEdge{h})), "future evidence accepted")
 }

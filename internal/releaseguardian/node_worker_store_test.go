@@ -24,7 +24,7 @@ func nodeWorkerFenceFixture(t *testing.T) edgegroupfront.NodeWorkerJournal {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	digest := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
 	uid := func(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
-	j, err := (edgegroupfront.NodeWorkerJournal{
+	j := testkit.Must((edgegroupfront.NodeWorkerJournal{
 		Schema:    edgegroupfront.NodeWorkerJournalSchema,
 		Recipient: edgegroupfront.NativeRecipient{PodUID: uid(1), Node: "pilot", Group: "edge-group-test", Incarnation: digest("a")},
 		NodeUID:   uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5),
@@ -35,12 +35,9 @@ func nodeWorkerFenceFixture(t *testing.T) edgegroupfront.NodeWorkerJournal {
 			Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationInit,
 			UpdatedAt: now, Reason: "verified physical predecessor",
 		},
-		Candidate: edgegroupfront.ActivationRepairRelease{
-			Slot: "a", BundleGeneration: "current.p46.r1", WorkerSourceCommit: strings.Repeat("c", 40), WorkerImageDigest: digest("c"),
-		},
+		Candidate:     edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "current.p46.r1", WorkerSourceCommit: strings.Repeat("c", 40), WorkerImageDigest: digest("c")},
 		ReleaseDigest: digest("d"), CreatedAt: now.Add(time.Second),
-	}).Seal()
-	mustNoErr(t, err)
+	}).Seal())(t)
 	return j
 }
 
@@ -69,10 +66,7 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	}
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Journal == nil || *status.Journal != j || status.Result != nil), "claimed journal did not survive process restart: %+v %v", status, err)
-	for _, id := range []struct{ group, digest string }{
-		{j.Recipient.Group, "sha256:" + strings.Repeat("9", 64)},
-		{"edge-group-other", "sha256:" + strings.Repeat("9", 64)},
-	} {
+	for _, id := range []struct{ group, digest string }{{j.Recipient.Group, "sha256:" + strings.Repeat("9", 64)}, {"edge-group-other", "sha256:" + strings.Repeat("9", 64)}} {
 		if status, err := restarted.ReadNodeWorkerStatus(ctx, id.group, id.digest); err != nil || status.Phase != "not_found" || status.Journal != nil {
 			t.Fatalf("unrelated operation was selected: %+v %v", status, err)
 		}
@@ -82,11 +76,8 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	}
 	other := j
 	other.Recipient.Node = "different-node"
-	other, err = other.Seal()
-	mustNoErr(t, err)
-	if _, err := restarted.ClaimNodeWorker(ctx, other); err == nil {
-		t.Fatal("another node was allowed to take over the existing group mutation")
-	}
+	other = testkit.Must(other.Seal())(t)
+	testkit.WantErr(t, testkit.Err(restarted.ClaimNodeWorker(ctx, other)), "another node was allowed to take over the existing group mutation")
 }
 
 func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
@@ -110,18 +101,12 @@ func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || status.Plan == nil || *status.Plan != plan), "restart lost the plan: %+v %v", status, err)
 	replaced := plan
 	replaced.DeclarationDigest = "sha256:" + strings.Repeat("4", 64)
-	if _, err := restart.ClaimPlannedNodeWorker(ctx, j, replaced); err == nil {
-		t.Fatal("a different release declaration reused the same journal")
-	}
+	testkit.WantErr(t, testkit.Err(restart.ClaimPlannedNodeWorker(ctx, j, replaced)), "a different release declaration reused the same journal")
 	cms := client.CoreV1().ConfigMaps(ns)
 	mustNoErr(t, cms.Delete(ctx, nodeWorkerInputName("plan", j.Digest), metav1.DeleteOptions{}))
-	if _, err := restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest); err == nil {
-		t.Fatal("lost plan downgraded to an unplanned live claim")
-	}
+	testkit.WantErr(t, testkit.Err(restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)), "lost plan downgraded to an unplanned live claim")
 	mustNoErr(t, restart.CreateNodeWorkerPlan(ctx, j, replaced))
-	if _, _, err := restart.RequireNodeWorkerPlan(ctx, fence); err == nil {
-		t.Fatal("different plan was accepted after replacement of the ConfigMap")
-	}
+	testkit.WantErr(t, testkit.Err2(restart.RequireNodeWorkerPlan(ctx, fence)), "different plan was accepted after replacement of the ConfigMap")
 }
 
 func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t *testing.T) {
@@ -131,17 +116,13 @@ func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t 
 	object := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: transitionActivatedJournalName(j.Recipient.Group)}}
 	client := fake.NewSimpleClientset(object)
 	store, _ := NewAuthorityStore(client, ns)
-	if _, err := store.ClaimNodeWorker(ctx, j); err == nil {
-		t.Fatal("node writer proceeded while ordinary activated journal was still present")
-	}
+	testkit.WantErr(t, testkit.Err(store.ClaimNodeWorker(ctx, j)), "node writer proceeded while ordinary activated journal was still present")
 	cm := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: FrontRepairFenceName(j.Recipient.Group),
 			Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": nodeWorkerJournalKind}},
 		Data: map[string]string{"journal.json": "{invalid}"},
 	}
-	if _, err := client.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{})))
 	if _, found, err := store.LoadNodeWorker(ctx, j.Recipient.Group); found || err == nil {
 		t.Fatal("Guardian resumed a malformed journal")
 	}
@@ -200,9 +181,7 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	var failOnce = true
 	client.PrependReactor("delete", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
 		del := action.(ktesting.DeleteAction)
-		if del.GetName() != FrontRepairFenceName(j.Recipient.Group) {
-			t.Fatalf("refusing to delete unexpected object: %s", del.GetName())
-		}
+		testkit.Requiref(t, del.GetName() == FrontRepairFenceName(j.Recipient.Group), "refusing to delete unexpected object: %s", del.GetName())
 		p := del.GetDeleteOptions().Preconditions
 		testkit.Require(t, !(p == nil || *p.UID != f.UID || *p.ResourceVersion != f.RV), "terminal fence deletion was not bound to the exact object")
 		if failOnce {
@@ -235,15 +214,11 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	if _, _, err := restarted.LoadTransitionJournal(ctx, j.Recipient.Group); !errors.Is(err, ErrNodeWorkerGroupMode) {
 		t.Fatalf("legacy authority reconciler ignored node mode: %v", err)
 	}
-	if _, err := restarted.ClaimNodeWorker(ctx, j); err == nil {
-		t.Fatal("terminal pilot claim was replayed")
-	}
+	testkit.WantErr(t, testkit.Err(restarted.ClaimNodeWorker(ctx, j)), "terminal pilot claim was replayed")
 	other := j
 	other.Recipient.Node = "other-node"
-	other, err = other.Seal()
-	mustNoErr(t, err)
-	g, err := restarted.ClaimNodeWorker(ctx, other)
-	mustNoErr(t, err)
+	other = testkit.Must(other.Seal())(t)
+	g := testkit.Must(restarted.ClaimNodeWorker(ctx, other))(t)
 	testkit.Require(t, restarted.FinalizeNodeWorker(ctx, g) != nil, "a new node's journal was retired without a result")
 	mustNoErr(t, restarted.EnsureNodeWorkerProjection(ctx, g))
 	if got, err := configs.Get(ctx, name, metav1.GetOptions{}); err != nil || len(got.Data) != 0 {
@@ -262,8 +237,7 @@ func TestNodeWorkerUnarmedExpiryKeepsLegacyWritesAvailable(t *testing.T) {
 	const ns = "fugue-system"
 	store, _ := NewAuthorityStore(client, ns)
 	j := nodeWorkerFenceFixture(t)
-	f, err := store.ClaimNodeWorker(ctx, j)
-	mustNoErr(t, err)
+	f := testkit.Must(store.ClaimNodeWorker(ctx, j))(t)
 	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, j.Expected, "expired_without_cutover", nil))
 	mustNoErr(t, store.FinalizeNodeWorker(ctx, f))
 	mustNoErr(t, RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group))

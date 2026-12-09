@@ -23,17 +23,14 @@ func TestPostgresImageMigrationPlanRequiresExplicitApplyAndReusesIntent(t *testi
 func independentImageMigrationFixture(t *testing.T) (*store.Store, *Server, string, model.App, model.BackingService) {
 	t.Helper()
 	s, server, key, owner, owned := managedPostgresLifecycleFixture(t, 0)
-	app, err := s.CreateApp(owner.TenantID, owner.ProjectID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: owner.Spec.RuntimeID})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(owner.TenantID, owner.ProjectID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: owner.Spec.RuntimeID}))(t)
 	p := model.CloneAppPostgresSpec(owned.Spec.Postgres)
 	p.ServiceName = "independent-postgres"
-	svc, err := s.CreateBackingService(app.TenantID, app.ProjectID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p})
-	mustNoErr(t, err)
+	svc := testkit.Must(s.CreateBackingService(app.TenantID, app.ProjectID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p}))(t)
 	if _, err := s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
 		t.Fatal(err)
 	}
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, server, key, app, svc
 }
 
@@ -120,8 +117,7 @@ func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *test
 				}
 				if scenario == "cross-project" {
 					project := mustCreateProject(t, s, app.TenantID, "other-project", "")
-					other, err := s.CreateApp(app.TenantID, project.ID, "other-client", "", model.AppSpec{Image: "registry.invalid/other:1", Replicas: 1, RuntimeID: app.Spec.RuntimeID})
-					mustNoErr(t, err)
+					other := testkit.Must(s.CreateApp(app.TenantID, project.ID, "other-client", "", model.AppSpec{Image: "registry.invalid/other:1", Replicas: 1, RuntimeID: app.Spec.RuntimeID}))(t)
 					if _, err := s.BindBackingService(app.TenantID, other.ID, svc.ID, "postgres", nil); err != nil {
 						t.Fatal(err)
 					}

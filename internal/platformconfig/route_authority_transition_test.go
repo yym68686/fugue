@@ -30,12 +30,7 @@ func TestDNSDependencyEvidenceMatchesIndependentTypedViews(t *testing.T) {
 		after, _ := json.Marshal(artifact)
 		testkit.Require(t, string(before) == string(after), "shared decoding mutated the immutable artifact")
 	}
-	for _, content := range []map[string]any{
-		{"policy": 7},
-		{"cell_route_publications": []any{7}},
-		{"previous_traffic_publication": map[string]any{}},
-		{"unencodable": func() {}},
-	} {
+	for _, content := range []map[string]any{{"policy": 7}, {"cell_route_publications": []any{7}}, {"previous_traffic_publication": map[string]any{}}, {"unencodable": func() {}}} {
 		evidence, err := platformconfig.DecodeDNSRouteDependencyEvidence(model.PlatformArtifact{Content: content})
 		testkit.Require(t, !(err == nil || len(evidence.Dependencies) != 0 || len(evidence.Publications) != 0 || evidence.Previous != nil), "invalid evidence returned partial dependency authority", err)
 	}
@@ -86,9 +81,7 @@ func TestDNSAuthorityTransitionRejectsChangedSignedBehaviorAndTopology(t *testin
 		t.Run(name, func(t *testing.T) {
 			r := celldns.TransitionRequest(t)
 			change(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("unsafe transition compiled")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "unsafe transition compiled")
 		})
 	}
 	for field, value := range map[string]any{"upstream_url": "http://other-origin:8080", "tenant_id": "other-tenant", "cache_namespace": "other-generation", "deployment_generation": "release-new", "path_prefix": "/private", "enabled": false, "min_healthy_edge_nodes": 1} {
@@ -100,12 +93,8 @@ func TestDNSAuthorityTransitionRejectsChangedSignedBehaviorAndTopology(t *testin
 			p.Route = celldns.Sign(t, p.Route, p.Route.ID, p.Route.GenerationSequence)
 			p.Reference.RouteArtifactDigest = p.Route.ContentHash
 			r.Intent.CellRoutePublications[0] = p.Reference
-			if err := platformconfig.ValidateCellRoutePublication(*p); err != nil {
-				t.Fatal("fixture should retain valid signed composition before behavior comparison", err)
-			}
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("signed but changed route behavior accepted", field)
-			}
+			testkit.NoErr(t, platformconfig.ValidateCellRoutePublication(*p), "fixture should retain valid signed composition before behavior comparison")
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "signed but changed route behavior accepted", field)
 		})
 	}
 }

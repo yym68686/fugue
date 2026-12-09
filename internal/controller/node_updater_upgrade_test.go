@@ -13,16 +13,11 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Node Updater Upgrade Tenant")
-	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	for _, item := range []struct {
 		node    string
 		version string
-	}{
-		{"worker-old", "v12"},
-		{"worker-current", model.NodeUpdaterCurrentVersion},
-		{"worker-future", "v99"},
-	} {
+	}{{"worker-old", "v12"}, {"worker-current", model.NodeUpdaterCurrentVersion}, {"worker-future", "v99"}} {
 		if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, item.node, "https://"+item.node+".example.com", nil, "machine-"+item.node, "fingerprint-"+item.node, item.version, "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeUpgradeUpdater}); err != nil {
 			t.Fatalf("enroll updater %s: %v", item.node, err)
 		}
@@ -30,8 +25,7 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 	svc := &Service{Store: stateStore}
 	mustNoErr(t, svc.reconcileNodeUpdaterVersions(context.Background()))
 	mustNoErr(t, svc.reconcileNodeUpdaterVersions(context.Background()))
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, len(tasks) == 1, "expected one upgrade task, got %+v", tasks)
 	task := tasks[0]
 	testkit.Requiref(t, !(task.Type != model.NodeUpdateTaskTypeUpgradeUpdater || task.ClusterNodeName != "worker-old"), "unexpected upgrade task: %+v", task)

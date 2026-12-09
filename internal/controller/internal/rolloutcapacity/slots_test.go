@@ -72,8 +72,7 @@ func TestManagedRolloutCapacityDomainLockSerializesSameDomain(t *testing.T) {
 func TestManagedRolloutCapacityDomainLockCancellationDoesNotStealSlot(t *testing.T) {
 	var slots Slots
 	scheduling := runtime.SchedulingConstraints{}
-	first, err := slots.Acquire(t.Context(), scheduling, "first", nil)
-	testkit.NoErr(t, err)
+	first := testkit.Must(slots.Acquire(t.Context(), scheduling, "first", nil))(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	if unlock, err := slots.Acquire(ctx, scheduling, "second", nil); unlock != nil || !errors.Is(err, context.DeadlineExceeded) {

@@ -53,8 +53,7 @@ func TestDNSObservationNeverAcceptsUnexpectedIdentityOrAddress(t *testing.T) {
 		answer := new(dns.Msg)
 		answer.SetReply(request)
 		answer.Authoritative = true
-		record, err := dns.NewRR("app.example.test. 60 IN A 192.0.2.2")
-		testkit.NoErr(t, err)
+		record := testkit.Must(dns.NewRR("app.example.test. 60 IN A 192.0.2.2"))(t)
 		answer.Answer = []dns.RR{record}
 		switch scenario {
 		case "wrong_id":
@@ -85,8 +84,7 @@ func TestRecursiveSamplesDoNotRequireAuthoritativeBitOrAuthorizeTraffic(t *testi
 	answer := new(dns.Msg)
 	answer.SetReply(request)
 	answer.RecursionAvailable = true
-	record, err := dns.NewRR("app.example.test. 17 IN A 192.0.2.2")
-	testkit.NoErr(t, err)
+	record := testkit.Must(dns.NewRR("app.example.test. 17 IN A 192.0.2.2"))(t)
 	answer.Answer = []dns.RR{record}
 	intent := queryIntent{Hostname: "app.example.test", Type: "A", Allowed: []string{"192.0.2.2"}, Minimum: 1}
 	result := observation{}

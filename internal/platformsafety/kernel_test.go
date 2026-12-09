@@ -77,23 +77,10 @@ func TestGrayReleaseRequiresBoundedCanaryScope(t *testing.T) {
 
 func TestOrdinaryReleaseRequiresMonotonicSequenceButRollbackDoesNot(t *testing.T) {
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
-	if decision := EvaluateArtifactRelease(
-		artifact,
-		model.PlatformArtifactReleaseChannelFull,
-		"gen_stable",
-		"",
-		artifact.GenerationSequence,
-		testPlatformSafetyKeyring(),
-	); decision.Pass {
+	if decision := EvaluateArtifactRelease(artifact, model.PlatformArtifactReleaseChannelFull, "gen_stable", "", artifact.GenerationSequence, testPlatformSafetyKeyring()); decision.Pass {
 		t.Fatalf("ordinary release reused a non-monotonic sequence: %+v", decision)
 	}
-	if decision := EvaluateArtifactRollback(
-		artifact,
-		model.PlatformArtifactReleaseChannelFull,
-		"gen_current",
-		"",
-		testPlatformSafetyKeyring(),
-	); !decision.Pass {
+	if decision := EvaluateArtifactRollback(artifact, model.PlatformArtifactReleaseChannelFull, "gen_current", "", testPlatformSafetyKeyring()); !decision.Pass {
 		t.Fatalf("explicit rollback must be allowed to publish an older signed generation: %+v", decision)
 	}
 }
@@ -161,11 +148,7 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *testing.T) {
 	now := time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
-	valid := &model.PlatformKernelBreakGlassRequest{
-		ExpiresAt:          now.Add(5 * time.Minute),
-		Confirmation:       KernelBreakGlassConfirmation,
-		TargetConfirmation: artifact.ID,
-	}
+	valid := &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(5 * time.Minute), Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}
 	testkit.NoErr(t, ValidateKernelBreakGlassAuthorization(valid, artifact, now), "valid bounded kernel break-glass authorization was rejected")
 
 	tests := []struct {
@@ -173,32 +156,18 @@ func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *t
 		authorization *model.PlatformKernelBreakGlassRequest
 	}{
 		{name: "missing", authorization: nil},
-		{name: "expired", authorization: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          now,
-			Confirmation:       KernelBreakGlassConfirmation,
-			TargetConfirmation: artifact.ID,
-		}},
+		{name: "expired", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now, Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}},
 		{name: "ttl-too-long", authorization: &model.PlatformKernelBreakGlassRequest{
 			ExpiresAt:          now.Add(KernelBreakGlassMaxTTL + time.Second),
 			Confirmation:       KernelBreakGlassConfirmation,
 			TargetConfirmation: artifact.ID,
 		}},
-		{name: "bad-safety-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          now.Add(time.Minute),
-			Confirmation:       "BYPASS",
-			TargetConfirmation: artifact.ID,
-		}},
-		{name: "bad-target-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          now.Add(time.Minute),
-			Confirmation:       KernelBreakGlassConfirmation,
-			TargetConfirmation: "other-artifact",
-		}},
+		{name: "bad-safety-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(time.Minute), Confirmation: "BYPASS", TargetConfirmation: artifact.ID}},
+		{name: "bad-target-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(time.Minute), Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: "other-artifact"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if err := ValidateKernelBreakGlassAuthorization(test.authorization, artifact, now); err == nil {
-				t.Fatalf("invalid authorization was accepted: %+v", test.authorization)
-			}
+			testkit.WantErrf(t, ValidateKernelBreakGlassAuthorization(test.authorization, artifact, now), "invalid authorization was accepted: %+v", test.authorization)
 		})
 	}
 }
@@ -279,13 +248,7 @@ func TestArtifactIntegrityRejectsSchemaSequenceSignatureAndRevocation(t *testing
 		t.Fatalf("tampered signed metadata must fail signature verification: %+v", decision)
 	}
 
-	revoked := bundleauth.NewKeyring(
-		"platform-safety-test-key",
-		"platform-safety-test",
-		"",
-		"",
-		[]string{"platform-safety-test"},
-	)
+	revoked := bundleauth.NewKeyring("platform-safety-test-key", "platform-safety-test", "", "", []string{"platform-safety-test"})
 	if decision := EvaluateArtifactIntegrity(artifact, revoked); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantArtifactSignature) {
 		t.Fatalf("revoked signer must fail signature verification: %+v", decision)
@@ -383,12 +346,7 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 	} {
 		testkit.Requiref(t, !(value.Location() != time.UTC || value.Nanosecond()%int(time.Microsecond) != 0), "%s was not canonicalized to PostgreSQL precision: %s", name, value)
 	}
-	if decision := EvaluatePlatformLKGSnapshot(
-		snapshot,
-		artifact,
-		testPlatformSafetyKeyring(),
-		snapshot.CreatedAt,
-	); !decision.Pass {
+	if decision := EvaluatePlatformLKGSnapshot(snapshot, artifact, testPlatformSafetyKeyring(), snapshot.CreatedAt); !decision.Pass {
 		t.Fatalf("canonicalized LKG signature did not verify: %+v", decision)
 	}
 }
@@ -412,10 +370,7 @@ func decisionHasBypassedInvariant(decision Decision, invariant string) bool {
 }
 
 func TestLKGPromotionRequiresCurrentFenceAndCompleteEvidence(t *testing.T) {
-	release := model.PlatformArtifactRelease{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-		FencingToken:   7,
-	}
+	release := model.PlatformArtifactRelease{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, FencingToken: 7}
 	req := model.PlatformArtifactVerifyLKGRequest{
 		FencingToken:    7,
 		Reason:          "verified after canary",

@@ -31,13 +31,9 @@ func TestEncodedBackupFailureLeavesNoOutputAndPreservesExistingFile(t *testing.T
 	entries, err := os.ReadDir(dir)
 	testkit.Require(t, !(err != nil || len(entries) != 1), "partial decode file retained", len(entries), err)
 	testkit.NoErr(t, os.WriteFile(out, []byte("retained"), 0600))
-	if _, err = decodeEncodedBackupFile(t.Context(), c, in, out); err == nil {
-		t.Fatal("existing output accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeEncodedBackupFile(t.Context(), c, in, out)), "existing output accepted")
 	data, _ := os.ReadFile(out)
 	testkit.Require(t, string(data) == "retained", "existing output changed")
 	testkit.NoErr(t, os.Chmod(in, 0644))
-	if _, err = decodeEncodedBackupFile(t.Context(), c, in, filepath.Join(dir, "other")); err == nil {
-		t.Fatal("nonprivate input accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeEncodedBackupFile(t.Context(), c, in, filepath.Join(dir, "other"))), "nonprivate input accepted")
 }

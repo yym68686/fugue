@@ -58,18 +58,14 @@ func TestConcurrentConstructionReturnsTheFirstPublishedClient(t *testing.T) {
 	}()
 	select {
 	case got := <-published:
-		if got != &second {
-			t.Fatal("the first completed construction did not publish")
-		}
+		testkit.Require(t, got == &second, "the first completed construction did not publish")
 	case <-time.After(5 * time.Second):
 		t.Fatal("slow construction held the client cache lock")
 	}
 	release()
 	select {
 	case got := <-result:
-		if got != &second {
-			t.Fatal("a slower construction replaced the already published client")
-		}
+		testkit.Require(t, got == &second, "a slower construction replaced the already published client")
 	case <-time.After(5 * time.Second):
 		t.Fatal("original client request did not return")
 	}

@@ -30,9 +30,7 @@ func TestMemoryProfileRequiresExactBoundedContainer(t *testing.T) {
 		{livediagnostics.ProbeRequest{ContainerID: "containerd://fixture", DurationSeconds: 180}, Collector{CaptureSeconds: 121, IntervalSeconds: 180}},
 		{livediagnostics.ProbeRequest{ContainerID: "containerd://fixture", Target: livediagnostics.Target{ProcessName: "fugue-edge"}, DurationSeconds: 90}, Collector{CaptureSeconds: 60, IntervalSeconds: 120}},
 	} {
-		if _, err := processMemoryProfile(context.Background(), tc.req, tc.collector); err == nil {
-			t.Fatal("accepted ambiguous target or unbounded capture")
-		}
+		testkit.WantErr(t, testkit.Err(processMemoryProfile(context.Background(), tc.req, tc.collector)), "accepted ambiguous target or unbounded capture")
 	}
 }
 
@@ -62,9 +60,7 @@ func TestMemoryProfileEvidencePreservesIdentityAndReportsMissingCoverage(t *test
 			got, err := memoryProfileEvidence(raw, "containerd://fixture", map[int]string{12: "1", 13: "2"}, 60)
 			switch mode {
 			case "wrong-container", "wrong-pid", "duplicate-pid", "wrong-schema":
-				if err == nil {
-					t.Fatal("accepted incorrect sampler identity")
-				}
+				testkit.Require(t, err != nil, "accepted incorrect sampler identity")
 				return
 			}
 			testkit.NoErr(t, err)

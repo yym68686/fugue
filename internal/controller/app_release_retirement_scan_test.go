@@ -88,8 +88,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 				fixture.deployment["metadata"].(map[string]any)["uid"] = "replacement-deployment"
 			}
 			run()
-			got, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
-			mustNoErr(t, err)
+			got := testkit.Must(s.Store.GetAppRelease(app.TenantID, true, previous.ID))(t)
 			if scenario == "idle" {
 				testkit.Requiref(t, !(got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4), "unavailable candidate starved guarded retirement: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
 			} else if got.Status == model.AppReleaseStatusRetired || fixture.deleteCalls != 0 {

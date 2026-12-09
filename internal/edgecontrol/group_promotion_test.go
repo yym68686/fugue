@@ -20,8 +20,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x71}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
-	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
-		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
+	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
 	mustNoErr(t, err)
 	request := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence:   current.LedgerHead.Sequence,
@@ -52,9 +51,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 	replayRequest := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	replayRequest.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(replay, replayRequest)
-	if replay.Code != http.StatusOK || replay.Body.String() != recorder.Body.String() {
-		t.Fatalf("promotion replay status=%d body=%s", replay.Code, replay.Body.String())
-	}
+	testkit.Requiref(t, !(replay.Code != http.StatusOK || replay.Body.String() != recorder.Body.String()), "promotion replay status=%d body=%s", replay.Code, replay.Body.String())
 	history, err := store.AuthorityHistory(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || len(history) != int(current.LedgerHead.Sequence+1)), "replay changed authority ledger: len=%d err=%v", len(history), err)
 }
@@ -67,8 +64,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x76}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
-	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
-		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
+	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
 	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groupID,
 		ExpectedAuthoritySequence: current.LedgerHead.Sequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
@@ -122,14 +118,12 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	store, signer, candidate, current := groupPromotionFixture(t, groupID, now)
 	canaryAuthoritySequence := candidate.AuthorityLedgerSequence
 	for index := 0; index < 2; index++ {
-		authority, err := store.ReadGroupAuthority(ctx, groupID)
-		mustNoErr(t, err)
+		authority := testkit.Must(store.ReadGroupAuthority(ctx, groupID))(t)
 		failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
 			CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "post-canary-audit",
 			LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
 			Authority: "edge-control", PublicationEnabled: true, RecordedAt: now.Add(time.Duration(index+2) * time.Minute)}
-		if _, err := store.AppendGroupAuthorityCAS(ctx, groupID, authority.LedgerHead.Sequence,
-			authority.Published.CandidateLedgerSequence, failed, nil); err != nil {
+		if _, err := store.AppendGroupAuthorityCAS(ctx, groupID, authority.LedgerHead.Sequence, authority.Published.CandidateLedgerSequence, failed, nil); err != nil {
 			t.Fatalf("append failed audit %d: %v", index, err)
 		}
 	}
@@ -140,8 +134,7 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x75}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
-	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
-		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(4 * time.Minute) }})
+	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(4 * time.Minute) }})
 	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: canaryAuthoritySequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
@@ -167,17 +160,12 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 		CandidateLedgerSequence: after.Published.CandidateLedgerSequence, RouteIntentGeneration: "post-promotion-audit",
 		LastPublishedBundleGeneration: after.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: now.Add(6 * time.Minute)}
-	if _, err := store.AppendGroupAuthorityCAS(ctx, groupID, after.LedgerHead.Sequence,
-		after.Published.CandidateLedgerSequence, failed, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(ctx, groupID, after.LedgerHead.Sequence, after.Published.CandidateLedgerSequence, failed, nil)))
 	replay := httptest.NewRecorder()
 	replayRequest := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	replayRequest.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(replay, replayRequest)
-	if replay.Code != http.StatusOK || replay.Body.String() != recorder.Body.String() {
-		t.Fatalf("promotion replay after audit status=%d body=%s", replay.Code, replay.Body.String())
-	}
+	testkit.Requiref(t, !(replay.Code != http.StatusOK || replay.Body.String() != recorder.Body.String()), "promotion replay after audit status=%d body=%s", replay.Code, replay.Body.String())
 }
 
 func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testing.T) {
@@ -187,9 +175,7 @@ func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testi
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x72}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
-	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
-		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }}))(t)
 	base := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groupID,
 		ExpectedAuthoritySequence:   current.LedgerHead.Sequence,
 		ExpectedPublicationSequence: current.Published.PublicationSequence, ExpectedRecoveryEpoch: current.Published.RecoveryEpoch,
@@ -253,8 +239,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x74}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
-	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
-		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
+	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
 	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: current.LedgerHead.Sequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
@@ -335,9 +320,7 @@ func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*Persis
 		CandidateLedgerSequence: current.Published.CandidateLedgerSequence, RouteIntentGeneration: "promotion-audit-failure",
 		LastPublishedBundleGeneration: current.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: now.Add(30 * time.Second)}
-	if _, err := store.AppendGroupAuthorityCAS(ctx, groupID, current.LedgerHead.Sequence, current.Published.CandidateLedgerSequence, failed, nil); err != nil {
-		t.Fatalf("seed failed authority audit: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(ctx, groupID, current.LedgerHead.Sequence, current.Published.CandidateLedgerSequence, failed, nil)), "seed failed authority audit")
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
@@ -347,8 +330,7 @@ func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*Persis
 	}
 	candidate, exists, err := store.ReadGroupCandidate(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || !exists), "read candidate: exists=%v err=%v", exists, err)
-	current, err = store.ReadGroupAuthority(ctx, groupID)
-	mustNoErr(t, err)
+	current = testkit.Must(store.ReadGroupAuthority(ctx, groupID))(t)
 	testkit.Requiref(t, !(current.LedgerHead.Sequence == current.Published.PublicationSequence || candidate.AuthorityLedgerSequence != current.LedgerHead.Sequence), "fixture did not separate authority head from published pointer: candidate=%+v current=%+v", candidate, current)
 	return store, signer, candidate, current
 }

@@ -45,9 +45,7 @@ func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *
 				case "/v1/backing-services/service_db/recover":
 					var body map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&body)
-					if body["storage_class_name"] != "target-network" {
-						t.Error("missing explicit destination")
-					}
+					testkit.Check(t, body["storage_class_name"] == "target-network", "missing explicit destination")
 					if body["dry_run"] == true {
 						calls = append(calls, "service-preflight")
 						_, _ = w.Write([]byte(`{"dry_run":true}`))
@@ -66,9 +64,7 @@ func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *
 				case "/v1/apps/app_worker/migrate":
 					var body map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&body)
-					if body["offline_storage_class_name"] != "target-network" {
-						t.Error("offline volume destination missing")
-					}
+					testkit.Check(t, body["offline_storage_class_name"] == "target-network", "offline volume destination missing")
 					if body["dry_run"] == true {
 						calls = append(calls, "app-preflight")
 						_ = json.NewEncoder(w).Encode(map[string]any{"impact": model.AppMoveImpact{AppID: app.ID, Pass: !blocked, Blockers: func() []string {
@@ -80,9 +76,7 @@ func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *
 						return
 					}
 					calls = append(calls, "app-apply")
-					if service.Spec.Postgres.RuntimeID != "target" {
-						t.Error("app copied before database converged")
-					}
+					testkit.Check(t, service.Spec.Postgres.RuntimeID == "target", "app copied before database converged")
 					_, _ = w.Write([]byte(`{"operation":{"id":"op_app","status":"pending"}}`))
 				case "/v1/operations/op_app":
 					calls = append(calls, "app-wait")
@@ -170,7 +164,5 @@ func TestOfflineMoveDoesNotSkipObservedTargetWithUncommittedIntent(t *testing.T)
 	c := &CLI{stdout: &out, stderr: &errs, root: rootOptions{JSONOutput: true}}
 	opts := projectMoveCommandOptions{Wait: true, DryRun: true, RecoverOffline: true, StorageClass: "cloneable"}
 	mustNoErr(t, c.moveProjectWithOfflineRecovery(&Client{baseURL: server.URL, httpClient: server.Client()}, model.Project{ID: "project_fixture"}, []model.App{app}, nil, "target", opts))
-	if preflights != 1 {
-		t.Fatal("uncommitted target was skipped", out.String())
-	}
+	testkit.Require(t, preflights == 1, "uncommitted target was skipped", out.String())
 }

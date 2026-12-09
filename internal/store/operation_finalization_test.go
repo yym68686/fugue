@@ -18,9 +18,7 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message), "running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
 	latest, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || !app.UpdatedAt.Equal(latest.UpdatedAt) || app.Status.LastMessage != latest.Status.LastMessage), "operation stage rewrote app status", err)
-	if _, err := cancelOperationForTest(s, current, "user cancelled"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, current, "user cancelled")))
 	if err := s.RecordManagedOperationStage(ctx, op, message); !errors.Is(err, ErrConflict) {
 		t.Fatal("late stage update accepted", err)
 	}
@@ -39,8 +37,7 @@ func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	mustNoErr(t, err)
 	op, ok, err := s.TryClaimPendingOperation(op.ID)
 	testkit.Require(t, !(err != nil || !ok), err)
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, app, op
 }
 func TestGuardedFinalizationCompletesAndNeverOverwritesCancellation(t *testing.T) {
@@ -48,9 +45,7 @@ func TestGuardedFinalizationCompletesAndNeverOverwritesCancellation(t *testing.T
 		t.Run(map[bool]string{false: "ready", true: "cancelled"}[cancel], func(t *testing.T) {
 			s, app, op := finalizationFixture(t)
 			if cancel {
-				if _, err := cancelOperationForTest(s, op, "user cancelled"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, op, "user cancelled")))
 			}
 			_, err := s.CompleteManagedOperationGuarded(op, &app, "", "observed ready", op.DesiredSpec, nil, nil)
 			testkit.Require(t, !(cancel && !errors.Is(err, ErrConflict)), "cancelled task overwritten", err)
@@ -76,9 +71,7 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 	observed.ResultMessage = "still alive"
 	mustNoErr(t, validateOperationFinalization(observed, current, guard))
 	s.UpdateOperationProgress(op.ID, "still alive")
-	if _, err := s.FailManagedOperationGuarded(op, "actual failure"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "actual failure")))
 }
 func TestOperationStartedAtDurablePrecision(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 0, 123456789, time.UTC)
@@ -102,9 +95,7 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if _, err = s.CompleteManagedOperationGuarded(op, &baseline, "", "runtime verified", &next, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &baseline, "", "runtime verified", &next, nil, nil)))
 	persisted, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || persisted.Spec.Image != next.Image || persisted.Spec.Env["CONFIG"] != "retain"), "bad completion: %v %+v", err, persisted.Spec)
 	if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
@@ -117,15 +108,11 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	testkit.Require(t, !(err != nil || !claimed), err)
 	baseline, err = s.GetApp(app.ID)
 	mustNoErr(t, err)
-	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=jsonb_set(spec_json,'{env,CONFIG}','"changed"') WHERE id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=jsonb_set(spec_json,'{env,CONFIG}','"changed"') WHERE id=$1`, app.ID)))
 	if _, err = s.CompleteManagedOperationGuarded(op, &baseline, "", "stale observation", &next, nil, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("configuration fence failed", err)
 	}
-	if _, err = cancelOperationForTest(s, op, "user cancelled"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, op, "user cancelled")))
 	if _, err = s.FailManagedOperationGuarded(op, "late failure"); !errors.Is(err, ErrConflict) {
 		t.Fatal("cancellation overwritten", err)
 	}

@@ -35,11 +35,9 @@ func createTestProjectionPolicy(t *testing.T, s *Server, base model.PlatformArti
 	raw, _ := json.Marshal(platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: generation, Mode: mode, InputSource: "business-static-intent", StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300})
 	var content map[string]any
 	json.Unmarshal(raw, &content)
-	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: generation, Content: content})
-	mustNoErr(t, err)
+	a := testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: generation, Content: content}))(t)
 	testkit.NoErr(t, validatePlatformPolicyArtifact(a))
-	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "producer-policy", Pass: true}})
-	mustNoErr(t, err)
+	a = testkit.Must(s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "producer-policy", Pass: true}}))(t)
 	return a
 }
 

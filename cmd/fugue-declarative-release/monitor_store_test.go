@@ -18,8 +18,7 @@ import (
 
 func TestAPIGuardianHandoffDeclaresValidProductionLKGIdentity(t *testing.T) {
 	t.Chdir("../..")
-	registry, err := loadProductionRegistry("deploy/releases/components.json")
-	testkit.NoErr(t, err)
+	registry := testkit.Must(loadProductionRegistry("deploy/releases/components.json"))(t)
 	var api declarativerelease.Component
 	for _, component := range registry.Components {
 		if component.ID == "api" {
@@ -31,8 +30,7 @@ func TestAPIGuardianHandoffDeclaresValidProductionLKGIdentity(t *testing.T) {
 	if api.Delivery == nil || api.Delivery.Writer != "guardian" || api.Delivery.Group != "global" || api.Delivery.DependencyService != "fugue-fugue" {
 		t.Fatalf("API Guardian delivery is not exact: %+v", api.Delivery)
 	}
-	intentFile, err := os.Open(api.IntentPath)
-	testkit.NoErr(t, err)
+	intentFile := testkit.Must(os.Open(api.IntentPath))(t)
 	intent, decodeErr := declarativerelease.DecodeIntent(intentFile)
 	closeErr := intentFile.Close()
 	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode API intent: %v close: %v", decodeErr, closeErr)
@@ -41,8 +39,7 @@ func TestAPIGuardianHandoffDeclaresValidProductionLKGIdentity(t *testing.T) {
 
 func TestControllerIntentDeclaresValidProductionLKGIdentity(t *testing.T) {
 	t.Chdir("../..")
-	file, err := os.Open("deploy/releases/controller/intent.json")
-	testkit.NoErr(t, err)
+	file := testkit.Must(os.Open("deploy/releases/controller/intent.json"))(t)
 	intent, decodeErr := declarativerelease.DecodeIntent(file)
 	closeErr := file.Close()
 	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode controller intent: %v close: %v", decodeErr, closeErr)
@@ -51,8 +48,7 @@ func TestControllerIntentDeclaresValidProductionLKGIdentity(t *testing.T) {
 
 func TestReleaseGuardianIntentDeclaresValidProductionLKGIdentity(t *testing.T) {
 	t.Chdir("../..")
-	file, err := os.Open("deploy/releases/guardian/intent.json")
-	testkit.NoErr(t, err)
+	file := testkit.Must(os.Open("deploy/releases/guardian/intent.json"))(t)
 	intent, decodeErr := declarativerelease.DecodeIntent(file)
 	closeErr := file.Close()
 	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode release Guardian intent: %v close: %v", decodeErr, closeErr)
@@ -81,21 +77,16 @@ func TestMonitorStorePersistsImmutableRecordAndCASState(t *testing.T) {
 	testkit.NoErr(t, err)
 	stateMap.SetUID("monitor-state-uid")
 	stateMap.SetResourceVersion("1")
-	if _, err := client.CoreV1().ConfigMaps(release.Workload.Namespace).Update(context.Background(), stateMap, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(release.Workload.Namespace).Update(context.Background(), stateMap, metav1.UpdateOptions{})))
 	loaded, err := store.load(context.Background(), release.Workload.Namespace, release.ComponentID)
 	testkit.Requiref(t, !(err != nil || loaded.Bundle.Record.RecordDigest != snapshot.Bundle.Record.RecordDigest || loaded.State.ConsecutiveFailures != 0), "load persisted monitor record: snapshot=%+v err=%v", loaded, err)
 	next, rollback, err := declarativerelease.NewMonitorState(loaded.Bundle.Record, loaded.State, false, "route failed", time.Date(2026, 8, 10, 19, 5, 0, 0, time.UTC))
 	testkit.Requiref(t, !(err != nil || rollback), "first monitor failure: state=%+v rollback=%t err=%v", next, rollback, err)
 	updated, err := store.updateState(context.Background(), loaded, next)
 	testkit.Requiref(t, !(err != nil || updated.State.ConsecutiveFailures != 1), "CAS monitor state update: state=%+v err=%v", updated, err)
-	changed, err := client.CoreV1().ConfigMaps(release.Workload.Namespace).Get(context.Background(), loaded.StateName, metav1.GetOptions{})
-	testkit.NoErr(t, err)
+	changed := testkit.Must(client.CoreV1().ConfigMaps(release.Workload.Namespace).Get(context.Background(), loaded.StateName, metav1.GetOptions{}))(t)
 	changed.SetResourceVersion("2")
-	if _, err := client.CoreV1().ConfigMaps(release.Workload.Namespace).Update(context.Background(), changed, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(release.Workload.Namespace).Update(context.Background(), changed, metav1.UpdateOptions{})))
 	if _, err := store.updateState(context.Background(), loaded, next); err == nil || !strings.Contains(err.Error(), "changed before") {
 		t.Fatalf("stale monitor state resourceVersion was accepted: %v", err)
 	}
@@ -138,9 +129,7 @@ func TestMonitorStoreRejectsTamperedVerifiedFiles(t *testing.T) {
 	files["lkg.json"] = bytes.Replace(files["lkg.json"], []byte(strings.Repeat("a", 40)), []byte(strings.Repeat("c", 40)), 1)
 	client := kubernetesfake.NewSimpleClientset()
 	store := &monitorStore{client: client.CoreV1(), now: time.Now}
-	if _, err := store.persistVerified(context.Background(), release, files, terminal); err == nil {
-		t.Fatal("tampered monitor LKG bytes were persisted")
-	}
+	testkit.WantErr(t, testkit.Err(store.persistVerified(context.Background(), release, files, terminal)), "tampered monitor LKG bytes were persisted")
 }
 
 func monitorBundleFixture(t *testing.T) (map[string][]byte, declarativerelease.ExecutionResult, declarativerelease.PlanRelease) {
@@ -196,16 +185,14 @@ func monitorBundleFixtureBetween(t *testing.T, sha1, sha2, digest1, digest2 stri
 		LKG:            declarativerelease.TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-api@" + digest1, ConfigSHA: sha1, ManifestSHA: sha1, OCIRevision: sha1, ManifestDigest: rendered.LKGDigest},
 		Prewrite:       lkg, PreparedAt: time.Date(2026, 8, 10, 18, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
 	}
-	preparedRaw, err := declarativerelease.CanonicalJSON(prepared)
-	testkit.NoErr(t, err)
+	preparedRaw := testkit.Must(declarativerelease.CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digestBytesForMonitorTest(preparedRaw)
 	terminal := declarativerelease.ExecutionResult{
 		APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind,
 		Component: "api", ConfigSHA: sha2, ExecutionPlanDigest: prepared.PlanDigest,
 		Status: "verified", Reason: "forward-verified", ForwardApplyCount: 1, Final: forward,
 	}
-	terminalRaw, err := declarativerelease.CanonicalJSON(terminal)
-	testkit.NoErr(t, err)
+	terminalRaw := testkit.Must(declarativerelease.CanonicalJSON(terminal))(t)
 	terminal.ReceiptDigest = digestBytesForMonitorTest(terminalRaw)
 	files := map[string][]byte{}
 	for name, value := range map[string]any{"release-plan.json": plan, "artifact-receipt.json": artifact, "execution-plan.json": prepared} {

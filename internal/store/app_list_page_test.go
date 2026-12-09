@@ -14,12 +14,9 @@ func TestListAppsPagePreservesTenantProjectAndSoftDeleteFilters(t *testing.T) {
 	seedStoreTestIdentity(t, s, "tenant-b", "project-foreign", "wrong-tenant")
 	seedStoreTestIdentity(t, s, "tenant-a", "project-a", "deleted")
 	seedStoreTestIdentity(t, s, "tenant-a", "project-a", "deleting")
-	if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_apps SET status_json=jsonb_build_object('phase',id)
-WHERE id IN ('deleted','deleting')`); err != nil {
-		t.Fatal(err)
-	}
-	page, err := s.ListAppsPage(AppListPageOptions{Limit: 50, PrincipalProjectID: "project-a", Sort: AppListSortCreatedAtDesc, TenantID: "tenant-a"})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_apps SET status_json=jsonb_build_object('phase',id)
+WHERE id IN ('deleted','deleting')`)))
+	page := testkit.Must(s.ListAppsPage(AppListPageOptions{Limit: 50, PrincipalProjectID: "project-a", Sort: AppListSortCreatedAtDesc, TenantID: "tenant-a"}))(t)
 	testkit.Requiref(t, !(len(page.Apps) != 1 || page.Apps[0].ID != "visible" || page.TotalItems != 1), "permission or soft-delete filter drifted: %+v", page)
 }
 
@@ -29,27 +26,22 @@ func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
 	seedStoreTestIdentity(t, s, "tenant-a", "project-a", "")
 	const count, limit = 10_037, 137
 	base := time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC)
-	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO fugue_projects
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `INSERT INTO fugue_projects
  (id,tenant_id,name,slug,created_at,updated_at)
  SELECT 'page-project-' || g,'tenant-a','page-project-' || g,'page-project-' || g,now(),now()
- FROM generate_series(0,$1) g`, count/97); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO fugue_apps
+ FROM generate_series(0,$1) g`, count/97)))
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `INSERT INTO fugue_apps
  (id,tenant_id,project_id,name,spec_json,status_json,created_at,updated_at)
  SELECT 'app-' || g, 'tenant-a','page-project-' || (g / 97),'service-' || (g % 97), '{"replicas":1}', '{"phase":"ready"}',
   $2::timestamptz + ((g % 113) * interval '1 second'), $2::timestamptz + ((g % 71) * interval '1 second')
- FROM generate_series(1,$1) g`, count, base); err != nil {
-		t.Fatal(err)
-	}
+ FROM generate_series(1,$1) g`, count, base)))
 	for _, sort := range []AppListSort{AppListSortCreatedAtDesc, AppListSortCreatedAtAsc, AppListSortUpdatedAtDesc, AppListSortNameAsc} {
 		t.Run(string(sort), func(t *testing.T) {
 			t.Parallel()
 			seen := make(map[string]bool, count)
 			options := AppListPageOptions{Limit: limit, PlatformAdmin: true, Sort: sort}
 			for {
-				page, err := s.ListAppsPage(options)
-				mustNoErr(t, err)
+				page := testkit.Must(s.ListAppsPage(options))(t)
 				testkit.Requiref(t, !(len(page.Apps) > limit || page.TotalItems != count || (options.Cursor == nil && (len(page.Apps) != limit || !page.HasNextPage))), "unexpected page: length=%d total=%d next=%t", len(page.Apps), page.TotalItems, page.HasNextPage)
 				for _, app := range page.Apps {
 					testkit.Requiref(t, !(seen[app.ID]), "duplicate app across pages: %s", app.ID)

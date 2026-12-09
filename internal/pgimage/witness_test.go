@@ -15,9 +15,7 @@ func TestCompletionProofPreservesDurableWitness(t *testing.T) {
 			name = "fast-drain"
 		}
 		t.Run(name, func(t *testing.T) {
-			op := model.Operation{DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{
-				Image: "target", ImageMigrationDrainBudgetSeconds: budget,
-			}}}
+			op := model.Operation{DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{Image: "target", ImageMigrationDrainBudgetSeconds: budget}}}
 			intent := map[string]any{"cluster_uid": "cluster", "system_id": "system", "pod_uid": "old", "target_image": "target", "future_field": "original"}
 			verified := maps.Clone(intent)
 			verified["verified_pod_uid"] = "new"

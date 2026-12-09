@@ -102,14 +102,10 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	preview(model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID}}, http.StatusConflict)
 	original := preview(edit, http.StatusOK)
 	testkit.Requiref(t, !(!maps.Equal(original.Before, map[string]string{"/": owner.ID}) || !maps.Equal(original.After, edit.Paths)), "wrong effective routing preview: %+v", original)
-	if _, err := st.GetProjectRouteTable(owner.ProjectID); err == nil {
-		t.Fatal("preview wrote an explicit table")
-	}
+	testkit.WantErr(t, testkit.Err(st.GetProjectRouteTable(owner.ProjectID)), "preview wrote an explicit table")
 	status(original, "pending", "has not been applied")
 	other := model.ProjectRouteEntrypoint{Name: "other", Domain: owner.Route.Hostname, Routes: []model.ProjectRouteEntrypointRoute{{PathPrefix: "/health", AppID: owner.ID}}}
-	if _, err = st.PutProjectRouteTable(owner.ProjectID, model.ProjectRouteTable{Entrypoints: []model.ProjectRouteEntrypoint{other}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.PutProjectRouteTable(owner.ProjectID, model.ProjectRouteTable{Entrypoints: []model.ProjectRouteEntrypoint{other}})))
 	status(original, "pending", "has not been applied")
 	current := preview(edit, http.StatusOK)
 	testkit.Require(t, current.PlanID == original.PlanID, "unrelated hostname invalidated a reviewed plan")
@@ -139,20 +135,14 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 
 func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) {
 	st, srv, token, admin, owner, _ := setupAppDomainTestServer(t)
-	web, err := st.CreateApp(owner.TenantID, owner.ProjectID, "web", "", model.AppSpec{
-		Image: "example.test/web:v1", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	web := testkit.Must(st.CreateApp(owner.TenantID, owner.ProjectID, "web", "", model.AppSpec{Image: "example.test/web:v1", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	const host = "customer.example.net"
 	zone := putHostedDNSZoneForEdgeDNSTest(t, st, owner.TenantID, host)
 	rec := mustJSONRequest(t, srv, http.MethodPost, "/v1/apps/"+owner.ID+"/domains", token, map[string]string{"hostname": host, "dns_mode": "managed"}, http.StatusOK)
-	claim, err := st.GetAppDomain(host)
-	mustNoErr(t, err)
+	claim := testkit.Must(st.GetAppDomain(host))(t)
 	claim.TLSStatus = model.AppDomainTLSStatusReady
-	claim, err = st.PutAppDomain(claim)
-	mustNoErr(t, err)
-	dnsBefore, err := st.GetDNSRecord(zone.ID, claim.DNSRecordID)
-	mustNoErr(t, err)
+	claim = testkit.Must(st.PutAppDomain(claim))(t)
+	dnsBefore := testkit.Must(st.GetDNSRecord(zone.ID, claim.DNSRecordID))(t)
 	base := "/v1/projects/" + owner.ProjectID + "/routes/"
 	var plan model.ProjectHostRoutePlan
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID, "/v1": owner.ID, "/v1beta": owner.ID, "/healthz": owner.ID}}
@@ -217,9 +207,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 	busy, err := db.Begin()
 	mustNoErr(t, err)
 	defer busy.Rollback()
-	if _, err = busy.Exec("UPDATE fugue_projects SET name='uncommitted-name' WHERE id=$1", project.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(busy.Exec("UPDATE fugue_projects SET name='uncommitted-name' WHERE id=$1", project.ID)))
 	bounded, cancel := context.WithTimeout(ctx, 2*time.Second)
 	err = st.EditProjectHostRoutes(bounded, project.ID, host, false, func(in store.ProjectHostRouteInputs) (*model.ProjectRouteTable, error) {
 		if in.Project.Name != project.Name {

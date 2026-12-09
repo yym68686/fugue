@@ -88,8 +88,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		mock.ExpectCommit()
 		expectDueBackupScheduleQuery(mock, now, 25, sqlmock.NewRows(backupSchedulePolicyColumns()))
 
-		policies, err := s.pgListDueBackupPolicies(now, 25)
-		mustNoErr(t, err)
+		policies := testkit.Must(s.pgListDueBackupPolicies(now, 25))(t)
 		testkit.Requiref(t, len(policies) == 0, "expected future repair to be omitted, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -114,8 +113,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		repaired.UpdatedAt = now
 		expectDueBackupScheduleQuery(mock, now, 25, backupSchedulePolicyRows(repaired))
 
-		policies, err := s.pgListDueBackupPolicies(now, 25)
-		mustNoErr(t, err)
+		policies := testkit.Must(s.pgListDueBackupPolicies(now, 25))(t)
 		testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID || policies[0].NextRunAt == nil || !policies[0].NextRunAt.Equal(wantNext)), "expected repaired due policy, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -137,8 +135,7 @@ func TestPGListDueBackupPoliciesRepairsNullThenRequeriesAuthoritatively(t *testi
 		mock.ExpectCommit()
 		expectDueBackupScheduleQuery(mock, now, 25, sqlmock.NewRows(backupSchedulePolicyColumns()))
 
-		policies, err := s.pgListDueBackupPolicies(now, 25)
-		mustNoErr(t, err)
+		policies := testkit.Must(s.pgListDueBackupPolicies(now, 25))(t)
 		testkit.Requiref(t, len(policies) == 0, "expected CAS loser to trust only the authoritative due query, got %+v", policies)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -162,8 +159,7 @@ func TestPGUpsertBackupPolicySchedulesSixHourPolicy(t *testing.T) {
 		WithArgs(args...).
 		WillReturnRows(backupSchedulePolicyRows(returned))
 
-	saved, err := s.UpsertBackupPolicy(policy)
-	mustNoErr(t, err)
+	saved := testkit.Must(s.UpsertBackupPolicy(policy))(t)
 	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected non-null six-hour next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -187,8 +183,7 @@ func TestPGUpsertBackupPolicyScheduleChangeUsesFreshNextRun(t *testing.T) {
 		WithArgs(args...).
 		WillReturnRows(backupSchedulePolicyRows(returned))
 
-	saved, err := s.UpsertBackupPolicy(policy)
-	mustNoErr(t, err)
+	saved := testkit.Must(s.UpsertBackupPolicy(policy))(t)
 	testkit.Requiref(t, !(saved.NextRunAt == nil || !saved.NextRunAt.Equal(returnedNext)), "expected changed schedule to use fresh next run, got %+v", saved)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -235,8 +230,7 @@ func TestPGCreateBackupRunAdvancesSixHourSchedule(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	created, err := s.CreateBackupRun(run)
-	mustNoErr(t, err)
+	created := testkit.Must(s.CreateBackupRun(run))(t)
 	testkit.Requiref(t, !(created.ID != run.ID || created.PolicyID != policy.ID), "unexpected created backup run: %+v", created)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -291,8 +285,7 @@ func TestPGCreatePolicyBackedRunPersistsReboundDatabasePlacement(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	created, err := s.CreateBackupRun(run)
-	mustNoErr(t, err)
+	created := testkit.Must(s.CreateBackupRun(run))(t)
 	testkit.Requiref(t, backuppg.TargetsEqual(created.Target, currentTarget), "expected persisted run target to use current placement, got %+v", created.Target)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -366,8 +359,7 @@ func TestPGClaimBackupRunIsAtomicAndDueAware(t *testing.T) {
 			WillReturnRows(backupScheduleRunRows(run))
 		mock.ExpectCommit()
 
-		claimed, err := s.ClaimBackupRun(run.ID, "worker-a", now, leaseTTL)
-		mustNoErr(t, err)
+		claimed := testkit.Must(s.ClaimBackupRun(run.ID, "worker-a", now, leaseTTL))(t)
 		testkit.Requiref(t, !(claimed.Status != model.BackupRunStatusRunning || claimed.LeaseOwner != "worker-a" || claimed.LockedUntil == nil || !claimed.LockedUntil.Equal(lockedUntil)), "unexpected claimed backup run: %+v", claimed)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -499,8 +491,7 @@ func TestPGClaimDatabaseBackupRunPersistsTerminalFailureDuringSuspend(t *testing
 	mock.ExpectQuery(regexp.QuoteMeta(backupRunSelectSQL()+` WHERE id = $1 AND tenant_id = $2`)).
 		WithArgs(pending.ID, pending.TenantID).
 		WillReturnRows(backupScheduleRunRows(failed))
-	stored, err := s.GetBackupRun(pending.ID, pending.TenantID, false)
-	mustNoErr(t, err)
+	stored := testkit.Must(s.GetBackupRun(pending.ID, pending.TenantID, false))(t)
 	testkit.Requiref(t, !(stored.Status != model.BackupRunStatusFailed || stored.ErrorCode != ManagedPostgresSuspendBackupConflictCode), "terminal failure was not durable: %+v", stored)
 
 	mock.ExpectBegin()
@@ -541,8 +532,7 @@ func TestPGBackupSchedulerQueriesFilterAndOrderBeforeLimit(t *testing.T) {
 			WithArgs(now, 1).
 			WillReturnRows(backupScheduleRunRows(run))
 
-		runs, err := s.ListDueBackupRetryRuns(now, 1)
-		mustNoErr(t, err)
+		runs := testkit.Must(s.ListDueBackupRetryRuns(now, 1))(t)
 		testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "unexpected due retry runs: %+v", runs)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -565,8 +555,7 @@ func TestPGBackupSchedulerQueriesFilterAndOrderBeforeLimit(t *testing.T) {
 			WithArgs(now, leaseTTL.Microseconds(), 1).
 			WillReturnRows(backupScheduleRunRows(run))
 
-		runs, err := s.ListStaleBackupRuns(now, leaseTTL, 1)
-		mustNoErr(t, err)
+		runs := testkit.Must(s.ListStaleBackupRuns(now, leaseTTL, 1))(t)
 		testkit.Requiref(t, !(len(runs) != 1 || runs[0].ID != run.ID), "unexpected stale backup runs: %+v", runs)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -602,8 +591,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 		WillReturnRows(backupScheduleRunRows(run))
 	mock.ExpectCommit()
 
-	heartbeat, err := s.HeartbeatBackupRun(run.ID, "worker-owner", heartbeatAt, leaseTTL)
-	mustNoErr(t, err)
+	heartbeat := testkit.Must(s.HeartbeatBackupRun(run.ID, "worker-owner", heartbeatAt, leaseTTL))(t)
 	testkit.Requiref(t, !(heartbeat.LeaseOwner != "worker-owner" || heartbeat.LockedUntil == nil || !heartbeat.LockedUntil.Equal(lockedUntil)), "unexpected heartbeat result: %+v", heartbeat)
 
 	finishedAt := heartbeatAt.Add(time.Minute)
@@ -633,8 +621,7 @@ func TestPGBackupRunHeartbeatAndFinishAreLeaseFenced(t *testing.T) {
 		WithArgs(run.ID, "worker-owner", finish.Status, finishedAt, finish.BytesWritten, finish.ArtifactCount, "", "").
 		WillReturnRows(backupScheduleRunRows(finishedRun))
 	mock.ExpectCommit()
-	finished, err := s.FinishBackupRun(run.ID, "worker-owner", finish)
-	mustNoErr(t, err)
+	finished := testkit.Must(s.FinishBackupRun(run.ID, "worker-owner", finish))(t)
 	testkit.Requiref(t, !(finished.Status != model.BackupRunStatusSucceeded || finished.LockedUntil != nil || finished.FinishedAt == nil || !finished.FinishedAt.Equal(finishedAt)), "unexpected finished backup run: %+v", finished)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -681,8 +668,7 @@ func TestPGRecoverStaleBackupRunUsesObservedLeaseCAS(t *testing.T) {
 			WillReturnRows(backupScheduleRunRows(recovered))
 		mock.ExpectCommit()
 
-		got, err := s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute)
-		mustNoErr(t, err)
+		got := testkit.Must(s.RecoverStaleBackupRun(observed, recoveredAt, 2*time.Minute))(t)
 		testkit.Requiref(t, !(got.Status != model.BackupRunStatusFailed || got.ErrorCode != backupRunLostErrorCode || got.LockedUntil != nil || got.FinishedAt == nil || !got.FinishedAt.Equal(recoveredAt)), "unexpected recovered backup run: %+v", got)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -774,8 +760,7 @@ func TestPGCreateBackupArtifactForRunFencesLeaseInTransaction(t *testing.T) {
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 
-		created, err := s.CreateBackupArtifactForRun(artifact, "worker-owner")
-		mustNoErr(t, err)
+		created := testkit.Must(s.CreateBackupArtifactForRun(artifact, "worker-owner"))(t)
 		testkit.Requiref(t, !(created.ID != artifact.ID || created.RunID != artifact.RunID || created.PolicyID != artifact.PolicyID), "unexpected fenced artifact: %+v", created)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -829,8 +814,7 @@ func TestPGFinishBackupRunAdvancesPolicyAfterFencedSuccess(t *testing.T) {
 	mock.ExpectCommit()
 	// Retention now has its own durable periodic retry job.
 
-	finished, err := s.FinishBackupRun(run.ID, run.LeaseOwner, finish)
-	mustNoErr(t, err)
+	finished := testkit.Must(s.FinishBackupRun(run.ID, run.LeaseOwner, finish))(t)
 	testkit.Requiref(t, !(finished.Status != model.BackupRunStatusSucceeded || finished.PolicyID != run.PolicyID), "unexpected finished run: %+v", finished)
 	assertBackupSchedulePGExpectations(t, mock)
 }
@@ -875,8 +859,7 @@ func TestPGSetBackupPolicyEnabledInvalidScheduleKillSwitch(t *testing.T) {
 			WithArgs(args...).
 			WillReturnRows(backupSchedulePolicyRows(returned))
 
-		saved, err := s.SetBackupPolicyEnabled(policy.ID, "", true, false, returned.DisabledReason)
-		mustNoErr(t, err)
+		saved := testkit.Must(s.SetBackupPolicyEnabled(policy.ID, "", true, false, returned.DisabledReason))(t)
 		testkit.Requiref(t, !(saved.Enabled || saved.Status != model.BackupPolicyStatusDisabled || saved.NextRunAt != nil), "expected disabled invalid policy, got %+v", saved)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -891,8 +874,7 @@ func (backupSixHourTimeArgument) Match(value driver.Value) bool {
 
 func newBackupSchedulePGTestStore(t *testing.T) (*Store, sqlmock.Sqlmock) {
 	t.Helper()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	return &Store{databaseURL: "postgres://example", db: db, dbReady: true}, mock
 }
@@ -929,13 +911,10 @@ func backupScheduleTestPolicy(id string) model.BackupPolicy {
 		Status:      model.BackupPolicyStatusActive,
 		Schedule:    "0 */6 * * *",
 		RetainCount: 3,
-		Retention: model.BackupRetentionPolicy{
-			RetainCount:   3,
-			ProtectLatest: 3,
-		},
-		CreatedBy: "test",
-		CreatedAt: createdAt,
-		UpdatedAt: createdAt,
+		Retention:   model.BackupRetentionPolicy{RetainCount: 3, ProtectLatest: 3},
+		CreatedBy:   "test",
+		CreatedAt:   createdAt,
+		UpdatedAt:   createdAt,
 	})
 }
 

@@ -51,8 +51,7 @@ func TestDNSPlacementIsDeterministicAndLeasesNeverRenew(t *testing.T) {
 	active, err = DNSRecordsAt(records, r.RuntimeSnapshot.CapturedAt.Add(40*time.Second))
 	testkit.Require(t, !(err != nil || len(active) != 0), "placement extended by TTL", active, err)
 	r.RuntimeSnapshot.DNSPlacements[0].Candidates[0].A = []string{"93.184.216.36"}
-	changed, err := Compile(r)
-	mustNoErr(t, err)
+	changed := testkit.Must(Compile(r))(t)
 	testkit.Require(t, !(changed.Lineage.IntentDigest != result.Lineage.IntentDigest || changed.Lineage.PolicyDigest != result.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == result.Lineage.InputSnapshotDigest || reflect.DeepEqual(changed.DNSArtifact.Content, result.DNSArtifact.Content)), "facts not separated from configuration")
 }
 func TestDNSPlacementRejectsUnboundInvalidAndInsufficientEvidence(t *testing.T) {

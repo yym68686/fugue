@@ -16,8 +16,7 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	server := newAdminCockpitServer(t, adminCockpitFixtureModeNormal)
 	defer server.Close()
 
-	stdout, _, err := runAdminCockpitCommand(server.URL, "admin", "cockpit")
-	mustNoErr(t, err)
+	stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "admin", "cockpit"))(t)
 	for _, want := range []string{
 		"┌ Admin cockpit",
 		"release_path=GitHub Actions ci.yml declarative component lanes",
@@ -44,8 +43,7 @@ func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {
 			server := newAdminCockpitServer(t, mode)
 			defer server.Close()
 
-			stdout, _, err := runAdminCockpitCommand(server.URL, "--json", "admin", "cockpit")
-			mustNoErr(t, err)
+			stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "--json", "admin", "cockpit"))(t)
 			var payload adminCockpitPayload
 			mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))
 			testkit.Requiref(t, payload.ReleasePath != "", "expected release path in payload: %+v", payload)

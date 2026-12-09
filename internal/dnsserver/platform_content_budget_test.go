@@ -3,6 +3,7 @@ package dnsserver
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -11,8 +12,7 @@ func TestDNSContentBudgetDefersShadowAndCancelsServingWait(t *testing.T) {
 	s := &Service{}
 	shadow := &Service{shadowValidationParent: s, sharedContentBudget: s.contentBudget()}
 	renewal := &Service{sharedContentBudget: s.contentBudget()}
-	release, err := s.acquireDNSContent(t.Context())
-	mustNoErr(t, err)
+	release := testkit.Must(s.acquireDNSContent(t.Context()))(t)
 	if _, err := shadow.acquireDNSContent(t.Context()); !errors.Is(err, errDNSContentBusy) {
 		t.Fatal("shadow queued heavy work behind serving", err)
 	}
@@ -22,7 +22,6 @@ func TestDNSContentBudgetDefersShadowAndCancelsServingWait(t *testing.T) {
 		t.Fatal("renewal wait ignored its deadline", err)
 	}
 	release()
-	release, err = renewal.acquireDNSContent(t.Context())
-	mustNoErr(t, err)
+	release = testkit.Must(renewal.acquireDNSContent(t.Context()))(t)
 	release()
 }

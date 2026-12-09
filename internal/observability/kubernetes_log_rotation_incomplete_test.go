@@ -20,10 +20,7 @@ import (
 
 func TestRotationIncompleteCRIIsSourceLocal(t *testing.T) {
 	at := "2026-01-01T00:00:00Z"
-	for name, body := range map[string]string{
-		"physical_tail": at + " stdout F incomplete",
-		"logical_tail":  at + " stdout P incomplete\n",
-	} {
+	for name, body := range map[string]string{"physical_tail": at + " stdout F incomplete", "logical_tail": at + " stdout P incomplete\n"} {
 		t.Run(name, func(t *testing.T) {
 			for _, retained := range []bool{false, true} {
 				t.Run(fmt.Sprintf("retained-%t", retained), func(t *testing.T) {
@@ -33,9 +30,7 @@ func TestRotationIncompleteCRIIsSourceLocal(t *testing.T) {
 					}
 					reader := rawRotationReader(t, old, current, 128)
 					got, err := io.ReadAll(reader)
-					if string(got) != at+" complete\n" || !errors.Is(err, errIncompleteKubernetesLogRecord) || logReadErrorClass(err) != "record_incomplete" || logNodeUnavailable(err) {
-						t.Fatalf("source truncation became a node transport failure: prefix=%q class=%s node_failure=%t err=%v", got, logReadErrorClass(err), logNodeUnavailable(err), err)
-					}
+					testkit.Requiref(t, !(string(got) != at+" complete\n" || !errors.Is(err, errIncompleteKubernetesLogRecord) || logReadErrorClass(err) != "record_incomplete" || logNodeUnavailable(err)), "source truncation became a node transport failure: prefix=%q class=%s node_failure=%t err=%v", got, logReadErrorClass(err), logNodeUnavailable(err), err)
 				})
 			}
 		})
@@ -45,9 +40,7 @@ func TestRotationIncompleteCRIIsSourceLocal(t *testing.T) {
 func TestRotationIncompleteCRIDoesNotMaskGzipTruncation(t *testing.T) {
 	var compressed bytes.Buffer
 	z := gzip.NewWriter(&compressed)
-	if _, err := io.WriteString(z, "2026-01-01T00:00:00Z stdout F incomplete"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(io.WriteString(z, "2026-01-01T00:00:00Z stdout F incomplete")))
 	mustNoErr(t, z.Close())
 	r := &rotationLogReader{
 		files:   []rotationLogFile{{"0.log.20260101-000001", "0.log.20260101-000001.gz"}, {"0.log", "0.log"}},
@@ -67,9 +60,8 @@ func TestRotationIncompleteCRIDoesNotMaskGzipTruncation(t *testing.T) {
 func TestRotationIncompleteCRIDoesNotMaskBodyTransportFailure(t *testing.T) {
 	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF} {
 		reader := &rotationLogReader{
-			files: []rotationLogFile{{"0.log", "0.log"}},
-			current: io.NopCloser(io.MultiReader(strings.NewReader("2026-01-01T00:00:00Z stdout F incomplete"),
-				rotationErrorReader{cause})),
+			files:   []rotationLogFile{{"0.log", "0.log"}},
+			current: io.NopCloser(io.MultiReader(strings.NewReader("2026-01-01T00:00:00Z stdout F incomplete"), rotationErrorReader{cause})),
 			maxLine: 128, partial: map[string]*rotationCRIRecord{},
 		}
 		_, err := io.ReadAll(reader)
@@ -110,8 +102,7 @@ func TestCursorRetainedIncompleteCRIRetriesWithoutQuarantiningNode(t *testing.T)
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
-			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport}))(t)
 			c.client = client
 			rotationPoll(t, c, target)
 			cur, observation := c.cursors[key], c.pipeline.sourceObservations[key]

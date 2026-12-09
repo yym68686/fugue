@@ -120,7 +120,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 	a, b := init("a.example.test"), init("b.example.test")
 	status := func(c hostedSelectionCommand, h hostedSelectionHead, count int) {
 		t.Helper()
-		err := txcall(func(tx *sql.Tx) error {
+		testkit.NoErr(t, txcall(func(tx *sql.Tx) error {
 			s, e := pgHostedSelectionStatus(t.Context(), tx, c.Claim)
 			if e != nil {
 				return e
@@ -137,8 +137,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 				return fmt.Errorf("expired receipts still published for %s", c.Claim.Host)
 			}
 			return nil
-		})
-		mustNoErr(t, err)
+		}))
 	}
 	held, e := db.BeginTx(t.Context(), nil)
 	testkit.Require(t, e == nil, e)
@@ -272,9 +271,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 		q, e := pgHostedHintPage(t.Context(), db, key.member, model.PlatformConsumerAssignment{ArtifactKind: key.kind, ExpectedConsumerSetID: key.set, ArtifactID: key.child}, "")
 		testkit.Require(t, !(e != nil || len(q.Selections) != 0), "foreign membership disclosed", e)
 	}
-	if _, err := db.Exec(`CREATE TABLE fugue_meta (key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE TABLE fugue_meta (key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`)))
 	t.Run("real producer admission with legacy and enrolled members", func(t *testing.T) { qualifyHostedProducerAdmission(t, db) })
 	t.Run("rebind changes only one host and its receipts and withdraws exactly", func(t *testing.T) {
 		c := init("carry.example.test")

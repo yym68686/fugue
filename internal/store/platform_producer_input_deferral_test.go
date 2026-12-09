@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/url"
 	"os"
 	"strings"
@@ -36,9 +37,7 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 	open, _ := producerCapturePrivatePostgres(t, os.Getenv("FUGUE_INPUT_DEFERRAL_POSTGRES_BIN"), 140000)
 	s := open()
 	for _, statement := range []string{postgresMetaSchemaStatement, postgresSchemaBatch(), schemamigrate.CompilerInputZeroTempSQL, schemamigrate.BoundedContentSQL, schemamigrate.CompilerInputArchiveSQL, schemamigrate.PlatformShadowConsumersSQL} {
-		if _, err := s.db.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal("private full schema", err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), statement)), "private full schema")
 	}
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "policy-normal", Mode: "shadow", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 120, StaticIntentArtifactID: "synthetic-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64)}
 	a := saveInputDeferralTestArtifact(t, s, platformproducer.Scope, p.Generation, p)
@@ -74,17 +73,13 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 	publicationWAL, publicationTime := delta(before), time.Since(started)
 	// Exercise admission under an ordinary read-only role. A privileged fixture
 	// must not hide a direct superuser-only SET temp_file_limit in this path.
-	if _, err := s.db.ExecContext(t.Context(), `CREATE ROLE input_deferral_reader NOLOGIN; GRANT USAGE ON SCHEMA public TO input_deferral_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO input_deferral_reader`); err != nil {
-		t.Fatal(err)
-	}
-	readerURL, err := url.Parse(s.databaseURL)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `CREATE ROLE input_deferral_reader NOLOGIN; GRANT USAGE ON SCHEMA public TO input_deferral_reader; GRANT SELECT ON ALL TABLES IN SCHEMA public TO input_deferral_reader`)))
+	readerURL := testkit.Must(url.Parse(s.databaseURL))(t)
 	query := readerURL.Query()
 	query.Del("temp_file_limit")
 	query.Set("options", "-c role=input_deferral_reader")
 	readerURL.RawQuery = query.Encode()
-	readerDB, err := sql.Open("pgx", readerURL.String())
-	mustNoErr(t, err)
+	readerDB := testkit.Must(sql.Open("pgx", readerURL.String()))(t)
 	defer readerDB.Close()
 	reader := &Store{db: readerDB, databaseURL: readerURL.String()}
 	configureTestPlatformArtifactSigning(reader)
@@ -119,13 +114,10 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 
 func saveInputDeferralTestArtifact(t *testing.T, s *Store, scope, generation string, value any) model.PlatformArtifact {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	var content map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &content))
-	a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Content: content})
-	mustNoErr(t, err)
-	a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "signed synthetic policy", Pass: true}})
-	mustNoErr(t, err)
+	a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Content: content}))(t)
+	a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "signed synthetic policy", Pass: true}}))(t)
 	return a
 }

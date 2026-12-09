@@ -30,8 +30,7 @@ func TestAutomaticFailoverRequiresTwoVantagesAndManualFailback(t *testing.T) {
 	engine := Engine{Executor: exec, Collector: probe, Clock: func() time.Time { return now }}
 	cycle := func() Decision {
 		t.Helper()
-		got, err := engine.Cycle(context.Background())
-		testkit.NoErr(t, err)
+		got := testkit.Must(engine.Cycle(context.Background()))(t)
 		now = now.Add(10 * time.Second)
 		return got
 	}
@@ -69,8 +68,7 @@ func TestAutomaticFailoverDoesNotInferFailureFromMissingVantage(t *testing.T) {
 	probe := &fakeCollector{health: map[string]bool{"west": false, "managed": true}, miss: map[string]bool{"second": true}, now: &now}
 	engine := Engine{Executor: exec, Collector: probe, Clock: func() time.Time { return now }}
 	for i := 0; i < 5; i++ {
-		got, err := engine.Cycle(context.Background())
-		testkit.NoErr(t, err)
+		got := testkit.Must(engine.Cycle(context.Background()))(t)
 		testkit.Requiref(t, !(got.Selected != "west" || got.Health["west"] != "unknown"), "missing vantage: %+v", got)
 		now = now.Add(10 * time.Second)
 	}

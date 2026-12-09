@@ -28,21 +28,13 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 		"demo-pod",
 		map[string]string{runtime.FugueLabelAppID: app.ID},
 		kubeNodeSummaryVolume{
-			Name: "data",
-			PVCRef: &kubeNodeSummaryVolumeRef{
-				Name:      "demo-data",
-				Namespace: "tenant",
-			},
+			Name:          "data",
+			PVCRef:        &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"},
 			UsedBytes:     &nodeUsedBytes,
 			CapacityBytes: &nodeCapacity,
 		},
 	)
-	policies := fixtureVolumePolicies{
-		strict: true,
-		byClaim: map[string]fixtureVolumePolicy{
-			claimKey: {usedBytes: int64Pointer(directoryBytes)},
-		},
-	}
+	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{claimKey: {usedBytes: int64Pointer(directoryBytes)}}}
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage, ok := overlay.apps[app.ID]
@@ -102,12 +94,7 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 			CapacityBytes:  &capacityBytes,
 		},
 	)
-	policies := fixtureVolumePolicies{
-		strict: true,
-		byClaim: map[string]fixtureVolumePolicy{
-			clusterNamespacedResourceKey("tenant", "demo-data"): {useKubelet: true},
-		},
-	}
+	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "demo-data"): {useKubelet: true}}}
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage := overlay.apps[app.ID]
@@ -140,12 +127,7 @@ func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
 		resourceUsageSnapshot("node-a", "tenant", "app-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, volume),
 		resourceUsageSnapshot("node-b", "tenant", "postgres-pod", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, volume),
 	}
-	policies := fixtureVolumePolicies{
-		strict: true,
-		byClaim: map[string]fixtureVolumePolicy{
-			clusterNamespacedResourceKey("tenant", "shared-data"): {useKubelet: true},
-		},
-	}
+	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "shared-data"): {useKubelet: true}}}
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, []model.App{app}, []model.BackingService{service}, policies)
 	appUsage := overlay.apps[app.ID]
@@ -194,12 +176,7 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 			},
 		),
 	}
-	policies := fixtureVolumePolicies{
-		strict: true,
-		byClaim: map[string]fixtureVolumePolicy{
-			clusterNamespacedResourceKey("tenant", "postgres-data"): {useKubelet: true},
-		},
-	}
+	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "postgres-data"): {useKubelet: true}}}
 
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, nil, []model.BackingService{service}, policies)
 	volumes := overlay.servicePersistentVolumes[service.ID]
@@ -246,13 +223,8 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 					"metadata": map[string]any{"name": "node-janitor-a", "namespace": "fugue-system"},
 					"spec":     map[string]any{"nodeName": "node-a"},
 					"status": map[string]any{
-						"phase": "Running",
-						"containerStatuses": []map[string]any{
-							{
-								"name":  clusterNodeJanitorContainer,
-								"state": map[string]any{"running": map[string]any{}},
-							},
-						},
+						"phase":             "Running",
+						"containerStatuses": []map[string]any{{"name": clusterNodeJanitorContainer, "state": map[string]any{"running": map[string]any{}}}},
 					},
 				},
 			},
@@ -260,17 +232,12 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	}))
 	defer kubeServer.Close()
 
-	client := &clusterNodeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test-token",
-	}
+	client := &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("0\t26900922368\n")}}
 	server := &Server{filesystemExecRunner: runner}
 	source := persistentVolumeUsageSource{server: server, client: client}
 	const script = "chroot /host /bin/sh -lc example"
-	usage, err := source.RunDirectoryProbe(context.Background(), "node-a", script)
-	mustNoErr(t, err)
+	usage := testkit.Must(source.RunDirectoryProbe(context.Background(), "node-a", script))(t)
 	testkit.Requiref(t, string(usage) == "0\t26900922368\n", "unexpected probe result: %q", usage)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected one node-janitor exec, got %d", len(runner.calls))
 	call := runner.calls[0]
@@ -291,16 +258,7 @@ func resourceUsageSnapshot(
 	pod.Metadata.Labels = labels
 	pod.Spec.NodeName = nodeName
 	summary := &kubeNodeSummary{
-		Pods: []kubeNodeSummaryPod{
-			{
-				PodRef:  kubeNodeSummaryPodRef{Name: podName, Namespace: namespace},
-				Volumes: []kubeNodeSummaryVolume{volume},
-			},
-		},
+		Pods: []kubeNodeSummaryPod{{PodRef: kubeNodeSummaryPodRef{Name: podName, Namespace: namespace}, Volumes: []kubeNodeSummaryVolume{volume}}},
 	}
-	return clusterNodeSnapshot{
-		node:    model.ClusterNode{Name: nodeName},
-		pods:    []clusterNodePod{pod},
-		summary: summary,
-	}
+	return clusterNodeSnapshot{node: model.ClusterNode{Name: nodeName}, pods: []clusterNodePod{pod}, summary: summary}
 }

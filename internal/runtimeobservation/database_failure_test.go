@@ -19,8 +19,7 @@ func (e syntheticSQLFailure) SQLState() string { return string(e) }
 
 func databaseFailures(t *testing.T, r *DatabaseRecorder) map[string]any {
 	t.Helper()
-	v, err := r.Snapshot(context.Background())
-	testkit.NoErr(t, err)
+	v := testkit.Must(r.Snapshot(context.Background()))(t)
 	return v.(map[string]any)["failures"].(map[string]any)
 }
 

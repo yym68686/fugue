@@ -84,9 +84,7 @@ func TestACMEProtocolUsesSharedProofAndPublishesMatchingCertificate(t *testing.T
 			b.mu.Lock()
 			state := b.states["site.example.test"]
 			b.mu.Unlock()
-			if state.Token != token || !strings.HasPrefix(state.KeyAuthorization, token+".") || !state.ChallengeExpires.After(time.Now()) {
-				t.Error("CA accepted before shared proof publication")
-			}
+			testkit.Check(t, !(state.Token != token || !strings.HasPrefix(state.KeyAuthorization, token+".") || !state.ChallengeExpires.After(time.Now())), "CA accepted before shared proof publication")
 			validated = true
 			json.NewEncoder(w).Encode(map[string]string{"type": "http-01", "status": "valid", "url": base + "/challenge", "token": token})
 		case "/order/1":
@@ -180,8 +178,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/directory":
-			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce",
-				"newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
+			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce", "newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
 		case "/nonce":
 			w.WriteHeader(http.StatusOK)
 		case "/account":
@@ -191,9 +188,7 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 		case "/orders":
 			requests.Add(1)
 			state, _ := b.ReadState(r.Context(), b.p, "site.example.test")
-			if state.Order == nil || !state.Order.CreationPending {
-				t.Error("order creation reached the CA before the recovery state persisted")
-			}
+			testkit.Check(t, !(state.Order == nil || !state.Order.CreationPending), "order creation reached the CA before the recovery state persisted")
 			w.WriteHeader(http.StatusBadGateway)
 		case "/order/mismatched", "/order/recovered":
 			lookups.Add(1)
@@ -203,15 +198,12 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 			}
 			var header struct{ KID string }
 			protected, err := base64.RawURLEncoding.DecodeString(jws.Protected)
-			if err != nil || json.Unmarshal(protected, &header) != nil || header.KID != authority.URL+"/account/1" {
-				t.Error("recovery did not use the original account")
-			}
+			testkit.Check(t, !(err != nil || json.Unmarshal(protected, &header) != nil || header.KID != authority.URL+"/account/1"), "recovery did not use the original account")
 			name := "site.example.test"
 			if r.URL.Path == "/order/mismatched" {
 				name = "foreign.example.test"
 			}
-			json.NewEncoder(w).Encode(map[string]any{"status": "pending", "expires": time.Now().Add(7 * 24 * time.Hour),
-				"identifiers": []map[string]string{{"type": "dns", "value": name}}})
+			json.NewEncoder(w).Encode(map[string]any{"status": "pending", "expires": time.Now().Add(7 * 24 * time.Hour), "identifiers": []map[string]string{{"type": "dns", "value": name}}})
 		default:
 			t.Errorf("unexpected ACME request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -227,14 +219,11 @@ func TestACMEOrderCreationWithLostResultIsNotRetriedByReplacement(t *testing.T) 
 	testkit.Requiref(t, !(state.Order == nil || !state.Order.CreationPending || state.LastError != "ca_order_creation_unknown"), "ambiguous creation was not durable: %#v", state)
 	// A routine policy generation increase must not release the recovery hold.
 	b.p.Generation++
-	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(),
-		Now: func() time.Time { return state.NextAttempt.Add(time.Second) }}
+	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(), Now: func() time.Time { return state.NextAttempt.Add(time.Second) }}
 	if err := replacement.Reconcile(t.Context()); !errors.Is(err, errOrderCreationUnknown) {
 		t.Fatalf("replacement did not retain the recovery hold: %v", err)
 	}
-	if requests.Load() != 1 || b.publishes != 0 {
-		t.Fatalf("requests = %d, certificate publications = %d", requests.Load(), b.publishes)
-	}
+	testkit.Requiref(t, !(requests.Load() != 1 || b.publishes != 0), "requests = %d, certificate publications = %d", requests.Load(), b.publishes)
 	if err := replacement.RecoverOrder(t.Context(), "site.example.test", "https://other.example.test/order/recovered"); err == nil || lookups.Load() != 0 {
 		t.Fatalf("foreign authority allowed: %v", err)
 	}
@@ -255,8 +244,7 @@ func TestACMELegacyWriterLeavesOrderStateReadableByRollback(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/directory":
-			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce",
-				"newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
+			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce", "newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
 		case "/nonce":
 			w.WriteHeader(http.StatusOK)
 		case "/account":
@@ -277,13 +265,9 @@ func TestACMELegacyWriterLeavesOrderStateReadableByRollback(t *testing.T) {
 	issuer := &Engine{Backend: b, Owner: "api", HTTPClient: authority.Client(), LegacyOrderTracking: true}
 	domain := b.p.Domains[0]
 	b.states[domain.Hostname] = State{Owner: issuer.Owner, LeaseUntil: time.Now().Add(LeaseDuration)}
-	client, err := issuer.account(t.Context(), b.p)
-	testkit.NoErr(t, err)
-	_, order, err := issuer.openOrder(t.Context(), client, b.p, domain)
-	testkit.NoErr(t, err)
-	if _, err = issuer.orderKey(t.Context(), b.p, domain, order); err != nil {
-		t.Fatal(err)
-	}
+	client := testkit.Must(issuer.account(t.Context(), b.p))(t)
+	_, order := testkit.Must2(issuer.openOrder(t.Context(), client, b.p, domain))(t)
+	testkit.NoErr(t, testkit.Err(issuer.orderKey(t.Context(), b.p, domain, order)))
 	testkit.Require(t, !(order.URI == "" || order.CertificateKey == "" || b.states[domain.Hostname].Order != nil), "legacy issuer did not keep ACME order and key in memory")
 }
 
@@ -296,8 +280,7 @@ func TestACMEAccountRegistrationRecoversWithThePersistedKey(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/directory":
-			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce",
-				"newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
+			json.NewEncoder(w).Encode(map[string]string{"newNonce": authority.URL + "/nonce", "newAccount": authority.URL + "/account", "newOrder": authority.URL + "/orders"})
 		case "/nonce":
 			w.WriteHeader(http.StatusOK)
 		case "/account":
@@ -315,16 +298,11 @@ func TestACMEAccountRegistrationRecoversWithThePersistedKey(t *testing.T) {
 	defer authority.Close()
 	b.p.DirectoryURL = authority.URL + "/directory"
 	issuer := &Engine{Backend: b, Owner: "issuer", HTTPClient: authority.Client()}
-	if _, err := issuer.account(t.Context(), b.p); err == nil {
-		t.Fatal("lost registration response was reported as a success")
-	}
+	testkit.WantErr(t, testkit.Err(issuer.account(t.Context(), b.p)), "lost registration response was reported as a success")
 	prior := b.states["account"]
 	testkit.Requiref(t, !(prior.AccountKeyPEM == "" || prior.NextAttempt.IsZero()), "account key and retry were not saved: key present=%t next=%v", prior.AccountKeyPEM != "", prior.NextAttempt)
-	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(),
-		Now: func() time.Time { return prior.NextAttempt.Add(time.Second) }}
-	if _, err := replacement.account(t.Context(), b.p); err != nil {
-		t.Fatal(err)
-	}
+	replacement := &Engine{Backend: b, Owner: "replacement", HTTPClient: authority.Client(), Now: func() time.Time { return prior.NextAttempt.Add(time.Second) }}
+	testkit.NoErr(t, testkit.Err(replacement.account(t.Context(), b.p)))
 	saved := b.states["account"]
 	testkit.Require(t, !(registrations.Load() != 2 || saved.AccountKeyPEM != prior.AccountKeyPEM || saved.AccountURI != authority.URL+"/account/1" || !saved.NextAttempt.IsZero()), "replacement did not recover the same ACME account")
 }

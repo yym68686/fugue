@@ -28,8 +28,7 @@ func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo"}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo"}, &stdout, &stderr))
 
 	var payload struct {
 		ActiveOperations []struct {

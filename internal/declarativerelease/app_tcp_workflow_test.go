@@ -10,21 +10,18 @@ import (
 )
 
 func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var doc yaml.Node
 	testkit.NoErr(t, yaml.Unmarshal(raw, &doc))
 	job := yamlMappingValue(t, yamlMappingValue(t, doc.Content[0], "jobs"), "app_tcp_transport")
 	// TestCIHasOneDeclarativeProductionEntryPoint checks the main-push-only
 	// hosted selector and the dependency on its exact per-job output.
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
 	for _, required := range []string{"BASE_SHA: ${{ github.event.before }}", "bash scripts/app_tcp_transport_ci.sh", "fugue-production-app-tcp-transport", "cancel-in-progress: false"} {
 		testkit.Requiref(t, strings.Contains(source, required), "TCP transport lost explicit configuration fence: %s", required)
 	}
-	script, err := os.ReadFile("../../scripts/app_tcp_transport_ci.sh")
-	mustNoErr(t, err)
+	script := testkit.Must(os.ReadFile("../../scripts/app_tcp_transport_ci.sh"))(t)
 	driver := string(script)
 	fence := strings.Index(driver, "git diff --exit-code HEAD origin/main -- \"$config\" \"$driver\" \"$0\" .github/workflows/ci.yml")
 	apply := strings.Index(driver, `python3 "$driver" "$config" --apply --evidence`)

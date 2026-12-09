@@ -29,13 +29,10 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 1), PreparedAt: time.Now().UTC(), Topology: topology})
 		mustNoErr(t, err)
 		testkit.Require(t, set.RequiredCardinality == 2, "expected topology shrank")
-		if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 		for _, expected := range set.Consumers {
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "reader", Component: expected.Component, NodeID: expected.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
-			token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, claims, time.Now().UTC(), time.Minute)
-			mustNoErr(t, err)
+			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, claims, time.Now().UTC(), time.Minute))(t)
 			selected := expected.Cohort == "edge-group-a"
 			code := 404
 			if selected {
@@ -74,9 +71,7 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 		mustNoErr(t, err)
 		shadowSet, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 10), Topology: topology})
 		mustNoErr(t, err)
-		if _, err = state.CreatePlatformExpectedConsumerSet(shadowSet); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(shadowSet)))
 		unselected := set.Consumers[1]
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "reader", Component: unselected.Component, NodeID: unselected.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}, time.Now().UTC(), time.Minute)
 		mustNoErr(t, err)

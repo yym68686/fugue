@@ -39,8 +39,7 @@ func seedCellDNSRoutePublications(t *testing.T, s *Store, req *platformconfig.Co
 	t.Helper()
 	storeArtifacts := func(artifacts ...*model.PlatformArtifact) {
 		for _, a := range artifacts {
-			stored, _, err := s.EnsurePlatformArtifact(*a)
-			mustNoErr(t, err)
+			stored, _ := testkit.Must2(s.EnsurePlatformArtifact(*a))(t)
 			*a = stored
 		}
 	}
@@ -111,16 +110,14 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 // the old full snapshot incorrectly waited on them until its deadline.
 func testDNSReferencesIndependentOfSourceHeartbeats(t *testing.T, s *Store, child model.PlatformArtifact) {
 	t.Helper()
-	blocker, err := s.db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	blocker := testkit.Must(s.db.BeginTx(context.Background(), nil))(t)
 	defer blocker.Rollback()
 	if _, err := blocker.Exec(`LOCK TABLE fugue_platform_consumer_instances, fugue_platform_expected_consumer_sets IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}}
 	parent := model.PlatformArtifact{ScopeKey: child.ScopeKey, Content: map[string]any{"publication_role": platformconfig.PublicationRoleCellDNS}}
@@ -207,8 +204,7 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 	r.OverrideMode = model.PlatformArtifactOverrideModeNone
 
 	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	if _, err := pgNextPlatformReleaseLane(ctx, tx, r.ArtifactKind, r.ScopeKey, r.ReleaseChannel, r.ReleasedAt); err != nil {
 		t.Fatal(err)
@@ -277,10 +273,8 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
-		a, err := s.CreatePlatformArtifact(a)
-		mustNoErr(t, err)
-		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-		mustNoErr(t, err)
+		a = testkit.Must(s.CreatePlatformArtifact(a))(t)
+		a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}}))(t)
 		return a
 	}
 	_ = save(compiled.PolicyArtifact)
@@ -445,8 +439,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		t.Fatal(err)
 	}
 	for _, kind := range trafficLKGKinds() {
-		lkg, err := s.GetPlatformLKG(kind, parent.ScopeKey)
-		mustNoErr(t, err)
+		lkg := testkit.Must(s.GetPlatformLKG(kind, parent.ScopeKey))(t)
 		if kind == model.PlatformArtifactKindEdgeRouteBundle || kind == model.PlatformArtifactKindCaddyRouteConfig {
 			testkit.Require(t, lkg == nil, "DNS wrote a route/TLS LKG")
 		} else if lkg == nil || lkg.VerifiedByReleaseID != full.ID {

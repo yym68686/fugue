@@ -32,14 +32,10 @@ func TestDynamicCaptureBudgetDoesNotWaitForEveryQueuedDomain(t *testing.T) {
 		}
 		<-captureContext.Done()
 	})
-	if completed != 2 || started.Load() != 2 {
-		t.Fatal("expired capture budget started additional domain work", completed, started.Load())
-	}
-	if completed := CaptureJobs(ctx, jobs, 8, func(context.Context, Job) {
+	testkit.Require(t, !(completed != 2 || started.Load() != 2), "expired capture budget started additional domain work", completed, started.Load())
+	testkit.Equal(t, CaptureJobs(ctx, jobs, 8, func(context.Context, Job) {
 		t.Error("cancelled budget ran another probe")
-	}); completed != 0 {
-		t.Fatal(completed)
-	}
+	}), 0)
 }
 
 func TestDynamicQualityRefreshRotatesEvenWithoutTraffic(t *testing.T) {
@@ -115,9 +111,7 @@ func TestDynamicCaptureUnstartedQueriesKeepPriorityAfterBudgetExhaustion(t *test
 func TestDynamicQualityRefreshFailureRetainsValidCachedSelection(t *testing.T) {
 	now := time.Now().UTC()
 	compiled := CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-time.Minute)}, Evidence: json.RawMessage(`{"receipt":"original"}`)}
-	state := State{entries: map[string]Entry{
-		"job": {ContextDigest: "same", Compiled: compiled},
-	}}
+	state := State{entries: map[string]Entry{"job": {ContextDigest: "same", Compiled: compiled}}}
 	policy := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}
 	for _, elapsed := range []time.Duration{0, 30 * time.Second, time.Minute} {
 		at := now.Add(elapsed)
@@ -146,9 +140,7 @@ func TestDynamicQualityRefreshFailureDropsChangedOrExpiredSelection(t *testing.T
 		{name: "evidence in future", ctx: "same", at: now.Add(time.Nanosecond)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			state := State{entries: map[string]Entry{
-				"job": {ContextDigest: "same", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: tc.at}}},
-			}}
+			state := State{entries: map[string]Entry{"job": {ContextDigest: "same", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: tc.at}}}}}
 			state.Finished("job", Entry{Attempted: now, ContextDigest: tc.ctx, Failure: "probe timeout"}, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
 			got := state.entries["job"]
 			if got.Compiled.Selection != nil {
@@ -165,7 +157,5 @@ func TestDynamicQualitySuccessfulRefreshReplacesRetainedEvidence(t *testing.T) {
 	}}
 	entry := Entry{Attempted: now, ContextDigest: "same", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}, Evidence: json.RawMessage(`{"receipt":"new"}`)}}
 	state.Finished("job", entry, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
-	if !reflect.DeepEqual(state.entries["job"], entry) {
-		t.Fatal("successful refresh retained old evidence or failure", state.entries["job"])
-	}
+	testkit.Require(t, reflect.DeepEqual(state.entries["job"], entry), "successful refresh retained old evidence or failure", state.entries["job"])
 }

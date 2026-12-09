@@ -35,23 +35,13 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 		`CREATE TEMP TABLE fugue_edge_nodes (id text, edge_group_id text, created_at timestamptz) ON COMMIT DROP`,
 		`CREATE TEMP TABLE fugue_edge_node_instances (edge_id text, edge_group_id text, slot text, release_epoch text) ON COMMIT DROP`,
 	} {
-		if _, err = tx.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, statement)))
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES ($1,$2),($3,$4)`, edgeInstanceFencingMetaKey, model.EdgeInstanceFencingSchemaV1, edgeInstanceFencingReceiptKey, testEdgeInstanceMigrationReceipt()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_nodes VALUES ('old-node','edge-group-fixture',$1),('new-node','edge-group-fixture',$2)`, time.Unix(0, 0), time.Unix(2, 0)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_edge_node_instances VALUES ('old-node','edge-group-fixture',$1,$2)`, edgeactivation.LegacySlot, edgeactivation.LegacyEpoch); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES ($1,$2),($3,$4)`, edgeInstanceFencingMetaKey, model.EdgeInstanceFencingSchemaV1, edgeInstanceFencingReceiptKey, testEdgeInstanceMigrationReceipt())))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_edge_nodes VALUES ('old-node','edge-group-fixture',$1),('new-node','edge-group-fixture',$2)`, time.Unix(0, 0), time.Unix(2, 0))))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_edge_node_instances VALUES ('old-node','edge-group-fixture',$1,$2)`, edgeactivation.LegacySlot, edgeactivation.LegacyEpoch)))
 	testkit.NoErr(t, verifyEdgeInstanceMigrationReceipt(ctx, tx), "post-migration registration blocked startup")
-	if _, err = tx.ExecContext(ctx, `DELETE FROM fugue_edge_node_instances WHERE edge_id='old-node'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `DELETE FROM fugue_edge_node_instances WHERE edge_id='old-node'`)))
 	if err = verifyEdgeInstanceMigrationReceipt(ctx, tx); !errors.Is(err, ErrEdgeInstanceFencingNotReady) {
 		t.Fatalf("missing historical mapping was not rejected: %v", err)
 	}
@@ -116,8 +106,7 @@ func TestVerifyEdgeInstanceMigrationReceiptRequiresImmutableSchemaReceipt(t *tes
 }
 
 func TestPgReadEdgeControlNodesUsesMigratedInstanceIdentities(t *testing.T) {
-	database, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	database, mock := testkit.Must2(sqlmock.New())(t)
 	defer database.Close()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT edge_id, edge_group_id
 FROM fugue_edge_node_instances
@@ -127,8 +116,7 @@ ORDER BY edge_id`)).WillReturnRows(
 			AddRow("edge-de-1", "edge-group-country-de").
 			AddRow("edge-us-1", "edge-group-country-us"),
 	)
-	nodes, err := edgeactivationpg.ReadControlNodes(context.Background(), database)
-	mustNoErr(t, err)
+	nodes := testkit.Must(edgeactivationpg.ReadControlNodes(context.Background(), database))(t)
 	testkit.Requiref(t, !(len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us"), "unexpected control identities: %+v", nodes)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

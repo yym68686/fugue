@@ -35,9 +35,7 @@ func TestS3DeletePreviewAndConfirmedResumableBatches(t *testing.T) {
 					deletes++
 					var req map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&req)
-					if req["confirm_bucket"] != v.Bucket || req["plan_sha256"] != strings.Repeat("a", 64) || req["ack_no_external_writers"] != true {
-						t.Error("missing destructive confirmation")
-					}
+					testkit.Check(t, !(req["confirm_bucket"] != v.Bucket || req["plan_sha256"] != strings.Repeat("a", 64) || req["ack_no_external_writers"] != true), "missing destructive confirmation")
 					if scenario == "provider-failure" {
 						w.WriteHeader(502)
 						w.Write([]byte(`{"error":"provider failed"}`))
@@ -66,9 +64,7 @@ func TestS3DeletePreviewAndConfirmedResumableBatches(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := runWithStreams(args, &stdout, &stderr)
 			wantError := scenario == "wrong-bucket" || scenario == "ambiguous" || scenario == "provider-failure"
-			if (err != nil) != wantError {
-				t.Fatalf("err=%v output=%s stderr=%s", err, stdout.String(), stderr.String())
-			}
+			testkit.Requiref(t, (err != nil) == wantError, "err=%v output=%s stderr=%s", err, stdout.String(), stderr.String())
 			wantDeletes := map[string]int{"wait": 2, "one-batch": 1, "provider-failure": 1}[scenario]
 			testkit.Requiref(t, !(deletes != wantDeletes || (scenario == "preview" && plans != 1) || (scenario != "preview" && plans != 0)), "plans=%d deletes=%d", plans, deletes)
 			if !wantError {

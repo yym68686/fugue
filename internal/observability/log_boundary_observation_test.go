@@ -74,8 +74,7 @@ func TestLogBoundaryReceiptCapturesActualMissingWitnessWithoutBehaviorChange(t *
 			}
 			rotated.Store(true)
 			rotationPoll(t, c, target)
-			value, err := c.pipeline.DiagnosticSources(t.Context())
-			mustNoErr(t, err)
+			value := testkit.Must(c.pipeline.DiagnosticSources(t.Context()))(t)
 			snapshot := value.(map[string]any)
 			fact := snapshot["sources"].([]logSourceObservation)[0].BoundaryCheck
 			hash := sha256.Sum256([]byte("before"))

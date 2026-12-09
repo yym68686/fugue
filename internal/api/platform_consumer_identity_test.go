@@ -97,17 +97,11 @@ func TestPlatformConsumerIdentityExchangesOnlyLiveBoundPods(t *testing.T) {
 				switch r.URL.Path {
 				case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
 					var req authenticationv1.SelfSubjectReview
-					if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&req) != nil || r.Header.Get("Authorization") != "Bearer pod-bound-token" || req.Kind != "SelfSubjectReview" {
-						t.Error("review must authenticate with submitted Pod token only")
-					}
-					if r.Header.Get("Impersonate-User") != "" {
-						t.Error("impersonation header forwarded")
-					}
+					testkit.Check(t, !(r.Method != "POST" || json.NewDecoder(r.Body).Decode(&req) != nil || r.Header.Get("Authorization") != "Bearer pod-bound-token" || req.Kind != "SelfSubjectReview"), "review must authenticate with submitted Pod token only")
+					testkit.Check(t, r.Header.Get("Impersonate-User") == "", "impersonation header forwarded")
 					json.NewEncoder(w).Encode(review)
 				case "/api/v1/namespaces/" + ns + "/pods/dns-pod":
-					if r.Header.Get("Authorization") != "Bearer kube-verifier-token" {
-						t.Error("Pod lookup must use API metadata reader")
-					}
+					testkit.Check(t, r.Header.Get("Authorization") == "Bearer kube-verifier-token", "Pod lookup must use API metadata reader")
 					json.NewEncoder(w).Encode(pod)
 				default:
 					t.Errorf("unexpected Kubernetes request: %s", r.URL.Path)
@@ -145,9 +139,7 @@ func TestPlatformConsumerIdentityExchangesOnlyLiveBoundPods(t *testing.T) {
 				}
 				if tc.name == "authorized control" {
 					wantComponent, wantKind, wantAuthority, wantConsumer = "edge-control", "edge_route_intent", "cell-a", "edge-control:cell-a:physical-node"
-					if _, err := platformcontrol.ParsePlatformComponentIdentity(ring, body.Token, time.Now().UTC()); err == nil {
-						t.Fatal("Control credential used the ordinary consumer signing key")
-					}
+					testkit.WantErr(t, testkit.Err(platformcontrol.ParsePlatformComponentIdentity(ring, body.Token, time.Now().UTC())), "Control credential used the ordinary consumer signing key")
 					for _, query := range []struct {
 						group  string
 						status int
@@ -185,9 +177,7 @@ func TestPlatformConsumerIdentityVerifierFailureDoesNotLeakTokens(t *testing.T) 
 			if code == 500 {
 				expected = 503
 			}
-			if r.Code != expected || strings.Contains(r.Body.String(), "sensitive-review-token") {
-				t.Fatalf("verifier must fail closed without secrets: %d %s", r.Code, r.Body.String())
-			}
+			testkit.Requiref(t, !(r.Code != expected || strings.Contains(r.Body.String(), "sensitive-review-token")), "verifier must fail closed without secrets: %d %s", r.Code, r.Body.String())
 		})
 	}
 	noHeader := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/identity?token=bound-token", "", nil)

@@ -19,9 +19,7 @@ func TestQueuedAutomaticBackupRechecksDisabledPolicy(t *testing.T) {
 			mustNoErr(t, err)
 			run, err := stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend, Trigger: trigger})
 			mustNoErr(t, err)
-			if _, err := stateStore.SetBackupPolicyEnabled(policy.ID, "", true, false, "maintenance"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(stateStore.SetBackupPolicyEnabled(policy.ID, "", true, false, "maintenance")))
 			server := &Server{store: stateStore}
 			err = server.backupClaimChecks().ValidateAutomaticPolicy(run)
 			if trigger == model.BackupRunTriggerManual {

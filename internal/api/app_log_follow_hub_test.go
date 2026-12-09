@@ -72,27 +72,17 @@ func TestRuntimeLogFollowSharesPrefixAndOutlivesOneViewer(t *testing.T) {
 	first, firstEnd, quit := start()
 	upstream := awaitLogFollowValue(t, client.opened)
 	defer upstream.Close()
-	if _, err := fmt.Fprintln(upstream, "first line"); err != nil {
-		t.Fatal(err)
-	}
-	if got := awaitLogFollowValue(t, first); got != "first line" {
-		t.Fatal(got)
-	}
+	testkit.NoErr(t, testkit.Err(fmt.Fprintln(upstream, "first line")))
+	testkit.Equal(t, awaitLogFollowValue(t, first), "first line")
 	second, secondEnd, _ := start()
-	if got := awaitLogFollowValue(t, second); got != "first line" {
-		t.Fatal(got)
-	}
+	testkit.Equal(t, awaitLogFollowValue(t, second), "first line")
 	quit()
 	if err := awaitLogFollowValue(t, firstEnd); !errors.Is(err, context.Canceled) {
 		t.Fatalf("viewer cancellation = %v", err)
 	}
-	if _, err := fmt.Fprintln(upstream, "after cancellation"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(fmt.Fprintln(upstream, "after cancellation")))
 	upstream.Close()
-	if got := awaitLogFollowValue(t, second); got != "after cancellation" {
-		t.Fatal(got)
-	}
+	testkit.Equal(t, awaitLogFollowValue(t, second), "after cancellation")
 	if err := awaitLogFollowValue(t, secondEnd); err != nil || len(client.opened) != 0 {
 		t.Fatalf("second follower completion = %v, extra upstreams = %d", err, len(client.opened))
 	}

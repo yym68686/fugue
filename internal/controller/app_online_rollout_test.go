@@ -25,9 +25,7 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -40,11 +38,7 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 			return nil, nil
 		},
 	}
-	base := runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.RuntimeIDLabelKey: "runtime_demo",
-		},
-	}
+	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
 
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
@@ -74,9 +68,7 @@ func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: storageClass,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -92,29 +84,17 @@ func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string
 		pod.Metadata.Name = "app-demo-abc"
 		pod.Spec.NodeName = "node-a"
 		pod.Status.Phase = "Running"
-		pod.Status.Conditions = []kubePodCondition{{
-			Type:   "Ready",
-			Status: "True",
-		}}
+		pod.Status.Conditions = []kubePodCondition{{Type: "Ready", Status: "True"}}
 		_ = json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{pod}})
 	}))
 	defer kubeServer.Close()
 
 	svc := &Service{
 		newKubeClient: func(namespace string) (*kubeClient, error) {
-			return &kubeClient{
-				client:      kubeServer.Client(),
-				baseURL:     kubeServer.URL,
-				bearerToken: "test",
-				namespace:   namespace,
-			}, nil
+			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-	base := runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.RuntimeIDLabelKey: "runtime_demo",
-		},
-	}
+	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
 
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
@@ -133,10 +113,8 @@ func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testin
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeSharedProjectRWX,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mode:   model.AppPersistentStorageModeSharedProjectRWX,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -149,11 +127,7 @@ func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testin
 			return nil, nil
 		},
 	}
-	base := runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.RuntimeIDLabelKey: "runtime_demo",
-		},
-	}
+	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
 
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	if _, ok := got.NodeSelector[kubeHostnameLabelKey]; ok {

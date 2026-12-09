@@ -54,16 +54,14 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", outputPath}, &stdout, &stderr))
-	data, err := os.ReadFile(outputPath)
-	mustNoErr(t, err)
+	data := testkit.Must(os.ReadFile(outputPath))(t)
 	testkit.Requiref(t, !(!strings.Contains(string(data), "operation_debug_bundle") || !strings.Contains(stdout.String(), "wrote debug bundle")), "expected debug bundle file/output, stdout=%q data=%s", stdout.String(), string(data))
 
 	zipPath := filepath.Join(t.TempDir(), "bundle.zip")
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", zipPath}, &stdout, &stderr))
-	zipData, err := os.ReadFile(zipPath)
-	mustNoErr(t, err)
+	zipData := testkit.Must(os.ReadFile(zipPath))(t)
 	testkit.Requiref(t, string(zipData) == "operation-zip-bytes", "expected zip payload, got %q", string(zipData))
 }
 
@@ -113,15 +111,13 @@ func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", outputPath}, &stdout, &stderr))
-	data, err := os.ReadFile(outputPath)
-	mustNoErr(t, err)
+	data := testkit.Must(os.ReadFile(outputPath))(t)
 	testkit.Requiref(t, strings.Contains(string(data), "release_debug_bundle"), "expected release debug bundle data, got %s", string(data))
 
 	zipPath := filepath.Join(t.TempDir(), "release-bundle.zip")
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", zipPath}, &stdout, &stderr))
-	zipData, err := os.ReadFile(zipPath)
-	mustNoErr(t, err)
+	zipData := testkit.Must(os.ReadFile(zipPath))(t)
 	testkit.Requiref(t, string(zipData) == "release-zip-bytes", "expected release zip payload, got %q", string(zipData))
 }

@@ -31,8 +31,7 @@ func TestAttributionAllowsBulkOnlyForExplicitlyEmptyRules(t *testing.T) {
 		{"signed inventory does not classify prefix", unknown, now, false, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := SelectAttribution(tt.policies, now, bulk, tt.at)
-			testkit.NoErr(t, err)
+			got := testkit.Must(SelectAttribution(tt.policies, now, bulk, tt.at))(t)
 			testkit.Requiref(t, !(got.Mapping == "" || (got.Mapping == RISMapping) != tt.wantBulk ||
 				got.BGPSourceAt.IsZero() == tt.wantBulk || got.Lookup(prefix) != tt.wantASN), "wrong attribution basis for %s", tt.name)
 		})

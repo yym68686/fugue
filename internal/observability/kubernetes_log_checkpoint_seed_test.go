@@ -46,17 +46,11 @@ func TestLogCheckpointCohortSeedPreservesUndiscoveredAndCompactedPositions(t *te
 		t.Run(label, func(t *testing.T) {
 			other := binding
 			change(&other)
-			if _, err := decodeCohortSeed(seed, other); err == nil {
-				t.Fatal("seed accepted with another predecessor or cohort")
-			}
+			testkit.WantErr(t, testkit.Err(decodeCohortSeed(seed, other)), "seed accepted with another predecessor or cohort")
 		})
 	}
-	if _, err := decodeCohortSeed(append(bytes.Clone(seed), '\n'), binding); err == nil {
-		t.Fatal("noncanonical seed accepted")
-	}
-	if _, err := decodeCohortSeed(bytes.Replace(seed, []byte(`"t":`), []byte(`"t":1`), 1), binding); err == nil {
-		t.Fatal("altered progress accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeCohortSeed(append(bytes.Clone(seed), '\n'), binding)), "noncanonical seed accepted")
+	testkit.WantErr(t, testkit.Err(decodeCohortSeed(bytes.Replace(seed, []byte(`"t":`), []byte(`"t":1`), 1), binding)), "altered progress accepted")
 }
 
 func TestLogCheckpointCohortSeedRejectsLiveExpiredAndRacingPredecessor(t *testing.T) {
@@ -66,27 +60,18 @@ func TestLogCheckpointCohortSeedRejectsLiveExpiredAndRacingPredecessor(t *testin
 	for _, renewed := range []time.Time{now, now.Add(-2 * time.Minute)} {
 		active, at := "previous-collector", metav1.NewMicroTime(renewed)
 		lease.lease.Spec.HolderIdentity, lease.lease.Spec.RenewTime = &active, &at
-		if _, err := owner.makeCohortSeed(t.Context(), binding); err == nil {
-			t.Fatal("an active or merely expired owner must not authorize staging")
-		}
+		testkit.WantErr(t, testkit.Err(owner.makeCohortSeed(t.Context(), binding)), "an active or merely expired owner must not authorize staging")
 	}
 	lease.lease = before
 	owner.client = advancingSeedLease{checkpointLeaseAPI: lease, gets: new(int)}
-	if _, err := owner.makeCohortSeed(t.Context(), binding); err == nil {
-		t.Fatal("staged a seed after the predecessor changed")
-	}
+	testkit.WantErr(t, testkit.Err(owner.makeCohortSeed(t.Context(), binding)), "staged a seed after the predecessor changed")
 	owner.client = lease
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := owner.makeCohortSeed(ctx, binding); err == nil {
-		t.Fatal("staged a seed after cancellation")
-	}
-	unlock, err := owner.lockCheckpointDirectory()
-	mustNoErr(t, err)
+	testkit.WantErr(t, testkit.Err(owner.makeCohortSeed(ctx, binding)), "staged a seed after cancellation")
+	unlock := testkit.Must(owner.lockCheckpointDirectory())(t)
 	defer unlock()
-	if _, err := owner.makeCohortSeed(t.Context(), binding); err == nil {
-		t.Fatal("staged a seed while the predecessor held the checkpoint lock")
-	}
+	testkit.WantErr(t, testkit.Err(owner.makeCohortSeed(t.Context(), binding)), "staged a seed while the predecessor held the checkpoint lock")
 }
 
 func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
@@ -113,11 +98,8 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	mustNoErr(t, owner.stageCohortSeed(t.Context(), other))
 	existing, err := os.ReadFile(path)
 	testkit.Requiref(t, !(err != nil || !bytes.Equal(raw, existing)), "previously staged seed was changed: %v", err)
-	newRaw, err := owner.readStagedCohortSeed(other)
-	mustNoErr(t, err)
-	if _, err := decodeCohortSeed(newRaw, binding); err == nil {
-		t.Fatal("read another node incarnation's progress as the original binding")
-	}
+	newRaw := testkit.Must(owner.readStagedCohortSeed(other))(t)
+	testkit.WantErr(t, testkit.Err(decodeCohortSeed(newRaw, binding)), "read another node incarnation's progress as the original binding")
 }
 
 func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
@@ -194,9 +176,7 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 	mustNoErr(t, owner.stageCohortSeed(t.Context(), binding))
 	empty := ""
 	const receiverUID types.UID = "reserved-receiver"
-	reservation := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
-		Name: "cohort-cursor", UID: receiverUID, ResourceVersion: "1",
-	}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}
+	reservation := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "cohort-cursor", UID: receiverUID, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
 	for _, test := range []string{"valid", "wrong reservation", "node replaced", "predecessor changed", "CAS failure", "aliased volume", "already owned", "occupied disk"} {
 		t.Run(test, func(t *testing.T) {
@@ -244,9 +224,7 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 			if err := receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding); err != nil || api.lease.ResourceVersion != rv {
 				t.Fatalf("idempotent preparation changed the reservation: %v", err)
 			}
-			if _, err := receiver.readCommittedCheckpoint(api.lease); err == nil {
-				t.Fatal("old binary's normal checkpoint decoder authorized the prepared pointer")
-			}
+			testkit.WantErr(t, testkit.Err(receiver.readCommittedCheckpoint(api.lease)), "old binary's normal checkpoint decoder authorized the prepared pointer")
 			raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
 			mustNoErr(t, err)
 			decoded, err := decodeLogCheckpoint(string(raw))
@@ -319,10 +297,7 @@ func cohortSeedFixture(t *testing.T, now time.Time) (*checkpointLeaseAPI, *logCh
 	if _, acquired, err = owner.acquire(t.Context(), now); err != nil || !acquired {
 		t.Fatal(acquired, err)
 	}
-	state.Sources[logCheckpointKey("undiscovered-container")] = logCheckpointPosition{
-		Time: now.Add(-10 * time.Minute).UnixNano(), Visited: now.Unix(),
-		Boundary: map[string]int{logCheckpointKey("old-log-record"): 2},
-	}
+	state.Sources[logCheckpointKey("undiscovered-container")] = logCheckpointPosition{Time: now.Add(-10 * time.Minute).UnixNano(), Visited: now.Unix(), Boundary: map[string]int{logCheckpointKey("old-log-record"): 2}}
 	state.ReplayFloor = now.Add(-15 * time.Minute).UnixNano()
 	state.ReplayFilter = make([]byte, logCheckpointFilterBytes)
 	logCheckpointMembership(state.ReplayFilter, logCheckpointKey("compacted-container"), true)

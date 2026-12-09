@@ -69,12 +69,10 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 	service.reconcileEdgeProxyTransports(model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{route}})
 	request := func(method, path string, body io.Reader) (*http.Response, *edgeProxyObservation) {
 		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, method, route.UpstreamURL+path, body)
-		mustNoErr(t, err)
+		req := testkit.Must(http.NewRequestWithContext(ctx, method, route.UpstreamURL+path, body))(t)
 		req.GetBody = nil
 		observed := &edgeProxyObservation{Route: route}
-		response, err := service.newEdgeProxyTransport(observed).RoundTrip(req)
-		mustNoErr(t, err)
+		response := testkit.Must(service.newEdgeProxyTransport(observed).RoundTrip(req))(t)
 		return response, observed
 	}
 	verify := func(method string, body io.Reader, want string) {
@@ -96,9 +94,7 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 	cutover.Store(true)
 	verify(http.MethodGet, nil, "new pod")
 	verify(http.MethodPost, strings.NewReader("payload"), "new pod")
-	if got := posts.Load(); got != 1 {
-		t.Fatalf("new Pod received %d writes; want exactly one", got)
-	}
+	testkit.Equal(t, posts.Load(), 1, "new Pod received")
 	close(releaseStream)
 	if tail, err := io.ReadAll(reader); err != nil || string(tail) != "\ndata: finish\n\n" {
 		t.Fatalf("in-flight stream did not finish on the old Pod: %q, %v", tail, err)

@@ -79,8 +79,7 @@ func TestRetirementProgressOnlyAllowsExplicitRetainedStorage(t *testing.T) {
 	svc := model.BackingService{ID: "database", TenantID: app.TenantID, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "current", Instances: 1}}}
 	objects := retiretest.New(app, svc)
 	get, ctx := retiretest.Get(objects), context.Background()
-	p, err := pgretire.Inspect(ctx, get, app, svc)
-	testkit.NoErr(t, err)
+	p := testkit.Must(pgretire.Inspect(ctx, get, app, svc))(t)
 	delete(objects, pgretire.Path(p.Namespace, "clusters", p.SourceCluster))
 	delete(objects, pgretire.Path(p.Namespace, "pods", "previous-1"))
 	pvc := objects[pgretire.Path(p.Namespace, "persistentvolumeclaims", "previous-1")]
@@ -149,9 +148,7 @@ func TestLabelCollidingStorageIsProtectedNotAdopted(t *testing.T) {
 			case "collision-used":
 				objects[pgretire.Path(ns, "pods", "reader")] = map[string]any{"spec": map[string]any{"volumes": []any{map[string]any{"persistentVolumeClaim": map[string]any{"claimName": "unowned-archive"}}}}}
 			}
-			if _, err := pgretire.Inspect(context.Background(), retiretest.Get(objects), app, svc); err == nil {
-				t.Fatal("unsafe storage accepted by preview")
-			}
+			testkit.WantErr(t, testkit.Err(pgretire.Inspect(context.Background(), retiretest.Get(objects), app, svc)), "unsafe storage accepted by preview")
 		})
 	}
 }

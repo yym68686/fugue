@@ -75,8 +75,7 @@ func TestRetirementReadSlotsReleasedWithoutCachingEvidence(t *testing.T) {
 	for round := 0; round < 2; round++ {
 		var release []func()
 		for i := 0; i < appReleaseRetirementReadConcurrency; i++ {
-			unlock, err := acquireReleaseRetirementRead(ctx)
-			mustNoErr(t, err)
+			unlock := testkit.Must(acquireReleaseRetirementRead(ctx))(t)
 			release = append(release, unlock)
 		}
 		blocked, cancel := context.WithTimeout(ctx, 10*time.Millisecond)

@@ -111,9 +111,7 @@ func (f *dnsBackendFixture) install(t *testing.T, server *Server) {
 		case base + "/pods":
 			time.Sleep(f.podListDelay)
 			identity := strings.Split(f.claims.CredentialID, ":")
-			if len(identity) != 4 || r.URL.Query().Get("fieldSelector") != "spec.nodeName="+f.claims.NodeID+",spec.serviceAccountName="+identity[2] {
-				t.Error("public observation must narrow by both node and authenticated service account")
-			}
+			testkit.Check(t, !(len(identity) != 4 || r.URL.Query().Get("fieldSelector") != "spec.nodeName="+f.claims.NodeID+",spec.serviceAccountName="+identity[2]), "public observation must narrow by both node and authenticated service account")
 			json.NewEncoder(w).Encode(corev1.PodList{Items: append([]corev1.Pod{f.pod}, f.extraPods...)})
 		case base + "/pods/" + f.pod.Name:
 			pod := *f.pod.DeepCopy()
@@ -125,9 +123,7 @@ func (f *dnsBackendFixture) install(t *testing.T, server *Server) {
 		case "/api/v1/nodes/" + f.claims.NodeID:
 			json.NewEncoder(w).Encode(f.node)
 		case base + "/services":
-			if r.URL.Query().Get("labelSelector") != "app.kubernetes.io/managed-by="+dnsTransportManager {
-				t.Error("transport selector missing")
-			}
+			testkit.Check(t, r.URL.Query().Get("labelSelector") == "app.kubernetes.io/managed-by="+dnsTransportManager, "transport selector missing")
 			items := []corev1.Service{f.svc}
 			if f.extraService {
 				items = append(items, *f.svc.DeepCopy())
@@ -140,9 +136,7 @@ func (f *dnsBackendFixture) install(t *testing.T, server *Server) {
 			}
 			json.NewEncoder(w).Encode(svc)
 		case "/apis/discovery.k8s.io/v1/namespaces/" + f.pod.Namespace + "/endpointslices":
-			if r.URL.Query().Get("labelSelector") != discoveryv1.LabelServiceName+"="+f.svc.Name {
-				t.Error("service selector missing")
-			}
+			testkit.Check(t, r.URL.Query().Get("labelSelector") == discoveryv1.LabelServiceName+"="+f.svc.Name, "service selector missing")
 			items := f.slices.DeepCopy()
 			sliceReads++
 			if f.changePath == "slice" && sliceReads > 1 {
@@ -370,15 +364,10 @@ func TestDNSBackendRejectionDoesNotAdvanceFactsOrAudit(t *testing.T) {
 	server.auth.PlatformComponentIdentityKeyring = ring
 	server.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	now := time.Now().UTC()
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "dns-release", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "generation", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: f.claims.NodeID}}}})
-	mustNoErr(t, err)
-	if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatal(err)
-	}
-	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, f.claims, now, time.Minute)
-	mustNoErr(t, err)
-	claims, err := platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	mustNoErr(t, err)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "dns-release", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "generation", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: f.claims.NodeID}}}}))(t)
+	testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(ring, f.claims, now, time.Minute))(t)
+	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(ring, token, now))(t)
 	h := trustedPlatformHeartbeatRequest(t, claims, set, now, 1, 1, 1, "dns-backend-original-nonce")
 	response := performJSONRequest(t, server, "POST", "/v1/platform-state/consumers/trusted-heartbeat", token, h)
 	if response.Code != 200 {

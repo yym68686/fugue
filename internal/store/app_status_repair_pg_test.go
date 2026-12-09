@@ -18,14 +18,10 @@ func TestPostgresAppStatusRepairSkipsLockedRows(t *testing.T) {
 	defer cancel()
 	makeStale := func(name string) model.App {
 		t.Helper()
-		app, err := s.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{
-			Image: "registry.example/app:old", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-		})
-		mustNoErr(t, err)
-		_, err = s.db.ExecContext(ctx, `
+		app := testkit.Must(s.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "registry.example/app:old", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `
 UPDATE fugue_apps SET status_json = status_json || '{"phase":"failed","current_replicas":1}'::jsonb
-WHERE id = $1`, app.ID)
-		mustNoErr(t, err)
+WHERE id = $1`, app.ID)))
 		return app
 	}
 	locked, free := makeStale("busy"), makeStale("idle")
@@ -33,18 +29,15 @@ WHERE id = $1`, app.ID)
 		t.Helper()
 		var storedPhase, storedImage string
 		var updatedAt time.Time
-		err := s.db.QueryRowContext(ctx, `
+		testkit.NoErr(t, s.db.QueryRowContext(ctx, `
 SELECT status_json->>'phase', spec_json->>'image', updated_at
-FROM fugue_apps WHERE id = $1`, app.ID).Scan(&storedPhase, &storedImage, &updatedAt)
-		mustNoErr(t, err)
+FROM fugue_apps WHERE id = $1`, app.ID).Scan(&storedPhase, &storedImage, &updatedAt))
 		testkit.Requiref(t, !(storedPhase != phase || storedImage != app.Spec.Image || !updatedAt.Equal(app.UpdatedAt.Truncate(time.Microsecond))), "%s stored phase=%s image=%s updatedAt=%s; want %s, %s, %s", app.Name, storedPhase, storedImage, updatedAt, phase, app.Spec.Image, app.UpdatedAt)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "SELECT id FROM fugue_apps WHERE id = $1 FOR UPDATE", locked.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, "SELECT id FROM fugue_apps WHERE id = $1 FOR UPDATE", locked.ID)))
 	done := make(chan error, 1)
 	go func() { done <- s.pgRepairAppStatuses() }()
 	select {

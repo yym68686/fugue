@@ -21,14 +21,12 @@ func reportFixture(t *testing.T) (model.EdgeClientProbeReport, bundleauth.Keyrin
 		permit := model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: "observer-a", Hostname: "app.example.test", Path: "/", TrafficClass: "streaming",
 			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute),
 			BodyBytes: BodyBytes, BodySeed: seed, BodySHA256: Digest(Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}
-		permit, err := SignPermit(permit, keys)
-		testkit.NoErr(t, err)
+		permit = testkit.Must(SignPermit(permit, keys))(t)
 		rtt := 50.0
 		network := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt,
 			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
-		attestation, err := SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID,
-			RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: network.ObservedAt, ClientNetwork: network}, keys)
-		testkit.NoErr(t, err)
+		attestation := testkit.Must(SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID,
+			RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: network.ObservedAt, ClientNetwork: network}, keys))(t)
 		report.Plan.Permits = append(report.Plan.Permits, permit)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: now.Add(time.Second), CompletedAt: now.Add(4 * time.Second), BytesReceived: BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: 2, Attestation: &attestation})
 	}
@@ -86,9 +84,7 @@ func TestProbeReportRequiresCompleteSameContentAndSameNetwork(t *testing.T) {
 		var changed model.EdgeClientProbeReport
 		_ = json.Unmarshal(raw, &changed)
 		edit(&changed)
-		if _, err := ValidateReport(changed); err == nil {
-			t.Fatal("incomplete or incomparable client report accepted")
-		}
+		testkit.WantErr(t, testkit.Err(ValidateReport(changed)), "incomplete or incomparable client report accepted")
 	}
 	for index := range report.Outcomes {
 		report.Outcomes[index].Attestation = nil
@@ -118,8 +114,6 @@ func TestClientWallClockSkewDoesNotAlterTransferDurationOrPermitLifetime(t *test
 		permit := report.Plan.Permits[0]
 		testkit.Require(t, VerifyPermit(permit, keys, permit.ExpiresAt) != nil, "client clock allowance extended a signed server permit")
 		report.Outcomes[0].BodySeconds = 4
-		if _, err := ValidateReport(report); err == nil {
-			t.Fatal("wall clock allowance admitted impossible transfer duration")
-		}
+		testkit.WantErr(t, testkit.Err(ValidateReport(report)), "wall clock allowance admitted impossible transfer duration")
 	}
 }

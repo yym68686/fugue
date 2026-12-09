@@ -27,19 +27,13 @@ func TestPrivateEdgeEnrollmentCannotOverrideActivationOrRenewLease(t *testing.T)
 	second, err := s.selectRouteBundleSource()
 	testkit.Require(t, !(err != nil || second != selected), "same enrollment yielded unstable route selection identity", err)
 	testkit.NoErr(t, os.WriteFile(activation, []byte("corrupt"), 0600))
-	if _, err = s.selectRouteBundleSource(); err == nil {
-		t.Fatal("corrupt activation fell back to enrollment")
-	}
+	testkit.WantErr(t, testkit.Err(s.selectRouteBundleSource()), "corrupt activation fell back to enrollment")
 	testkit.Require(t, s.validateRouteBundleSourceSelection(selected) != nil, "activation race accepted")
 	testkit.NoErr(t, os.Remove(activation))
 	s.edgeEnrollment.ExpiresAt = now.Add(-time.Second)
-	if _, err = s.selectRouteBundleSource(); err == nil {
-		t.Fatal("expired lease accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.selectRouteBundleSource()), "expired lease accepted")
 	testkit.Require(t, !s.edgeEnrollment.ExpiresAt.After(now), "read renewed lease")
 	s.edgeEnrollment.ExpiresAt = now.Add(time.Minute)
 	s.edgeEnrollment.NodeID = "node-other"
-	if _, err = s.selectRouteBundleSource(); err == nil {
-		t.Fatal("foreign node enrollment accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.selectRouteBundleSource()), "foreign node enrollment accepted")
 }

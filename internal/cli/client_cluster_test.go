@@ -22,19 +22,9 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{
-		RequireToken:   true,
-		RequestTimeout: 10 * time.Millisecond,
-	})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: 10 * time.Millisecond}))(t)
 
-	result, err := client.ExecClusterPod(clusterExecRequest{
-		Namespace: "kube-system",
-		Pod:       "coredns-abc",
-		Command:   []string{"sh", "-lc", "echo ok"},
-		Timeout:   200 * time.Millisecond,
-	})
-	mustNoErr(t, err)
+	result := testkit.Must(client.ExecClusterPod(clusterExecRequest{Namespace: "kube-system", Pod: "coredns-abc", Command: []string{"sh", "-lc", "echo ok"}, Timeout: 200 * time.Millisecond}))(t)
 	testkit.Requiref(t, result.Output == "ok\n", "unexpected output %q", result.Output)
 	testkit.Requiref(t, gotBody.TimeoutMS == 200, "expected timeout_ms to be forwarded, got %+v", gotBody)
 	testkit.Requiref(t, client.httpClient.Timeout == 10*time.Millisecond, "expected base client timeout to remain unchanged, got %s", client.httpClient.Timeout)
@@ -43,11 +33,7 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 func TestClusterExecControlPlaneRequestTimeoutIncludesRetries(t *testing.T) {
 	t.Parallel()
 
-	got := clusterExecControlPlaneRequestTimeout(clusterExecRequest{
-		Retries:    4,
-		RetryDelay: 500 * time.Millisecond,
-		Timeout:    2 * time.Minute,
-	})
+	got := clusterExecControlPlaneRequestTimeout(clusterExecRequest{Retries: 4, RetryDelay: 500 * time.Millisecond, Timeout: 2 * time.Minute})
 	want := 5*2*time.Minute + 4*500*time.Millisecond + clusterExecHTTPTimeoutPadding
 	testkit.Requiref(t, got == want, "expected %s, got %s", want, got)
 }

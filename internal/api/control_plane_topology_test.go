@@ -31,10 +31,7 @@ func TestControlPlaneTopologyFromClusterNodesUsesKubernetesControlPlaneRole(t *t
 		Status: "ready",
 		Roles:  []string{"control-plane", "etcd"},
 		Region: "us-west",
-		Policy: &model.ClusterNodePolicy{
-			DesiredControlPlaneRole:   model.MachineControlPlaneRoleMember,
-			EffectiveControlPlaneRole: model.MachineControlPlaneRoleMember,
-		},
+		Policy: &model.ClusterNodePolicy{DesiredControlPlaneRole: model.MachineControlPlaneRoleMember, EffectiveControlPlaneRole: model.MachineControlPlaneRoleMember},
 	}}, now)
 
 	testkit.Requiref(t, !(topology.Mode != model.ControlPlaneTopologyModeSingle || topology.Status != model.ControlPlaneTopologyStatusSingleNodeRisk), "expected Kubernetes control-plane node to report single-control-plane risk, got %+v", topology)

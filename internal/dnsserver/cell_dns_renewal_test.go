@@ -30,8 +30,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 				release := model.PlatformArtifactRelease{ID: "dns-release", ArtifactID: compiled.ReleaseArtifact.ID, ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: compiled.ReleaseArtifact.ScopeKey, Generation: compiled.ReleaseArtifact.Generation, ReleaseChannel: "full", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now.Add(-time.Minute)}
 				assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", Revision: 1, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: release.FencingToken, ReleaseChannel: release.ReleaseChannel}
 				candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
-				payload, routeID, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-				mustNoErr(t, err)
+				payload, routeID := testkit.Must2(s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate))(t)
 				facts := make([]dnsReadinessFact, 0, len(payload.Plan.Probes))
 				proofs := map[string]routeprobe.Proof{}
 				for _, requirement := range payload.Plan.Probes {
@@ -56,8 +55,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 					}
 				}
 				record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now.Add(-time.Minute), Positive: scenario != "not positive"}
-				old, err := buildDNSServingState(record, payload, routeID, "dns-a", "cell-dns", facts, now)
-				mustNoErr(t, err)
+				old := testkit.Must(buildDNSServingState(record, payload, routeID, "dns-a", "cell-dns", facts, now))(t)
 				if scenario == "no previous facts" {
 					old.facts = nil
 				}
@@ -84,8 +82,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 					}
 					return proof, nil
 				}
-				refreshed, err := s.refreshedDNSServingFacts(context.Background(), old, probe, "control_plane_unavailable", nil, nil)
-				mustNoErr(t, err)
+				refreshed := testkit.Must(s.refreshedDNSServingFacts(context.Background(), old, probe, "control_plane_unavailable", nil, nil))(t)
 				question := new(dns.Msg)
 				question.SetQuestion("app.example.test.", dns.TypeA)
 				answer := refreshed.answer(question, "", now)

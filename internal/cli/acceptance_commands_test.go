@@ -18,22 +18,16 @@ func TestRunWorkflowExecutesMultiStepHTTPFlow(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/register":
-			if got := r.Header.Get("X-Trace-Id"); got != "trace-123" {
-				t.Fatalf("expected trace header, got %q", got)
-			}
+			testkit.Equal(t, r.Header.Get("X-Trace-Id"), "trace-123", "expected trace header, got")
 			body, err := io.ReadAll(r.Body)
 			mustNoErr(t, err)
-			if !strings.Contains(string(body), `"email":"user@example.com"`) {
-				t.Fatalf("expected workflow body to include email, got %q", string(body))
-			}
+			testkit.Requiref(t, strings.Contains(string(body), `"email":"user@example.com"`), "expected workflow body to include email, got %q", string(body))
 			w.Header().Add("Set-Cookie", "session=abc123; Path=/; HttpOnly")
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"user":{"id":"user_123"}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/users/user_123":
-			if got := r.Header.Get("Cookie"); got != "session=abc123" {
-				t.Fatalf("expected cookie header, got %q", got)
-			}
+			testkit.Equal(t, r.Header.Get("Cookie"), "session=abc123", "expected cookie header, got")
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
 		default:
@@ -75,13 +69,7 @@ steps:
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--redact=false",
-		"--confirm-raw-output",
-		"-o", "json",
-		"workflow", "run", workflowPath,
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "-o", "json", "workflow", "run", workflowPath}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -161,17 +149,15 @@ func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--output-file", outputPath,
 		"-o", "json",
 		"tenant", "ls",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
-	fileBytes, err := os.ReadFile(outputPath)
-	mustNoErr(t, err)
+	fileBytes := testkit.Must(os.ReadFile(outputPath))(t)
 	if got, want := string(fileBytes), stdout.String(); got != want {
 		t.Fatalf("expected mirrored output file contents, got %q want %q", got, want)
 	}
@@ -185,14 +171,13 @@ func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"-o", "json",
 		"logs", "collect", "demo",
 		"--request-id", "req-123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -215,27 +200,21 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 	archivePath := filepath.Join(t.TempDir(), "bundle.zip")
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"-o", "json",
 		"debug", "bundle", "demo",
 		"--request-id", "req-123",
 		"--archive", archivePath,
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	out := stdout.String()
-	for _, want := range []string{
-		`"schema_version": "fugue.debug-bundle.v1"`,
-		archivePath,
-		`"path": "evidence.json"`,
-	} {
+	for _, want := range []string{`"schema_version": "fugue.debug-bundle.v1"`, archivePath, `"path": "evidence.json"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected debug bundle output to contain %q, got %q", want, out)
 	}
 
-	reader, err := zip.OpenReader(archivePath)
-	mustNoErr(t, err)
+	reader := testkit.Must(zip.OpenReader(archivePath))(t)
 	defer reader.Close()
 
 	found := map[string]bool{}
@@ -276,9 +255,7 @@ func newDiagnosticEvidenceTestServer(t *testing.T) *httptest.Server {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_deploy_123/diagnosis":
 			_, _ = w.Write([]byte(`{"diagnosis":{"category":"deploy-runtime-failed","summary":"deploy op_deploy_123 failed after req-123","hint":"compare runtime and controller logs","service":"demo","evidence":["controller recorded req-123 before rollout failure"]}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/runtime-logs":
-			if got := r.URL.Query().Get("component"); got != "app" {
-				t.Fatalf("expected runtime log component app, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("component"), "app", "expected runtime log component app, got")
 			_, _ = w.Write([]byte(`{"component":"app","namespace":"tenant-123","selector":"app=demo","container":"app","pods":["demo-abc"],"logs":"2026-04-20T00:24:01Z ERROR req-123 backend panic\n2026-04-20T00:24:02Z INFO retrying\n","warnings":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/build-logs":
 			_, _ = w.Write([]byte(`{"operation_id":"op_import_123","operation_status":"completed","job_name":"build-demo","available":true,"source":"builder","logs":"2026-04-20T00:15:00Z build op_import_123 finished for req-123\n","summary":"build completed for req-123","build_strategy":"dockerfile","error_message":"","result_message":"done","last_updated_at":"2026-04-20T00:15:00Z"}`))

@@ -18,8 +18,7 @@ func TestMigrationScannerNeverReportsArgumentsOrCredentialFiles(t *testing.T) {
 	script := "fugue --token 'synthetic-secret-arg' env ls private-app\nfugue app env ls current-app\n\"$FUGUE_BIN\" app release ls private-app\n"
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "deploy.sh"), []byte(script), 0600))
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("fugue env ls private-env-value"), 0600)
-	result, err := scanCommandMigrations([]string{dir})
-	mustNoErr(t, err)
+	result := testkit.Must(scanCommandMigrations([]string{dir}))(t)
 	raw, _ := json.Marshal(result)
 	testkit.Require(t, !(len(result.Findings) != 2 || !result.Findings[1].ReviewRequired), string(raw))
 	for _, secret := range []string{"synthetic-secret-arg", "private-app", "current-app", "private-env-value"} {
@@ -52,8 +51,7 @@ func TestExplicitResourceOutputVersionPreservesLegacyDefault(t *testing.T) {
 	defer server.Close()
 	for _, version := range []string{"legacy", "v1"} {
 		var out, stderr bytes.Buffer
-		err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "app", "release", "versions", "demo", "--output-version", version}, &out, &stderr)
-		mustNoErr(t, err)
+		testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "app", "release", "versions", "demo", "--output-version", version}, &out, &stderr))
 		var payload map[string]any
 		json.Unmarshal(out.Bytes(), &payload)
 		if version == "legacy" {

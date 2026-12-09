@@ -21,8 +21,7 @@ import (
 
 func captureReceipts(t *testing.T, s *Server) []captureReceipt {
 	t.Helper()
-	value, err := s.OperationSnapshot(context.Background())
-	mustNoErr(t, err)
+	value := testkit.Must(s.OperationSnapshot(context.Background()))(t)
 	return value.(map[string]any)["captures"].(map[string]any)["receipts"].([]captureReceipt)
 }
 
@@ -34,10 +33,7 @@ func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
 		err        error
 		rejection  string
 		errorClass string
-	}{
-		{true, context.Canceled, "selection_read_error", "canceled"},
-		{false, nil, "selection_missing", ""},
-	} {
+	}{{true, context.Canceled, "selection_read_error", "canceled"}, {false, nil, "selection_missing", ""}} {
 		event := agentPublicationRecheckFailure("edge-a", source, source.parent, source.release, tc.found, tc.err)
 		testkit.Require(t, !(event.Stage != "cell_publication_changed" || event.Rejection != tc.rejection || event.ErrorClass != tc.errorClass ||
 			event.Publication == nil || event.Publication.Observed != nil || event.Publication.Expected.FencingToken != 9), "incorrect unsuccessful selection receipt", event)
@@ -180,8 +176,7 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 				if event.Node == f.topology.Edges[1].ID {
 					cell = f.topology.Cells[1]
 				}
-				source, err := f.s.agentCellAuthorization(f.policy, f.topology, cell)
-				mustNoErr(t, err)
+				source := testkit.Must(f.s.agentCellAuthorization(f.policy, f.topology, cell))(t)
 				want := capturePublicationReference(source.parent.ID, source.route.ID, source.release.ID, source.release.ReleaseChannel, source.release.FencingToken)
 				testkit.Require(t, event.Publication.Expected == want, "expected evidence is not the captured publication", event.Publication.Expected, want)
 				if scenario != "different_publication" {

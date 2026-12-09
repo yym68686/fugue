@@ -136,14 +136,10 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 						t.Error(err)
 					}
-					if req.ReleaseChannel != "shadow" || req.ProducerReconfiguration == nil || req.ProducerReconfiguration.Operation != "dns_availability_recovery" || req.SoftOverride || req.ForcePublish || req.KernelBreakGlass != nil || !strings.HasPrefix(req.IdempotencyKey, "producer-reconfiguration/sha256:") {
-						t.Error("unsafe or incomplete transaction", req)
-					}
+					testkit.Check(t, !(req.ReleaseChannel != "shadow" || req.ProducerReconfiguration == nil || req.ProducerReconfiguration.Operation != "dns_availability_recovery" || req.SoftOverride || req.ForcePublish || req.KernelBreakGlass != nil || !strings.HasPrefix(req.IdempotencyKey, "producer-reconfiguration/sha256:")), "unsafe or incomplete transaction", req)
 					previousRef, _ := availabilityPublication(current)
 					fullRef, _ := availabilityPublication(full)
-					if req.ProducerReconfiguration == nil || req.ProducerReconfiguration.PreviousPolicy != previousRef || req.ProducerReconfiguration.ServingFull != fullRef || req.ProducerReconfiguration.VerificationEvidenceHash != lkg.VerificationEvidenceHash {
-						t.Error("transaction lost exact producer/full/LKG fences")
-					}
+					testkit.Check(t, !(req.ProducerReconfiguration == nil || req.ProducerReconfiguration.PreviousPolicy != previousRef || req.ProducerReconfiguration.ServingFull != fullRef || req.ProducerReconfiguration.VerificationEvidenceHash != lkg.VerificationEvidenceHash), "transaction lost exact producer/full/LKG fences")
 					id := strings.TrimSuffix(strings.TrimPrefix(path, "/v1/admin/artifacts/"), "/release")
 					artifact := artifacts[id]
 					releases++

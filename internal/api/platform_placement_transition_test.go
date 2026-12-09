@@ -55,14 +55,11 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	if _, _, _, _, err := st.ReleasePlatformArtifact(policyArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.reconcilePlatformConfigurationScope(ctx, scope, nil); err != nil {
-		t.Fatal("transitioned producer publication", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, nil)), "transitioned producer publication")
 	parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), "transitioned output absent", err)
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
-		child, err := s.consumerAssignmentChild(parent, kind)
-		mustNoErr(t, err)
+		child := testkit.Must(s.consumerAssignmentChild(parent, kind))(t)
 		var payload struct {
 			Policy platformconfig.PolicySnapshot `json:"policy"`
 		}
@@ -71,13 +68,9 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	}
 	// Bypass capture with a valid but untransformed compiler input. The store
 	// must reject it even though the producer signed every derived artifact.
-	if _, err := s.reconcilePlatformConfigurationScope(ctx, scope, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) { return original, nil }); err == nil {
-		t.Fatal("publication trusted capture instead of validating transformed constraints")
-	}
+	testkit.WantErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) { return original, nil })), "publication trusted capture instead of validating transformed constraints")
 	legacy.MinHealthyEdgeNodes = 3
-	if _, err := st.PutEdgeRoutePolicy(legacy); err == nil {
-		t.Fatal("business write bypassed the active source pin")
-	}
+	testkit.WantErr(t, testkit.Err(st.PutEdgeRoutePolicy(legacy)), "business write bypassed the active source pin")
 	if r := performJSONRequest(t, s, http.MethodGet, path, adminKey, nil); r.Code != http.StatusOK {
 		t.Fatal("rejected business mutation damaged producer preview", r.Body.String())
 	}

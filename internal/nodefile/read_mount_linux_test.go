@@ -37,8 +37,7 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 	}
 	now := time.Now()
 	bound := Binding{Target: target, MountID: "data", IssuedAt: now, ExpiresAt: now.Add(10 * time.Second), Request: Request{Operation: List, Path: "."}}
-	raw, err := executor.ExecuteFile(t.Context(), bound, nil)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(executor.ExecuteFile(t.Context(), bound, nil))(t)
 	var entries []DirectoryEntry
 	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) != 3 {
 		t.Fatalf("expected three visible children, got %q: %v", raw, err)
@@ -49,9 +48,7 @@ func TestReadMountExecutorListsPinnedChildren(t *testing.T) {
 	for _, rel := range []string{"link", "private", "a-file", "../outside"} {
 		b := bound
 		b.Request.Path = rel
-		if _, err := executor.ExecuteFile(t.Context(), b, nil); err == nil {
-			t.Fatalf("unexpected listing of %s", rel)
-		}
+		testkit.WantErrf(t, testkit.Err(executor.ExecuteFile(t.Context(), b, nil)), "unexpected listing of %s", rel)
 	}
 	bound.Request.Options.Depth = 2
 	if raw, err := executor.ExecuteFile(t.Context(), bound, nil); len(raw) != 0 || !errors.Is(err, ErrUnauthorized) {
@@ -97,9 +94,7 @@ func TestReadMountExecutorConfinesFilesAndIdentity(t *testing.T) {
 	for _, path := range []string{"link/outside", "fifo", "internal/file", "../outside", "."} {
 		b := bound
 		b.Request.Path = path
-		if _, err := e.ExecuteFile(t.Context(), b, nil); err == nil {
-			t.Fatalf("unexpected success for %s", path)
-		}
+		testkit.WantErrf(t, testkit.Err(e.ExecuteFile(t.Context(), b, nil)), "unexpected success for %s", path)
 	}
 	testkit.Require(t, opened == 3, "syntactically denied paths must not reach the runtime resolver")
 	testkit.NoErr(t, os.Link(filepath.Join(dir, "regular"), filepath.Join(outside, "alias")))

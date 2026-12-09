@@ -2,6 +2,7 @@ package imagecache
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -22,9 +23,7 @@ func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T
 		}
 	}
 	started := time.Now()
-	if _, err := s.UpsertImageCacheInventory(node, manifests); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, manifests)))
 	t.Logf("1201 manifest snapshot: %s", time.Since(started))
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_image_cache_manifests WHERE node_id=$1 AND present`, id).Scan(&count); err != nil || count != len(manifests) {
@@ -37,9 +36,7 @@ func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T
 	node.ObservedAt = now.Add(time.Second)
 	first.LastSeenAt = node.ObservedAt
 	last.LastSeenAt = node.ObservedAt
-	if _, err := s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{first, last}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{first, last})))
 	var storedID string
 	var bytes int64
 	if err := s.db.QueryRow(`SELECT id,total_blob_bytes FROM fugue_image_cache_manifests WHERE node_id=$1 AND target='v0'`, id).Scan(&storedID, &bytes); err != nil || storedID != first.ID || bytes != 50 {
@@ -70,9 +67,7 @@ func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T
 	incomplete.GraphFailureReason = imagecacheevidence.ReasonMissingBlob
 	incomplete.ManifestSizeBytes = 999
 	incomplete.TotalBlobBytes = 999
-	if _, err := s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{incomplete}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, []model.ImageCacheManifest{incomplete})))
 	if err := s.db.QueryRow(`SELECT total_blob_bytes FROM fugue_image_cache_manifests WHERE node_id=$1 AND target='v0'`, id).Scan(&bytes); err != nil || bytes != 0 {
 		t.Fatal("incomplete graph became countable")
 	}
@@ -86,9 +81,7 @@ func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T
 		failed[i].Target = fmt.Sprintf("failed%d", i)
 	}
 	failed[500].ID = first.ID
-	if _, err := s.UpsertImageCacheInventory(node, failed); err == nil {
-		t.Fatal("expected primary key conflict")
-	}
+	testkit.WantErr(t, testkit.Err(s.UpsertImageCacheInventory(node, failed)), "expected primary key conflict")
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_image_cache_manifests WHERE node_id=$1 AND target LIKE 'failed%'`, id).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("failed multi-batch update partially committed: %d %v", count, err)
 	}

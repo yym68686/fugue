@@ -22,10 +22,7 @@ func TestPatchProjectUpdatesNameAndDescription(t *testing.T) {
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
-		"name":        "backend core",
-		"description": "core services",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{"name": "backend core", "description": "core services"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -43,15 +40,12 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Project Runtime Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "primary-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "primary-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write", "app.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
-		"default_runtime_id": runtimeObj.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{"default_runtime_id": runtimeObj.ID})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Project model.Project `json:"project"`
@@ -59,17 +53,10 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Project.DefaultRuntimeID == runtimeObj.ID, "expected default runtime %q, got %q", runtimeObj.ID, response.Project.DefaultRuntimeID)
 
-	app, err := s.CreateApp(tenant.ID, project.ID, "defaulted", "", model.AppSpec{
-		Image:    "nginx:1.27",
-		Ports:    []int{80},
-		Replicas: 1,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "defaulted", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1}))(t)
 	testkit.Requiref(t, app.Spec.RuntimeID == runtimeObj.ID, "expected app runtime %q, got %q", runtimeObj.ID, app.Spec.RuntimeID)
 
-	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
-		"clear_default_runtime_id": true,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{"clear_default_runtime_id": true})
 	mustStatus(t, recorder, http.StatusOK)
 	response = struct {
 		Project model.Project `json:"project"`
@@ -87,21 +74,13 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "project.write"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services", apiKey, map[string]any{
 		"project_id": project.ID,
 		"name":       "main-db",
-		"spec": model.BackingServiceSpec{
-			Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-		},
+		"spec":       model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}},
 	})
 	mustStatus(t, recorder, http.StatusCreated)
 
@@ -110,9 +89,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &createServiceResponse)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{
-		"service_id": createServiceResponse.BackingService.ID,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{"service_id": createServiceResponse.BackingService.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/projects/"+project.ID+"?cascade=true", apiKey, nil, http.StatusAccepted)
@@ -131,8 +108,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 		t.Fatalf("expected delete operation, got %q", deleteResponse.Operations[0].Type)
 	}
 
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	if got := strings.TrimSpace(strings.ToLower(app.Status.Phase)); !strings.Contains(got, "deleting") {
 		t.Fatalf("expected deleting phase after cascade delete request, got %q", app.Status.Phase)
 	}
@@ -147,8 +123,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 		t.Fatalf("expected backing service to be deleted with project cleanup, got %v", err)
 	}
 
-	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	mustNoErr(t, err)
+	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	var sawDeleteRequest bool
 	var sawFinalDelete bool
 	for _, event := range events {
@@ -183,18 +158,8 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores:    750,
-		MemoryMebibytes:  1536,
-		StorageGibibytes: 30,
-	}); err != nil {
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
+	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1536, StorageGibibytes: 30}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
 
@@ -214,9 +179,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 	service := createServiceResponse.BackingService
 	testkit.Require(t, service.ID != "", "expected backing service id")
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{
-		"service_id": service.ID,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{"service_id": service.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var bindResponse struct {
@@ -272,20 +235,12 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Backing Service Move Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: sourceRuntime.ID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: sourceRuntime.ID}))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
-	service, err := s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
+	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			RuntimeID:                        sourceRuntime.ID,
 			FailoverTargetRuntimeID:          targetRuntime.ID,
@@ -295,17 +250,13 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 			User:                             "demo",
 			Password:                         "secret",
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	dryRunRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-		"dry_run":           true,
-	})
+	dryRunRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID, "dry_run": true})
 	mustStatus(t, dryRunRecorder, http.StatusOK)
 	var dryRunResponse struct {
 		DryRun    bool             `json:"dry_run"`
@@ -318,9 +269,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	} else if len(operations) != 0 {
 		t.Fatalf("dry-run must not create an operation, got %+v", operations)
 	}
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/migrate", apiKey, map[string]any{
-		"target_runtime_id": targetRuntime.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/migrate", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		BackingService model.BackingService `json:"backing_service"`
@@ -335,8 +284,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	testkit.Requiref(t, response.Operation.Type == model.OperationTypeDatabaseSwitchover, "expected database switchover operation, got %+v", response.Operation)
 	testkit.Requiref(t, !(response.Operation.AppID != app.ID || response.Operation.ServiceID != service.ID), "expected operation scoped to app %s service %s, got app=%s service=%s", app.ID, service.ID, response.Operation.AppID, response.Operation.ServiceID)
 	testkit.Requiref(t, !(response.Operation.SourceRuntimeID != sourceRuntime.ID || response.Operation.TargetRuntimeID != targetRuntime.ID), "expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, response.Operation.SourceRuntimeID, response.Operation.TargetRuntimeID)
-	persisted, err := s.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(s.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeID != sourceRuntime.ID {
 		t.Fatalf("expected persisted service to stay on source runtime until controller switchover, got %+v", persisted.Spec.Postgres)
 	}
@@ -390,20 +338,12 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Backing Service Localize Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: sourceRuntime.ID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: sourceRuntime.ID}))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
-	service, err := s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
+	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			RuntimeID:                        sourceRuntime.ID,
 			FailoverTargetRuntimeID:          targetRuntime.ID,
@@ -415,8 +355,7 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 			User:                             "demo",
 			Password:                         "secret",
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
@@ -450,8 +389,7 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 	testkit.Requiref(t, !(postgres.StorageSize != "5Gi" || postgres.StorageClassName != "fugue-postgres-rwo"), "unexpected desired postgres storage migration target: %+v", postgres)
 	testkit.Requiref(t, !(postgres.Instances != 1 || postgres.SynchronousReplicas != 0 || postgres.PrimaryPlacementPendingRebalance), "expected single localized postgres spec, got %+v", postgres)
 
-	persisted, err := s.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(s.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeID != sourceRuntime.ID {
 		t.Fatalf("expected persisted service to stay on source runtime until controller localize, got %+v", persisted.Spec.Postgres)
 	}
@@ -471,13 +409,7 @@ func TestCreateBackingServiceDefaultsManagedPostgresStorageClass(t *testing.T) {
 		"tenant_id":  tenant.ID,
 		"project_id": project.ID,
 		"name":       "main-db",
-		"spec": map[string]any{
-			"postgres": map[string]any{
-				"database": "demo",
-				"user":     "demo",
-				"password": "secret",
-			},
-		},
+		"spec":       map[string]any{"postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}},
 	})
 	mustStatus(t, recorder, http.StatusCreated)
 	var response struct {
@@ -501,22 +433,13 @@ func TestGetAppIncludesStructuredTechStack(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"app.write"})
-	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-			User:     "demo",
-			Password: "secret",
-		},
-	}, model.AppSource{
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}, model.AppSource{
 		Type:             model.AppSourceTypeGitHubPublic,
 		RepoURL:          "https://github.com/example/demo",
 		BuildStrategy:    model.AppBuildStrategyDockerfile,
 		DetectedProvider: model.AppBuildStrategyDockerfile,
 		DetectedStack:    "nextjs",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
@@ -542,10 +465,7 @@ func TestImportGitHubInlineProjectRollbackOnSynchronousFailure(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Import Rollback Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", apiKey, map[string]any{
 		"tenant_id":       tenant.ID,
 		"repo_url":        "https://github.com/example/demo",
@@ -556,15 +476,12 @@ func TestImportGitHubInlineProjectRollbackOnSynchronousFailure(t *testing.T) {
 	})
 	mustStatus(t, recorder, http.StatusNotFound)
 
-	projects, err := s.ListProjects(tenant.ID)
-	mustNoErr(t, err)
+	projects := testkit.Must(s.ListProjects(tenant.ID))(t)
 	testkit.Requiref(t, len(projects) == 0, "expected no project residue after failed import, got %+v", projects)
 
-	apps, err := s.ListApps(tenant.ID, false)
-	mustNoErr(t, err)
+	apps := testkit.Must(s.ListApps(tenant.ID, false))(t)
 	testkit.Requiref(t, len(apps) == 0, "expected no app residue after failed import, got %+v", apps)
 
-	ops, err := s.ListOperations(tenant.ID, false)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperations(tenant.ID, false))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no operation residue after failed import, got %+v", ops)
 }

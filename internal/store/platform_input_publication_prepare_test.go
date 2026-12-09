@@ -27,32 +27,22 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 		_ = lkgInputRelease(t, s, "activation-artifact-001")
 	}
 	for _, p := range pins {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true})))
 	}
 	for _, q := range []string{
 		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
 		`DELETE FROM fugue_platform_input_hot_chunks`,
 		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
 	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}
 	backend := "sha256:" + strings.Repeat("b", 64)
 	for _, p := range pins {
-		if _, err := copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: p.Digest, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := routeCompilerInputArchive(t.Context(), s.db, objects, backend, p.Digest); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: p.Digest, Apply: true})))
+		testkit.NoErr(t, testkit.Err(routeCompilerInputArchive(t.Context(), s.db, objects, backend, p.Digest)))
 	}
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 	c := PublicationInputPreparationContract{Version: 1, Mode: mode, ArtifactID: "activation-artifact-001", OperationKey: "neutral-publication-prepare",
 		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 2, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
 	switch mode {
@@ -63,8 +53,7 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 	case "lkg":
 		c.ArtifactID, c.ReleaseID = "", first.ID
 	}
-	plan, err := s.planPublicationInputPreparation(t.Context(), c, backend)
-	mustNoErr(t, err)
+	plan := testkit.Must(s.planPublicationInputPreparation(t.Context(), c, backend))(t)
 	return s, objects, plan, first
 }
 
@@ -96,8 +85,7 @@ func TestPublicationPreparationPostgresColdRestoreConfirmAndFreshBusinessMutatio
 			objects.failGet = true
 			confirmed, err := RunPublicationInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
 			testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.PublicationActivated || confirmed.RetirementAuthorized || publicationInputCounts(t, s) != before), "trusted confirmation", confirmed, err)
-			db, err := openPostgresDatabase(s.databaseURL)
-			mustNoErr(t, err)
+			db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -115,9 +103,7 @@ func TestPublicationPreparationPostgresRefusesStaleBeforeGETAndAfterRestore(t *t
 			t.Run(change+map[bool]string{false: "-before-get", true: "-after-restore"}[afterRestore], func(t *testing.T) {
 				s, objects, plan, _ := publicationPreparationFixture(t, "release")
 				if afterRestore {
-					if _, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)))
 				}
 				switch change {
 				case "keyring":
@@ -130,9 +116,7 @@ func TestPublicationPreparationPostgresRefusesStaleBeforeGETAndAfterRestore(t *t
 						"geometry": `UPDATE fugue_platform_input_manifests SET created_at=created_at+interval '1 second'`,
 						"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`,
 					}[change]
-					if _, err := s.db.Exec(q); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 				}
 				before := publicationInputCounts(t, s)
 				if afterRestore {

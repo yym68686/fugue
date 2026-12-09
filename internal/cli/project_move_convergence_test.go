@@ -30,16 +30,12 @@ func TestProjectMovePhysicalNodeLocalizesDatabaseAndRerunsIdempotently(t *testin
 		case "/v1/backing-services/service_db/migrate":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
-			if body["dry_run"] != true {
-				t.Fatal("physical node move used switchover that leaves source replicas")
-			}
+			testkit.Require(t, body["dry_run"] == true, "physical node move used switchover that leaves source replicas")
 			result = map[string]any{"backing_service": service, "dry_run": true}
 		case "/v1/backing-services/service_db/localize":
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
-			if body["target_node_name"] != "node-b" || body["target_runtime_id"] != "destination" {
-				t.Fatalf("destination not pinned: %v", body)
-			}
+			testkit.Requiref(t, !(body["target_node_name"] != "node-b" || body["target_runtime_id"] != "destination"), "destination not pinned: %v", body)
 			localizations++
 			service.Spec.Postgres.RuntimeID = "destination"
 			service.Spec.Postgres.PrimaryNodeName = "node-b"

@@ -23,8 +23,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 		if family == "AAAA" {
 			a = "2606:4700:4700::1111"
 		}
-		p := DNSReadinessProbe{EdgeID: "edge-a", EdgeGroupID: group, Address: a, Hostname: host, Path: path,
-			RouteDigest: before, FactMaxAgeSeconds: 20}
+		p := DNSReadinessProbe{EdgeID: "edge-a", EdgeGroupID: group, Address: a, Hostname: host, Path: path, RouteDigest: before, FactMaxAgeSeconds: 20}
 		p.ID, _ = DNSReadinessProbeID(p)
 		return p
 	}
@@ -169,8 +168,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	rec := req.Intent.DNS[0]
 	alias := DNSIntent{Hostname: "alias.example.test", Type: "FUGUE_ROUTE", TTL: rec.TTL, AppID: rec.AppID, TenantID: rec.TenantID,
 		Route: &DNSRouteIntent{DNSApplicationIntent: *rec.Application, Hostnames: []string{route.Hostname},
-			Bindings: []DNSRouteBinding{{Hostname: route.Hostname, PathPrefix: "/api", AppID: route.AppID},
-				{Hostname: route.Hostname, PathPrefix: "/", AppID: sibling.AppID}}}}
+			Bindings: []DNSRouteBinding{{Hostname: route.Hostname, PathPrefix: "/api", AppID: route.AppID}, {Hostname: route.Hostname, PathPrefix: "/", AppID: sibling.AppID}}}}
 	primary := alias
 	primary.Hostname = route.Hostname
 	req.Intent.DNS = []DNSIntent{primary, alias}
@@ -262,9 +260,8 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			for i := range facts {
 				facts[i].ObservedAt = at
 			}
-			candidate, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
-				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at)
-			mustNoErr(t, err)
+			candidate := testkit.Must(CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
+				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at))(t)
 			testkit.Require(t, !(!reflect.DeepEqual(candidate.InputSnapshot.DNSEdgeEndpoints, baseline.InputSnapshot.DNSEdgeEndpoints) ||
 				!reflect.DeepEqual(candidate.InputSnapshot.DNSSelections, baseline.InputSnapshot.DNSSelections)), "app compile renewed unrelated observation evidence")
 			expiry := now.Add(time.Duration(prior.Policy.MaxStaleSeconds) * time.Second)

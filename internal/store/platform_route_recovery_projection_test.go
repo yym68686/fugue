@@ -31,9 +31,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	defer cancel()
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, q, args...)))
 	}
 	role := model.NewID("route_projection")
 	quoted := pgx.Identifier{role}.Sanitize()
@@ -70,9 +68,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		    AND tgname='fugue_route_checkpoint_v1')`).Scan(&standby); err != nil || !standby {
 		t.Fatalf("standby install enabled runtime behavior: %v", err)
 	}
-	if _, err := guardian.ExecContext(ctx, "SELECT fugue_platform_ownership.read_route_projection_v1()"); err == nil {
-		t.Fatal("standby installation granted read access")
-	}
+	testkit.WantErr(t, testkit.Err(guardian.ExecContext(ctx, "SELECT fugue_platform_ownership.read_route_projection_v1()")), "standby installation granted read access")
 	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + quoted)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1(),
 		fugue_platform_ownership.read_route_node_v1(text), fugue_platform_ownership.preview_route_last_attempt_v1(text) TO ` + quoted)
@@ -112,8 +108,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		digest("a"), digest("b"), digest("c"), body, signature)
 	preview := func(key string) (time.Time, error) {
 		t.Helper()
-		tx, err := guardian.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		mustNoErr(t, err)
+		tx := testkit.Must(guardian.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}))(t)
 		defer tx.Rollback()
 		return checkpointpg.PreviewLastAttempt(ctx, tx, "edge-offline-recovery/"+key)
 	}
@@ -181,9 +176,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		`SELECT fugue_platform_ownership.read_route_checkpoint_v1('sha256:')`,
 		`UPDATE fugue_platform_ownership.route_projection SET release_version=4`,
 	} {
-		if _, err := guardian.ExecContext(ctx, q); err == nil {
-			t.Fatalf("Guardian received a base table capability: %s", q)
-		}
+		testkit.WantErrf(t, testkit.Err(guardian.ExecContext(ctx, q)), "Guardian received a base table capability: %s", q)
 	}
 	exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, lane)
 	verifyCurrent(false)

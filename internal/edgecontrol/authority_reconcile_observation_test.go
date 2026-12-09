@@ -16,8 +16,7 @@ import (
 
 func reconcileSnapshot(t *testing.T, runtime *AuthorityRuntime) map[string]any {
 	t.Helper()
-	v, err := runtime.ReconcileObservationSnapshot(context.Background())
-	mustNoErr(t, err)
+	v := testkit.Must(runtime.ReconcileObservationSnapshot(context.Background()))(t)
 	return v.(map[string]any)
 }
 
@@ -112,13 +111,11 @@ func TestAuthorityReconcileObservationOriginalErrorsAndCache(t *testing.T) {
 	r := reconcileSnapshot(t, runtime)["receipts"].([]authorityReconcileReceipt)[0]
 	testkit.Require(t, !(r.Outcome != "failed" || len(r.Phases) != 1 || r.Phases[0].Name != "route_fetch" || r.ErrorClass != "runtime_failed"), r)
 	now := time.Now().UTC()
-	state, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	state := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	const group = "cell-observation"
 	inventory := groupInventoryFixture(group, "a", "epoch", "inventory", false)
 	mustNoErr(t, state.StoreGroupInventoryCAS(context.Background(), group, 0, inventory))
-	stored, err := state.ReadGroupInventory(context.Background(), group)
-	mustNoErr(t, err)
+	stored := testkit.Must(state.ReadGroupInventory(context.Background(), group))(t)
 	snapshot := routeIntentFixture()
 	wantBatch := AuthorityRuntimeBatch{Published: GroupAuthorityBatch{Published: 2, RouteIntentGeneration: "example-generation"}}
 	runtime = &AuthorityRuntime{RouteIntents: &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}},

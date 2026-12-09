@@ -40,8 +40,7 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 			if _, err := st.UpdateAppRelease(promoted); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID,
-				Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
+			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
 				t.Fatal(err)
 			}
 			if scenario != "missing_source" {
@@ -141,13 +140,8 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				}))
 				t.Cleanup(probe.Close)
 				candidate.UpstreamURL = probe.URL
-				app.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-					MaxP95TTFBMilliseconds: 60000,
-					Probes:                 []model.AppReleaseProbe{{Path: "/ready"}},
-				}
-				s.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
-					candidate.ID: {"request_count": 100, "p95_ttfb_ms": 350967},
-				}}
+				app.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{MaxP95TTFBMilliseconds: 60000, Probes: []model.AppReleaseProbe{{Path: "/ready"}}}
+				s.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{candidate.ID: {"request_count": 100, "p95_ttfb_ms": 350967}}}
 			case "deadline_worker_unconfirmed_edge":
 				s.safeRolloutEdgeBundleObserver = staticSafeRolloutEdgeObserver{}
 			}
@@ -212,9 +206,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				if scenario == "vip_dispatch_wrong_legacy_owner" {
 					ownerUID = "recreated-managed-app-uid"
 				}
-				cm["ownerReferences"] = []any{map[string]any{
-					"apiVersion": runtime.ManagedAppAPIVersion, "kind": runtime.ManagedAppKind, "name": name, "uid": ownerUID,
-				}}
+				cm["ownerReferences"] = []any{map[string]any{"apiVersion": runtime.ManagedAppAPIVersion, "kind": runtime.ManagedAppKind, "name": name, "uid": ownerUID}}
 				mapSlice(nestedObjectValue(canonical, "spec", "template", "spec", "containers"))[0]["env"] = []any{map[string]any{"name": "FUGUE_TOKEN", "value": legacyToken}}
 			}
 			objectMapField(objectMapField(desired, "metadata"), "annotations")[runtime.FugueAnnotationReleaseKey] = desiredKey
@@ -392,8 +384,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 			if deadlineWorker {
 				operationSpec := cloneControllerAppSpec(&app.Spec)
 				operationSpec.RuntimeID = model.DefaultManagedRuntimeID
-				op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: operationSpec})
-				mustNoErr(t, err)
+				op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: operationSpec}))(t)
 				if scenario != "deadline_worker_other_operation" {
 					if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 						t.Fatalf("claim fixture: %v", err)
@@ -665,19 +656,16 @@ func createCanonicalHandoffTestRevision(t *testing.T, s *Service, app model.App,
 	t.Helper()
 	operationSpec := cloneControllerAppSpec(&app.Spec)
 	operationSpec.RuntimeID = model.DefaultManagedRuntimeID
-	op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: operationSpec, ExecutionMode: model.ExecutionModeManaged})
-	mustNoErr(t, err)
+	op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: operationSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
 	if _, claimed, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 		t.Fatal("claim successor fixture", err)
 	}
-	r, err := s.Store.CreateAppRelease(model.AppRelease{ID: id, AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID,
+	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: id, AppID: app.ID, TenantID: app.TenantID, RuntimeID: app.Spec.RuntimeID,
 		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: cloneControllerAppSpec(&app.Spec),
-		DeploymentName: id + "-deployment", ServiceName: id + "-service", ResolvedImageRef: app.Spec.Image, RollbackTargetID: predecessorID})
-	mustNoErr(t, err)
-	r, err = s.Store.BindAppReleaseWorkload(context.Background(), r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
+		DeploymentName: id + "-deployment", ServiceName: id + "-service", ResolvedImageRef: app.Spec.Image, RollbackTargetID: predecessorID}))(t)
+	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
 		DeploymentName: r.DeploymentName, DeploymentUID: id + "-deployment-uid", DeploymentGeneration: 1, ServiceName: r.ServiceName, ServiceUID: id + "-service-uid",
-		ReleaseKey: id + "-key", RuntimeID: app.Spec.RuntimeID, ImageRef: app.Spec.Image})
-	mustNoErr(t, err)
+		ReleaseKey: id + "-key", RuntimeID: app.Spec.RuntimeID, ImageRef: app.Spec.Image}))(t)
 	if _, err := s.Store.CompleteManagedOperation(op.ID, "", "fixture complete"); err != nil {
 		t.Fatal("complete predecessor operation", err)
 	}
@@ -739,8 +727,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			if _, err := st.UpdateAppRelease(promoted); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID,
-				Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
+			if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: desired.ID, TenantID: desired.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: promoted.ID, StableWeight: 100}); err != nil {
 				t.Fatal(err)
 			}
 			live, _ := s.expectedManagedAppDeployment(s.Renderer.PrepareApp(original), runtime.SchedulingConstraints{})
@@ -801,9 +788,7 @@ func TestPolicyUpdateCompletionRetainsExecutableChangesOnPendingHandoff(t *testi
 	for _, scenario := range []string{"policy", "wrapped_pending", "image", "environment", "database", "replicas", "source", "disable", "unchanged", "other_error", "no_error", "not_deploy", "missing_spec"} {
 		t.Run(scenario, func(t *testing.T) {
 			_, current, _, _ := newDrainWorkloadFixtureWithSnapshot(t, false, true)
-			current.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-				Enabled: true, Mode: model.AppZeroDowntimeModeSafe, RetireGraceSeconds: 60,
-			}}
+			current.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, RetireGraceSeconds: 60}}
 			op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: cloneControllerAppSpec(&current.Spec)}
 			op.DesiredSpec.Continuity.ZeroDowntime.RetireGraceSeconds = 120
 			var applyErr error = errSafeCanonicalHandoffPending

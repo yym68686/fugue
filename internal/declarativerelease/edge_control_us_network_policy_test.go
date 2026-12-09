@@ -131,9 +131,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		workerRead := map[string]any{
 			"from": []any{map[string]any{
 				"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-				"podSelector": map[string]any{"matchLabels": map[string]any{
-					"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": "edge-group-country-us",
-				}},
+				"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": "edge-group-country-us"}},
 			}},
 			"ports": []any{map[string]any{"port": json.Number("8443"), "protocol": "TCP"}},
 		}
@@ -235,19 +233,15 @@ func equalCanonicalJSON(left, right any) bool {
 
 func materializedResourceSetItems(t *testing.T, path string, variables map[string]string) []map[string]any {
 	t.Helper()
-	raw, err := os.ReadFile("../../" + path)
-	mustNoErr(t, err)
-	raw, err = MaterializeManifestTemplate(raw, variables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../" + path))(t)
+	raw = testkit.Must(MaterializeManifestTemplate(raw, variables))(t)
+	set := testkit.Must(DecodeResourceSet(bytes.NewReader(raw)))(t)
 	return set.Items
 }
 
 func cloneJSONMap(t *testing.T, value map[string]any) map[string]any {
 	t.Helper()
-	raw, err := CanonicalJSON(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(CanonicalJSON(value))(t)
 	var result map[string]any
 	mustNoErr(t, decodeStrict(bytes.NewReader(raw), &result))
 	return result

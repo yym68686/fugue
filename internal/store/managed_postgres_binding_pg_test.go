@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -14,8 +15,7 @@ import (
 func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -30,12 +30,8 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
 		RuntimeID: "runtime_a", Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1536},
 	}}
-	currentRaw, err := json.Marshal(currentSpec)
-	mustNoErr(t, err)
-	app := model.App{
-		ID: appID, Name: "demo", TenantID: tenantID, ProjectID: projectID,
-		Spec: model.AppSpec{RuntimeID: "runtime_a"},
-	}
+	currentRaw := testkit.Must(json.Marshal(currentSpec))(t)
+	app := model.App{ID: appID, Name: "demo", TenantID: tenantID, ProjectID: projectID, Spec: model.AppSpec{RuntimeID: "runtime_a"}}
 	desired := &model.AppSpec{RuntimeID: "runtime_a", Postgres: &model.AppPostgresSpec{
 		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_a",
 		Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536},
@@ -74,8 +70,7 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 		WithArgs("binding_123", tenantID, appID, serviceID, "postgres", sqlmock.AnyArg(), now, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	tx, err := db.Begin()
-	mustNoErr(t, err)
+	tx := testkit.Must(db.Begin())(t)
 	mustNoErr(t, s.pgApplyDesiredSpecBackingServicesTx(context.Background(), tx, &app, desired))
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())

@@ -45,22 +45,16 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 				// update an already-retired row to construct the fixture.
 				specJSON, _ := json.Marshal(spec)
 				bindingJSON, _ := json.Marshal(binding)
-				if _, err := s.db.Exec(`INSERT INTO fugue_app_releases(id,tenant_id,app_id,role,status,spec_snapshot_json,revision_workload_json,created_at,updated_at) VALUES($1,$2,$3,'retired','retired',$4,$5,now(),now())`, model.NewID("retired_projection"), tenant.ID, app.ID, specJSON, bindingJSON); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_app_releases(id,tenant_id,app_id,role,status,spec_snapshot_json,revision_workload_json,created_at,updated_at) VALUES($1,$2,$3,'retired','retired',$4,$5,now(),now())`, model.NewID("retired_projection"), tenant.ID, app.ID, specJSON, bindingJSON)))
 				created++
 				continue
 			}
-			if _, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: role, Status: status, SpecSnapshot: spec, DeploymentName: role + "-" + status, ServiceName: role + "-" + status, RuntimeID: spec.RuntimeID, ResolvedImageRef: spec.Image}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: role, Status: status, SpecSnapshot: spec, DeploymentName: role + "-" + status, ServiceName: role + "-" + status, RuntimeID: spec.RuntimeID, ResolvedImageRef: spec.Image})))
 			created++
 		}
 	}
 	for _, snapshot := range []*model.AppSpec{nil, {}} {
-		if _, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: snapshot}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: snapshot})))
 	}
 	filter := model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}
 	full, err := s.ListAppReleases(filter)
@@ -84,9 +78,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 		if !retirement.AwaitingDrain(want) {
 			want.SpecSnapshot = nil
 		}
-		if !reflect.DeepEqual(got[i], want) {
-			t.Fatalf("changed facts, ordering or required config for %s/%s", want.Role, want.Status)
-		}
+		testkit.Requiref(t, reflect.DeepEqual(got[i], want), "changed facts, ordering or required config for %s/%s", want.Role, want.Status)
 	}
 	after, err := s.ListAppReleases(filter)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(after, full)), "retirement read changed retained snapshots", err)
@@ -107,24 +99,14 @@ func TestReleaseRetirementPostgresRejectsInvalidRequiredConfiguration(t *testing
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "invalid-config", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "invalid-config", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
-	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining})
-	mustNoErr(t, err)
-	if _, err := s.db.Exec(`UPDATE fugue_app_releases SET spec_snapshot_json='{"replicas":[]}' WHERE id=$1`, release.ID); err != nil {
-		t.Fatal(err)
-	}
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "invalid-config", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}}))(t)
+	release := testkit.Must(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining}))(t)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_app_releases SET spec_snapshot_json='{"replicas":[]}' WHERE id=$1`, release.ID)))
 	filter := model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}
-	if _, err := s.AppReleaseRetirement(tenant.ID, app.ID).List(t.Context()); err == nil {
-		t.Fatal("invalid drain configuration was discarded")
-	}
+	testkit.WantErr(t, testkit.Err(s.AppReleaseRetirement(tenant.ID, app.ID).List(t.Context())), "invalid drain configuration was discarded")
 	// Retired cleanup does not execute the snapshot, but must still reject a
 	// malformed immutable workload binding before any names can be deleted.
-	if _, err := s.db.Exec(`INSERT INTO fugue_app_releases(id,tenant_id,app_id,role,status,revision_workload_json,created_at,updated_at) VALUES($1,$2,$3,'retired','retired','{"deployment_uid":[]}',now(),now())`, model.NewID("invalid_retired_projection"), tenant.ID, app.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_app_releases(id,tenant_id,app_id,role,status,revision_workload_json,created_at,updated_at) VALUES($1,$2,$3,'retired','retired','{"deployment_uid":[]}',now(),now())`, model.NewID("invalid_retired_projection"), tenant.ID, app.ID)))
 	filter.Role = model.AppReleaseRoleRetired
-	if _, err := s.listAppReleaseRetirementState(t.Context(), filter); err == nil {
-		t.Fatal("invalid retired workload identity was discarded")
-	}
+	testkit.WantErr(t, testkit.Err(s.listAppReleaseRetirementState(t.Context(), filter)), "invalid retired workload identity was discarded")
 }

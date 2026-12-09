@@ -22,9 +22,7 @@ func TestRetiredMigrationEndpointsNeverReadOrPublishLegacyConfiguration(t *testi
 			status int
 		}{{"", 401}, {tenant, 403}, {admin, 410}} {
 			r := performJSONRequest(t, s, http.MethodGet, path+"?artifact_id=missing&node_id=missing&zone=example.test", tc.token, nil)
-			if r.Code != tc.status || strings.Contains(r.Body.String(), "legacy.example.test") || r.Header().Get("ETag") != "" {
-				t.Fatal(path, r.Code, r.Body.String())
-			}
+			testkit.Require(t, !(r.Code != tc.status || strings.Contains(r.Body.String(), "legacy.example.test") || r.Header().Get("ETag") != ""), path, r.Code, r.Body.String())
 		}
 		r := performJSONRequest(t, s, http.MethodGet, path, admin, nil)
 		testkit.Require(t, r.Code == 410, "retired endpoint still reads comparison input", path, r.Code)

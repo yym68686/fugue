@@ -20,8 +20,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	testkit.Require(t, string(before) == string(after), "compiler mutated input")
 	again, err := Compile(req)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, again.DNSArtifact.Content)), "replay differs", err)
-	matcher, err := NewDNSClientMatcher(req.Policy.DNSClientPolicies[0].Rules)
-	mustNoErr(t, err)
+	matcher := testkit.Must(NewDNSClientMatcher(req.Policy.DNSClientPolicies[0].Rules))(t)
 	rule, ok := matcher.Lookup("192.0.2.200")
 	testkit.Require(t, !(!ok || rule.Country != "aa"), "ordered precedence changed")
 	rule, ok = matcher.Lookup("2001:db8::1")
@@ -31,8 +30,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	}
 	slices.Reverse(req.Policy.DNSClientPolicies[0].Rules)
 	rebindPlacement(&req)
-	changed, err := Compile(req)
-	mustNoErr(t, err)
+	changed := testkit.Must(Compile(req))(t)
 	testkit.Require(t, !(changed.Lineage.PolicyDigest == result.Lineage.PolicyDigest || changed.DNSArtifact.Generation == result.DNSArtifact.Generation || changed.Lineage.IntentDigest != result.Lineage.IntentDigest), "precedence not versioned solely in policy")
 }
 
@@ -59,9 +57,7 @@ func TestDNSClientPolicyRejectsMalformedUnownedOrUnbounded(t *testing.T) {
 			r.Policy.DNSClientPolicies = []DNSClientPolicy{{NodeID: "dns-a", Rules: []DNSClientRule{{CIDR: "192.0.2.0/24", Country: "aa"}}}}
 			mutate(&r)
 			rebindPlacement(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("invalid client policy accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "invalid client policy accepted")
 		})
 	}
 }

@@ -62,9 +62,7 @@ func TestEvaluatePolicyCanonicalizesIntentTimestampForPostgres(t *testing.T) {
 	// PostgreSQL TIMESTAMPTZ has microsecond precision. The decision remains
 	// inside JSONB while expires_at is returned from a timestamp column.
 	persisted.ExpiresAt = persisted.ExpiresAt.Round(time.Microsecond)
-	if _, err := NormalizeObservedIntent(persisted); err != nil {
-		t.Fatalf("normalize PostgreSQL timestamp round trip: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(NormalizeObservedIntent(persisted)), "normalize PostgreSQL timestamp round trip")
 }
 
 func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testing.T) {
@@ -87,10 +85,7 @@ func TestEvaluatePolicyDisabledAndInsufficientEvidenceDoNotCreateIntent(t *testi
 	result, err = EvaluatePolicy(insufficient)
 	testkit.NoErrf(t, err, "evaluate insufficient evidence: %v", err)
 	testkit.Requiref(t, !(result.Decision.Matched || result.Decision.WouldAction ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{
-			"trigger.minimum_failure_domains",
-			"trigger.minimum_samples",
-		})), "insufficient evidence unexpectedly matched: %+v", result.Decision)
+		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "insufficient evidence unexpectedly matched: %+v", result.Decision)
 }
 
 func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t *testing.T) {
@@ -106,10 +101,7 @@ func TestEvaluatePolicyAcceptsTrustedControlLoopNoDataAndRejectsTrustConfusion(t
 	testkit.Requiref(t, !(result.Decision.Matched ||
 		result.Decision.WouldAction ||
 		result.Decision.MatchingSamples != 0 ||
-		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{
-			"trigger.minimum_failure_domains",
-			"trigger.minimum_samples",
-		})), "empty trusted evidence did not fail closed: %+v", result.Decision)
+		!reflect.DeepEqual(result.Decision.ReasonCodes, []string{"trigger.minimum_failure_domains", "trigger.minimum_samples"})), "empty trusted evidence did not fail closed: %+v", result.Decision)
 
 	untrustedControlLoop := controlLoop
 	untrustedControlLoop.Evidence.Trusted = false
@@ -261,14 +253,10 @@ func evaluationFixture(now time.Time) EvaluationInput {
 	rule := model.AutomationRule{
 		ID: "restart-on-unavailable",
 		Trigger: model.AutomationTrigger{
-			Type:        model.AutomationTriggerRequestMetric,
-			Source:      "app_request_outcomes",
-			InvariantID: "app.request_unavailability",
-			RequestMetric: &model.AutomationRequestMetricSelector{
-				Metric:      "http_status",
-				Window:      "2m",
-				StatusCodes: []int{503, 504},
-			},
+			Type:                  model.AutomationTriggerRequestMetric,
+			Source:                "app_request_outcomes",
+			InvariantID:           "app.request_unavailability",
+			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{503, 504}},
 			RequiredEvidence:      []string{"app_request_outcomes", "app_revision", "app_readiness"},
 			MinimumSamples:        3,
 			MinimumFailureDomains: 1,

@@ -18,9 +18,7 @@ func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T)
 	next, err := f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential")
 	mustNoErr(t, err)
 	testkit.Require(t, !(next.Spec.Postgres.Password != original.Spec.Postgres.Password || next.Spec.Postgres.ServiceName != original.Spec.Postgres.ServiceName), "assignment changed database configuration")
-	if _, err = f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential"); err != nil {
-		t.Fatal("idempotent assignment", err)
-	}
+	testkit.NoErr(t, testkit.Err(f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential")), "idempotent assignment")
 	if _, err = f.store.AssignManagedPostgresCredentialSecret(original, "another-credential"); !errors.Is(err, ErrConflict) {
 		t.Fatal("changed identity was accepted", err)
 	}
@@ -68,7 +66,5 @@ func TestPostgresCredentialAssignmentLiveStore(t *testing.T) {
 	if _, err = s.AssignManagedPostgresCredentialSecret(stale, "persisted-credential"); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale SQL transaction accepted", err)
 	}
-	if _, err = s.AssignManagedPostgresCredentialSecret(service, "persisted-credential"); err != nil {
-		t.Fatal("idempotent SQL retry failed", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.AssignManagedPostgresCredentialSecret(service, "persisted-credential")), "idempotent SQL retry failed")
 }

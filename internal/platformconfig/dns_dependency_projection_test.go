@@ -25,8 +25,7 @@ func trialDNSProjection(t testing.TB, transition bool, padding int) model.Platfo
 		}
 	}
 	a.Content["policy"].(map[string]any)["unknown_padding"] = strings.Repeat("x", padding)
-	raw, err := json.Marshal(a.Content)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(a.Content))(t)
 	a.Content = nil
 	testkit.NoErr(t, json.Unmarshal(raw, &a.Content))
 	return a
@@ -71,15 +70,11 @@ func BenchmarkProjectedDNSFieldTrial(b *testing.B) {
 				}},
 			} {
 				b.Run(fmt.Sprintf("transition-%t/padding-%d/%s", transition, padding, v.name), func(b *testing.B) {
-					if _, err := v.run(a); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(v.run(a)))
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
-						if _, err := v.run(a); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err(v.run(a)))
 					}
 				})
 			}

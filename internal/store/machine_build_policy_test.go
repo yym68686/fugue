@@ -30,35 +30,24 @@ func testMachineSharedPoolPreservesDisabledBuilds(t *testing.T, address string) 
 		defer s.db.Close()
 	}
 	tenant := mustCreateTenant(t, s, model.NewID("tenant"))
-	_, secret, err := s.CreateNodeKey(tenant.ID, "worker")
-	mustNoErr(t, err)
+	_, secret := testkit.Must2(s.CreateNodeKey(tenant.ID, "worker"))(t)
 	labels := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue}
 	clusterNode := strings.ReplaceAll(model.NewID("worker"), "_", "-")
-	_, runtime, err := s.BootstrapClusterNode(secret, clusterNode, "https://worker.example.test", labels, clusterNode, clusterNode)
-	mustNoErr(t, err)
-	runtime, err = s.SetRuntimePoolMode(runtime.ID, model.RuntimePoolModeInternalShared)
-	mustNoErr(t, err)
-	machine, err := s.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	mustNoErr(t, err)
+	_, runtime := testkit.Must2(s.BootstrapClusterNode(secret, clusterNode, "https://worker.example.test", labels, clusterNode, clusterNode))(t)
+	runtime = testkit.Must(s.SetRuntimePoolMode(runtime.ID, model.RuntimePoolModeInternalShared))(t)
+	machine := testkit.Must(s.GetMachineByClusterNodeName(runtime.ClusterNodeName))(t)
 	policy := machine.Policy
 	policy.AllowBuilds = false
-	if _, err := s.SetMachinePolicyByClusterNodeName(runtime.ClusterNodeName, policy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SetMachinePolicyByClusterNodeName(runtime.ClusterNodeName, policy)))
 	// Replay runtime registration with stale build labels and a pool refresh.
 	// Neither operational fact is allowed to re-enable explicit build intent.
-	if _, _, err := s.BootstrapClusterNode(secret, clusterNode, "https://worker.example.test", labels, clusterNode, clusterNode); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.SetRuntimePoolMode(runtime.ID, model.RuntimePoolModeInternalShared); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.BootstrapClusterNode(secret, clusterNode, "https://worker.example.test", labels, clusterNode, clusterNode)))
+	testkit.NoErr(t, testkit.Err(s.SetRuntimePoolMode(runtime.ID, model.RuntimePoolModeInternalShared)))
 	reopened := New(address)
 	mustNoErr(t, reopened.Init())
 	if reopened.db != nil {
 		defer reopened.db.Close()
 	}
-	machine, err = reopened.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	mustNoErr(t, err)
+	machine = testkit.Must(reopened.GetMachineByClusterNodeName(runtime.ClusterNodeName))(t)
 	testkit.Requiref(t, !(machine.Policy.AllowBuilds || !machine.Policy.AllowAppRuntime || !machine.Policy.AllowSharedPool || machine.RuntimeID != runtime.ID || machine.TenantID != tenant.ID), "shared runtime overwrote build isolation or ownership: %+v", machine)
 }

@@ -25,8 +25,7 @@ func physicalOrderFixture() CompileRequest {
 func TestPhysicalOrderCompilesExactConfiguredOrder(t *testing.T) {
 	request := physicalOrderFixture()
 	before, _ := json.Marshal(request)
-	compiled, err := Compile(request)
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(request))(t)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
 	testkit.Require(t, !(!reflect.DeepEqual(record.AnswerPolicy.PhysicalOrder, request.Policy.DNSAnswerRules[0].PhysicalOrder) || record.AnswerPolicy.PhysicalSelection != nil), "order changed or invented measurement evidence", record)
 	for _, candidate := range record.Candidates {
@@ -59,9 +58,7 @@ func TestPhysicalOrderRejectsAmbiguousAuthority(t *testing.T) {
 			request := physicalOrderFixture()
 			mutate(&request)
 			rebindPlacement(&request)
-			if _, err := Compile(request); err == nil {
-				t.Fatal("accepted ambiguous authority")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(request)), "accepted ambiguous authority")
 		})
 	}
 }

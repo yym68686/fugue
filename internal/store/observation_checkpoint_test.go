@@ -35,9 +35,7 @@ func TestPostgresBackupInventoryFencePreservesCursor(t *testing.T) {
 				settings.Policy.CheckpointPages = profile == "paged"
 			})
 			if profile == "legacy-without-page-schema" {
-				if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_observation_checkpoint_heads RENAME TO fixture_checkpoint_heads`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_observation_checkpoint_heads RENAME TO fixture_checkpoint_heads`)))
 			}
 			checkpoint := s.BackupInventoryCheckpointWriter()
 			workerCheckpoint := worker.BackupInventoryWorkerCheckpoints()

@@ -47,8 +47,7 @@ func TestObservationQueriesHonorCallerBudget(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 			mock.ExpectQuery(tt.query).WillDelayFor(time.Second).WillReturnRows(sqlmock.NewRows([]string{"unused"}))

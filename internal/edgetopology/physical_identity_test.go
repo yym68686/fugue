@@ -10,13 +10,9 @@ func TestPhysicalNodeIdentityMatchesRegisteredDNSSubdomains(t *testing.T) {
 	for _, name := range []string{"42-worker", "7f2b681d-a25a-4123-a123-121234123412", "worker.example.test", "worker--standby"} {
 		t.Run(name, func(t *testing.T) {
 			intent := Intent{SchemaVersion: SchemaVersion, Cells: []AuthorityCell{{ID: "cell-test"}}, Pools: []ServingPool{{ID: "pool-test"}}, Edges: []Edge{{ID: name, AuthorityCellID: "cell-test", ServingPoolIDs: []string{"pool-test"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-test"}}}}
-			if err := intent.Validate(); err != nil {
-				t.Fatal("registered physical identity rejected", err)
-			}
+			testkit.NoErr(t, intent.Validate(), "registered physical identity rejected")
 			grant := RouteGrant{TenantID: "tenant-test", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-test"}, RequiredCapabilities: []string{"http"}, RequiredRouteDigestsByCell: map[string][]string{"cell-test": {"sha256:" + strings.Repeat("a", 64)}}, ExcludedEdgeIDs: []string{name}, MinCandidates: 1, FactMaxAgeSeconds: 30}
-			if err := grant.Validate(intent); err != nil {
-				t.Fatal("same physical identity cannot be excluded", err)
-			}
+			testkit.NoErr(t, grant.Validate(intent), "same physical identity cannot be excluded")
 		})
 	}
 }

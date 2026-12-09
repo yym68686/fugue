@@ -47,17 +47,11 @@ func TestValidatorReusePreservesExactV1BytesAndRejectsNativeMutations(t *testing
 	// A successfully cached response cannot mask later unsupported or oversized
 	// content, even if all claimed hashes and mutable envelope fields stay put.
 	r := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{Content: map[string]any{"body": "small"}}}}}}}}
-	if _, err := Validator(r, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Validator(r, nil)))
 	r.Snapshot.Scopes[0].Publications[0].Route.Content["body"] = make(chan int)
-	if _, err := Validator(r, nil); err == nil {
-		t.Fatal("unsupported content reused a validator")
-	}
+	testkit.WantErr(t, testkit.Err(Validator(r, nil)), "unsupported content reused a validator")
 	r.Snapshot.Scopes[0].Publications[0].Route.Content["body"] = strings.Repeat("x", 16<<20)
-	if _, err := Validator(r, nil); err == nil {
-		t.Fatal("oversized content reused a validator")
-	}
+	testkit.WantErr(t, testkit.Err(Validator(r, nil)), "oversized content reused a validator")
 }
 
 func BenchmarkSourceValidator(b *testing.B) {
@@ -71,9 +65,7 @@ func BenchmarkSourceValidator(b *testing.B) {
 	r := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{Content: native}}}}}}}
 	for _, warm := range []bool{false, true} {
 		b.Run(fmt.Sprintf("reuse=%t", warm), func(b *testing.B) {
-			if _, err := Validator(r, nil); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, testkit.Err(Validator(r, nil)))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
@@ -93,8 +85,7 @@ func TestValidatorBindsActualContentsAndFreshAuthority(t *testing.T) {
 	response := model.PlatformConsumerDNSRouteSourcesResponse{Snapshot: model.PlatformDNSRouteSourceSnapshot{
 		ObservedAt: time.Now(), SelectionDigest: "claimed-same", Scopes: []model.PlatformDNSRouteSourceScope{{Publications: []model.PlatformDNSRouteSourcePublication{{Route: model.PlatformArtifact{ContentHash: "claimed-same", Content: map[string]any{"value": "original"}}}}}},
 	}}
-	first, err := Validator(response, nil)
-	testkit.NoErr(t, err)
+	first := testkit.Must(Validator(response, nil))(t)
 	response.Snapshot.ObservedAt = time.Now().Add(time.Second)
 	if next, _ := Validator(response, nil); next != first {
 		t.Fatal("time change invalidated pure content reuse")

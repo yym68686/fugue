@@ -43,8 +43,7 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			reply := dnsQuery(t, s, c.name+"."+zone+".", dns.StringToType[c.kind])
-			raw, err := reply.Pack()
-			mustNoErr(t, err)
+			raw := testkit.Must(reply.Pack())(t)
 			wire := new(dns.Msg)
 			mustNoErr(t, wire.Unpack(raw))
 			testkit.Requiref(t, !(wire.Rcode != dns.RcodeSuccess || !wire.Authoritative || len(wire.Answer) != 1), "compiler-approved record lost by executor: %s", wire)
@@ -54,11 +53,8 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 					t.Fatalf("TXT bytes changed: got %q want %q", got, c.value)
 				}
 			} else {
-				want, err := dns.NewRR(c.name + "." + zone + ". 60 IN " + c.kind + " " + c.value)
-				mustNoErr(t, err)
-				if wire.Answer[0].String() != want.String() {
-					t.Fatalf("wire value changed: got %s want %s", wire.Answer[0], want)
-				}
+				want := testkit.Must(dns.NewRR(c.name + "." + zone + ". 60 IN " + c.kind + " " + c.value))(t)
+				testkit.Requiref(t, wire.Answer[0].String() == want.String(), "wire value changed: got %s want %s", wire.Answer[0], want)
 			}
 		})
 	}

@@ -20,39 +20,20 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 			Ports:     []int{8000},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"DB_TYPE": "postgres",
-			},
-			Files: []model.AppFile{
-				{
-					Path:    "/home/api.yaml",
-					Content: "providers: []",
-					Secret:  true,
-					Mode:    0o600,
-				},
-			},
+			Env:       map[string]string{"DB_TYPE": "postgres"},
+			Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
 			Postgres: &model.AppPostgresSpec{
-				Database:    "uniapi",
-				User:        "root",
-				Password:    "secret",
-				ServiceName: "sample-api-demo-postgres",
-				Resources: &model.ResourceSpec{
-					CPUMilliCores:   500,
-					MemoryMebibytes: 1024,
-				},
-				RuntimeResources: &model.ResourceSpec{
-					CPUMilliCores:   750,
-					MemoryMebibytes: 2048,
-				},
+				Database:         "uniapi",
+				User:             "root",
+				Password:         "secret",
+				ServiceName:      "sample-api-demo-postgres",
+				Resources:        &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024},
+				RuntimeResources: &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 2048},
 			},
 		},
 	}
 
-	objects := buildAppObjects(app, SchedulingConstraints{
-		NodeSelector: map[string]string{
-			RuntimeIDLabelKey: "runtime_demo",
-		},
-	})
+	objects := buildAppObjects(app, SchedulingConstraints{NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_demo"}})
 
 	testkit.Requiref(t, len(objects) == 9, "expected 9 objects, got %d", len(objects))
 	if kind, _ := objects[1]["kind"].(string); kind != "Secret" {
@@ -121,9 +102,7 @@ func TestBuildAppObjectsIncludesStatefulResources(t *testing.T) {
 	testkit.Requiref(t, len(initContainers) >= 1, "expected wait-postgres init container, got %d", len(initContainers))
 	containers := appPodSpec["containers"].([]map[string]any)
 	envObjects := containers[0]["env"].([]map[string]any)
-	if got := envValue(envObjects, "DB_HOST"); got != "sample-api-demo-postgres" {
-		t.Fatalf("expected inline postgres DB_HOST to use Fugue-managed primary service, got %q", got)
-	}
+	testkit.Equal(t, envValue(envObjects, "DB_HOST"), "sample-api-demo-postgres", "expected inline postgres DB_HOST to use Fugue-managed primary service, got")
 	waitPostgres := initContainers[len(initContainers)-1]
 	if got := waitPostgres["name"]; got != "wait-postgres" {
 		t.Fatalf("expected wait-postgres init container, got %#v", got)
@@ -161,12 +140,7 @@ func TestBuildAppObjectsUseAppIDScopedRuntimeNames(t *testing.T) {
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Files: []model.AppFile{
-				{
-					Path:    "/app/config.yaml",
-					Content: "demo: true",
-				},
-			},
+			Files:     []model.AppFile{{Path: "/app/config.yaml", Content: "demo: true"}},
 		},
 	}
 
@@ -204,15 +178,8 @@ func TestBuildAppObjectsUseDNS1035ServiceAliases(t *testing.T) {
 		TenantID:  "tenant_1774720388_5c9ca0db3d42",
 		ProjectID: "project_1780126966_0502785f2fc8",
 		Name:      "001-fugue-oiuhu89",
-		Source: &model.AppSource{
-			ComposeService: "logseq-sync",
-		},
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/logseq-sync:latest",
-			Ports:     []int{8787},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Source:    &model.AppSource{ComposeService: "logseq-sync"},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/logseq-sync:latest", Ports: []int{8787}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -241,9 +208,7 @@ func TestBuildAppObjectsUseDNS1035PostgresServiceNames(t *testing.T) {
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Postgres: &model.AppPostgresSpec{
-				Password: "secret",
-			},
+			Postgres:  &model.AppPostgresSpec{Password: "secret"},
 		},
 	}
 
@@ -255,9 +220,7 @@ func TestBuildAppObjectsUseDNS1035PostgresServiceNames(t *testing.T) {
 	}
 	appDeployment := objects[4]
 	containers := appDeployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]map[string]any)
-	if got := envValue(containers[0]["env"].([]map[string]any), "DB_HOST"); got != "postgres-001-demo-postgres" {
-		t.Fatalf("expected app env to point at DNS-1035 postgres service, got %q", got)
-	}
+	testkit.Equal(t, envValue(containers[0]["env"].([]map[string]any), "DB_HOST"), "postgres-001-demo-postgres", "expected app env to point at DNS-1035 postgres service, got")
 	appService := objects[5]
 	if got := appService["metadata"].(map[string]any)["name"]; got != "app-001-demo" {
 		t.Fatalf("expected numeric app-name fallback service to be DNS-1035, got %#v", got)
@@ -269,12 +232,7 @@ func TestBuildAppObjectsExplicitlyClearsVolumeFieldsWhenNoMountsRemain(t *testin
 		ID:       "app_demo_123",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -302,15 +260,8 @@ func TestBuildAppObjectsIncludeComposeServiceAlias(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo_123456",
 		Name:      "demo-api",
-		Source: &model.AppSource{
-			ComposeService: "api",
-		},
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Source:    &model.AppSource{ComposeService: "api"},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -368,10 +319,7 @@ func TestNormalizeRuntimePostgresSpecDefaultsToAppScopedUser(t *testing.T) {
 }
 
 func TestNormalizeRuntimePostgresSpecAllowsAsyncMultiInstance(t *testing.T) {
-	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{
-		Instances:           2,
-		SynchronousReplicas: 0,
-	})
+	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{Instances: 2, SynchronousReplicas: 0})
 	testkit.Requiref(t, spec.Instances == 2, "expected two postgres instances, got %d", spec.Instances)
 	testkit.Requiref(t, spec.SynchronousReplicas == 0, "expected async multi-instance postgres to keep sync replicas 0, got %d", spec.SynchronousReplicas)
 
@@ -386,11 +334,7 @@ func TestNormalizeRuntimePostgresSpecAllowsAsyncMultiInstance(t *testing.T) {
 }
 
 func TestBuildPostgresClusterManagesApplicationRolePassword(t *testing.T) {
-	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{
-		Database: "fugue",
-		User:     "fugue_web",
-		Password: "secret",
-	})
+	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{Database: "fugue", User: "fugue_web", Password: "secret"})
 
 	cluster := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, spec, nil)
 	clusterSpec := cluster["spec"].(map[string]any)
@@ -411,9 +355,7 @@ func TestBuildPostgresClusterManagesApplicationRolePassword(t *testing.T) {
 }
 
 func TestNormalizeRuntimePostgresSpecStripsOfficialPostgresImage(t *testing.T) {
-	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{
-		Image: "postgres:16-alpine",
-	})
+	spec := normalizeRuntimePostgresSpec("fugue-web", model.AppPostgresSpec{Image: "postgres:16-alpine"})
 	testkit.Requiref(t, spec.Image == "", "expected official postgres image to be stripped, got %q", spec.Image)
 }
 
@@ -426,30 +368,15 @@ func TestBuildPostgresClusterUsesSingleRuntimePlacement(t *testing.T) {
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_primary",
-			Postgres: &model.AppPostgresSpec{
-				Database:  "demo",
-				User:      "demo_user",
-				Password:  "secret",
-				RuntimeID: "runtime_primary",
-			},
+			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo_user", Password: "secret", RuntimeID: "runtime_primary"},
 		},
 	}
 
 	objects := buildAppObjectsWithPlacements(app, SchedulingConstraints{}, map[string][]SchedulingConstraints{
 		"demo-postgres": {
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_primary",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_primary", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 		},
 	})
@@ -496,32 +423,12 @@ func TestBuildPostgresClusterUsesFailoverPlacementsAndAntiAffinity(t *testing.T)
 	objects := buildAppObjectsWithPlacements(app, SchedulingConstraints{}, map[string][]SchedulingConstraints{
 		"demo-postgres": {
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_primary",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_primary", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_failover",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_failover", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 		},
 	})
@@ -581,32 +488,12 @@ func TestBuildPostgresClusterPendingRebalanceDisablesPodSpecReconciliation(t *te
 	objects := buildAppObjectsWithPlacements(app, SchedulingConstraints{}, map[string][]SchedulingConstraints{
 		"demo-postgres": {
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_primary",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_primary", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_failover",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_failover", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 		},
 	})
@@ -644,18 +531,8 @@ func TestBuildSingleInstancePostgresClusterPendingRebalanceDisablesPodSpecReconc
 	objects := buildAppObjectsWithPlacements(app, SchedulingConstraints{}, map[string][]SchedulingConstraints{
 		"demo-postgres": {
 			{
-				NodeSelector: map[string]string{
-					RuntimeIDLabelKey: "runtime_primary",
-					TenantIDLabelKey:  "tenant_demo",
-				},
-				Tolerations: []Toleration{
-					{
-						Key:      TenantTaintKey,
-						Operator: "Equal",
-						Value:    "tenant_demo",
-						Effect:   "NoSchedule",
-					},
-				},
+				NodeSelector: map[string]string{RuntimeIDLabelKey: "runtime_primary", TenantIDLabelKey: "tenant_demo"},
+				Tolerations:  []Toleration{{Key: TenantTaintKey, Operator: "Equal", Value: "tenant_demo", Effect: "NoSchedule"}},
 			},
 		},
 	})
@@ -675,18 +552,11 @@ func TestBuildAppDeploymentTemplateAnnotationsTrackFilesAndRestart(t *testing.T)
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Files: []model.AppFile{
-				{
-					Path:    "/home/api.yaml",
-					Content: "providers: []",
-					Secret:  true,
-					Mode:    0o600,
-				},
-			},
+			Image:        "ghcr.io/example/demo:latest",
+			Ports:        []int{8080},
+			Replicas:     1,
+			RuntimeID:    "runtime_demo",
+			Files:        []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
 			RestartToken: "restart_1",
 		},
 	}
@@ -697,9 +567,7 @@ func TestBuildAppDeploymentTemplateAnnotationsTrackFilesAndRestart(t *testing.T)
 	annotations := template["metadata"].(map[string]any)["annotations"].(map[string]string)
 	initialChecksum := annotations["fugue.pro/files-checksum"]
 	testkit.Require(t, initialChecksum != "", "expected file checksum annotation")
-	if annotations["fugue.pro/restart-token"] != "restart_1" {
-		t.Fatalf("unexpected restart token annotation: %#v", annotations["fugue.pro/restart-token"])
-	}
+	testkit.Requiref(t, annotations["fugue.pro/restart-token"] == "restart_1", "unexpected restart token annotation: %#v", annotations["fugue.pro/restart-token"])
 
 	app.Spec.Files[0].Content = "providers:\n  - gemini"
 	updatedObjects := buildAppObjects(app, SchedulingConstraints{})
@@ -713,12 +581,7 @@ func TestBuildAppDeploymentAnnotatesReleaseKey(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -799,12 +662,7 @@ func TestBuildAppRevisionObjectsKeepDefaultRenderCompatible(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	defaultObjects := buildAppObjectsWithPlacementsAndOptions(app, SchedulingConstraints{}, nil, defaultRenderOptions())
@@ -821,12 +679,7 @@ func TestBuildAppRevisionObjectsUseIndependentDeploymentAndService(t *testing.T)
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	options := defaultRenderOptions()
 	options.Revision = AppRevisionRenderOptions{Role: AppRevisionRoleCandidate, ReleaseID: "apprel_candidate"}
@@ -865,12 +718,7 @@ func TestManagedPostgresFailoverPlacementDoesNotChangeAppPodTemplate(t *testing.
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_app",
-		},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_app"},
 		BackingServices: []model.BackingService{
 			{
 				ID:          "service_demo",
@@ -893,15 +741,7 @@ func TestManagedPostgresFailoverPlacementDoesNotChangeAppPodTemplate(t *testing.
 				},
 			},
 		},
-		Bindings: []model.ServiceBinding{
-			{
-				ID:        "binding_demo",
-				TenantID:  "tenant_demo",
-				AppID:     "app_demo",
-				ServiceID: "service_demo",
-				Alias:     "postgres",
-			},
-		},
+		Bindings: []model.ServiceBinding{{ID: "binding_demo", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_demo", Alias: "postgres"}},
 	}
 	baseDeployment := buildAppObjects(app, SchedulingConstraints{})[4]
 	baseTemplate := baseDeployment["spec"].(map[string]any)["template"]
@@ -920,64 +760,37 @@ func TestBuildAppDeploymentUsesRollingUpdateAndReadinessProbe(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
 	deployment := objects[1]
 	spec := deployment["spec"].(map[string]any)
 	strategy := spec["strategy"].(map[string]any)
-	if strategy["type"] != "RollingUpdate" {
-		t.Fatalf("expected RollingUpdate strategy, got %#v", strategy["type"])
-	}
-	if spec["progressDeadlineSeconds"] != appProgressDeadlineSeconds {
-		t.Fatalf("expected progressDeadlineSeconds=%d, got %#v", appProgressDeadlineSeconds, spec["progressDeadlineSeconds"])
-	}
-	if spec["minReadySeconds"] != DefaultStrictDrainConfig().MinReadySeconds {
-		t.Fatalf("expected strict drain minReadySeconds=%d, got %#v", DefaultStrictDrainConfig().MinReadySeconds, spec["minReadySeconds"])
-	}
+	testkit.Requiref(t, strategy["type"] == "RollingUpdate", "expected RollingUpdate strategy, got %#v", strategy["type"])
+	testkit.Requiref(t, spec["progressDeadlineSeconds"] == appProgressDeadlineSeconds, "expected progressDeadlineSeconds=%d, got %#v", appProgressDeadlineSeconds, spec["progressDeadlineSeconds"])
+	testkit.Requiref(t, spec["minReadySeconds"] == DefaultStrictDrainConfig().MinReadySeconds, "expected strict drain minReadySeconds=%d, got %#v", DefaultStrictDrainConfig().MinReadySeconds, spec["minReadySeconds"])
 	rollingUpdate := strategy["rollingUpdate"].(map[string]any)
-	if rollingUpdate["maxUnavailable"] != 0 {
-		t.Fatalf("expected maxUnavailable=0, got %#v", rollingUpdate["maxUnavailable"])
-	}
-	if rollingUpdate["maxSurge"] != 1 {
-		t.Fatalf("expected maxSurge=1, got %#v", rollingUpdate["maxSurge"])
-	}
+	testkit.Requiref(t, rollingUpdate["maxUnavailable"] == 0, "expected maxUnavailable=0, got %#v", rollingUpdate["maxUnavailable"])
+	testkit.Requiref(t, rollingUpdate["maxSurge"] == 1, "expected maxSurge=1, got %#v", rollingUpdate["maxSurge"])
 	metadata := deployment["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected stateless app rollout-mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected stateless app downtime-class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected stateless app rollout-mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected stateless app downtime-class online-required, got %#v", annotations["fugue.io/downtime-class"])
 	if got := annotations[FugueAnnotationZeroDowntimeSource]; got != model.AppZeroDowntimeRequirementSourceServiceDefault {
 		t.Fatalf("expected stateless app service-default zero-downtime source, got %#v", got)
 	}
 
 	template := spec["template"].(map[string]any)
 	templateAnnotations := template["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if templateAnnotations["fugue.io/rollout-mode"] != "rolling-update" {
-		t.Fatalf("expected stateless app template rollout-mode rolling-update, got %#v", templateAnnotations["fugue.io/rollout-mode"])
-	}
+	testkit.Requiref(t, templateAnnotations["fugue.io/rollout-mode"] == "rolling-update", "expected stateless app template rollout-mode rolling-update, got %#v", templateAnnotations["fugue.io/rollout-mode"])
 	podSpec := template["spec"].(map[string]any)
 	containers := podSpec["containers"].([]map[string]any)
 	readinessProbe := containers[0]["readinessProbe"].(map[string]any)
 	tcpSocket := readinessProbe["tcpSocket"].(map[string]any)
-	if tcpSocket["port"] != 8080 {
-		t.Fatalf("expected readiness probe port 8080, got %#v", tcpSocket["port"])
-	}
-	if readinessProbe["initialDelaySeconds"] != 0 {
-		t.Fatalf("expected readiness probe to start immediately, got initialDelaySeconds=%#v", readinessProbe["initialDelaySeconds"])
-	}
-	if readinessProbe["periodSeconds"] != 1 {
-		t.Fatalf("expected readiness probe period 1s, got %#v", readinessProbe["periodSeconds"])
-	}
+	testkit.Requiref(t, tcpSocket["port"] == 8080, "expected readiness probe port 8080, got %#v", tcpSocket["port"])
+	testkit.Requiref(t, readinessProbe["initialDelaySeconds"] == 0, "expected readiness probe to start immediately, got initialDelaySeconds=%#v", readinessProbe["initialDelaySeconds"])
+	testkit.Requiref(t, readinessProbe["periodSeconds"] == 1, "expected readiness probe period 1s, got %#v", readinessProbe["periodSeconds"])
 	if got := containers[0]["imagePullPolicy"]; got != "Always" {
 		t.Fatalf("expected tagged images to use imagePullPolicy Always, got %#v", got)
 	}
@@ -1029,9 +842,7 @@ func TestBuildAppDeploymentDefaultsDurableServiceToFailClosedWithoutChangingPodT
 	}
 	testkit.Require(t, deployment != nil, "expected Deployment object")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected durable service default to be online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected durable service default to be online-required, got %#v", annotations["fugue.io/downtime-class"])
 	if got := annotations[FugueAnnotationZeroDowntimeSource]; got != model.AppZeroDowntimeRequirementSourceServiceDefault {
 		t.Fatalf("expected durable service-default zero-downtime source, got %#v", got)
 	}
@@ -1087,21 +898,14 @@ func TestBuildAppObjectsWaitForDeclaredStartupTCPDependencies(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_fixture",
 		Name:     "gateway",
-		Spec: model.AppSpec{
-			Image:    "registry.example/gateway:v1",
-			Ports:    []int{8080},
-			Replicas: 1,
-		},
+		Spec:     model.AppSpec{Image: "registry.example/gateway:v1", Ports: []int{8080}, Replicas: 1},
 	}
 	podSpec := func() map[string]any {
 		deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 		return deployment["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	}
 	defaultInit, _ := podSpec()["initContainers"].([]map[string]any)
-	app.Spec.StartupTCPDependencies = []model.AppStartupTCPDependency{
-		{Host: "backend.fixture.svc.cluster.local", Port: 9000},
-		{Host: "2001:db8::1", Port: 9001},
-	}
+	app.Spec.StartupTCPDependencies = []model.AppStartupTCPDependency{{Host: "backend.fixture.svc.cluster.local", Port: 9000}, {Host: "2001:db8::1", Port: 9001}}
 	spec := podSpec()
 	init := spec["initContainers"].([]map[string]any)
 	testkit.Requiref(t, !(len(init) != len(defaultInit)+1 || !reflect.DeepEqual(init[:len(defaultInit)], defaultInit)), "unexpected init containers: %#v", init)
@@ -1109,9 +913,7 @@ func TestBuildAppObjectsWaitForDeclaredStartupTCPDependencies(t *testing.T) {
 	wantArgs := []string{"backend.fixture.svc.cluster.local:9000", "2001:db8::1:9001"}
 	testkit.Requiref(t, !(wait["name"] != "wait-startup-tcp" || !reflect.DeepEqual(wait["args"], wantArgs)), "unexpected dependency init container: %#v", wait)
 	container := spec["containers"].([]map[string]any)[0]
-	if !reflect.DeepEqual(container["readinessProbe"], buildAppTCPReadinessProbe(8080)) {
-		t.Fatalf("application readiness probe was replaced: %#v", container["readinessProbe"])
-	}
+	testkit.Requiref(t, reflect.DeepEqual(container["readinessProbe"], buildAppTCPReadinessProbe(8080)), "application readiness probe was replaced: %#v", container["readinessProbe"])
 }
 
 func TestBuildAppDeploymentAddsStrictDrainForOnlineImageUpdate(t *testing.T) {
@@ -1163,12 +965,7 @@ func TestBuildAppDeploymentUsesFixedSleepFallbackWhenNativeSidecarDisabled(t *te
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	options := defaultRenderOptions()
 	options.StrictDrain.Mode = StrictDrainModeConnectionAware
@@ -1199,11 +996,7 @@ func TestBuildAppDeploymentDoesNotInjectConnectionAwareDrainWithoutServicePort(t
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "worker",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/worker:latest",
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/worker:latest", Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
@@ -1225,12 +1018,7 @@ func TestBuildAppObjectsAddsDrainAgentEventRecorderRBAC(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -1300,12 +1088,7 @@ func TestBuildAppObjectsSkipsServiceForBackgroundApps(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "worker",
-		Spec: model.AppSpec{
-			Image:       "ghcr.io/example/worker:latest",
-			NetworkMode: model.AppNetworkModeBackground,
-			Replicas:    1,
-			RuntimeID:   "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/worker:latest", NetworkMode: model.AppNetworkModeBackground, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -1371,15 +1154,8 @@ func TestBuildAppObjectsRendersSSHPortWithoutChangingHTTPReadiness(t *testing.T)
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"APP_WORKSPACE":      "/workspace",
-				"ARGUS_OPENAI_TOKEN": "argus-openai-v1.demo",
-			},
-			SSH: &model.AppSSHSpec{
-				Enabled:        true,
-				TargetPort:     22,
-				AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"},
-			},
+			Env:       map[string]string{"APP_WORKSPACE": "/workspace", "ARGUS_OPENAI_TOKEN": "argus-openai-v1.demo"},
+			SSH:       &model.AppSSHSpec{Enabled: true, TargetPort: 22, AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"}},
 		},
 	}
 
@@ -1407,9 +1183,7 @@ func TestBuildAppObjectsRendersSSHPortWithoutChangingHTTPReadiness(t *testing.T)
 	}
 	readinessProbe := container["readinessProbe"].(map[string]any)
 	tcpSocket := readinessProbe["tcpSocket"].(map[string]any)
-	if tcpSocket["port"] != 8080 {
-		t.Fatalf("expected HTTP readiness to stay on port 8080, got %#v", tcpSocket["port"])
-	}
+	testkit.Requiref(t, tcpSocket["port"] == 8080, "expected HTTP readiness to stay on port 8080, got %#v", tcpSocket["port"])
 	containerPorts := container["ports"].([]map[string]any)
 	testkit.Requiref(t, !(!containerPortsContain(containerPorts, 8080) || !containerPortsContain(containerPorts, 22)), "expected container ports 8080 and 22, got %#v", containerPorts)
 	volumeMounts := container["volumeMounts"].([]map[string]any)
@@ -1424,11 +1198,7 @@ func TestBuildAppObjectsRendersSSHPortWithoutChangingHTTPReadiness(t *testing.T)
 	sessionEnvStringData := sessionEnvSecret["stringData"].(map[string]string)
 	sessionEnvConfig := sessionEnvStringData[appSSHSessionEnvConfigKey]
 	testkit.Requiref(t, !(!strings.HasPrefix(sessionEnvConfig, "SetEnv ") || !strings.HasSuffix(sessionEnvConfig, "\n")), "expected SSH session env config to be a SetEnv line, got %q", sessionEnvConfig)
-	for _, want := range []string{
-		"APP_WORKSPACE=/workspace",
-		"ARGUS_OPENAI_TOKEN=argus-openai-v1.demo",
-		"FUGUE_SSH_SESSION_ENV_CONFIG=" + AppSSHSessionEnvConfigPath,
-	} {
+	for _, want := range []string{"APP_WORKSPACE=/workspace", "ARGUS_OPENAI_TOKEN=argus-openai-v1.demo", "FUGUE_SSH_SESSION_ENV_CONFIG=" + AppSSHSessionEnvConfigPath} {
 		testkit.Requiref(t, strings.Contains(sessionEnvConfig, want), "expected SSH session env config to contain %q, got %q", want, sessionEnvConfig)
 	}
 
@@ -1446,11 +1216,7 @@ func TestBuildAppObjectsSSHKeyChecksumRollsTemplate(t *testing.T) {
 			Image:     "ghcr.io/example/agent:ssh",
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			SSH: &model.AppSSHSpec{
-				Enabled:        true,
-				TargetPort:     22,
-				AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"},
-			},
+			SSH:       &model.AppSSHSpec{Enabled: true, TargetPort: 22, AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"}},
 		},
 	}
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -1478,11 +1244,7 @@ func TestBuildAppObjectsRendersServiceForBackgroundSSHApp(t *testing.T) {
 			NetworkMode: model.AppNetworkModeBackground,
 			Replicas:    1,
 			RuntimeID:   "runtime_demo",
-			SSH: &model.AppSSHSpec{
-				Enabled:        true,
-				TargetPort:     22,
-				AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"},
-			},
+			SSH:         &model.AppSSHSpec{Enabled: true, TargetPort: 22, AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"}},
 		},
 	}
 
@@ -1501,12 +1263,7 @@ func TestBuildAppDeploymentOmitsResourcesWhenUnset(t *testing.T) {
 	app := model.App{
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -1570,11 +1327,7 @@ func TestBuildAppDeploymentAppliesResourceLimitsByWorkloadClass(t *testing.T) {
 
 	serviceResources := runtimeAppResourceRequirements(model.AppSpec{
 		WorkloadClass: model.WorkloadClassService,
-		Resources: &model.ResourceSpec{
-			CPUMilliCores:        100,
-			MemoryMebibytes:      256,
-			MemoryLimitMebibytes: 512,
-		},
+		Resources:     &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256, MemoryLimitMebibytes: 512},
 	})
 	serviceRequests := resourceStringValues(t, serviceResources["requests"])
 	serviceLimits := resourceStringValues(t, serviceResources["limits"])
@@ -1588,13 +1341,7 @@ func TestBuildAppDeploymentAppliesResourceLimitsByWorkloadClass(t *testing.T) {
 		t.Fatalf("expected explicit service memory limit 512Mi, got %#v", got)
 	}
 
-	criticalResources := runtimeAppResourceRequirements(model.AppSpec{
-		WorkloadClass: model.WorkloadClassCritical,
-		Resources: &model.ResourceSpec{
-			CPUMilliCores:   250,
-			MemoryMebibytes: 512,
-		},
-	})
+	criticalResources := runtimeAppResourceRequirements(model.AppSpec{WorkloadClass: model.WorkloadClassCritical, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}})
 	criticalLimits := resourceStringValues(t, criticalResources["limits"])
 	if _, ok := criticalLimits["cpu"]; ok {
 		t.Fatalf("expected critical CPU limit to remain unset, got %#v", criticalLimits["cpu"])
@@ -1614,9 +1361,7 @@ func TestBuildAppObjectsIncludesPersistentWorkspaceSidecar(t *testing.T) {
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{
-				ResetToken: "workspace-reset-1",
-			},
+			Workspace: &model.AppWorkspaceSpec{ResetToken: "workspace-reset-1"},
 		},
 	}
 
@@ -1634,14 +1379,10 @@ func TestBuildAppObjectsIncludesPersistentWorkspaceSidecar(t *testing.T) {
 
 	containers := podSpec["containers"].([]map[string]any)
 	testkit.Requiref(t, len(containers) == 2, "expected app container and workspace sidecar, got %d containers", len(containers))
-	if containers[1]["name"] != AppWorkspaceContainerName {
-		t.Fatalf("expected workspace sidecar %q, got %#v", AppWorkspaceContainerName, containers[1]["name"])
-	}
+	testkit.Requiref(t, containers[1]["name"] == AppWorkspaceContainerName, "expected workspace sidecar %q, got %#v", AppWorkspaceContainerName, containers[1]["name"])
 	assertHelperResources(t, containers[1]["resources"])
 	workspaceMounts := containers[0]["volumeMounts"].([]map[string]any)
-	if workspaceMounts[0]["mountPath"] != "/workspace" {
-		t.Fatalf("unexpected workspace mount path: %#v", workspaceMounts[0]["mountPath"])
-	}
+	testkit.Requiref(t, workspaceMounts[0]["mountPath"] == "/workspace", "unexpected workspace mount path: %#v", workspaceMounts[0]["mountPath"])
 
 	initContainers := podSpec["initContainers"].([]map[string]any)
 	testkit.Requiref(t, len(initContainers) == 1, "expected one workspace init container, got %d", len(initContainers))
@@ -1672,12 +1413,8 @@ func TestBuildAppObjectsIncludesPersistentWorkspaceSidecar(t *testing.T) {
 	}
 	metadata := deployment["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected workspace rollout-mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected workspace downtime-class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected workspace rollout-mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected workspace downtime-class online-required, got %#v", annotations["fugue.io/downtime-class"])
 }
 
 func TestBuildAppObjectsIncludesWorkspaceReplicationWhenEnabled(t *testing.T) {
@@ -1686,14 +1423,12 @@ func TestBuildAppObjectsIncludesWorkspaceReplicationWhenEnabled(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{},
-			VolumeReplication: &model.AppVolumeReplicationSpec{
-				Mode: model.AppVolumeReplicationModeScheduled,
-			},
+			Image:             "ghcr.io/example/demo:latest",
+			Ports:             []int{8080},
+			Replicas:          1,
+			RuntimeID:         "runtime_demo",
+			Workspace:         &model.AppWorkspaceSpec{},
+			VolumeReplication: &model.AppVolumeReplicationSpec{Mode: model.AppVolumeReplicationModeScheduled},
 		},
 	}
 
@@ -1719,15 +1454,8 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				ResetToken: "storage-reset-1",
 				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind:        model.AppPersistentStorageMountKindFile,
-						Path:        "/home/api.yaml",
-						SeedContent: "providers: []\n",
-					},
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/home/data",
-					},
+					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"},
+					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"},
 				},
 			},
 		},
@@ -1750,15 +1478,11 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	assertHelperResources(t, containers[1]["resources"])
 	appMounts := containers[0]["volumeMounts"].([]map[string]any)
 	testkit.Requiref(t, len(appMounts) == 2, "expected two persistent storage mounts, got %+v", appMounts)
-	if appMounts[0]["mountPath"] != "/home/api.yaml" {
-		t.Fatalf("unexpected file mount path: %#v", appMounts[0]["mountPath"])
-	}
+	testkit.Requiref(t, appMounts[0]["mountPath"] == "/home/api.yaml", "unexpected file mount path: %#v", appMounts[0]["mountPath"])
 	if got := appMounts[0]["subPath"]; !strings.HasPrefix(got.(string), "mounts/mount-") {
 		t.Fatalf("expected file mount subPath to target persistent storage mount, got %#v", got)
 	}
-	if appMounts[1]["mountPath"] != "/home/data" {
-		t.Fatalf("unexpected directory mount path: %#v", appMounts[1]["mountPath"])
-	}
+	testkit.Requiref(t, appMounts[1]["mountPath"] == "/home/data", "unexpected directory mount path: %#v", appMounts[1]["mountPath"])
 
 	initContainers := podSpec["initContainers"].([]map[string]any)
 	testkit.Requiref(t, len(initContainers) == 1, "expected one persistent storage init container, got %d", len(initContainers))
@@ -1766,9 +1490,7 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	if got := command[len(command)-2]; got != "storage-reset-1" {
 		t.Fatalf("expected persistent storage reset token in init container command, got %q", got)
 	}
-	if !strings.Contains(command[2], "chmod a+rwX") {
-		t.Fatalf("expected persistent storage init script to make directory mounts writable, got %q", command[2])
-	}
+	testkit.Requiref(t, strings.Contains(command[2], "chmod a+rwX"), "expected persistent storage init script to make directory mounts writable, got %q", command[2])
 	if got := command[len(command)-1]; !strings.Contains(got, "file\tmount-") {
 		t.Fatalf("expected persistent storage mount plan to include file mount metadata, got %q", got)
 	}
@@ -1794,9 +1516,7 @@ func TestBuildAppObjectsIncludesPersistentStorageMounts(t *testing.T) {
 	}
 	metadata := deployment["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-reason"] != model.AppZeroDowntimeRequirementSourceServiceDefault {
-		t.Fatalf("expected persistent storage rollout reason service-default, got %#v", annotations["fugue.io/rollout-reason"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == model.AppZeroDowntimeRequirementSourceServiceDefault, "expected persistent storage rollout reason service-default, got %#v", annotations["fugue.io/rollout-reason"])
 }
 
 func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageRestart(t *testing.T) {
@@ -1814,15 +1534,8 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageRestart(
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
 				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind:        model.AppPersistentStorageMountKindFile,
-						Path:        "/home/api.yaml",
-						SeedContent: "providers: []\n",
-					},
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/home/data",
-					},
+					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"},
+					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"},
 				},
 			},
 		},
@@ -1838,23 +1551,13 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageRestart(
 
 	metadata := deployment["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
-	if annotations["fugue.io/rollout-reason"] != "restart-only" {
-		t.Fatalf("expected deployment rollout reason restart-only, got %#v", annotations["fugue.io/rollout-reason"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
+	testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == "restart-only", "expected deployment rollout reason restart-only, got %#v", annotations["fugue.io/rollout-reason"])
 
 	templateAnnotations := spec["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if templateAnnotations["fugue.io/rollout-mode"] != "isolated-singleton" {
-		t.Fatalf("expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
-	}
-	if templateAnnotations["fugue.io/downtime-class"] != "downtime-required" {
-		t.Fatalf("expected durable template downtime class to remain downtime-required, got %#v", templateAnnotations["fugue.io/downtime-class"])
-	}
+	testkit.Requiref(t, templateAnnotations["fugue.io/rollout-mode"] == "isolated-singleton", "expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, templateAnnotations["fugue.io/downtime-class"] == "downtime-required", "expected durable template downtime class to remain downtime-required, got %#v", templateAnnotations["fugue.io/downtime-class"])
 }
 
 func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageResourceUpdate(t *testing.T) {
@@ -1871,13 +1574,7 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageResource
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind:        model.AppPersistentStorageMountKindFile,
-						Path:        "/home/api.yaml",
-						SeedContent: "providers: []\n",
-					},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}},
 			},
 		},
 	}
@@ -1892,23 +1589,13 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageResource
 
 	metadata := deployment["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
-	if annotations["fugue.io/rollout-reason"] != "resource-only" {
-		t.Fatalf("expected deployment rollout reason resource-only, got %#v", annotations["fugue.io/rollout-reason"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
+	testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == "resource-only", "expected deployment rollout reason resource-only, got %#v", annotations["fugue.io/rollout-reason"])
 
 	templateAnnotations := spec["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if templateAnnotations["fugue.io/rollout-mode"] != "isolated-singleton" {
-		t.Fatalf("expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
-	}
-	if templateAnnotations["fugue.io/downtime-class"] != "downtime-required" {
-		t.Fatalf("expected durable template downtime class to remain downtime-required, got %#v", templateAnnotations["fugue.io/downtime-class"])
-	}
+	testkit.Requiref(t, templateAnnotations["fugue.io/rollout-mode"] == "isolated-singleton", "expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, templateAnnotations["fugue.io/downtime-class"] == "downtime-required", "expected durable template downtime class to remain downtime-required, got %#v", templateAnnotations["fugue.io/downtime-class"])
 }
 
 func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageImageUpdate(t *testing.T) {
@@ -1926,15 +1613,8 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageImageUpd
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
 				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind:        model.AppPersistentStorageMountKindFile,
-						Path:        "/home/api.yaml",
-						SeedContent: "providers: []\n",
-					},
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/home/data",
-					},
+					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"},
+					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"},
 				},
 			},
 		},
@@ -1948,20 +1628,12 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageImageUpd
 	}
 
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
-	if annotations["fugue.io/rollout-reason"] != "image-only" {
-		t.Fatalf("expected image-only rollout reason, got %#v", annotations["fugue.io/rollout-reason"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
+	testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == "image-only", "expected image-only rollout reason, got %#v", annotations["fugue.io/rollout-reason"])
 
 	templateAnnotations := spec["template"].(map[string]any)["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if templateAnnotations["fugue.io/rollout-mode"] != "isolated-singleton" {
-		t.Fatalf("expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
-	}
+	testkit.Requiref(t, templateAnnotations["fugue.io/rollout-mode"] == "isolated-singleton", "expected durable template rollout mode to remain isolated-singleton, got %#v", templateAnnotations["fugue.io/rollout-mode"])
 }
 
 func TestBuildAppObjectsUsesRollingUpdateForOnlineRWOPersistentStorageImageUpdate(t *testing.T) {
@@ -2004,15 +1676,9 @@ func testBuildAppObjectsOnlineRWOImageUpdate(t *testing.T, storageClass string) 
 	testkit.Requiref(t, !(rolling["maxUnavailable"] != 0 || rolling["maxSurge"] != 1), "expected zero-downtime rolling update parameters, got %#v", rolling)
 
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
-	if annotations["fugue.io/rollout-mode"] != "rolling-restart" {
-		t.Fatalf("expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
-	}
-	if annotations["fugue.io/downtime-class"] != "online-required" {
-		t.Fatalf("expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
-	}
-	if annotations["fugue.io/rollout-reason"] != "image-only" {
-		t.Fatalf("expected image-only rollout reason, got %#v", annotations["fugue.io/rollout-reason"])
-	}
+	testkit.Requiref(t, annotations["fugue.io/rollout-mode"] == "rolling-restart", "expected deployment rollout mode rolling-restart, got %#v", annotations["fugue.io/rollout-mode"])
+	testkit.Requiref(t, annotations["fugue.io/downtime-class"] == "online-required", "expected deployment downtime class online-required, got %#v", annotations["fugue.io/downtime-class"])
+	testkit.Requiref(t, annotations["fugue.io/rollout-reason"] == "image-only", "expected image-only rollout reason, got %#v", annotations["fugue.io/rollout-reason"])
 	testkit.Requiref(t, annotations["fugue.io/drain-mode"] != "", "expected local RWO online update to include strict drain annotations, got %#v", annotations)
 	podSpec := spec["template"].(map[string]any)["spec"].(map[string]any)
 	containers := podSpec["containers"].([]map[string]any)
@@ -2036,9 +1702,7 @@ func TestBuildAppObjectsFailsClosedForUnsupportedOnlinePersistentStorageLifecycl
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -2075,12 +1739,7 @@ func TestBuildAppObjectsUsesPersistentStorageClaimName(t *testing.T) {
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:      model.AppPersistentStorageModeMovableRWO,
 				ClaimName: "app-demo-workspace-mv-op123",
-				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/workspace",
-					},
-				},
+				Mounts:    []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 			},
 		},
 	}
@@ -2114,9 +1773,7 @@ func TestBuildAppObjectsCanonicalizesLongPersistentStorageClaimNameOnce(t *testi
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:      model.AppPersistentStorageModeMovableRWO,
 				ClaimName: rawClaimName,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"},
-				},
+				Mounts:    []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 			},
 		},
 	}
@@ -2154,23 +1811,14 @@ func TestBuildManagedAppChildObjectsIncludesSharedProjectRWXPersistentStorage(t 
 				Mode:          model.AppPersistentStorageModeSharedProjectRWX,
 				StorageSize:   "20Gi",
 				SharedSubPath: "sessions/session-123",
-				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/workspace",
-					},
-				},
+				Mounts:        []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 			},
 		},
 	}
 	managed := ManagedAppObject{
 		APIVersion: ManagedAppAPIVersion,
 		Kind:       ManagedAppKind,
-		Metadata: ManagedAppMeta{
-			Name:      "demo",
-			Namespace: NamespaceForTenant(app.TenantID),
-			UID:       "uid-demo",
-		},
+		Metadata:   ManagedAppMeta{Name: "demo", Namespace: NamespaceForTenant(app.TenantID), UID: "uid-demo"},
 	}
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
@@ -2238,23 +1886,14 @@ func TestBuildManagedAppChildObjectsIncludesMovableRWOPersistentStorage(t *testi
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageSize:      "20Gi",
 				StorageClassName: "fast-rwo",
-				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/workspace",
-					},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 			},
 		},
 	}
 	managed := ManagedAppObject{
 		APIVersion: ManagedAppAPIVersion,
 		Kind:       ManagedAppKind,
-		Metadata: ManagedAppMeta{
-			Name:      "demo",
-			Namespace: NamespaceForTenant(app.TenantID),
-			UID:       "uid-demo",
-		},
+		Metadata:   ManagedAppMeta{Name: "demo", Namespace: NamespaceForTenant(app.TenantID), UID: "uid-demo"},
 	}
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
@@ -2287,15 +1926,8 @@ func TestBuildManagedAppChildObjectsKeepsSharedProjectRWXInitForComplexPersisten
 				StorageSize:   "20Gi",
 				SharedSubPath: "sessions/session-123",
 				Mounts: []model.AppPersistentStorageMount{
-					{
-						Kind:        model.AppPersistentStorageMountKindFile,
-						Path:        "/home/api.yaml",
-						SeedContent: "providers: []\n",
-					},
-					{
-						Kind: model.AppPersistentStorageMountKindDirectory,
-						Path: "/workspace",
-					},
+					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"},
+					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"},
 				},
 			},
 		},
@@ -2303,11 +1935,7 @@ func TestBuildManagedAppChildObjectsKeepsSharedProjectRWXInitForComplexPersisten
 	managed := ManagedAppObject{
 		APIVersion: ManagedAppAPIVersion,
 		Kind:       ManagedAppKind,
-		Metadata: ManagedAppMeta{
-			Name:      "demo",
-			Namespace: NamespaceForTenant(app.TenantID),
-			UID:       "uid-demo",
-		},
+		Metadata:   ManagedAppMeta{Name: "demo", Namespace: NamespaceForTenant(app.TenantID), UID: "uid-demo"},
 	}
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
@@ -2340,24 +1968,9 @@ func TestBuildAppObjectsUsesBackingServicesWithoutDuplicatingLegacyInlinePostgre
 			Ports:     []int{8000},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"DB_HOST": "override-db.internal",
-				"APP_ENV": "prod",
-			},
-			Files: []model.AppFile{
-				{
-					Path:    "/home/api.yaml",
-					Content: "providers: []",
-					Secret:  true,
-					Mode:    0o600,
-				},
-			},
-			Postgres: &model.AppPostgresSpec{
-				Database:    "legacy",
-				User:        "legacy",
-				Password:    "legacy-secret",
-				ServiceName: "legacy-postgres",
-			},
+			Env:       map[string]string{"DB_HOST": "override-db.internal", "APP_ENV": "prod"},
+			Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
+			Postgres:  &model.AppPostgresSpec{Database: "legacy", User: "legacy", Password: "legacy-secret", ServiceName: "legacy-postgres"},
 		},
 		BackingServices: []model.BackingService{
 			{
@@ -2369,14 +1982,7 @@ func TestBuildAppObjectsUsesBackingServicesWithoutDuplicatingLegacyInlinePostgre
 				Type:        model.BackingServiceTypePostgres,
 				Provisioner: model.BackingServiceProvisionerManaged,
 				Status:      model.BackingServiceStatusActive,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						Database:    "uniapi",
-						User:        "root",
-						Password:    "secret",
-						ServiceName: "sample-api-demo-postgres",
-					},
-				},
+				Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "uniapi", User: "root", Password: "secret", ServiceName: "sample-api-demo-postgres"}},
 			},
 		},
 		Bindings: []model.ServiceBinding{
@@ -2403,42 +2009,24 @@ func TestBuildAppObjectsUsesBackingServicesWithoutDuplicatingLegacyInlinePostgre
 
 	appDeployment := objects[5]
 	appLabels := appDeployment["metadata"].(map[string]any)["labels"].(map[string]string)
-	if appLabels[FugueLabelAppID] != "app_demo" {
-		t.Fatalf("expected app id label %q, got %#v", "app_demo", appLabels[FugueLabelAppID])
-	}
-	if appLabels[FugueLabelTenantID] != "tenant_demo" {
-		t.Fatalf("expected tenant id label %q, got %#v", "tenant_demo", appLabels[FugueLabelTenantID])
-	}
-	if appLabels[FugueLabelProjectID] != "project_demo" {
-		t.Fatalf("expected project id label %q, got %#v", "project_demo", appLabels[FugueLabelProjectID])
-	}
+	testkit.Requiref(t, appLabels[FugueLabelAppID] == "app_demo", "expected app id label %q, got %#v", "app_demo", appLabels[FugueLabelAppID])
+	testkit.Requiref(t, appLabels[FugueLabelTenantID] == "tenant_demo", "expected tenant id label %q, got %#v", "tenant_demo", appLabels[FugueLabelTenantID])
+	testkit.Requiref(t, appLabels[FugueLabelProjectID] == "project_demo", "expected project id label %q, got %#v", "project_demo", appLabels[FugueLabelProjectID])
 	appTemplate := appDeployment["spec"].(map[string]any)["template"].(map[string]any)
 	appPodSpec := appTemplate["spec"].(map[string]any)
 	envObjects := appPodSpec["containers"].([]map[string]any)[0]["env"].([]map[string]any)
-	if got := envValue(envObjects, "DB_HOST"); got != "override-db.internal" {
-		t.Fatalf("expected DB_HOST override from app env, got %q", got)
-	}
-	if got := envValue(envObjects, "DB_USER"); got != "root" {
-		t.Fatalf("expected DB_USER from binding env, got %q", got)
-	}
-	if got := envValue(envObjects, "APP_ENV"); got != "prod" {
-		t.Fatalf("expected APP_ENV=prod, got %q", got)
-	}
+	testkit.Equal(t, envValue(envObjects, "DB_HOST"), "override-db.internal", "expected DB_HOST override from app env, got")
+	testkit.Equal(t, envValue(envObjects, "DB_USER"), "root", "expected DB_USER from binding env, got")
+	testkit.Equal(t, envValue(envObjects, "APP_ENV"), "prod", "expected APP_ENV=prod, got")
 
 	postgresCluster := objects[4]
 	if got := postgresCluster["metadata"].(map[string]any)["name"]; got != "sample-api-demo-postgres" {
 		t.Fatalf("expected managed backing service resource name, got %#v", got)
 	}
 	postgresLabels := postgresCluster["metadata"].(map[string]any)["labels"].(map[string]string)
-	if postgresLabels[FugueLabelBackingServiceID] != "service_demo" {
-		t.Fatalf("expected backing service id label %q, got %#v", "service_demo", postgresLabels[FugueLabelBackingServiceID])
-	}
-	if postgresLabels[FugueLabelOwnerAppID] != "app_demo" {
-		t.Fatalf("expected owner app id label %q, got %#v", "app_demo", postgresLabels[FugueLabelOwnerAppID])
-	}
-	if postgresLabels[FugueLabelBackingServiceType] != model.BackingServiceTypePostgres {
-		t.Fatalf("expected backing service type label %q, got %#v", model.BackingServiceTypePostgres, postgresLabels[FugueLabelBackingServiceType])
-	}
+	testkit.Requiref(t, postgresLabels[FugueLabelBackingServiceID] == "service_demo", "expected backing service id label %q, got %#v", "service_demo", postgresLabels[FugueLabelBackingServiceID])
+	testkit.Requiref(t, postgresLabels[FugueLabelOwnerAppID] == "app_demo", "expected owner app id label %q, got %#v", "app_demo", postgresLabels[FugueLabelOwnerAppID])
+	testkit.Requiref(t, postgresLabels[FugueLabelBackingServiceType] == model.BackingServiceTypePostgres, "expected backing service type label %q, got %#v", model.BackingServiceTypePostgres, postgresLabels[FugueLabelBackingServiceType])
 
 	clusterSpec := postgresCluster["spec"].(map[string]any)
 	storage := clusterSpec["storage"].(map[string]any)
@@ -2453,12 +2041,7 @@ func TestBuildManagedPostgresObjectsUseStableSelectors(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "sample-api-demo",
-		Spec: model.AppSpec{
-			Image:     "registry.fugue.pro/fugue-apps/sample-api:git-abc123",
-			Ports:     []int{8000},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:      model.AppSpec{Image: "registry.fugue.pro/fugue-apps/sample-api:git-abc123", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_demo"},
 		BackingServices: []model.BackingService{
 			{
 				ID:          "service_demo",
@@ -2469,24 +2052,10 @@ func TestBuildManagedPostgresObjectsUseStableSelectors(t *testing.T) {
 				Type:        model.BackingServiceTypePostgres,
 				Provisioner: model.BackingServiceProvisionerManaged,
 				Status:      model.BackingServiceStatusActive,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						Database:    "uniapi",
-						User:        "root",
-						Password:    "secret",
-						ServiceName: "sample-api-demo-postgres",
-					},
-				},
+				Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "uniapi", User: "root", Password: "secret", ServiceName: "sample-api-demo-postgres"}},
 			},
 		},
-		Bindings: []model.ServiceBinding{
-			{
-				ID:        "binding_demo",
-				TenantID:  "tenant_demo",
-				AppID:     "app_demo",
-				ServiceID: "service_demo",
-			},
-		},
+		Bindings: []model.ServiceBinding{{ID: "binding_demo", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_demo"}},
 	}
 
 	objects := buildAppObjects(app, SchedulingConstraints{})
@@ -2568,29 +2137,16 @@ func TestManagedBackingServiceDeploymentsUseCNPGCluster(t *testing.T) {
 				},
 			},
 		},
-		Bindings: []model.ServiceBinding{
-			{
-				ID:        "binding_demo",
-				TenantID:  "tenant_demo",
-				AppID:     "app_demo",
-				ServiceID: "service_demo",
-			},
-		},
+		Bindings: []model.ServiceBinding{{ID: "binding_demo", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_demo"}},
 	}
 
 	deployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
 	testkit.Requiref(t, len(deployments) == 1, "expected one managed backing service deployment, got %d", len(deployments))
-	if deployments[0].ResourceKind != CloudNativePGClusterKind {
-		t.Fatalf("expected CNPG cluster resource kind, got %q", deployments[0].ResourceKind)
-	}
-	if deployments[0].ResourceName != "managed-postgres-demo-postgres" {
-		t.Fatalf("unexpected resource name %q", deployments[0].ResourceName)
-	}
+	testkit.Requiref(t, deployments[0].ResourceKind == CloudNativePGClusterKind, "expected CNPG cluster resource kind, got %q", deployments[0].ResourceKind)
+	testkit.Requiref(t, deployments[0].ResourceName == "managed-postgres-demo-postgres", "unexpected resource name %q", deployments[0].ResourceName)
 	testkit.Require(t, deployments[0].RuntimeKey != "", "expected runtime key for CNPG cluster")
 	testkit.Require(t, !deployments[0].Suspended, "expected active managed postgres deployment")
-	if deployments[0].DesiredInstances != 1 {
-		t.Fatalf("expected desired instances 1, got %d", deployments[0].DesiredInstances)
-	}
+	testkit.Requiref(t, deployments[0].DesiredInstances == 1, "expected desired instances 1, got %d", deployments[0].DesiredInstances)
 }
 
 func TestBuildPostgresClusterAnnotationsDeclareHibernationState(t *testing.T) {
@@ -2606,10 +2162,7 @@ func TestBuildPostgresClusterAnnotationsDeclareHibernationState(t *testing.T) {
 		t.Fatalf("expected suspended postgres annotation %q, got %q", CloudNativePGHibernationOn, got)
 	}
 
-	withRebalanceHold := buildPostgresClusterAnnotations(model.AppPostgresSpec{
-		Suspended:                        true,
-		PrimaryPlacementPendingRebalance: true,
-	})
+	withRebalanceHold := buildPostgresClusterAnnotations(model.AppPostgresSpec{Suspended: true, PrimaryPlacementPendingRebalance: true})
 	if got := withRebalanceHold[CloudNativePGHibernationAnno]; got != CloudNativePGHibernationOn {
 		t.Fatalf("expected hibernation annotation to survive placement hold, got %q", got)
 	}
@@ -2617,18 +2170,8 @@ func TestBuildPostgresClusterAnnotationsDeclareHibernationState(t *testing.T) {
 		t.Fatalf("expected placement reconciliation hold %q, got %q", CloudNativePGReconcilePodSpecHold, got)
 	}
 
-	activeObject := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, model.AppPostgresSpec{
-		Database:    "demo",
-		User:        "demo",
-		ServiceName: "demo-postgres",
-		Instances:   1,
-	}, nil)
-	legacyObject := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, model.AppPostgresSpec{
-		Database:    "demo",
-		User:        "demo",
-		ServiceName: "demo-postgres",
-		Instances:   1,
-	}, nil)
+	activeObject := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, model.AppPostgresSpec{Database: "demo", User: "demo", ServiceName: "demo-postgres", Instances: 1}, nil)
+	legacyObject := buildPostgresClusterObject("tenant-demo", "demo-secret", "demo-postgres", nil, model.AppPostgresSpec{Database: "demo", User: "demo", ServiceName: "demo-postgres", Instances: 1}, nil)
 	delete(legacyObject["metadata"].(map[string]any), "annotations")
 	if activeKey, legacyKey := managedDeploymentRuntimeKey(activeObject), managedDeploymentRuntimeKey(legacyObject); activeKey != legacyKey {
 		t.Fatalf("expected explicit active off state to preserve historical runtime key, active=%q legacy=%q", activeKey, legacyKey)
@@ -2647,24 +2190,15 @@ func TestManagedBackingServiceDeploymentsCarrySuspendedDesiredState(t *testing.T
 			Name:        "demo-postgres",
 			Type:        model.BackingServiceTypePostgres,
 			Provisioner: model.BackingServiceProvisionerManaged,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-				ServiceName: "demo-postgres",
-				Instances:   3,
-				Suspended:   true,
-			}},
+			Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "demo-postgres", Instances: 3, Suspended: true}},
 		}},
-		Bindings: []model.ServiceBinding{{
-			AppID:     "app_suspended",
-			ServiceID: "service_postgres",
-		}},
+		Bindings: []model.ServiceBinding{{AppID: "app_suspended", ServiceID: "service_postgres"}},
 	}
 
 	deployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
 	testkit.Requiref(t, len(deployments) == 1, "expected one managed postgres deployment, got %d", len(deployments))
 	testkit.Require(t, deployments[0].Suspended, "expected suspended desired state on rollout target")
-	if deployments[0].DesiredInstances != 3 {
-		t.Fatalf("expected desired instances 3, got %d", deployments[0].DesiredInstances)
-	}
+	testkit.Requiref(t, deployments[0].DesiredInstances == 3, "expected desired instances 3, got %d", deployments[0].DesiredInstances)
 	suspendedRuntimeKey := deployments[0].RuntimeKey
 	app.BackingServices[0].Spec.Postgres.Suspended = false
 	activeDeployments := ManagedBackingServiceDeployments(app, SchedulingConstraints{})
@@ -2678,12 +2212,9 @@ func TestBuildWorkspaceReplicationSourceObject(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{},
-			VolumeReplication: &model.AppVolumeReplicationSpec{
-				Mode:     model.AppVolumeReplicationModeScheduled,
-				Schedule: "*/10 * * * *",
-			},
+			RuntimeID:         "runtime_demo",
+			Workspace:         &model.AppWorkspaceSpec{},
+			VolumeReplication: &model.AppVolumeReplicationSpec{Mode: model.AppVolumeReplicationModeScheduled, Schedule: "*/10 * * * *"},
 		},
 	}
 
@@ -2717,11 +2248,9 @@ func TestBuildWorkspaceReplicationSourceObjectSupportsManualMode(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{},
-			VolumeReplication: &model.AppVolumeReplicationSpec{
-				Mode: model.AppVolumeReplicationModeManual,
-			},
+			RuntimeID:         "runtime_demo",
+			Workspace:         &model.AppWorkspaceSpec{},
+			VolumeReplication: &model.AppVolumeReplicationSpec{Mode: model.AppVolumeReplicationModeManual},
 		},
 	}
 
@@ -2738,23 +2267,12 @@ func TestBuildWorkspaceReplicationSourceObjectSupportsManualMode(t *testing.T) {
 
 func TestMergedRuntimeEnvRepairsLegacyManagedPostgresBindingHost(t *testing.T) {
 	app := model.App{
-		Spec: model.AppSpec{
-			Env: map[string]string{
-				"APP_ENV": "prod",
-			},
-		},
+		Spec: model.AppSpec{Env: map[string]string{"APP_ENV": "prod"}},
 		BackingServices: []model.BackingService{
 			{
 				ID:   "service_demo",
 				Type: model.BackingServiceTypePostgres,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						Database:    "demo",
-						User:        "root",
-						Password:    "secret",
-						ServiceName: "demo-postgres",
-					},
-				},
+				Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret", ServiceName: "demo-postgres"}},
 			},
 		},
 		Bindings: []model.ServiceBinding{
@@ -2807,16 +2325,9 @@ func TestBuildAppObjectsIncludesRestrictedNetworkPolicy(t *testing.T) {
 					Mode:                model.AppNetworkPolicyModeRestricted,
 					AllowDNS:            true,
 					AllowPublicInternet: true,
-					AllowApps: []model.AppNetworkPolicyAppPeer{
-						{AppID: "app_gateway", Ports: []int{8080}},
-					},
+					AllowApps:           []model.AppNetworkPolicyAppPeer{{AppID: "app_gateway", Ports: []int{8080}}},
 				},
-				Ingress: &model.AppNetworkPolicyDirectionSpec{
-					Mode: model.AppNetworkPolicyModeRestricted,
-					AllowApps: []model.AppNetworkPolicyAppPeer{
-						{AppID: "app_gateway", Ports: []int{7777}},
-					},
-				},
+				Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted, AllowApps: []model.AppNetworkPolicyAppPeer{{AppID: "app_gateway", Ports: []int{7777}}}},
 			},
 		},
 	}
@@ -2877,10 +2388,7 @@ func TestBuildAppObjectsIncludesRestrictedNetworkPolicy(t *testing.T) {
 		t.Fatalf("expected session ingress port 7777, got %#v", got)
 	}
 
-	apiIngress := networkPolicyIngressRuleByPodSelector(t, ingress, map[string]string{
-		"app.kubernetes.io/component": "api",
-		"app.kubernetes.io/name":      "fugue",
-	})
+	apiIngress := networkPolicyIngressRuleByPodSelector(t, ingress, map[string]string{"app.kubernetes.io/component": "api", "app.kubernetes.io/name": "fugue"})
 	apiFrom := apiIngress["from"].([]map[string]any)
 	if _, ok := apiFrom[0]["namespaceSelector"].(map[string]any); !ok {
 		t.Fatalf("expected Fugue API ingress to use a cross-namespace selector, got %#v", apiFrom[0])
@@ -2895,19 +2403,11 @@ func TestBuildAppObjectsNetworkPolicyAllowsSSHFront(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "session",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/session:ssh",
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			SSH: &model.AppSSHSpec{
-				Enabled:        true,
-				TargetPort:     2222,
-				AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"},
-			},
-			NetworkPolicy: &model.AppNetworkPolicySpec{
-				Ingress: &model.AppNetworkPolicyDirectionSpec{
-					Mode: model.AppNetworkPolicyModeRestricted,
-				},
-			},
+			Image:         "ghcr.io/example/session:ssh",
+			Replicas:      1,
+			RuntimeID:     "runtime_demo",
+			SSH:           &model.AppSSHSpec{Enabled: true, TargetPort: 2222, AuthorizedKeys: []string{"ssh-ed25519 AQIDBAUGBwg= laptop"}},
+			NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
 		},
 	}
 
@@ -2915,9 +2415,7 @@ func TestBuildAppObjectsNetworkPolicyAllowsSSHFront(t *testing.T) {
 	networkPolicy := firstObjectByKind(t, objects, "NetworkPolicy")
 	spec := networkPolicy["spec"].(map[string]any)
 	ingress := spec["ingress"].([]map[string]any)
-	sshRule := networkPolicyIngressRuleByPodSelector(t, ingress, map[string]string{
-		"app.kubernetes.io/component": "fugue-ssh-front",
-	})
+	sshRule := networkPolicyIngressRuleByPodSelector(t, ingress, map[string]string{"app.kubernetes.io/component": "fugue-ssh-front"})
 	ports := sshRule["ports"].([]map[string]any)
 	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 2222), "expected ssh-front ingress port 2222, got %#v", ports)
 	from := sshRule["from"].([]map[string]any)
@@ -2939,22 +2437,12 @@ func TestBuildAppObjectsNetworkPolicyAllowsBackingPostgres(t *testing.T) {
 		ProjectID: "project_demo",
 		Name:      "sample-api-demo",
 		Spec: model.AppSpec{
-			Image:     "registry.fugue.pro/fugue-apps/sample-api:git-abc123",
-			Ports:     []int{8000},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Postgres: &model.AppPostgresSpec{
-				Database:    "uniapi",
-				User:        "root",
-				Password:    "secret",
-				ServiceName: "sample-api-demo-postgres",
-			},
-			NetworkPolicy: &model.AppNetworkPolicySpec{
-				Egress: &model.AppNetworkPolicyDirectionSpec{
-					Mode:                 model.AppNetworkPolicyModeRestricted,
-					AllowBackingServices: true,
-				},
-			},
+			Image:         "registry.fugue.pro/fugue-apps/sample-api:git-abc123",
+			Ports:         []int{8000},
+			Replicas:      1,
+			RuntimeID:     "runtime_demo",
+			Postgres:      &model.AppPostgresSpec{Database: "uniapi", User: "root", Password: "secret", ServiceName: "sample-api-demo-postgres"},
+			NetworkPolicy: &model.AppNetworkPolicySpec{Egress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted, AllowBackingServices: true}},
 		},
 	}
 
@@ -2962,10 +2450,7 @@ func TestBuildAppObjectsNetworkPolicyAllowsBackingPostgres(t *testing.T) {
 	networkPolicy := firstObjectByKind(t, objects, "NetworkPolicy")
 	spec := networkPolicy["spec"].(map[string]any)
 	egress := spec["egress"].([]map[string]any)
-	postgresEgress := networkPolicyRuleByPodSelector(t, egress, map[string]string{
-		"cnpg.io/cluster":      "sample-api-demo-postgres",
-		"cnpg.io/instanceRole": "primary",
-	})
+	postgresEgress := networkPolicyRuleByPodSelector(t, egress, map[string]string{"cnpg.io/cluster": "sample-api-demo-postgres", "cnpg.io/instanceRole": "primary"})
 	postgresPorts := postgresEgress["ports"].([]map[string]any)
 	testkit.Requiref(t, !(len(postgresPorts) != 1 || postgresPorts[0]["port"] != 5432), "expected backing postgres egress port 5432, got %#v", postgresPorts)
 }
@@ -2977,18 +2462,12 @@ func TestBuildAppObjectsNetworkPolicyAllowsInjectedAppObservabilityEndpoint(t *t
 		ProjectID: "project_demo",
 		Name:      "observed-demo",
 		Spec: model.AppSpec{
-			Image:     "registry.fugue.pro/fugue-apps/observed:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"FUGUE_OBSERVABILITY_ENDPOINT": "http://fugue-fugue-telemetry-agent.fugue-system.svc.cluster.local:7834",
-			},
-			NetworkPolicy: &model.AppNetworkPolicySpec{
-				Egress: &model.AppNetworkPolicyDirectionSpec{
-					Mode: model.AppNetworkPolicyModeRestricted,
-				},
-			},
+			Image:         "registry.fugue.pro/fugue-apps/observed:latest",
+			Ports:         []int{8080},
+			Replicas:      1,
+			RuntimeID:     "runtime_demo",
+			Env:           map[string]string{"FUGUE_OBSERVABILITY_ENDPOINT": "http://fugue-fugue-telemetry-agent.fugue-system.svc.cluster.local:7834"},
+			NetworkPolicy: &model.AppNetworkPolicySpec{Egress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
 		},
 	}
 
@@ -2997,12 +2476,8 @@ func TestBuildAppObjectsNetworkPolicyAllowsInjectedAppObservabilityEndpoint(t *t
 	spec := networkPolicy["spec"].(map[string]any)
 	egress := spec["egress"].([]map[string]any)
 
-	telemetryEgress := networkPolicyRuleByPodSelector(t, egress, map[string]string{
-		"app.kubernetes.io/component": "telemetry-agent",
-	})
-	telemetryTarget := networkPolicyTargetWithPodSelector(t, telemetryEgress, map[string]string{
-		"app.kubernetes.io/component": "telemetry-agent",
-	})
+	telemetryEgress := networkPolicyRuleByPodSelector(t, egress, map[string]string{"app.kubernetes.io/component": "telemetry-agent"})
+	telemetryTarget := networkPolicyTargetWithPodSelector(t, telemetryEgress, map[string]string{"app.kubernetes.io/component": "telemetry-agent"})
 	namespaceSelector := telemetryTarget["namespaceSelector"].(map[string]any)["matchLabels"].(map[string]string)
 	if got := namespaceSelector["kubernetes.io/metadata.name"]; got != "fugue-system" {
 		t.Fatalf("expected telemetry egress to target fugue-system, got %#v", namespaceSelector)
@@ -3395,10 +2870,7 @@ func TestStoppedDurableWorkloadScalesAllReplicaSetsWithoutSurge(t *testing.T) {
 		ID: "app_demo", TenantID: "tenant_demo", Name: "demo",
 		Spec: model.AppSpec{
 			Image: "registry.example/app:stable", Replicas: 0, Ports: []int{8080},
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:   model.AppPersistentStorageModeMovableRWO,
-				Mounts: []model.AppPersistentStorageMount{{Path: "/state"}},
-			},
+			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO, Mounts: []model.AppPersistentStorageMount{{Path: "/state"}}},
 		},
 	}
 	for _, policy := range []string{"", model.AppStorageWriterPolicyExclusive} {

@@ -23,37 +23,23 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 	stateStore.ConfigureDataBlobDir(blobDir)
 	mustNoErr(t, stateStore.Init())
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace"})
-	mustNoErr(t, err)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace"}))(t)
 	liveDigest := testDataDigest("live")
 	orphanDigest := testDataDigest("orphan")
-	if _, err := stateStore.WriteDataBlob(liveDigest, strings.NewReader("live")); err != nil {
-		t.Fatalf("write live blob: %v", err)
-	}
-	if _, err := stateStore.WriteDataBlob(orphanDigest, strings.NewReader("orphan")); err != nil {
-		t.Fatalf("write orphan blob: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.WriteDataBlob(liveDigest, strings.NewReader("live"))), "write live blob")
+	testkit.NoErr(t, testkit.Err(stateStore.WriteDataBlob(orphanDigest, strings.NewReader("orphan"))), "write orphan blob")
 	old := time.Now().Add(-10 * 24 * time.Hour)
 	mustNoErr(t, touchDataBlob(blobDir, liveDigest, old))
 	mustNoErr(t, touchDataBlob(blobDir, orphanDigest, old))
-	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
-		Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "live.txt",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         4,
-			SHA256:       liveDigest,
-		}}}),
-	})
-	mustNoErr(t, err)
+		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}}),
+	})))
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
-	dryRun, err := server.sweepDataWorkspaceGC(nil, workspace, 7, true)
-	mustNoErr(t, err)
+	dryRun := testkit.Must(server.sweepDataWorkspaceGC(nil, workspace, 7, true))(t)
 	testkit.Requiref(t, !(dryRun.Deleted != 0 || len(dryRun.Candidates) != 1 || dryRun.Candidates[0].Key != orphanDigest), "unexpected dry-run result: %+v", dryRun)
-	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
-	mustNoErr(t, err)
+	result := testkit.Must(server.sweepDataWorkspaceGC(nil, workspace, 7, false))(t)
 	testkit.Requiref(t, result.Deleted == 1, "expected one deleted blob, got %+v", result)
 	testkit.Require(t, stateStore.DataBlobExists(liveDigest), "live blob was deleted")
 	testkit.Require(t, !stateStore.DataBlobExists(orphanDigest), "orphan blob was not deleted")
@@ -98,41 +84,26 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	defer targetServer.Close()
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
-	sourceBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "old-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "auto", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	mustNoErr(t, err)
-	targetBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "new-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: targetServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	mustNoErr(t, err)
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID})
-	mustNoErr(t, err)
-	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
+	sourceBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "old-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "auto", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
+	targetBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "new-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: targetServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID}))(t)
+	transfer := testkit.Must(stateStore.StartDataBackendMigration(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		Direction:   model.DataTransferDirectionMigrate,
 		Status:      model.DataTransferStatusRunning,
 		Source:      sourceBackend.ID,
 		Target:      targetBackend.ID,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	transfer.Status = model.DataTransferStatusCompleted
-	if _, err := stateStore.CompleteDataBackendMigration(workspace, transfer, true, nil); err != nil {
-		t.Fatalf("complete migration transfer: %v", err)
-	}
-	workspace, err = stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false)
-	mustNoErr(t, err)
-	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteDataBackendMigration(workspace, transfer, true, nil)), "complete migration transfer")
+	workspace = testkit.Must(stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
-		Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "live.txt",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         4,
-			SHA256:       liveDigest,
-		}}}),
-	})
-	mustNoErr(t, err)
+		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "live.txt", Kind: model.DataManifestEntryKindFile, Size: 4, SHA256: liveDigest}}}),
+	})))
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
-	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
-	mustNoErr(t, err)
+	result := testkit.Must(server.sweepDataWorkspaceGC(nil, workspace, 7, false))(t)
 	testkit.Requiref(t, !(!deletedOldBackend || result.Deleted != 1 || len(result.Candidates) != 1 || result.Candidates[0].Reason != "old-backend-unreferenced"), "expected old backend orphan deletion, deleted=%t result=%+v", deletedOldBackend, result)
 	testkit.Requiref(t, result.Candidates[0].Key == orphanKey, "expected orphan key candidate, got %+v", result.Candidates)
 }

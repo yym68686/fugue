@@ -26,9 +26,7 @@ func TestHeldWorkerFinalObservationUsesSameFrozenMembersAsActivation(t *testing.
 	workload, _ := json.Marshal(w)
 	pods, _ := json.Marshal(corev1.PodList{Items: []corev1.Pod{good, old}})
 	// Existing generic final observation still counts the retained old member.
-	if _, err := parseObservation(workload, pods, release); err == nil {
-		t.Fatal("fixture does not reproduce the mixed retained slot")
-	}
+	testkit.WantErr(t, testkit.Err(parseObservation(workload, pods, release)), "fixture does not reproduce the mixed retained slot")
 	cluster := &kubectlCluster{edgeCohorts: map[string]edgecohort.Snapshot{group: {Group: group, Expected: 1, Suspended: map[string]bool{"limited": true}}}}
 	filtered, count, err := cluster.edgeObservationMembers(release, workload, pods)
 	testkit.Require(t, !(err != nil || count == nil || *count != 1), count, err)

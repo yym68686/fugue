@@ -19,9 +19,7 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backups/runs":
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
-			if body["wait"] != false {
-				t.Fatalf("expected CLI wait to send wait=false to API, got %+v", body)
-			}
+			testkit.Requiref(t, body["wait"] == false, "expected CLI wait to send wait=false to API, got %+v", body)
 			mu.Lock()
 			postSeen = true
 			mu.Unlock()
@@ -40,13 +38,12 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--color", "never",
 		"admin", "backup", "run", "--wait",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Require(t, postSeen, "expected backup run POST")

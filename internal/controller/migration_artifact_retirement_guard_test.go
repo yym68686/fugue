@@ -20,19 +20,11 @@ func migrationArtifactGuardFixture(t *testing.T) (*store.Store, model.App, model
 	tenant := mustCreateTenant(t, s, "migration-retirement")
 	project := mustCreateProject(t, s, tenant.ID, "project", "")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/app:v1"
-	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{
-		Image: imageRef, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-	})
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil)
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil))(t)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
-	op, err := s.CreateOperation(model.Operation{
-		TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID,
-		TargetRuntimeID: target.ID, DesiredSpec: &desired,
-	})
-	mustNoErr(t, err)
+	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired}))(t)
 	return s, app, op
 }
 
@@ -63,42 +55,27 @@ func TestManagedImageRetentionStopsBeforeMigrationCutover(t *testing.T) {
 
 func TestDistributedRetentionStopsBeforeMigrationCutover(t *testing.T) {
 	s, app, _ := migrationArtifactGuardFixture(t)
-	svc := &Service{
-		Store:  s,
-		Config: config.ControllerConfig{ImageStoreMode: "distributed"},
-	}
-	plan, err := svc.reconcileDistributedImageRetentionForApp(context.Background(), app, nil, nil)
-	mustNoErr(t, err)
+	svc := &Service{Store: s, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
+	plan := testkit.Must(svc.reconcileDistributedImageRetentionForApp(context.Background(), app, nil, nil))(t)
 	testkit.Requiref(t, !(plan.AppID != app.ID || len(plan.DropImageIDs) != 0), "unexpected retention plan while migration is pending: %+v", plan)
 }
 
 func TestImageCachePruneProtectsPendingMigrationImage(t *testing.T) {
 	s, app, _ := migrationArtifactGuardFixture(t)
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if _, err := s.UpsertImage(model.Image{
+	testkit.NoErr(t, testkit.Err(s.UpsertImage(model.Image{
 		TenantID: app.TenantID, AppID: "historical-image-owner",
 		ImageRef: app.Spec.Image, CanonicalDigest: digest,
 		LifecycleState: model.ImageLifecycleDeleted,
-	}); err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	})), "upsert image")
 	created := nowUTCForMigrationGuardTest().Add(-48 * time.Hour)
-	if _, err := s.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
-		ManifestCount: 1, ObservedAt: nowUTCForMigrationGuardTest(),
-	}, []model.ImageCacheManifest{{
+	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", ManifestCount: 1, ObservedAt: nowUTCForMigrationGuardTest()}, []model.ImageCacheManifest{{
 		Repo: "fugue-apps/app", Target: "v1", Digest: digest,
 		CreatedAtObserved: &created, LastSeenAt: nowUTCForMigrationGuardTest(), Present: true,
-	}}); err != nil {
-		t.Fatalf("upsert cache inventory: %v", err)
-	}
+	}})), "upsert cache inventory")
 	svc := &Service{Store: s, Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: 0}}
-	protected, err := svc.controllerImageCacheProtectedSet(context.Background())
-	mustNoErr(t, err)
-	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), model.ImageCacheNodeInventory{
-		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
-	}, protected, model.ImageCachePruneModeObserve)
-	mustNoErr(t, err)
+	protected := testkit.Must(svc.controllerImageCacheProtectedSet(context.Background()))(t)
+	plan := testkit.Must(svc.computeControllerImageCachePrunePlan(context.Background(), model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1"}, protected, model.ImageCachePruneModeObserve))(t)
 	testkit.Requiref(t, !(len(plan.Candidates) != 0 || len(plan.ProtectedManifests) != 1 || plan.ProtectedManifests[0].SkipReason != "migration_cutover_pending"), "pending migration image was not protected: %+v", plan)
 }
 

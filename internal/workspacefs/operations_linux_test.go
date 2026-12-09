@@ -57,17 +57,13 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 
 	// Unlink hardlink, then verify DeletePath removes symlink itself without deleting target.
 	testkit.NoErr(t, DeletePath(root, "escape-link", false, nil), "DeletePath symlink")
-	if _, err := os.Stat(outside); err != nil {
-		t.Fatalf("outside file should remain intact after deleting symlink: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(outside)), "outside file should remain intact after deleting symlink")
 	testkit.NoErr(t, DeletePath(root, "hardlink.txt", false, nil), "DeletePath hardlink")
 
 	// Mkdir & recursive delete.
 	dirEntry, err := CreateDir(root, "assets/sub", 0o750, true, nil)
 	testkit.Requiref(t, !(err != nil || dirEntry.Mode != 0o750), "CreateDir: %+v err=%v", dirEntry, err)
-	if _, err := WriteFile(root, "assets/sub/item.txt", []byte("ok"), 0o644, false, nil); err != nil {
-		t.Fatalf("WriteFile nested: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(WriteFile(root, "assets/sub/item.txt", []byte("ok"), 0o644, false, nil)), "WriteFile nested")
 	if err := DeletePath(root, "assets", false, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for non-empty dir without recursive, got %v", err)
 	}
@@ -101,13 +97,7 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	}
 
 	// Read via ServeOnce.
-	readReq := HelperRequest{
-		Operation:    OpRead,
-		RootPath:     dir,
-		RelativePath: "sub/doc.txt",
-		Reserved:     reserved,
-		MaxBytes:     100,
-	}
+	readReq := HelperRequest{Operation: OpRead, RootPath: dir, RelativePath: "sub/doc.txt", Reserved: reserved, MaxBytes: 100}
 	hdr, _ = json.Marshal(readReq)
 	in.Reset()
 	out.Reset()
@@ -115,27 +105,17 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	in.WriteByte('\n')
 	testkit.NoErr(t, ServeOnce(&in, &out), "ServeOnce read")
 	nl := bytes.IndexByte(out.Bytes(), '\n')
-	if nl < 0 {
-		t.Fatalf("missing response header newline: %q", out.String())
-	}
+	testkit.Requiref(t, nl >= 0, "missing response header newline: %q", out.String())
 	resp = HelperResponse{}
 	if err := json.Unmarshal(out.Bytes()[:nl], &resp); err != nil || !resp.OK || resp.ContentLen != 5 {
 		t.Fatalf("unexpected read header: %+v (%v)", resp, err)
 	}
-	if got := string(out.Bytes()[nl+1:]); got != "hello" {
-		t.Fatalf("unexpected read body: %q", got)
-	}
+	testkit.Equal(t, string(out.Bytes()[nl+1:]), "hello", "unexpected read body")
 
 	// Direct file mount read & write.
 	directFile := filepath.Join(dir, "config.yaml")
 	testkit.NoErr(t, os.WriteFile(directFile, []byte("a: 1\n"), 0o644))
-	readDirect := HelperRequest{
-		Operation:    OpRead,
-		RootPath:     directFile,
-		RootIsFile:   true,
-		RelativePath: ".",
-		MaxBytes:     100,
-	}
+	readDirect := HelperRequest{Operation: OpRead, RootPath: directFile, RootIsFile: true, RelativePath: ".", MaxBytes: 100}
 	hdr, _ = json.Marshal(readDirect)
 	in.Reset()
 	out.Reset()
@@ -143,7 +123,5 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	in.WriteByte('\n')
 	testkit.NoErr(t, ServeOnce(&in, &out), "ServeOnce direct read")
 	nl = bytes.IndexByte(out.Bytes(), '\n')
-	if got := string(out.Bytes()[nl+1:]); got != "a: 1\n" {
-		t.Fatalf("unexpected direct file read: %q", got)
-	}
+	testkit.Equal(t, string(out.Bytes()[nl+1:]), "a: 1\n", "unexpected direct file read")
 }

@@ -20,21 +20,11 @@ func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *t
 	}
 	node := NodeState{}
 	node.Labels = labels
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
-	machine := model.Machine{
-		Labels: labels,
-		Policy: model.MachinePolicy{AllowDNS: true},
-	}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
+	machine := model.Machine{Labels: labels, Policy: model.MachinePolicy{AllowDNS: true}}
 
 	patch, _ := machineNodeLabelsPatch(node, machine, nil)
-	for _, key := range []string{
-		runtimepkg.EdgeGroupIDLabelKey,
-		runtimepkg.EdgeWorkloadLabelKey,
-		runtimepkg.EdgeLocationStatusLabelKey,
-	} {
+	for _, key := range []string{runtimepkg.EdgeGroupIDLabelKey, runtimepkg.EdgeWorkloadLabelKey, runtimepkg.EdgeLocationStatusLabelKey} {
 		if value, ok := patch[key]; ok && value == nil {
 			t.Fatalf("expected DNS-only location label %s to be preserved, patch=%#v", key, patch)
 		}
@@ -46,19 +36,12 @@ func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testin
 
 	node := NodeState{}
 	node.Labels = map[string]string{}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{
 		ID:              "machine_edge",
 		Scope:           model.MachineScopePlatformNode,
 		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowBuilds: true,
-			AllowEdge:   true,
-			AllowDNS:    true,
-		},
+		Policy:          model.MachinePolicy{AllowBuilds: true, AllowEdge: true, AllowDNS: true},
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
@@ -100,17 +83,12 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 		runtimepkg.EdgeWorkloadLabelKey:        runtimepkg.EdgeWorkloadDynamicValue,
 		runtimepkg.EdgeLocationStatusLabelKey:  runtimepkg.EdgeLocationStatusReady,
 	}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{
 		ID:        "machine_edge",
 		NodeKeyID: "nodekey_edge",
 		Scope:     model.MachineScopeTenantRuntime,
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
+		Policy:    model.MachinePolicy{AllowEdge: true},
 	}
 
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
@@ -135,21 +113,13 @@ func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) 
 		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
 		runtimepkg.EdgeWorkloadLabelKey:    runtimepkg.EdgeWorkloadStaticValue,
 	}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{
 		ID:        "machine_edge",
 		NodeKeyID: "nodekey_edge",
 		Scope:     model.MachineScopeTenantRuntime,
-		Labels: map[string]string{
-			runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue,
-			runtimepkg.EdgeGroupIDLabelKey:  "edge-group-country-us",
-		},
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
+		Labels:    map[string]string{runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"},
+		Policy:    model.MachinePolicy{AllowEdge: true},
 	}
 
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
@@ -175,14 +145,7 @@ func TestBuildRuntimeNodeLabelsPatchHonorsSavedEdgeOnlyMachinePolicy(t *testing.
 		PoolMode:        model.RuntimePoolModeDedicated,
 		ClusterNodeName: "edge-1",
 	}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		RuntimeID: runtimeObj.ID,
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: false,
-			AllowEdge:       true,
-		},
-	}
+	machine := model.Machine{ID: "machine_edge", RuntimeID: runtimeObj.ID, Policy: model.MachinePolicy{AllowAppRuntime: false, AllowEdge: true}}
 	current := runtimepkg.JoinNodeLabelMap(runtimeObj)
 	current[runtimepkg.EdgeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
 	current[runtimepkg.AppRuntimeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
@@ -206,18 +169,12 @@ func TestBuildMachineNodeMergePatchAppliesDedicatedEdgeTaintForPureEdgeNode(t *t
 
 	node := NodeState{}
 	node.Labels = map[string]string{}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{
 		ID:              "machine_edge",
 		Scope:           model.MachineScopePlatformNode,
 		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-			AllowDNS:  true,
-		},
+		Policy:          model.MachinePolicy{AllowEdge: true, AllowDNS: true},
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
@@ -232,24 +189,13 @@ func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *tes
 
 	node := NodeState{}
 	node.Labels = map[string]string{}
-	node.Taints = []Taint{{
-		Key:    runtimepkg.DedicatedTaintKey,
-		Value:  runtimepkg.DedicatedEdgeValue,
-		Effect: "NoSchedule",
-	}}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "False"},
-	}
+	node.Taints = []Taint{{Key: runtimepkg.DedicatedTaintKey, Value: runtimepkg.DedicatedEdgeValue, Effect: "NoSchedule"}}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{
 		ID:              "machine_mixed_edge",
 		Scope:           model.MachineScopePlatformNode,
 		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: true,
-			AllowEdge:       true,
-			AllowDNS:        true,
-		},
+		Policy:          model.MachinePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true},
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
@@ -268,22 +214,13 @@ func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
 		runtimepkg.NodeSchedulableLabelKey: "true",
 		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
 	}
-	node.Taints = []Taint{{
-		Key:    runtimepkg.DedicatedTaintKey,
-		Value:  runtimepkg.DedicatedEdgeValue,
-		Effect: "NoSchedule",
-	}}
-	node.Conditions = []Condition{
-		{Type: ConditionReady, Status: "True"},
-		{Type: ConditionDiskPressure, Status: "True"},
-	}
+	node.Taints = []Taint{{Key: runtimepkg.DedicatedTaintKey, Value: runtimepkg.DedicatedEdgeValue, Effect: "NoSchedule"}}
+	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "True"}}
 	machine := model.Machine{
 		ID:              "machine_edge",
 		Scope:           model.MachineScopePlatformNode,
 		ClusterNodeName: "edge-1",
-		Policy: model.MachinePolicy{
-			AllowEdge: true,
-		},
+		Policy:          model.MachinePolicy{AllowEdge: true},
 	}
 
 	patch, changed := MachineNodePatch(node, machine, nil)
@@ -334,10 +271,7 @@ func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t 
 				runtimepkg.NodeSchedulableLabelKey: tc.schedulable,
 				runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
 			}
-			node.Conditions = []Condition{
-				{Type: ConditionReady, Status: tc.ready, Reason: tc.reason},
-				{Type: ConditionDiskPressure, Status: tc.disk},
-			}
+			node.Conditions = []Condition{{Type: ConditionReady, Status: tc.ready, Reason: tc.reason}, {Type: ConditionDiskPressure, Status: tc.disk}}
 			machine := model.Machine{ID: "test-machine", Policy: tc.policy}
 			runtimeObj := model.Runtime{ID: "test-runtime"}
 			for _, reconcile := range []struct {

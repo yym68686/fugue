@@ -206,14 +206,11 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	ctx := context.Background()
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		var content map[string]any
 		testkit.NoErr(t, json.Unmarshal(raw, &content))
-		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content})
-		mustNoErr(t, err)
-		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}})
-		mustNoErr(t, err)
+		a := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content}))(t)
+		a = testkit.Must(state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}))(t)
 		return a
 	}
 	input, consumers, nodes := pinnedDNSFixture()
@@ -260,17 +257,11 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			deferNewInput = value
 		}
 	}
-	if _, _, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.UpdateDNSHeartbeat(nodes[0]); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8"})))
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(nodes[0])))
 	reconcile := func() {
 		t.Helper()
-		if _, err := server.reconcilePlatformConfiguration(ctx); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfiguration(ctx)))
 	}
 	if gated {
 		testkit.Require(t, server.producerCapture.Admission() == nil, "uninstalled durable bridge admitted work")
@@ -296,8 +287,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	db := openStoreTestSQL(t, path)
 	edit := func(query string, args ...any) {
 		t.Helper()
-		result, err := db.Exec(query, args...)
-		mustNoErr(t, err)
+		result := testkit.Must(db.Exec(query, args...))(t)
 		if n, err := result.RowsAffected(); err != nil || n == 0 {
 			t.Fatalf("aging fixture did not modify PostgreSQL rows: %v", err)
 		}
@@ -342,12 +332,10 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		}
 		waiting, selected := active("shadow")
 		report(waiting, selected)
-		if _, err := server.reconcilePlatformConfigurationWithCapture(ctx, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
+		testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(ctx, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 			t.Fatal("arriving shadow evidence was superseded by a new capture")
 			return platformIntentProjectionResponse{}, errors.New("unexpected recapture")
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})))
 		_, resumed := active("gray")
 		testkit.Require(t, resumed.ArtifactID == waiting.ID, "shadow was replaced instead of resumed")
 	} else {
@@ -429,12 +417,10 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		// new-input boundary. Pending progression above crossed a server restart
 		// and refreshed the real no-new-input observation queue despite it.
 		before, priorCompletions := admissions, completions
-		if _, err := server.reconcilePlatformConfigurationWithCapture(ctx, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
+		testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(ctx, func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 			t.Fatal("deferred producer entered new input capture")
 			return platformIntentProjectionResponse{}, errors.New("unexpected capture")
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})))
 		_, sameShadow := active("shadow")
 		_, sameFull := active("full")
 		testkit.Require(t, !(admissions != before || completions != priorCompletions || sameShadow.ID != shadow.ID || sameFull.ID != nextFull.ID), "deferral changed a publication or admitted new input")
@@ -458,9 +444,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	age(badFull.ID, 61)
 	invalid, err := state.ValidatePlatformArtifact(failed.ID, []model.PlatformArtifactValidationResult{{Name: "failed candidate validation", Pass: false}})
 	mustNoErr(t, err)
-	if _, err := server.preparePlatformReleaseSetConsumers(ctx, principal, invalid, badFull); err == nil {
-		t.Fatal("invalid parent unexpectedly prepared")
-	}
+	testkit.WantErr(t, testkit.Err(server.preparePlatformReleaseSetConsumers(ctx, principal, invalid, badFull)), "invalid parent unexpectedly prepared")
 
 	reconcile()
 	_, recovered := active("full")
@@ -480,9 +464,7 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 			if err != nil {
 				return projection, err
 			}
-			projection.Intent.Routes = append(projection.Intent.Routes, platformconfig.RouteIntent{
-				Hostname: "new.example.test", UpstreamURL: "http://origin:8080", Enabled: true,
-			})
+			projection.Intent.Routes = append(projection.Intent.Routes, platformconfig.RouteIntent{Hostname: "new.example.test", UpstreamURL: "http://origin:8080", Enabled: true})
 			projection.Intent = platformconfig.NormalizePlatformIntent(projection.Intent)
 			projection.Intent.Generation, err = platformconfig.PlatformIntentGeneration(projection.Intent)
 			projection.RuntimeSnapshot.IntentGeneration = projection.Intent.Generation
@@ -491,12 +473,10 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		captureCalls := 0
 		check := func() {
 			t.Helper()
-			if _, err := server.reconcilePlatformConfigurationWithCapture(ctx, func(ctx context.Context, principal model.Principal) (platformIntentProjectionResponse, error) {
+			testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(ctx, func(ctx context.Context, principal model.Principal) (platformIntentProjectionResponse, error) {
 				captureCalls++
 				return captureChangedInput(ctx, principal)
-			}); err != nil {
-				t.Fatal(err)
-			}
+			})))
 		}
 		check()
 		testkit.Require(t, captureCalls == 0, "changed input interrupted the recovery verification window")

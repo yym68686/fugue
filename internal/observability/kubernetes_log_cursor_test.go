@@ -44,9 +44,7 @@ func TestCatchupUsesOnlyUnusedCycleBudgetAfterEverySourceGetsATurn(t *testing.T)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, BatchSize: 2, KubernetesLogMaxLinesPerCycle: 6, KubernetesLogTailLines: 2, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	c.collectOnce(t.Context())
-	if p.kubernetesLogLines.Load() != 6 || quietReads.Load() != 1 || p.dropped.Load() != 0 || p.kubernetesLogDeferredTargets.Load() != 0 {
-		t.Fatalf("catchup broke budgets/fairness: lines=%d quiet=%d dropped=%d deferred=%d", p.kubernetesLogLines.Load(), quietReads.Load(), p.dropped.Load(), p.kubernetesLogDeferredTargets.Load())
-	}
+	testkit.Requiref(t, !(p.kubernetesLogLines.Load() != 6 || quietReads.Load() != 1 || p.dropped.Load() != 0 || p.kubernetesLogDeferredTargets.Load() != 0), "catchup broke budgets/fairness: lines=%d quiet=%d dropped=%d deferred=%d", p.kubernetesLogLines.Load(), quietReads.Load(), p.dropped.Load(), p.kubernetesLogDeferredTargets.Load())
 	if got := p.sourceObservationCycle; got.CatchupReads != 2 || got.RemainingBudget != 0 || got.Visited != 2 {
 		t.Fatalf("incorrect cycle evidence: %+v", got)
 	}
@@ -124,8 +122,7 @@ func TestCursorReadsFrontOfBacklogAndEqualTimestampOccurrences(t *testing.T) {
 		fmt.Fprint(w, strings.Repeat(line, 5))
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 2, KubernetesLogMaxLinesPerCycle: 2, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -134,9 +131,7 @@ func TestCursorReadsFrontOfBacklogAndEqualTimestampOccurrences(t *testing.T) {
 		b.Store(2)
 		c.collectCursorTarget(t.Context(), target, &b)
 	}
-	if got := p.Snapshot().KubernetesLogLines; got != 5 {
-		t.Fatalf("lost or duplicated equal-time lines: %d", got)
-	}
+	testkit.Equal(t, p.Snapshot().KubernetesLogLines, 5, "lost or duplicated equal-time lines")
 }
 func TestCursorDoesNotAdvanceOverQueueRejection(t *testing.T) {
 	ts := time.Now().UTC().Add(-time.Minute).Truncate(time.Second)
@@ -168,8 +163,7 @@ func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
 		fmt.Fprintf(w, "%s recovered\n", ts.Format(time.RFC3339Nano))
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "sample", Name: "pod"}}, container: "app"}
@@ -178,9 +172,7 @@ func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
 	budget.Store(10)
 	c.collectCursorTarget(t.Context(), target, &budget)
 	cur, exists := c.cursors[key]
-	if !exists || cur.Time.IsZero() || !cur.PendingAt.Equal(cur.Time) || cur.NextAttempt.IsZero() || budget.Load() != 10 {
-		t.Fatalf("failed first read lost its coverage boundary: exists=%v cursor=%+v budget=%d", exists, cur, budget.Load())
-	}
+	testkit.Requiref(t, !(!exists || cur.Time.IsZero() || !cur.PendingAt.Equal(cur.Time) || cur.NextAttempt.IsZero() || budget.Load() != 10), "failed first read lost its coverage boundary: exists=%v cursor=%+v budget=%d", exists, cur, budget.Load())
 	testkit.Require(t, c.catchupCursorTargets(t.Context(), []kubernetesLogTarget{target}, &budget) == 0, "failed source consumed catch-up requests")
 	cur.NextAttempt = time.Time{}
 	c.cursors[key] = cur
@@ -205,8 +197,7 @@ func TestCursorOpenFailurePreservesExistingProgressAndPendingBoundary(t *testing
 					http.Error(w, http.StatusText(code), code)
 				}))
 				defer server.Close()
-				client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-				mustNoErr(t, err)
+				client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 				p := NewPipeline(Config{Enabled: true}, nil)
 				c := newKubernetesLogCollectorWithClient(p, client)
 				target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "sample", Name: "pod"}}, container: "app"}
@@ -318,8 +309,7 @@ func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) 
 		fmt.Fprintf(w, "%s recovered\n", time.Unix(availableAt.Load(), 0).UTC().Format(time.RFC3339Nano))
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 100, Burst: 100})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 100, Burst: 100}))(t)
 	p := NewPipeline(Config{Enabled: true, Retention: time.Hour}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	c.clock = func() time.Time { return now }

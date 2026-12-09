@@ -38,9 +38,7 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: kind, SourceRuntimeID: source.ID, TargetRuntimeID: destination.ID, DesiredSpec: &final})
 			mustNoErr(t, err)
 			if scenario == "inactive" {
-				if _, err := st.FailOperation(op.ID, "test"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "test")))
 			}
 			ns := runtime.NamespaceForTenant(tenant.ID)
 			clusterPath := cloudNativePGClusterAPIPath(ns, "sample-postgres")
@@ -58,9 +56,7 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 			live["status"] = map[string]any{"currentPrimary": "sample-postgres-1", "targetPrimary": "sample-postgres-1", "latestGeneratedNode": 1}
 			if scenario == "release hold" {
 				meta["annotations"].(map[string]any)[runtime.CloudNativePGReconcilePodSpecAnno] = runtime.CloudNativePGReconcilePodSpecHold
-				meta["annotations"].(map[string]any)[postgresStageWitnessAnnotation] = postgresStageAnnotation(live, &postgresStageWitness{
-					Operation: op.ID, UID: "cluster-uid", Primary: "sample-postgres-1", Instances: 1, Serial: 1,
-				})[postgresStageWitnessAnnotation]
+				meta["annotations"].(map[string]any)[postgresStageWitnessAnnotation] = postgresStageAnnotation(live, &postgresStageWitness{Operation: op.ID, UID: "cluster-uid", Primary: "sample-postgres-1", Instances: 1, Serial: 1})[postgresStageWitnessAnnotation]
 			}
 			spec := objectMapField(live, "spec")
 			spec["instances"] = 1

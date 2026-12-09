@@ -43,9 +43,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	defer cancel()
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "credential rehearsal")
-	if _, err = s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 	ns := runtime.NamespaceForTenant(tenant.ID)
 	c.namespace = ns
 	_, err = c.doJSON(ctx, http.MethodPost, "/api/v1/namespaces", map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns}}, nil)
@@ -54,8 +52,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	apps := []model.App{}
 	for _, name := range []string{"first", "second"} {
 		project := mustCreateProject(t, s, tenant.ID, name, "")
-		app, err := s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/not-built:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "test-password-" + name, ServiceName: "credential-" + name, StorageSize: "1Gi"}})
-		mustNoErr(t, err)
+		app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/not-built:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "test-password-" + name, ServiceName: "credential-" + name, StorageSize: "1Gi"}}))(t)
 		apps = append(apps, app)
 		for _, obj := range runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
 			if postgresCredentialSecret(obj) && name == "first" {
@@ -100,10 +97,8 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 			out, err := command(name, "test-password-first", "SELECT 1")
 			return err == nil && strings.TrimSpace(string(out)) == "1"
 		})
-		_, err := command(name, "test-password-first", "CREATE TABLE credential_sentinel (value text); INSERT INTO credential_sentinel VALUES ('retained');")
-		mustNoErr(t, err)
-		pod, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+name+"-1")
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(command(name, "test-password-first", "CREATE TABLE credential_sentinel (value text); INSERT INTO credential_sentinel VALUES ('retained');")))
+		pod, _ := testkit.Must2(c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+name+"-1"))(t)
 		identities[name] = normalizeKubeMap(pod["metadata"])["uid"].(string)
 	}
 	svc := &Service{Store: s}
@@ -124,32 +119,26 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 			out, err := command(pg.ServiceName, pg.Password, "SELECT value FROM credential_sentinel")
 			return err == nil && strings.TrimSpace(string(out)) == "retained"
 		})
-		cluster, _, err := c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, pg.ServiceName))
-		mustNoErr(t, err)
+		cluster, _ := testkit.Must2(c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, pg.ServiceName)))(t)
 		bootstrap := normalizeKubeMap(normalizeKubeMap(cluster["spec"])["bootstrap"])
 		testkit.Require(t, normalizeKubeMap(normalizeKubeMap(bootstrap["initdb"])["secret"])["name"] == pg.CredentialSecretName, "bootstrap credential reference did not move with managed role")
-		pod, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+pg.ServiceName+"-1")
-		mustNoErr(t, err)
+		pod, _ := testkit.Must2(c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+pg.ServiceName+"-1"))(t)
 		testkit.Require(t, normalizeKubeMap(pod["metadata"])["uid"] == identities[pg.ServiceName], "database Pod replaced")
 		t.Logf("service=%s credential=%s new_connection_ok=true pod_preserved=true sentinel_preserved=true", app.BackingServices[0].ID, pg.CredentialSecretName)
 	}
 	versions := map[string]any{}
 	for _, app := range apps {
 		name := app.BackingServices[0].Spec.Postgres.CredentialSecretName
-		secret, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name)
-		mustNoErr(t, err)
+		secret, _ := testkit.Must2(c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name))(t)
 		versions[name] = normalizeKubeMap(secret["metadata"])["resourceVersion"]
 	}
 	for round := 0; round < 3; round++ {
 		for _, app := range apps {
-			if _, err := svc.reconcileManagedPostgresCredentials(ctx, c, ns, app); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(svc.reconcileManagedPostgresCredentials(ctx, c, ns, app)))
 		}
 	}
 	for name, version := range versions {
-		secret, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name)
-		mustNoErr(t, err)
+		secret, _ := testkit.Must2(c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name))(t)
 		testkit.Require(t, normalizeKubeMap(secret["metadata"])["resourceVersion"] == version, "no-op changed Secret")
 	}
 	legacyPath := "/api/v1/namespaces/" + ns + "/secrets/shared-legacy"
@@ -158,9 +147,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	data := credentialSecretData(legacy)
 	data["password"] = base64.StdEncoding.EncodeToString([]byte("retired-wrong-password"))
 	legacy["data"] = data
-	if _, err := c.doJSON(ctx, http.MethodPut, legacyPath, legacy, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(c.doJSON(ctx, http.MethodPut, legacyPath, legacy, nil)))
 	for _, app := range apps {
 		pg := app.BackingServices[0].Spec.Postgres
 		wait("credential ACK after old Secret update", func() bool {

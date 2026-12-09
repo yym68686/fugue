@@ -132,7 +132,5 @@ func TestCapacityRecoveryDoesNotChangeLegacyObservationWire(t *testing.T) {
 }
 
 func TestCapacityRecoveryDeclarationDigestMatchesPublisher(t *testing.T) {
-	if got := OfflineRecoveryDigest(capacityHold()); got != "sha256:cb5b318de682263959e35fd8548180d01ac29408af3777883036cc081b41ab03" {
-		t.Fatal("capacity declaration wire differs from configuration publisher", got)
-	}
+	testkit.Equal(t, OfflineRecoveryDigest(capacityHold()), "sha256:cb5b318de682263959e35fd8548180d01ac29408af3777883036cc081b41ab03")
 }

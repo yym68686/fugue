@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/store"
@@ -8,8 +9,7 @@ import (
 
 func TestRetainedTrafficCompleteInputProof(t *testing.T) {
 	s, _, _, _ := retainedTrafficAPIFixture(t)
-	source, err := s.observeRetainedTrafficSource(t.Context(), "global")
-	mustNoErr(t, err)
+	source := testkit.Must(s.observeRetainedTrafficSource(t.Context(), "global"))(t)
 	for _, read := range []store.PlatformInputReadSelection{
 		{ArtifactID: source.parent.ID, ContentHash: source.parent.ContentHash},
 		{ArtifactID: source.route.ID, ContentHash: source.route.ContentHash},

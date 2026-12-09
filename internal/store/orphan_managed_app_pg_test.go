@@ -14,8 +14,7 @@ import (
 func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -26,11 +25,7 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 		ProjectID:   "project_orphan",
 		Name:        "orphan",
 		Description: "retained data",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/orphan:latest",
-			Replicas:  0,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
+		Spec:        model.AppSpec{Image: "ghcr.io/example/orphan:latest", Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
 		BackingServices: []model.BackingService{{
 			ID:          "service_orphan",
 			TenantID:    "tenant_orphan",
@@ -65,20 +60,13 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
 	}
-	prepared, err := prepareOrphanManagedAppAdoption(snapshot, createdAt.Add(time.Minute))
-	mustNoErr(t, err)
-	sourceJSON, err := marshalAppSourceState(prepared.App)
-	mustNoErr(t, err)
-	routeJSON, err := marshalNullableJSON(prepared.App.Route)
-	mustNoErr(t, err)
-	specJSON, err := marshalJSON(prepared.App.Spec)
-	mustNoErr(t, err)
-	statusJSON, err := marshalJSON(prepared.App.Status)
-	mustNoErr(t, err)
-	serviceSpecJSON, err := marshalJSON(prepared.Services[0].Spec)
-	mustNoErr(t, err)
-	bindingEnvJSON, err := marshalNullableJSON(prepared.Bindings[0].Env)
-	mustNoErr(t, err)
+	prepared := testkit.Must(prepareOrphanManagedAppAdoption(snapshot, createdAt.Add(time.Minute)))(t)
+	sourceJSON := testkit.Must(marshalAppSourceState(prepared.App))(t)
+	routeJSON := testkit.Must(marshalNullableJSON(prepared.App.Route))(t)
+	specJSON := testkit.Must(marshalJSON(prepared.App.Spec))(t)
+	statusJSON := testkit.Must(marshalJSON(prepared.App.Status))(t)
+	serviceSpecJSON := testkit.Must(marshalJSON(prepared.Services[0].Spec))(t)
+	bindingEnvJSON := testkit.Must(marshalNullableJSON(prepared.Bindings[0].Env))(t)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS (SELECT 1 FROM fugue_tenants WHERE id = $1)`)).
@@ -175,8 +163,7 @@ ORDER BY b.created_at ASC, s.created_at ASC
 		))
 	mock.ExpectRollback()
 
-	adopted, already, err := s.AdoptOrphanManagedApp(snapshot)
-	mustNoErr(t, err)
+	adopted, already := testkit.Must2(s.AdoptOrphanManagedApp(snapshot))(t)
 	testkit.Requiref(t, !(!already || adopted.ID != snapshot.ID || len(adopted.BackingServices) != 1 || len(adopted.Bindings) != 1), "expected hydrated exact repeat to be idempotent, already=%v app=%+v", already, adopted)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

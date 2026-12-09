@@ -229,13 +229,8 @@ func (s *Server) publishImmutableEdgeDNSBundleArtifact(projection edgeDNSBundleA
 		return model.PlatformArtifact{}, err
 	}
 	artifact, _, err := s.store.EnsurePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-		Scope: model.PlatformArtifactScope{
-			ScopeType:   "dns-node",
-			Key:         projection.ScopeKey,
-			NodeID:      projection.DNSNodeID,
-			EdgeGroupID: projection.EdgeGroupID,
-		},
+		ArtifactKind:       model.PlatformArtifactKindDNSAnswerBundle,
+		Scope:              model.PlatformArtifactScope{ScopeType: "dns-node", Key: projection.ScopeKey, NodeID: projection.DNSNodeID, EdgeGroupID: projection.EdgeGroupID},
 		Generation:         generation,
 		Content:            content,
 		CompatibilityFloor: model.PlatformArtifactSchemaVersionV1,
@@ -251,10 +246,7 @@ func (s *Server) publishImmutableEdgeDNSBundleArtifact(projection edgeDNSBundleA
 		Pass:     true,
 		Severity: model.RobustnessSeverityInfo,
 		Message:  "signed DNS bundle and node scope passed activation validation",
-		Evidence: map[string]string{
-			"dns_envelope_generation": strings.TrimSpace(projection.Bundle.Generation),
-			"source_fingerprint":      projection.SourceFingerprint,
-		},
+		Evidence: map[string]string{"dns_envelope_generation": strings.TrimSpace(projection.Bundle.Generation), "source_fingerprint": projection.SourceFingerprint},
 	}})
 	if err != nil {
 		return model.PlatformArtifact{}, fmt.Errorf("validate immutable generation: %w", err)
@@ -293,11 +285,7 @@ func (s *Server) reconcileEdgeDNSArtifactRelease(node model.DNSNode, options edg
 	if lkg != nil && !lkg.ExpiresAt.IsZero() && !now.UTC().Before(lkg.ExpiresAt.UTC()) {
 		lkg = nil
 	}
-	fullArtifact, fullRelease, fullFound, err := s.store.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	fullArtifact, fullRelease, fullFound, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelFull)
 	if err != nil {
 		return result, fmt.Errorf("load full current: %w", err)
 	}
@@ -383,11 +371,7 @@ func (s *Server) canReplaceExpiredEdgeDNSCandidate(artifact model.PlatformArtifa
 
 func (s *Server) reconcileInitialEdgeDNSArtifactLKG(node model.DNSNode, options edgeDNSBundleOptions, now time.Time) (edgeDNSArtifactReleaseReconciliation, error) {
 	result := edgeDNSArtifactReleaseReconciliation{}
-	shadowArtifact, shadowRelease, shadowFound, err := s.store.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		edgeDNSBundleArtifactScopeKey(options),
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	shadowArtifact, shadowRelease, shadowFound, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, edgeDNSBundleArtifactScopeKey(options), model.PlatformArtifactReleaseChannelShadow)
 	if err != nil {
 		return result, fmt.Errorf("load shadow current: %w", err)
 	}

@@ -26,9 +26,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	resetArchiveFenceFixture(t, s)
 	role := fmt.Sprintf("fugue_test_inline_%d", time.Now().UnixNano())
 	password := postgresFixturePassword()
-	if _, err := s.db.Exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD '` + password + `'; GRANT SELECT,INSERT,UPDATE,DELETE ON fugue_platform_artifact_contents,fugue_platform_input_chunks TO ` + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN PASSWORD '`+password+`'; GRANT SELECT,INSERT,UPDATE,DELETE ON fugue_platform_artifact_contents,fugue_platform_input_chunks TO `+role)))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`REVOKE ALL ON fugue_platform_artifact_contents,fugue_platform_input_chunks FROM ` + role + `; DROP ROLE ` + role); err != nil {
 			t.Error(err)
@@ -38,8 +36,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	open := func() *sql.DB {
-		db, err := openPostgresDatabase(u.String())
-		mustNoErr(t, err)
+		db := testkit.Must(openPostgresDatabase(u.String()))(t)
 		t.Cleanup(func() { db.Close() })
 		mustNoErr(t, db.PingContext(t.Context()))
 		return db
@@ -54,28 +51,20 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: role, PolicyGeneration: "neutral-policy"}
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if _, err := prepared.ExecContext(t.Context(), digest, raw, len(raw)); err != nil {
-		t.Fatal("unfenced old writer compatibility", err)
-	}
+	testkit.NoErr(t, testkit.Err(prepared.ExecContext(t.Context(), digest, raw, len(raw))), "unfenced old writer compatibility")
 	var kind, tuple, version string
 	if err := s.db.QueryRow(`SELECT content_kind,ctid::text,xmin::text FROM fugue_platform_artifact_contents WHERE content_hash=$1`, digest).Scan(&kind, &tuple, &version); err != nil || kind != "" {
 		t.Fatal("old untyped input was silently classified", kind, err)
 	}
-	if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)))
 	replica, err := s.db.Conn(t.Context())
 	mustNoErr(t, err)
-	if _, err := replica.ExecContext(t.Context(), `SET session_replication_role=replica`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(replica.ExecContext(t.Context(), `SET session_replication_role=replica`)))
 	_, err = replica.ExecContext(t.Context(), oldInsert, digest, raw, len(raw))
 	requireInlineFenceRejection(t, err)
 	_, err = replica.ExecContext(t.Context(), `TRUNCATE fugue_platform_artifact_contents`)
 	requireInlineFenceRejection(t, err)
-	if _, err := replica.ExecContext(t.Context(), `RESET session_replication_role`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(replica.ExecContext(t.Context(), `RESET session_replication_role`)))
 	mustNoErr(t, replica.Close())
 	_, err = prepared.ExecContext(t.Context(), digest, raw, len(raw))
 	requireInlineFenceRejection(t, err)
@@ -102,15 +91,10 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	artifact := model.PlatformArtifact{Content: map[string]any{"intent_generation": "ordinary-artifact", "policy_generation": "neutral-policy"}, CreatedAt: now, UpdatedAt: now}
 	artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
 	mustNoErr(t, err)
-	artifactTx, err := s.db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	artifactTx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer artifactTx.Rollback()
-	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
-		t.Fatal("modern immutable artifact writer was blocked", err)
-	}
-	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
-		t.Fatal("modern content reuse was blocked", err)
-	}
+	testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "modern immutable artifact writer was blocked")
+	testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "modern content reuse was blocked")
 	mustNoErr(t, artifactTx.Commit())
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Policy.CompilerInputChunks = false
@@ -122,12 +106,8 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, modernDigest).Scan(&jsonRows); err != nil || jsonRows != 0 {
 		t.Fatal("modern writer fell back into inline storage", jsonRows, err)
 	}
-	if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := reconnected.ExecContext(t.Context(), oldInsert, digest, raw, len(raw)); err != nil {
-		t.Fatal("explicit pre-retirement unfence did not restore the old contract", err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, true)))
+	testkit.NoErr(t, testkit.Err(reconnected.ExecContext(t.Context(), oldInsert, digest, raw, len(raw))), "explicit pre-retirement unfence did not restore the old contract")
 }
 
 func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained(t *testing.T) {
@@ -136,9 +116,7 @@ func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
-	if _, err := holder.Exec(`LOCK TABLE fugue_platform_artifact_contents IN ROW EXCLUSIVE MODE`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(holder.Exec(`LOCK TABLE fugue_platform_artifact_contents IN ROW EXCLUSIVE MODE`)))
 	report, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
 	testkit.Require(t, !(err == nil || report.Applied || report.WritesFenced), "non-drained old writer was ignored", report, err)
 	var fenced, leaked bool
@@ -146,9 +124,7 @@ func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained
 		t.Fatal("failed arm left partial durable isolation", fenced, leaked, err)
 	}
 	mustNoErr(t, holder.Rollback())
-	if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-		t.Fatal("naturally drained writer still blocked explicit arm", err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)), "naturally drained writer still blocked explicit arm")
 }
 
 func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(t *testing.T) {
@@ -168,12 +144,8 @@ func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(
 					t.Error(err)
 				}
 			}()
-			if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.db.Exec(mutate); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)))
+			testkit.NoErr(t, testkit.Err(s.db.Exec(mutate)))
 			inline, err := compilerInputArchiveInlineWriteFenceState(t.Context(), s.db)
 			testkit.Require(t, !(err != nil || inline.installed()), "altered inline isolation accepted", inline, err)
 			for _, disarm := range []bool{false, true} {
@@ -190,19 +162,14 @@ func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(
 
 func TestCompilerInputInlineTypingMigrationPreservesUnknownBytes(t *testing.T) {
 	s := boundedContentTestStore(t)
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.Exec(`CREATE TEMP TABLE fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL) ON COMMIT DROP;
- INSERT INTO fugue_platform_artifact_contents VALUES('neutral-input','{"unknown":true}',16,now(),now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`CREATE TEMP TABLE fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL) ON COMMIT DROP;
+ INSERT INTO fugue_platform_artifact_contents VALUES('neutral-input','{"unknown":true}',16,now(),now())`)))
 	var tuple, version string
 	mustNoErr(t, tx.QueryRow(`SELECT ctid::text,xmin::text FROM fugue_platform_artifact_contents`).Scan(&tuple, &version))
 	for range 2 {
-		if _, err := tx.Exec(schemamigrate.ArtifactContentKindSQL); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(schemamigrate.ArtifactContentKindSQL)))
 	}
 	var preserved bool
 	if err := tx.QueryRow(`SELECT ctid::text=$1 AND xmin::text=$2 AND content_kind='' AND content_json='{"unknown":true}'::jsonb FROM fugue_platform_artifact_contents`, tuple, version).Scan(&preserved); err != nil || !preserved {

@@ -43,28 +43,20 @@ func TestTrafficOverrideAdminLifecycleIsSignedCASAndSecretSafe(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, keyring) != nil), "created override is not signed by the independent keyring: %v", err)
 	mustJSONRequest(t, server, http.MethodPut, "/v1/admin/traffic-overrides/"+hostname, adminKey, request, http.StatusConflict)
 	listed := performJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-overrides", adminKey, nil)
-	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), hostname) {
-		t.Fatalf("list override: %d body=%s", listed.Code, listed.Body.String())
-	}
+	testkit.Requiref(t, !(listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), hostname)), "list override: %d body=%s", listed.Code, listed.Body.String())
 	keyStatus := performJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-override-signing-key", adminKey, nil)
-	if keyStatus.Code != http.StatusOK || strings.Contains(keyStatus.Body.String(), keyring.CurrentPrivateKey) || !strings.Contains(keyStatus.Body.String(), keyring.CurrentPublicKey) {
-		t.Fatalf("signing key status leaked secret material: %d body=%s", keyStatus.Code, keyStatus.Body.String())
-	}
+	testkit.Requiref(t, !(keyStatus.Code != http.StatusOK || strings.Contains(keyStatus.Body.String(), keyring.CurrentPrivateKey) || !strings.Contains(keyStatus.Body.String(), keyring.CurrentPublicKey)), "signing key status leaked secret material: %d body=%s", keyStatus.Code, keyStatus.Body.String())
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-override-signing-key/rotate", adminKey, map[string]any{"expected_generation": keyring.Generation}, http.StatusOK)
 	rotatedKeyring, err := stateStore.GetTrafficOverrideSigningKeyring()
 	testkit.Requiref(t, !(err != nil || trafficoverride.VerifyWithKeyring(createdBody.Override, rotatedKeyring) != nil), "previous key did not verify existing artifact after rotation: %v", err)
 	revoked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-overrides/"+hostname+"/revoke", adminKey, map[string]any{"reason": "incident resolved safely", "expected_generation": 1})
-	if revoked.Code != http.StatusOK || !strings.Contains(revoked.Body.String(), `"state":"revoked"`) {
-		t.Fatalf("revoke override: %d body=%s", revoked.Code, revoked.Body.String())
-	}
-	events, err := stateStore.ListAuditEvents("", true, 100)
-	mustNoErr(t, err)
+	testkit.Requiref(t, !(revoked.Code != http.StatusOK || !strings.Contains(revoked.Body.String(), `"state":"revoked"`)), "revoke override: %d body=%s", revoked.Code, revoked.Body.String())
+	events := testkit.Must(stateStore.ListAuditEvents("", true, 100))(t)
 	actions := map[string]bool{}
 	for _, event := range events {
 		if event.TargetType == "traffic_override" || event.TargetType == "traffic_override_signing_key" {
 			actions[event.Action] = true
-			encoded, err := json.Marshal(event)
-			mustNoErr(t, err)
+			encoded := testkit.Must(json.Marshal(event))(t)
 			testkit.Require(t, !strings.Contains(string(encoded), keyring.CurrentPrivateKey), "traffic override audit metadata leaked private signing key")
 		}
 	}
@@ -101,14 +93,10 @@ func TestDNSTrafficOverrideFeedIsScopedSignedAndExcludesRevokedArtifacts(t *test
 	}
 	mustDecodeJSON(t, feed, &feedBody)
 	testkit.Requiref(t, !(len(feedBody.Feed.Overrides) != 1 || feedBody.Feed.Overrides[0].Hostname != hostname), "unexpected override feed: %+v", feedBody.Feed)
-	keyring, err := stateStore.GetTrafficOverrideSigningKeyring()
-	mustNoErr(t, err)
+	keyring := testkit.Must(stateStore.GetTrafficOverrideSigningKeyring())(t)
 	testkit.Require(t, !strings.Contains(feed.Body.String(), keyring.CurrentPrivateKey), "DNS override feed leaked private signing material")
 	mustNoErr(t, trafficoverride.Verify(feedBody.Feed.Overrides[0], feedBody.Feed.SigningKey.CurrentPublicKey, feedBody.Feed.SigningKey.CurrentKeyID))
-	revoked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-overrides/"+hostname+"/revoke", adminKey, map[string]any{
-		"reason":              "feed test completed",
-		"expected_generation": 1,
-	})
+	revoked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/traffic-overrides/"+hostname+"/revoke", adminKey, map[string]any{"reason": "feed test completed", "expected_generation": 1})
 	mustStatus(t, revoked, http.StatusOK)
 	feed = httptest.NewRecorder()
 	feedReq = httptest.NewRequest(http.MethodGet, "/v1/dns/traffic-overrides?token=edge-secret&zone=example.com", nil)

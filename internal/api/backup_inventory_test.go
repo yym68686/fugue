@@ -79,9 +79,7 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 	testkit.NoErr(t, writer.Advance(t.Context()))
 	usage, err = b.loadBackupUsage(t.Context(), "tenant_a", false)
 	testkit.Requiref(t, !(err != nil || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 10), "tenant boundary: %+v %v", usage, err)
-	if requests.Load() != 2 {
-		t.Fatalf("restarted first page: %d", requests.Load())
-	}
+	testkit.Requiref(t, requests.Load() == 2, "restarted first page: %d", requests.Load())
 	before := *usage.Reconciliation.LastSuccessAt
 	fail = true
 	testkit.NoErr(t, writer.Advance(t.Context()))
@@ -95,9 +93,7 @@ func TestMetricsReadCannotStartR2Work(t *testing.T) {
 	cancel()
 	rr := httptest.NewRecorder()
 	s.MetricsHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil).WithContext(ctx))
-	if fake.calls() != 0 || rr.Code != 200 {
-		t.Fatalf("scrape performed external work: %d %d", fake.calls(), rr.Code)
-	}
+	testkit.Requiref(t, !(fake.calls() != 0 || rr.Code != 200), "scrape performed external work: %d %d", fake.calls(), rr.Code)
 }
 func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testing.T) {
 	fake := newBackupUsageS3(t)
@@ -125,9 +121,7 @@ func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testin
 	testkit.Requiref(t, !(usage.PhysicalBytes == nil || *usage.PhysicalBytes != 586 || r.RepositoryManagedBytes != 456 || r.RepositoryManagedObjectCount != 1 || r.OrphanedObjectCount != 1 || r.OrphanedBytes != 7 || r.SizeMismatchCount != 0 || r.InvalidReferenceCount != 0), "repository blocks or snapshot upload size misclassified: %+v", usage)
 	for _, raw := range []string{"s3://foreign@auto/backup-root/shared", "s3://bucket@auto/other", "s3://bucket@auto/backup-root", "s3://bucket@auto/backup-root/a/../b"} {
 		artifact.Manifest.Metadata["backup_target_url"] = raw
-		if prefix := backupRepositoryPrefix(artifact, model.BackupBackendAsDataBackend(backend)); prefix != "" {
-			t.Fatalf("unsafe repository boundary accepted: %q", raw)
-		}
+		testkit.Equal(t, backupRepositoryPrefix(artifact, model.BackupBackendAsDataBackend(backend)), "", "unsafe repository boundary accepted")
 	}
 	tenant, err := s.loadBackupUsage(t.Context(), "tenant_a", false)
 	testkit.Requiref(t, !(err != nil || tenant.Reconciliation.RepositoryManagedBytes != 0), "shared blocks attributed to tenant: %+v %v", tenant, err)

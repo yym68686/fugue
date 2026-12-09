@@ -12,12 +12,9 @@ import (
 
 func imageMigrationOperation(t *testing.T, f managedPostgresResizeFixture) model.Operation {
 	t.Helper()
-	image, err := pgimage.Target("")
-	mustNoErr(t, err)
-	app, err := f.store.GetApp(f.app.ID)
-	mustNoErr(t, err)
-	svc, err := f.store.GetBackingService(f.service.ID)
-	mustNoErr(t, err)
+	image := testkit.Must(pgimage.Target(""))(t)
+	app := testkit.Must(f.store.GetApp(f.app.ID))(t)
+	svc := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	return model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: svc.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Image: "untrusted-image", Replicas: 99, Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: PostgresImageMigrationConfigHash(app, svc, image), Database: "untrusted"}}}
 }
 
@@ -46,9 +43,7 @@ func independentImageMigrationStoreFixture(t *testing.T) managedPostgresResizeFi
 	p.ServiceName = "independent-postgres"
 	svc, err := f.store.CreateBackingService(f.tenant.ID, f.project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p})
 	mustNoErr(t, err)
-	if _, err := f.store.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(f.store.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil)))
 	f.app, err = f.store.GetApp(app.ID)
 	mustNoErr(t, err)
 	f.service = svc
@@ -104,13 +99,9 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 		if kind == pgimage.VerifiedEvidence {
 			payload["verified_pod_uid"] = "new-primary-uid"
 		}
-		if _, err = f.store.RecordOperationEvidence(model.OperationEvidence{TenantID: op.TenantID, OperationID: op.ID, Type: kind, Payload: payload}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(f.store.RecordOperationEvidence(model.OperationEvidence{TenantID: op.TenantID, OperationID: op.ID, Type: kind, Payload: payload})))
 	}
-	if _, err = f.store.CompleteManagedOperation(op.ID, "", "verified"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(f.store.CompleteManagedOperation(op.ID, "", "verified")))
 	current, _ = f.store.GetBackingService(f.service.ID)
 	want := serviceBefore.Spec
 	want.Postgres = model.CloneAppPostgresSpec(want.Postgres)
@@ -167,9 +158,7 @@ func TestIndependentImageMigrationRejectsBindingAndIdentityDrift(t *testing.T) {
 			request := imageMigrationOperation(t, f)
 			exec := func(query string, args ...any) {
 				t.Helper()
-				if _, err := f.store.db.ExecContext(t.Context(), query, args...); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(f.store.db.ExecContext(t.Context(), query, args...)))
 			}
 			switch scenario {
 			case "unbound":
@@ -190,9 +179,7 @@ func TestIndependentImageMigrationRejectsBindingAndIdentityDrift(t *testing.T) {
 			case "binding-replaced":
 				exec(`UPDATE fugue_service_bindings SET id='replacement-binding' WHERE service_id=$1`, f.service.ID)
 			}
-			if _, _, err := f.store.CreateOperationWithResult(request); err == nil {
-				t.Fatalf("unsafe %s target accepted", scenario)
-			}
+			testkit.WantErrf(t, testkit.Err2(f.store.CreateOperationWithResult(request)), "unsafe %s target accepted", scenario)
 		})
 	}
 }

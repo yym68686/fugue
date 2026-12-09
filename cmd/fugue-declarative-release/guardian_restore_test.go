@@ -69,9 +69,7 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 				before.StateRV = "previous-resource-version"
 			}
 			if mode == "changed-pointer" {
-				if _, err := store.activateExistingRecord(ctx, current, parent.RecordName, parent.Bundle); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(store.activateExistingRecord(ctx, current, parent.RecordName, parent.Bundle)))
 			}
 			if mode == "missing-pointer" {
 				testkit.NoErr(t, client.CoreV1().ConfigMaps(release.Workload.Namespace).Delete(ctx, current.StateName, metav1.DeleteOptions{}))
@@ -116,9 +114,7 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 
 func currentPlan(t *testing.T, files map[string][]byte, terminal declarativerelease.ExecutionResult) monitorBundle {
 	t.Helper()
-	raw, err := declarativerelease.CanonicalJSON(terminal)
-	testkit.NoErr(t, err)
-	bundle, err := decodeMonitorBundle(files, raw)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(terminal))(t)
+	bundle := testkit.Must(decodeMonitorBundle(files, raw))(t)
 	return bundle
 }

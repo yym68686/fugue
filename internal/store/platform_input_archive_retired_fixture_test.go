@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -42,15 +43,10 @@ CREATE TRIGGER fugue_platform_input_archive_leases_retired_truncate_guard BEFORE
 
 func markCompilerInputTestRelationRetired(t *testing.T, s *Store) {
 	t.Helper()
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	mustNoErr(t, installCompilerInputArchiveRetirementGuards(t.Context(), tx))
-	if _, err := tx.ExecContext(t.Context(), `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1,retirement_plan_sha256=repeat('a',64),retirement_reader_current=repeat('b',40),retirement_reader_rollback=repeat('c',40),retirement_archive_policy_sha256=repeat('d',64),retirement_started_at=now(),updated_at=now() WHERE singleton AND writes_fenced=true AND retirement_started_at IS NULL`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(t.Context(), `TRUNCATE TABLE fugue_platform_input_chunks RESTRICT`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1,retirement_plan_sha256=repeat('a',64),retirement_reader_current=repeat('b',40),retirement_reader_rollback=repeat('c',40),retirement_archive_policy_sha256=repeat('d',64),retirement_started_at=now(),updated_at=now() WHERE singleton AND writes_fenced=true AND retirement_started_at IS NULL`)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `TRUNCATE TABLE fugue_platform_input_chunks RESTRICT`)))
 	mustNoErr(t, tx.Commit())
 }

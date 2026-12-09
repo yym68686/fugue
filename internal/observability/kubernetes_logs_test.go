@@ -36,12 +36,8 @@ func TestKubernetesLogCollectorInjectsIdentityAndDeduplicates(t *testing.T) {
 	}
 	line := "2026-06-06T01:02:03Z request finished\n"
 
-	if got := collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10); got != 1 {
-		t.Fatalf("expected one ingested line, got %d", got)
-	}
-	if got := collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10); got != 0 {
-		t.Fatalf("expected duplicate line to be skipped, got %d", got)
-	}
+	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10), 1, "expected one ingested line, got")
+	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(line), pod, "app", 10), 0, "expected duplicate line to be skipped, got")
 	event := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, !(event.Timestamp.IsZero() || event.Timestamp.Format(time.RFC3339) != "2026-06-06T01:02:03Z"), "expected Kubernetes timestamp to be preserved, got %s", event.Timestamp)
 	for key, want := range map[string]string{
@@ -58,9 +54,7 @@ func TestKubernetesLogCollectorInjectsIdentityAndDeduplicates(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, event.Message == "request finished", "unexpected message: %q", event.Message)
-	if pipeline.Snapshot().KubernetesLogLines != 1 {
-		t.Fatalf("expected Kubernetes line counter to increase: %+v", pipeline.Snapshot())
-	}
+	testkit.Requiref(t, pipeline.Snapshot().KubernetesLogLines == 1, "expected Kubernetes line counter to increase: %+v", pipeline.Snapshot())
 }
 
 func TestKubernetesLogDeduperStoresFixedHashesWithinTheConfiguredBound(t *testing.T) {
@@ -104,14 +98,7 @@ func TestKubernetesLogAttributesUseOwnerAppForBackingService(t *testing.T) {
 func TestKubernetesContainerHasLogsIncludesTerminatedContainers(t *testing.T) {
 	pod := corev1.Pod{
 		Status: corev1.PodStatus{
-			ContainerStatuses: []corev1.ContainerStatus{
-				{
-					Name: "app",
-					State: corev1.ContainerState{
-						Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"},
-					},
-				},
-			},
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "app", State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "Completed"}}}},
 		},
 	}
 	testkit.Require(t, kubernetesContainerHasLogs(pod, "app"), "expected terminated container logs to remain eligible for collection")
@@ -128,20 +115,10 @@ func TestKubernetesLogCollectorStreamsTheBoundedTailWithoutRetainingACycle(t *te
 	}, nil)
 	pipeline.ctx = context.Background()
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
-	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "fg-tenant",
-			Name:      "demo-abc",
-		},
-	}
-	lines := strings.Join([]string{
-		"2026-06-06T01:02:03Z keep-one",
-		"2026-06-06T01:02:04Z keep-two",
-	}, "\n") + "\n"
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fg-tenant", Name: "demo-abc"}}
+	lines := strings.Join([]string{"2026-06-06T01:02:03Z keep-one", "2026-06-06T01:02:04Z keep-two"}, "\n") + "\n"
 
-	if got := collector.ingestLogStream(context.Background(), strings.NewReader(lines), pod, "app", 2); got != 2 {
-		t.Fatalf("expected two ingested lines, got %d", got)
-	}
+	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(lines), pod, "app", 2), 2, "expected two ingested lines, got")
 	first := mustReadQueuedEvent(t, pipeline)
 	second := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, !(first.Message != "keep-one" || second.Message != "keep-two"), "expected newest capped lines to be ingested in order, got %q then %q", first.Message, second.Message)
@@ -149,18 +126,10 @@ func TestKubernetesLogCollectorStreamsTheBoundedTailWithoutRetainingACycle(t *te
 
 func TestKubernetesLogTailLinesForRequestUsesFairShareCap(t *testing.T) {
 	cfg := Config{KubernetesLogTailLines: 2000}
-	if got := kubernetesLogTailLinesForRequest(cfg, 125); got != 125 {
-		t.Fatalf("expected request TailLines to use fair-share cap, got %d", got)
-	}
-	if got := kubernetesLogTailLinesForRequest(cfg, 5000); got != 2000 {
-		t.Fatalf("expected request TailLines to keep configured cap, got %d", got)
-	}
-	if got := kubernetesLogTailLinesForRequest(Config{}, 3); got != 3 {
-		t.Fatalf("expected default TailLines to still respect maxLines, got %d", got)
-	}
-	if got := kubernetesLogTailLinesForRequest(cfg, 0); got != 0 {
-		t.Fatalf("expected zero maxLines to disable log request, got %d", got)
-	}
+	testkit.Equal(t, kubernetesLogTailLinesForRequest(cfg, 125), 125, "expected request TailLines to use fair-share cap, got")
+	testkit.Equal(t, kubernetesLogTailLinesForRequest(cfg, 5000), 2000, "expected request TailLines to keep configured cap, got")
+	testkit.Equal(t, kubernetesLogTailLinesForRequest(Config{}, 3), 3, "expected default TailLines to still respect maxLines, got")
+	testkit.Equal(t, kubernetesLogTailLinesForRequest(cfg, 0), 0, "expected zero maxLines to disable log request, got")
 }
 
 func TestKubernetesLogCollectorClassifiesPriorityFactsInTheSinglePass(t *testing.T) {
@@ -174,38 +143,24 @@ func TestKubernetesLogCollectorClassifiesPriorityFactsInTheSinglePass(t *testing
 	}, nil)
 	pipeline.ctx = context.Background()
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
-	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "fg-tenant",
-			Name:      "edge-abc",
-		},
-	}
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fg-tenant", Name: "edge-abc"}}
 	lines := strings.Join([]string{
 		`2026-06-06T01:02:01Z {"event_type":"request_fact","trace_id":"trace_123","request_id":"req_123","summary_json":"{\"edge_request_id\":\"edge_req_123\"}"}`,
 		"2026-06-06T01:02:02Z noisy-one",
 		"2026-06-06T01:02:03Z noisy-two",
 	}, "\n") + "\n"
 
-	if got := collector.ingestLogStream(context.Background(), strings.NewReader(lines), pod, "edge", 3); got != 3 {
-		t.Fatalf("expected all three single-pass records, got %d", got)
-	}
+	testkit.Equal(t, collector.ingestLogStream(context.Background(), strings.NewReader(lines), pod, "edge", 3), 3, "expected all three single-pass records, got")
 	first := mustReadQueuedEvent(t, pipeline)
 	second := mustReadQueuedEvent(t, pipeline)
 	third := mustReadQueuedEvent(t, pipeline)
 	testkit.Requiref(t, !(first.Attributes["event_type"] != "request_fact" || first.Attributes["trace_id"] != "trace_123"), "expected priority request_fact first, got %+v", first)
 	testkit.Requiref(t, !(second.Message != "noisy-one" || third.Message != "noisy-two"), "single-pass log order drifted: second=%q third=%q", second.Message, third.Message)
-	if pipeline.Snapshot().KubernetesPriorityLines != 1 {
-		t.Fatalf("priority classification counter drifted: %+v", pipeline.Snapshot())
-	}
+	testkit.Requiref(t, pipeline.Snapshot().KubernetesPriorityLines == 1, "priority classification counter drifted: %+v", pipeline.Snapshot())
 }
 
 func TestKubernetesLogCollectorSinglePassPreservesStructuredPriorityFacts(t *testing.T) {
-	pipeline := NewPipeline(Config{
-		Enabled:          true,
-		QueueSize:        8,
-		MemoryLimitBytes: 8192,
-		MaxPayloadBytes:  2048,
-	}, nil)
+	pipeline := NewPipeline(Config{Enabled: true, QueueSize: 8, MemoryLimitBytes: 8192, MaxPayloadBytes: 2048}, nil)
 	pipeline.ctx = context.Background()
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "fugue-system", Name: "edge-worker-a"}}
@@ -224,12 +179,8 @@ func TestKubernetesLogCollectorSinglePassPreservesStructuredPriorityFacts(t *tes
 		events = append(events, mustReadQueuedEvent(t, pipeline))
 	}
 	testkit.Requiref(t, !(events[1].Attributes["trace_id"] != "trace_webhook" || events[3].Attributes["trace_id"] != "trace_status"), "unexpected priority facts: %+v", events)
-	if events[4].Attributes["event_type"] != "edge_route_decision" || events[4].Attributes["decision_id"] != "decision_123" {
-		t.Fatalf("route decision material was not classified: %+v", events[4])
-	}
-	if pipeline.Snapshot().KubernetesPriorityLines != 3 {
-		t.Fatalf("expected three priority facts from one pass: %+v", pipeline.Snapshot())
-	}
+	testkit.Requiref(t, !(events[4].Attributes["event_type"] != "edge_route_decision" || events[4].Attributes["decision_id"] != "decision_123"), "route decision material was not classified: %+v", events[4])
+	testkit.Requiref(t, pipeline.Snapshot().KubernetesPriorityLines == 3, "expected three priority facts from one pass: %+v", pipeline.Snapshot())
 }
 
 func TestEventFromLogLineParsesExactGoLoggerPrefixForDecisionMaterial(t *testing.T) {
@@ -253,17 +204,10 @@ func TestKubernetesLogPriorityTargetUsesExplicitDataPlaneMetadata(t *testing.T) 
 }
 
 func TestKubernetesLogPriorityFairShareIsIndependentFromClusterPodCount(t *testing.T) {
-	pipeline := NewPipeline(Config{
-		KubernetesLogTailLines:        2000,
-		KubernetesLogMaxLinesPerCycle: 20000,
-	}, nil)
+	pipeline := NewPipeline(Config{KubernetesLogTailLines: 2000, KubernetesLogMaxLinesPerCycle: 20000}, nil)
 	collector := newKubernetesLogCollectorWithClient(pipeline, nil)
-	if got := collector.kubernetesLogLinesPerContainer(600); got != 34 {
-		t.Fatalf("expected cluster-wide fair share of 34 lines, got %d", got)
-	}
-	if got := collector.kubernetesLogLinesPerContainer(6); got != 2000 {
-		t.Fatalf("expected six priority targets to retain the full 2000-line tail, got %d", got)
-	}
+	testkit.Equal(t, collector.kubernetesLogLinesPerContainer(600), 34, "expected cluster-wide fair share of 34 lines, got")
+	testkit.Equal(t, collector.kubernetesLogLinesPerContainer(6), 2000, "expected six priority targets to retain the full 2000-line tail, got")
 	pipeline.kubernetesPriorityLines.Store(12)
 	pipeline.kubernetesPriorityTruncations.Store(1)
 	pipeline.kubernetesPriorityTargets.Store(6)
@@ -278,11 +222,7 @@ func TestKubernetesLogPriorityFairShareIsIndependentFromClusterPodCount(t *testi
 }
 
 func TestBenignKubernetesLogReadErrorsAreIgnored(t *testing.T) {
-	for _, message := range []string{
-		`pods "old-pod" not found`,
-		`container "app" in pod "old-pod" is terminated`,
-		`container "app" is waiting to start`,
-	} {
+	for _, message := range []string{`pods "old-pod" not found`, `container "app" in pod "old-pod" is terminated`, `container "app" is waiting to start`} {
 		testkit.Requiref(t, isBenignKubernetesLogReadError(errString(message)), "expected benign error to be recognized: %s", message)
 	}
 }

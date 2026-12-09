@@ -49,8 +49,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 		}(tenant.ID)
 		raiseManagedTestCap(t, state, tenant.ID)
 		project := mustCreateProject(t, state, tenant.ID, "apps", "")
-		app, err := state.CreateApp(tenant.ID, project.ID, "demo", "unneeded description", model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"UNNEEDED": strings.Repeat("private-input-", 20000)}, Files: []model.AppFile{{Path: "/config", Content: strings.Repeat("synthetic-config-", 20000), Secret: true}}})
-		mustNoErr(t, err)
+		app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "demo", "unneeded description", model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"UNNEEDED": strings.Repeat("private-input-", 20000)}, Files: []model.AppFile{{Path: "/config", Content: strings.Repeat("synthetic-config-", 20000), Secret: true}}}))(t)
 		apps = append(apps, app)
 	}
 	for _, entry := range []struct {
@@ -63,14 +62,11 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 		{1, model.AppDomainDNSModeManaged, model.AppDomainStatusPending, model.AppDomainDNSStatusReady},
 	} {
 		app := apps[entry.app]
-		_, err := state.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: strings.ToLower(model.NewID("monitor")) + ".example.test", DNSMode: entry.mode, Status: entry.status, DNSStatus: entry.dns})
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(state.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: strings.ToLower(model.NewID("monitor")) + ".example.test", DNSMode: entry.mode, Status: entry.status, DNSStatus: entry.dns})))
 	}
 	facts := func() []runtimeobservation.DatabaseQueryFact {
-		value, err := runtimeobservation.DatabaseObservations.Snapshot(context.Background())
-		mustNoErr(t, err)
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		value := testkit.Must(runtimeobservation.DatabaseObservations.Snapshot(context.Background()))(t)
+		raw := testkit.Must(json.Marshal(value))(t)
 		var snapshot struct {
 			Queries []runtimeobservation.DatabaseQueryFact `json:"queries"`
 		}

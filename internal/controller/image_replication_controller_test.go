@@ -24,10 +24,8 @@ func TestNodeEligibleForAppImageReplicationSkipsEdgeDNSOfflineAndPressure(t *tes
 			"app-machine":  {ID: "app-machine", Policy: model.MachinePolicy{AllowAppRuntime: true}},
 			"cp-machine":   {ID: "cp-machine", Policy: model.MachinePolicy{DesiredControlPlaneRole: model.MachineControlPlaneRoleMember}},
 		},
-		machineByNode: map[string]model.Machine{},
-		pressureByTarget: map[string]struct{}{
-			"cluster:pressure-node": {},
-		},
+		machineByNode:    map[string]model.Machine{},
+		pressureByTarget: map[string]struct{}{"cluster:pressure-node": {}},
 	}
 	cases := []struct {
 		name     string
@@ -81,22 +79,15 @@ func TestNodeEligibleForAppImageReplicationSkipsEdgeDNSOfflineAndPressure(t *tes
 func TestImageTargetReplicaCountTreatsLegacyTwoAsDefaultOne(t *testing.T) {
 	svc := &Service{}
 	image := model.Image{RequiredReplicaCount: 2, MinAvailableReplicaCount: 2}
-	if got := svc.imageTargetReplicaCount(image); got != 1 {
-		t.Fatalf("target replicas = %d, want 1", got)
-	}
+	testkit.Equal(t, svc.imageTargetReplicaCount(image), 1, "target replicas")
 	image.RequiredReplicaCount = 3
-	if got := svc.imageTargetReplicaCount(image); got != 3 {
-		t.Fatalf("explicit larger target replicas = %d, want 3", got)
-	}
+	testkit.Equal(t, svc.imageTargetReplicaCount(image), 3, "explicit larger target replicas")
 }
 
 func TestImageReplicaLeaseTTLUsesInventoryEvidenceHorizon(t *testing.T) {
 	t.Parallel()
 
-	svc := &Service{Config: config.ControllerConfig{
-		ImageStoreReplicaLeaseTTL: 30 * time.Minute,
-		ImageCacheInventoryTTL:    2 * time.Hour,
-	}}
+	svc := &Service{Config: config.ControllerConfig{ImageStoreReplicaLeaseTTL: 30 * time.Minute, ImageCacheInventoryTTL: 2 * time.Hour}}
 	if got := svc.imageReplicaLeaseTTL(); got != 2*time.Hour {
 		t.Fatalf("replica lease TTL = %s, want inventory evidence horizon 2h", got)
 	}
@@ -104,9 +95,8 @@ func TestImageReplicaLeaseTTLUsesInventoryEvidenceHorizon(t *testing.T) {
 
 func TestCancelObsoletePendingNodeImageUpdateTasksSkipsEdgeBacklog(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	_, secret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-	edgeUpdater, _, err := stateStore.EnrollNodeUpdater(
+	_, secret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+	edgeUpdater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
 		secret,
 		"edge-only",
 		"https://edge-only.example.com",
@@ -116,9 +106,8 @@ func TestCancelObsoletePendingNodeImageUpdateTasksSkipsEdgeBacklog(t *testing.T)
 		"v1",
 		"join-v1",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	)
-	mustNoErr(t, err)
-	appUpdater, _, err := stateStore.EnrollNodeUpdater(
+	))(t)
+	appUpdater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
 		secret,
 		"app-node",
 		"https://app-node.example.com",
@@ -128,33 +117,18 @@ func TestCancelObsoletePendingNodeImageUpdateTasksSkipsEdgeBacklog(t *testing.T)
 		"v1",
 		"join-v1",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
-	)
-	mustNoErr(t, err)
+	))(t)
 
 	admin := model.Principal{ActorType: model.ActorTypeSystem, ActorID: "test", Scopes: map[string]struct{}{"platform.admin": {}}}
-	edgeRepair, err := stateStore.CreateNodeUpdateTask(admin, edgeUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{
-		"priority":  model.ImageReplicationPriorityRepair,
-		"image_ref": "registry.fugue.internal:5000/fugue-apps/demo:old",
-	})
-	mustNoErr(t, err)
-	edgeDeploy, err := stateStore.CreateNodeUpdateTask(admin, edgeUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{
-		"priority":  model.ImageReplicationPriorityDeployBlocking,
-		"image_ref": "registry.fugue.internal:5000/fugue-apps/demo:deploy",
-	})
-	mustNoErr(t, err)
-	appRepair, err := stateStore.CreateNodeUpdateTask(admin, appUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{
-		"priority":  model.ImageReplicationPriorityRepair,
-		"image_ref": "registry.fugue.internal:5000/fugue-apps/demo:current",
-	})
-	mustNoErr(t, err)
+	edgeRepair := testkit.Must(stateStore.CreateNodeUpdateTask(admin, edgeUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{"priority": model.ImageReplicationPriorityRepair, "image_ref": "registry.fugue.internal:5000/fugue-apps/demo:old"}))(t)
+	edgeDeploy := testkit.Must(stateStore.CreateNodeUpdateTask(admin, edgeUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{"priority": model.ImageReplicationPriorityDeployBlocking, "image_ref": "registry.fugue.internal:5000/fugue-apps/demo:deploy"}))(t)
+	appRepair := testkit.Must(stateStore.CreateNodeUpdateTask(admin, appUpdater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{"priority": model.ImageReplicationPriorityRepair, "image_ref": "registry.fugue.internal:5000/fugue-apps/demo:current"}))(t)
 
 	svc := &Service{Store: stateStore}
-	eligibility, err := svc.loadImageReplicationEligibility()
-	mustNoErr(t, err)
+	eligibility := testkit.Must(svc.loadImageReplicationEligibility())(t)
 	mustNoErr(t, svc.cancelObsoletePendingNodeImageUpdateTasks(context.Background(), eligibility))
 
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", ""))(t)
 	byID := map[string]model.NodeUpdateTask{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -172,9 +146,8 @@ func TestCancelObsoletePendingNodeImageUpdateTasksSkipsEdgeBacklog(t *testing.T)
 
 func TestCancelObsoletePendingNodeImageUpdateTasksCancelsOrphanReplicationLinks(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	_, secret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-	updater, _, err := stateStore.EnrollNodeUpdater(
+	_, secret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
 		secret,
 		"app-node",
 		"https://app-node.example.com",
@@ -184,19 +157,17 @@ func TestCancelObsoletePendingNodeImageUpdateTasksCancelsOrphanReplicationLinks(
 		"v1",
 		"join-v1",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage},
-	)
-	mustNoErr(t, err)
+	))(t)
 	tenant := mustCreateTenant(t, stateStore, "orphan-replication")
-	image, err := stateStore.UpsertImage(model.Image{
+	image := testkit.Must(stateStore.UpsertImage(model.Image{
 		ID:              "img_keep",
 		TenantID:        tenant.ID,
 		AppID:           "app",
 		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:current",
 		CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		LifecycleState:  model.ImageLifecycleAvailable,
-	})
-	mustNoErr(t, err)
-	completedReplication, err := stateStore.UpsertImageReplicationTask(model.ImageReplicationTask{
+	}))(t)
+	completedReplication := testkit.Must(stateStore.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ID:                    "imgtask_done",
 		ImageID:               image.ID,
 		TenantID:              image.TenantID,
@@ -206,9 +177,8 @@ func TestCancelObsoletePendingNodeImageUpdateTasksCancelsOrphanReplicationLinks(
 		TargetClusterNodeName: updater.ClusterNodeName,
 		Priority:              model.ImageReplicationPriorityRepair,
 		Status:                model.ImageReplicationTaskStatusCompleted,
-	})
-	mustNoErr(t, err)
-	pendingReplication, err := stateStore.UpsertImageReplicationTask(model.ImageReplicationTask{
+	}))(t)
+	pendingReplication := testkit.Must(stateStore.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ID:                    "imgtask_pending",
 		ImageID:               image.ID,
 		TenantID:              image.TenantID,
@@ -218,36 +188,26 @@ func TestCancelObsoletePendingNodeImageUpdateTasksCancelsOrphanReplicationLinks(
 		TargetClusterNodeName: updater.ClusterNodeName,
 		Priority:              model.ImageReplicationPriorityRepair,
 		Status:                model.ImageReplicationTaskStatusPending,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	admin := model.Principal{ActorType: model.ActorTypeSystem, ActorID: "test", TenantID: image.TenantID, Scopes: map[string]struct{}{"platform.admin": {}}}
-	completedTask, err := stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
+	completedTask := testkit.Must(stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
 		"image_id":            image.ID,
 		"replication_task_id": completedReplication.ID,
 		"priority":            model.ImageReplicationPriorityRepair,
-	})
-	mustNoErr(t, err)
-	missingTask, err := stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
-		"image_id":            image.ID,
-		"replication_task_id": "imgtask_missing",
-		"priority":            model.ImageReplicationPriorityRepair,
-	})
-	mustNoErr(t, err)
-	pendingTask, err := stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
+	}))(t)
+	missingTask := testkit.Must(stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{"image_id": image.ID, "replication_task_id": "imgtask_missing", "priority": model.ImageReplicationPriorityRepair}))(t)
+	pendingTask := testkit.Must(stateStore.CreateNodeUpdateTask(admin, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
 		"image_id":            image.ID,
 		"replication_task_id": pendingReplication.ID,
 		"priority":            model.ImageReplicationPriorityRepair,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	svc := &Service{Store: stateStore}
-	eligibility, err := svc.loadImageReplicationEligibility()
-	mustNoErr(t, err)
+	eligibility := testkit.Must(svc.loadImageReplicationEligibility())(t)
 	mustNoErr(t, svc.cancelObsoletePendingNodeImageUpdateTasks(context.Background(), eligibility))
 
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", ""))(t)
 	byID := map[string]model.NodeUpdateTask{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -267,36 +227,28 @@ func TestLostImageRepairWaitsForVerifiedSource(t *testing.T) {
 	for _, mode := range []string{"distributed", "distributed-with-registry-fallback"} {
 		t.Run(mode, func(t *testing.T) {
 			stateStore := newStoreTestDatabase(t, "")
-			_, secret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-			mustNoErr(t, err)
-			updater, _, err := stateStore.EnrollNodeUpdater(secret, "worker-target", "https://worker-target.example.com", map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue}, "worker-target", "worker-fingerprint", "v1", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-			mustNoErr(t, err)
+			_, secret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+			updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(secret, "worker-target", "https://worker-target.example.com", map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue}, "worker-target", "worker-fingerprint", "v1", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}))(t)
 			tenant := mustCreateTenant(t, stateStore, "replica-repair")
-			image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_fixture", ImageRef: "registry.example/project:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 3})
-			mustNoErr(t, err)
+			image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_fixture", ImageRef: "registry.example/project:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 3}))(t)
 			svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: mode}}
 			for pass := 0; pass < 3; pass++ {
 				mustNoErr(t, svc.reconcileImageReplication(context.Background()))
 			}
-			tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
-			mustNoErr(t, err)
+			tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", ""))(t)
 			testkit.Requiref(t, len(tasks) == 0, "lost image without a source created %d node tasks across reconciliation passes", len(tasks))
-			replicationTasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
-			mustNoErr(t, err)
+			replicationTasks := testkit.Must(stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 			testkit.Requiref(t, len(replicationTasks) == 0, "lost image without a source created %d replication tasks", len(replicationTasks))
 
 			now := time.Now().UTC()
 			lease := now.Add(time.Hour)
-			source, err := stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, Digest: image.CanonicalDigest, ClusterNodeName: "worker-source", CacheEndpoint: "http://worker-source:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease})
-			mustNoErr(t, err)
+			source := testkit.Must(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, Digest: image.CanonicalDigest, ClusterNodeName: "worker-source", CacheEndpoint: "http://worker-source:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease}))(t)
 			for pass := 0; pass < 3; pass++ {
 				mustNoErr(t, svc.reconcileImageReplication(context.Background()))
 			}
-			restored, err := stateStore.GetImage(image.ID, "", true)
-			mustNoErr(t, err)
+			restored := testkit.Must(stateStore.GetImage(image.ID, "", true))(t)
 			testkit.Requiref(t, restored.LifecycleState == model.ImageLifecycleAvailable, "verified source did not restore image: %s", restored.LifecycleState)
-			tasks, err = stateStore.ListNodeUpdateTasks("", true, "", "")
-			mustNoErr(t, err)
+			tasks = testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", ""))(t)
 			testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Status != model.NodeUpdateTaskStatusPending || tasks[0].NodeUpdaterID != updater.ID || tasks[0].Payload["source_replica_id"] != source.ID), "expected one stable pending repair with verified source, got %+v", tasks)
 		})
 	}

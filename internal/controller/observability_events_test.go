@@ -24,18 +24,8 @@ func TestControllerOperationAppEventFieldsAreRoutedAndRedacted(t *testing.T) {
 		TargetRuntimeID: "runtime_123",
 		CreatedAt:       time.Date(2026, 6, 6, 1, 2, 3, 0, time.UTC),
 	}
-	app := model.App{
-		ID:        "app_123",
-		TenantID:  "tenant_123",
-		ProjectID: "project_123",
-		Status: model.AppStatus{
-			CurrentRuntimeID: "runtime_current",
-		},
-	}
-	fields := controllerOperationAppEventFields("completed", "info", op, app, "deployed", map[string]any{
-		"token":      "secret",
-		"elapsed_ms": int64(1200),
-	})
+	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Status: model.AppStatus{CurrentRuntimeID: "runtime_current"}}
+	fields := controllerOperationAppEventFields("completed", "info", op, app, "deployed", map[string]any{"token": "secret", "elapsed_ms": int64(1200)})
 	testkit.Requiref(t, !(fields["event_type"] != "deploy_event" || fields["operation_id"] != "op_123" || fields["project_id"] != "project_123"), "unexpected operation event fields: %+v", fields)
 	attrs := fmt.Sprint(fields["attributes_json"])
 	testkit.Requiref(t, !(strings.Contains(attrs, "secret") || strings.Contains(attrs, "token")), "attributes leaked secret-like fields: %s", attrs)

@@ -54,9 +54,7 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	role := fmt.Sprintf("fugue_passive_write_fixture_%d", os.Getpid())
 	exec("CREATE ROLE " + role + " NOLOGIN")
@@ -71,17 +69,14 @@ func TestPassiveASNWriterPostgresAtomicRestartAndFences(t *testing.T) {
 			fugue_passive_asn.save_checkpoint_v1(text) TO ` + role)
 	open := func(process string) Repository {
 		t.Helper()
-		db, err := sql.Open("pgx", dsn+"&role="+role+"&application_name="+process)
-		testkit.NoErr(t, err)
+		db := testkit.Must(sql.Open("pgx", dsn+"&role="+role+"&application_name="+process))(t)
 		return NewRepository(db)
 	}
 	worker := open("passive-writer")
 	defer worker.db.Close()
 	contender := open("passive-contender")
 	defer contender.db.Close()
-	if _, err := worker.db.ExecContext(ctx, `SELECT * FROM public.fugue_meta`); err == nil {
-		t.Fatal("worker bypassed its function-only role")
-	}
+	testkit.WantErr(t, testkit.Err(worker.db.ExecContext(ctx, `SELECT * FROM public.fugue_meta`)), "worker bypassed its function-only role")
 	const ownerKey = "edge-passive-asn-writer/v1"
 	const apiOwner, workerOwner = "api", "observation-worker"
 	const schedulerKey = "edge-passive-asn-comparison/v1"
@@ -179,8 +174,6 @@ func TestPassiveASNCheckpointTime(t *testing.T) {
 		t.Fatalf("could not read checkpoint time: %v %v", got, err)
 	}
 	for _, raw := range [][]byte{nil, []byte(`{}`), []byte(`{"observed_at":false}`), make([]byte, passiveASNCheckpointByteLimit+1)} {
-		if _, err := passiveASNCheckpointTime(raw); err == nil {
-			t.Fatal("invalid checkpoint accepted")
-		}
+		testkit.WantErr(t, testkit.Err(passiveASNCheckpointTime(raw)), "invalid checkpoint accepted")
 	}
 }

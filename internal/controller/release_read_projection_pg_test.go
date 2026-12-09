@@ -118,14 +118,13 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		{model.AppReleaseRoleCandidate, model.AppReleaseStatusCreating},
 		{model.AppReleaseRoleRetired, model.AppReleaseStatusRetired},
 	} {
-		release, err := state.CreateAppRelease(model.AppRelease{
+		release := testkit.Must(state.CreateAppRelease(model.AppRelease{
 			TenantID: tenant.ID, AppID: app.ID, Role: kind.role, Status: kind.status,
 			RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image,
 			DeploymentName: model.NewID("deployment"), ServiceName: model.NewID("service"),
 			UpstreamURL:  "http://revision.example.test:8080",
 			SpecSnapshot: &model.AppSpec{Image: app.Spec.Image, Env: map[string]string{"LARGE_CONFIG": large}},
-		})
-		mustNoErr(t, err)
+		}))(t)
 		releases = append(releases, release)
 	}
 	stable, candidate := releases[0], releases[1]

@@ -53,9 +53,7 @@ func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--json", "static-edge", "requests", "explain", cfg.Name, "--request-id", "fixture-request", "--peer", peer.Name, "--transport", "mtls"}, &out, &stderr)
 	mustNoErr(t, err)
-	if calls.Load() != 2 {
-		t.Fatalf("expected two mTLS requests, got %d", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 2, "expected two mTLS requests, got %d", calls.Load())
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatal("peer silently used SSH despite explicit mTLS")
 	}
@@ -110,8 +108,7 @@ func TestStaticEdgeExportReceiptCountsAllSavedPeerRecords(t *testing.T) {
 		Records int `json:"records"`
 	}
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &receipt))
-	raw, err := os.ReadFile(file)
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(file))(t)
 	var saved struct {
 		Results []o.Result `json:"results"`
 	}

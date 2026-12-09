@@ -19,16 +19,13 @@ func platformSequenceTestDB(t *testing.T) *sql.DB {
 	base := metricsProjectionTestDB(t) // Enforces a disposable loopback database.
 	schema := model.NewID("sequence_test")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
-	if _, err := base.db.Exec("CREATE SCHEMA " + quoted); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(base.db.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
 		if _, err := base.db.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
 			t.Error(err)
 		}
 	})
-	db, err := sql.Open("pgx", postgresIntegrationURLWithSearchPath(t, base.databaseURL, schema))
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", postgresIntegrationURLWithSearchPath(t, base.databaseURL, schema)))(t)
 	db.SetMaxOpenConns(8)
 	t.Cleanup(func() { _ = db.Close() })
 	for _, ddl := range []string{
@@ -36,9 +33,7 @@ func platformSequenceTestDB(t *testing.T) *sql.DB {
 		`CREATE UNIQUE INDEX idx_fugue_platform_artifacts_sequence ON fugue_platform_artifacts (artifact_kind, scope_key, generation_sequence) WHERE generation_sequence > 0`,
 		`CREATE TABLE fugue_platform_artifact_generation_sequences (artifact_kind text NOT NULL, scope_key text NOT NULL, last_sequence bigint NOT NULL DEFAULT 0, updated_at timestamptz NOT NULL, PRIMARY KEY(artifact_kind, scope_key))`,
 	} {
-		if _, err := db.Exec(ddl); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(ddl)))
 	}
 	return db
 }
@@ -59,18 +54,12 @@ func TestPlatformSequencePostgresPreservesRecoveryAndRollback(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for i, sequence := range tc.history {
-				if _, err := db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence) VALUES($1,'route',$2,$3)`, fmt.Sprintf("%s-%d", tc.name, i), tc.name, sequence); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence) VALUES($1,'route',$2,$3)`, fmt.Sprintf("%s-%d", tc.name, i), tc.name, sequence)))
 			}
 			// Higher sequences in another kind or scope cannot advance this one.
-			if _, err := db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence) VALUES($1,'dns',$2,9000),($3,'route',$4,9000)`, tc.name+"-other-kind", tc.name, tc.name+"-other-scope", tc.name+"-neighbor"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence) VALUES($1,'dns',$2,9000),($3,'route',$4,9000)`, tc.name+"-other-kind", tc.name, tc.name+"-other-scope", tc.name+"-neighbor")))
 			if tc.counter != 0 {
-				if _, err := db.Exec(`INSERT INTO fugue_platform_artifact_generation_sequences VALUES('route',$1,$2,now())`, tc.name, tc.counter); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifact_generation_sequences VALUES('route',$1,$2,now())`, tc.name, tc.counter)))
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
@@ -83,9 +72,7 @@ func TestPlatformSequencePostgresPreservesRecoveryAndRollback(t *testing.T) {
 			testkit.Requiref(t, !(err != nil || got != tc.want), "rolled-back reservation persisted: got=%d want=%d err=%v", got, tc.want, err)
 			cancelled, stop := context.WithCancel(ctx)
 			stop()
-			if _, err := pgNextPlatformArtifactGenerationSequence(cancelled, db, "route", tc.name, time.Now()); err == nil {
-				t.Fatal("cancelled allocation succeeded")
-			}
+			testkit.WantErr(t, testkit.Err(pgNextPlatformArtifactGenerationSequence(cancelled, db, "route", tc.name, time.Now())), "cancelled allocation succeeded")
 			got, err = pgNextPlatformArtifactGenerationSequence(ctx, db, "route", tc.name, time.Now())
 			testkit.Requiref(t, !(err != nil || got != tc.want+1), "next allocation: got=%d want=%d err=%v", got, tc.want+1, err)
 		})
@@ -105,9 +92,7 @@ func (db *platformSequenceQueryCapture) QueryRowContext(ctx context.Context, que
 
 func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T) {
 	db := platformSequenceTestDB(t)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence,padding) SELECT 'history-'||n,'route','scope',n,repeat(md5(n::text),8) FROM generate_series(1,100000) n; ANALYZE fugue_platform_artifacts`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence,padding) SELECT 'history-'||n,'route','scope',n,repeat(md5(n::text),8) FROM generate_series(1,100000) n; ANALYZE fugue_platform_artifacts`)))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	capture := &platformSequenceQueryCapture{platformStateDB: db}

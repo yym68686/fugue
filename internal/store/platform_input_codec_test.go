@@ -34,9 +34,7 @@ func codecTestChunk(t testing.TB, raw []byte, compressed bool) []byte {
 	out[0] = 1
 	var b bytes.Buffer
 	z := zlib.NewWriter(&b)
-	if _, err := z.Write(raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(z.Write(raw)))
 	mustNoErr(t, z.Close())
 	return append(out, b.Bytes()...)
 }
@@ -103,25 +101,19 @@ func codecTestStore(t testing.TB) *Store {
 	// Session-local prospective schema. No production schema/policy is changed.
 	s.db.SetMaxOpenConns(1)
 	s.db.SetMaxIdleConns(1)
-	_, err := s.db.Exec(`CREATE TEMP TABLE fugue_platform_input_manifests (LIKE public.fugue_platform_input_manifests INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_chunks (LIKE public.fugue_platform_input_chunks INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_hot_chunks (LIKE public.fugue_platform_input_hot_chunks INCLUDING DEFAULTS)`)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE TEMP TABLE fugue_platform_input_manifests (LIKE public.fugue_platform_input_manifests INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_chunks (LIKE public.fugue_platform_input_chunks INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_hot_chunks (LIKE public.fugue_platform_input_hot_chunks INCLUDING DEFAULTS)`)))
 	return s
 }
 func insertCodecFixture(t testing.TB, s *Store, snapshot platformconfig.RuntimeSnapshot, digest string) {
 	t.Helper()
-	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	mustNoErr(t, err)
+	raw := testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 	size := inputChunkBytes - 5
 	count := (len(raw) + size - 1) / size
-	if _, err = s.db.Exec(`INSERT INTO fugue_platform_input_manifests VALUES($1,$2,$3,$4,$5,$6)`, digest, testCodecFormat, len(raw), size, count, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_input_manifests VALUES($1,$2,$3,$4,$5,$6)`, digest, testCodecFormat, len(raw), size, count, time.Now())))
 	for n, start := 0, 0; start < len(raw); n, start = n+1, start+size {
 		encoded := codecTestChunk(t, raw[start:min(start+size, len(raw))], n%2 == 0)
 		h := sha256.Sum256(encoded)
-		if _, err = s.db.Exec(`INSERT INTO fugue_platform_input_chunks VALUES($1,$2,$3,$4)`, digest, n, "sha256:"+hex.EncodeToString(h[:]), encoded); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_input_chunks VALUES($1,$2,$3,$4)`, digest, n, "sha256:"+hex.EncodeToString(h[:]), encoded)))
 	}
 }
 func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
@@ -135,16 +127,12 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 				got, err := s.GetPlatformCompilerInput(digest)
 				mustNoErr(t, err)
 				actual, _ := platformconfig.RuntimeSnapshotDigest(got)
-				if actual != digest {
-					t.Fatal("digest changed")
-				}
+				testkit.Require(t, actual == digest, "digest changed")
 			case "content":
 				got, err := s.GetPlatformArtifactContent(digest)
 				mustNoErr(t, err)
 				actual, _ := platformconfig.RuntimeSnapshotContentDigest(got.Content)
-				if actual != digest {
-					t.Fatal("content digest changed")
-				}
+				testkit.Require(t, actual == digest, "content digest changed")
 			case "ensure_existing":
 				mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			default:
@@ -155,12 +143,8 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 				mustNoErr(t, err)
 				a, _ := json.Marshal(got.DNSSelections)
 				b, _ := json.Marshal(snapshot.DNSSelections[2:3])
-				if !bytes.Equal(a, b) || len(got.Omitted) != 4 {
-					t.Fatal("selection changed")
-				}
-				if s.compilerDNSInputs.Get(digest) == nil {
-					t.Fatal("verified compressed index not warmed")
-				}
+				testkit.Require(t, !(!bytes.Equal(a, b) || len(got.Omitted) != 4), "selection changed")
+				testkit.Require(t, s.compilerDNSInputs.Get(digest) != nil, "verified compressed index not warmed")
 			}
 		})
 	}
@@ -168,9 +152,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 		t.Run(mutation, func(t *testing.T) {
 			snapshot, digest := compilerDNSFixture(t)
 			insertCodecFixture(t, s, snapshot, digest)
-			if _, err := s.GetPlatformCompilerInputDNSSelections(digest, nil); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInputDNSSelections(digest, nil)))
 			sql := `UPDATE fugue_platform_input_chunks SET data=set_byte(data,octet_length(data)-1,42),chunk_hash='sha256:'||encode(sha256(set_byte(data,octet_length(data)-1,42)),'hex') WHERE content_hash=$1 AND ordinal=(SELECT max(ordinal) FROM fugue_platform_input_chunks WHERE content_hash=$1)`
 			if mutation == "missing" {
 				sql = `DELETE FROM fugue_platform_input_chunks WHERE content_hash=$1 AND ordinal=1`
@@ -181,9 +163,7 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 			if mutation == "size" {
 				sql = `UPDATE fugue_platform_input_chunks SET data=substring(data from 2) WHERE content_hash=$1 AND ordinal=0`
 			}
-			if _, err := s.db.Exec(sql, digest); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(sql, digest)))
 			got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-0.example.test" })
 			testkit.Require(t, !(err == nil || len(got.DNSSelections) != 0), "corruption authorized partial output")
 			testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "existing corrupted input accepted")
@@ -196,12 +176,8 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 	mustNoErr(t, s.db.QueryRow(`SELECT format FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&format))
 	testkit.Require(t, format == "runtime-snapshot-json-v1", "writer activated before policy")
 	// Direct streaming reader checks EOF and decoded digest too.
-	m, err := readInputManifest(context.Background(), s.db, digest)
-	mustNoErr(t, err)
-	r, err := openInputChunks(context.Background(), s.db, m)
-	mustNoErr(t, err)
+	m := testkit.Must(readInputManifest(context.Background(), s.db, digest))(t)
+	r := testkit.Must(openInputChunks(context.Background(), s.db, m))(t)
 	defer r.rows.Close()
-	if _, err = io.Copy(io.Discard, r); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(io.Copy(io.Discard, r)))
 }

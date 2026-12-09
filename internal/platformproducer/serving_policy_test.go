@@ -34,9 +34,7 @@ func TestServingPolicyHasExplicitBoundsAndPinnedSources(t *testing.T) {
 			testkit.Require(t, (name == "valid") == (err == nil), "policy boundary differs", err)
 			if name == "valid" {
 				content["serving"].(map[string]any)["shell"] = "arbitrary"
-				if _, err = Decode(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: Scope, Generation: "policy", Content: content}); err == nil {
-					t.Fatal("arbitrary action accepted")
-				}
+				testkit.WantErr(t, testkit.Err(Decode(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: Scope, Generation: "policy", Content: content})), "arbitrary action accepted")
 			}
 		})
 	}

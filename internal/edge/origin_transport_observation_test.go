@@ -66,10 +66,8 @@ func TestOriginTransportErrorsRetainBoundedDiagnostics(t *testing.T) {
 			for _, secret := range []string{"private-value", "sensitive-detail", "unrelated diagnostic"} {
 				testkit.Requiref(t, !strings.Contains(logs.String(), secret), "transport diagnostic leaked %q", secret)
 			}
-			if tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) ||
-				!strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`)) {
-				t.Fatalf("missing diagnostic in text or durable request fact: %s", logs.String())
-			}
+			testkit.Requiref(t, !(tc.want != "" && (!strings.Contains(logs.String(), "origin_transport_error_kind="+tc.want) ||
+				!strings.Contains(logs.String(), `\"origin_transport_error_kind\":\"`+tc.want+`\"`))), "missing diagnostic in text or durable request fact: %s", logs.String())
 		})
 	}
 }
@@ -117,9 +115,7 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 		handler.ServeHTTP(recorder, req)
 		testkit.Requiref(t, recorder.Code == wantStatus, "request %d status=%d body=%q, want %d", i, recorder.Code, recorder.Body.String(), wantStatus)
 	}
-	if got := requests.Load(); got != 2 {
-		t.Fatalf("POST was replayed: origin requests=%d, want 2", got)
-	}
+	testkit.Equal(t, requests.Load(), 2, "POST was replayed: origin requests")
 	var summaries []map[string]any
 	for _, line := range strings.Split(logs.String(), "\n") {
 		var fact map[string]any

@@ -73,8 +73,7 @@ func BenchmarkCompilerInputCodecPostgres(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				b.StopTimer()
 				snapshot.IntentGeneration = fmt.Sprintf("bench-%d-%d", time.Now().UnixNano(), i)
-				digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-				testkit.NoErr(b, err)
+				digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(b)
 				b.StartTimer()
 				testkit.NoErr(b, s.EnsurePlatformCompilerInput(snapshot, digest))
 				b.StopTimer()
@@ -83,12 +82,8 @@ func BenchmarkCompilerInputCodecPostgres(b *testing.B) {
 				b.ReportMetric(float64(logical), "logical-B/op")
 				b.ReportMetric(float64(wire), "stored-wire-B/op")
 				b.ReportMetric(float64(datum), "PG-datum-B/op")
-				if _, err = s.db.Exec(`DELETE FROM fugue_platform_input_chunks WHERE content_hash=$1`, digest); err != nil {
-					b.Fatal(err)
-				}
-				if _, err = s.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_input_chunks WHERE content_hash=$1`, digest)))
+				testkit.NoErr(b, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)))
 				b.StartTimer()
 			}
 		})

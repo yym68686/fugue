@@ -14,8 +14,7 @@ import (
 )
 
 func TestFlattenResolverRetainsShortestCNAMEChainTTL(t *testing.T) {
-	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
-	testkit.NoErr(t, err)
+	conn := testkit.Must(net.ListenPacket("udp", "127.0.0.1:0"))(t)
 	srv := &dns.Server{PacketConn: conn, Handler: dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
 		msg := new(dns.Msg)
 		msg.SetReply(req)

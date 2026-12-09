@@ -32,8 +32,7 @@ func TestArtifactStateDoesNotTreatPublishedAsVerified(t *testing.T) {
 	defer srv.Close()
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
-	view, err := c.loadArtifactState(client, artifact.ID, "full")
-	mustNoErr(t, err)
+	view := testkit.Must(c.loadArtifactState(client, artifact.ID, "full"))(t)
 	testkit.Requiref(t, !(view.VerifiedLKG || view.ConsumersConverged), "publication is not verification: %+v", view)
 	testkit.Require(t, len(view.MissingEvidence) != 0, "missing expected consumers must be visible")
 }
@@ -57,9 +56,7 @@ func TestArtifactWaitDeadlineNeverPublishesOrVerifies(t *testing.T) {
 	var out, stderr bytes.Buffer
 	start := time.Now()
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "admin", "artifact", "wait", "artifact_test", "--timeout", "30ms", "--interval", "1ms"}, &out, &stderr)
-	if ExitCodeForError(err) != 6 || time.Since(start) > time.Second || calls.Load() == 0 {
-		t.Fatalf("err=%v calls=%d", err, calls.Load())
-	}
+	testkit.Requiref(t, !(ExitCodeForError(err) != 6 || time.Since(start) > time.Second || calls.Load() == 0), "err=%v calls=%d", err, calls.Load())
 	var result artifactStateView
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	testkit.Require(t, !result.VerifiedLKG, "false verification")
@@ -79,9 +76,7 @@ func TestCLIUsesAuthoritativeConvergenceAndRequiresAllReleaseMembers(t *testing.
 		case "/v1/admin/expected-consumer-sets":
 			json.NewEncoder(w).Encode(map[string]any{"expected_consumer_sets": []model.PlatformExpectedConsumerSet{{ID: "expect-route", Revision: 1, ReleaseSetID: artifact.ID, ArtifactReleaseID: "current-release", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: artifact.ScopeKey, ExpectedGeneration: "route"}}})
 		case "/v1/admin/platform-state/convergence":
-			if r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != "current-release" || r.URL.Query().Get("artifact_kind") != "" {
-				t.Fatal("CLI did not bind release query")
-			}
+			testkit.Require(t, !(r.URL.Query().Get("release_set_id") != artifact.ID || r.URL.Query().Get("artifact_release_id") != "current-release" || r.URL.Query().Get("artifact_kind") != ""), "CLI did not bind release query")
 			json.NewEncoder(w).Encode(map[string]any{"convergence": []model.PlatformConsumerConvergenceStatus{{ExpectedConsumerSetID: "expect-route", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: artifact.ScopeKey, ExpectedGeneration: "route", Pass: true}}})
 		default:
 			t.Errorf("unexpected local-evaluation read %s", r.URL.Path)
@@ -91,8 +86,7 @@ func TestCLIUsesAuthoritativeConvergenceAndRequiresAllReleaseMembers(t *testing.
 	defer srv.Close()
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
-	view, err := c.loadArtifactState(client, artifact.ID, "shadow")
-	mustNoErr(t, err)
+	view := testkit.Must(c.loadArtifactState(client, artifact.ID, "shadow"))(t)
 	testkit.Require(t, !(view.ConsumersConverged || len(view.Convergence) != 1 || len(view.MissingEvidence) == 0), "partial authoritative assessments became full convergence", view)
 }
 
@@ -140,8 +134,7 @@ func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
 	defer srv.Close()
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
-	view, err := c.loadCurrentArtifactState(client, artifactA.ID, "full")
-	mustNoErr(t, err)
+	view := testkit.Must(c.loadCurrentArtifactState(client, artifactA.ID, "full"))(t)
 	testkit.Requiref(t, !(view.Artifact.ID != artifactB.ID || view.Current.Artifact == nil || view.Current.Artifact.ID != artifactB.ID || !view.ConsumersConverged || currentReads < 3), "state read did not retry to one serving snapshot: reads=%d view=%+v", currentReads, view)
 }
 
@@ -173,8 +166,7 @@ func TestCLIExplicitArtifactNeverRetargetsDuringServingChurn(t *testing.T) {
 	defer srv.Close()
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
-	view, err := c.loadArtifactState(client, pinned.ID, "full")
-	mustNoErr(t, err)
+	view := testkit.Must(c.loadArtifactState(client, pinned.ID, "full"))(t)
 	testkit.Requiref(t, !(view.Artifact.ID != pinned.ID || view.ConsumersConverged || view.VerifiedLKG || reads < 4), "explicit target lost or false-positive after retry: reads=%d view=%+v", reads, view)
 }
 

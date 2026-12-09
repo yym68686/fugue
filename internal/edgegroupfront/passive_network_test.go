@@ -52,9 +52,7 @@ func TestPassiveNetworkSamplesLongLivedConnectionWithoutIdleOrDuplicate(t *testi
 	now := time.Now().UTC()
 	cfg := Config{EdgeID: "node", EdgeGroupID: "group", ProxyProtocol: true}
 	service := NewService(cfg, nil)
-	conn, ok := passiveConnection(cfg, ProtocolHTTPS, "a", "live", passiveTestConn{
-		addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.27"), Port: 1234},
-	}, now.Add(-time.Minute))
+	conn, ok := passiveConnection(cfg, ProtocolHTTPS, "a", "live", passiveTestConn{addr: &net.TCPAddr{IP: net.ParseIP("203.0.113.27"), Port: 1234}}, now.Add(-time.Minute))
 	testkit.Require(t, ok, "public socket wasn't eligible")
 	snap := tcpdiag.Snapshot{Available: true, RTTUsec: 20000, BytesReceived: 400, BytesSent: 500}
 	service.trackPassiveConnection(conn, publicClientNetworkSample(conn, snap, now.Add(-20*time.Second)))

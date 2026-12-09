@@ -21,10 +21,7 @@ import (
 
 func TestPostgresNodeMatchesAnyPlacement(t *testing.T) {
 	t.Parallel()
-	placements := []runtimepkg.SchedulingConstraints{
-		{NodeSelector: map[string]string{"hostname": "source"}},
-		{NodeSelector: map[string]string{"runtime": "destination", "tenant": "owner"}},
-	}
+	placements := []runtimepkg.SchedulingConstraints{{NodeSelector: map[string]string{"hostname": "source"}}, {NodeSelector: map[string]string{"runtime": "destination", "tenant": "owner"}}}
 	for _, test := range []struct {
 		name   string
 		labels map[string]string

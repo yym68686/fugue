@@ -60,9 +60,7 @@ func TestConsumerPlacementCaptureDoesNotNeedAnyServingBundle(t *testing.T) {
 	input.DNSPlacementMode, input.DNSQueryPolicy = platformconfig.DNSPlacementConsumerReadiness, &strategy
 	for _, edge := range edges {
 		// No heartbeat, bundle version, TLS status, or Caddy state exists.
-		if _, _, err := state.CreateEdgeNodeToken(edge); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(edge)))
 	}
 	mustNoErr(t, projectPinnedDNSInputs(&r, consumers, input, nil, dnsNodes, nil, time.Now().UTC()))
 	mustNoErr(t, projectDNSReadinessWithPolicy(&r, edges, time.Now().UTC(), &input))
@@ -71,8 +69,7 @@ func TestConsumerPlacementCaptureDoesNotNeedAnyServingBundle(t *testing.T) {
 	r.Issues = []platformProjectionIssue{{Code: "dns_app_placement_not_projected"}, {Code: "dns_output_equivalence_not_verified"}}
 	(&Server{}).capturePlatformPlacements(context.Background(), &r)
 	testkit.Require(t, !(len(r.Issues) != 1 || r.Issues[0].Code != "dns_output_equivalence_not_verified"), "consumer planning retained the obsolete capture warning or lost an execution diagnostic")
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot}))(t)
 	testkit.Require(t, !(len(r.RuntimeSnapshot.DNSPlacements) != 0 || len(r.RuntimeSnapshot.DNSSelections) != 1 || len(compiled.DNSArtifact.Content) == 0), "planning fabricated placement facts or omitted candidates")
 }
 func TestDirectDNSQueriesPolicyChangesAndNewNames(t *testing.T) {
@@ -135,9 +132,7 @@ func TestDirectDNSQueriesCompileReplayAndRequireIndependentReadiness(t *testing.
 	r.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"1.1.1.1"}}}
 	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now))
 	request := platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot}
-	if _, err := platformconfig.Compile(request); err == nil {
-		t.Fatal("selection observation became readiness")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(request)), "selection observation became readiness")
 	owners, _, err := placementRecordRoutes(r, r.Intent.DNS[0])
 	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], owners, r.Policy)
@@ -163,9 +158,7 @@ func TestDirectDNSQueriesCompileReplayAndRequireIndependentReadiness(t *testing.
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content)), "fixed input not replayable", err)
 	request.RuntimeSnapshot.DNSPlacements[0].Candidates[0].RouteReady = false
 	request.RuntimeSnapshot.DNSPlacements[0].Candidates[1].RouteReady = false
-	if _, err = platformconfig.Compile(request); err == nil {
-		t.Fatal("failed route proofs accepted")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(request)), "failed route proofs accepted")
 }
 
 func TestDirectDNSQueriesSingleTargetPreservesPreferredGroupsAndOwnerRanking(t *testing.T) {

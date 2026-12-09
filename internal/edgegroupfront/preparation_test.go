@@ -15,9 +15,7 @@ func TestPublicationPreparationPreservesTrafficAndFencesActivation(t *testing.T)
 	testkit.NoErr(t, err)
 	request := activationRequest(ActivationOperationPromote, 1, "a", "b", "next.p2.r4", 0)
 	request.RequirePublicationPreparation = true
-	if _, err := ApplyActivationCAS(path, request, now); err == nil {
-		t.Fatal("activation accepted without preparation")
-	}
+	testkit.WantErr(t, testkit.Err(ApplyActivationCAS(path, request, now)), "activation accepted without preparation")
 	before, _ := os.ReadFile(path)
 	p, err := PreparePublication(path, request, now)
 	testkit.NoErr(t, err)
@@ -27,31 +25,21 @@ func TestPublicationPreparationPreservesTrafficAndFencesActivation(t *testing.T)
 	testkit.Require(t, !(string(before) != string(after) || !p.Matches(initial.Current, "b", testActivationCommit, now)), "preparation mutated traffic or lost predecessor")
 	wrong := request
 	wrong.BundleGeneration = "other.p3.r4"
-	if _, err := PreparePublication(path, wrong, now); err == nil {
-		t.Fatal("conflicting preparation replaced live record")
-	}
-	if _, err := ApplyActivationCAS(path, wrong, now); err == nil {
-		t.Fatal("preparation granted different publication")
-	}
-	if _, err := ApplyActivationCAS(path, request, p.ExpiresAt); err == nil {
-		t.Fatal("expired preparation activated traffic")
-	}
+	testkit.WantErr(t, testkit.Err(PreparePublication(path, wrong, now)), "conflicting preparation replaced live record")
+	testkit.WantErr(t, testkit.Err(ApplyActivationCAS(path, wrong, now)), "preparation granted different publication")
+	testkit.WantErr(t, testkit.Err(ApplyActivationCAS(path, request, p.ExpiresAt)), "expired preparation activated traffic")
 	activated, err := ApplyActivationCAS(path, request, now.Add(time.Second))
 	testkit.Require(t, !(err != nil || activated.Current.ActiveSlot != "b"), "prepared activation failed", err)
 	testkit.Require(t, !p.Matches(activated.Current, "b", testActivationCommit, now.Add(time.Second)), "old preparation survived activation fence")
 	rollback := activationRequest(ActivationOperationRollback, 2, "b", "a", "old.p1.r0", 2)
-	if _, err := ApplyActivationCAS(path, rollback, now.Add(2*time.Second)); err != nil {
-		t.Fatal("configuration recovery depends on preparation", err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, rollback, now.Add(2*time.Second))), "configuration recovery depends on preparation")
 }
 
 func TestPublicationPreparationRejectsChangedPredecessorAndIdentity(t *testing.T) {
 	now := time.Now().UTC()
 	path := filepath.Join(t.TempDir(), "activation.json")
-	initial, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "old.p1.r0", 0), now)
-	testkit.NoErr(t, err)
-	p, err := PreparePublication(path, activationRequest(ActivationOperationPromote, 1, "a", "b", "next.p2.r4", 0), now)
-	testkit.NoErr(t, err)
+	initial := testkit.Must(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "old.p1.r0", 0), now))(t)
+	p := testkit.Must(PreparePublication(path, activationRequest(ActivationOperationPromote, 1, "a", "b", "next.p2.r4", 0), now))(t)
 	for name, change := range map[string]func(*ActivationState){
 		"generation": func(s *ActivationState) { s.Generation++ }, "group": func(s *ActivationState) { s.GroupID = "edge-group-other" },
 		"slot": func(s *ActivationState) { s.ActiveSlot = "b" }, "bundle": func(s *ActivationState) { s.BundleGeneration = "other" },
@@ -64,7 +52,5 @@ func TestPublicationPreparationRejectsChangedPredecessorAndIdentity(t *testing.T
 	}
 	testkit.Require(t, !(p.Matches(initial.Current, "a", testActivationCommit, now) || p.Matches(initial.Current, "b", "different-code", now) || p.Matches(initial.Current, "b", testActivationCommit, now.Add(-time.Second))), "foreign or future preparation accepted")
 	testkit.NoErr(t, os.Chmod(path+".prepared", 0o644))
-	if _, _, err := ReadPublicationPreparation(path); err == nil {
-		t.Fatal("nonprivate preparation accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(ReadPublicationPreparation(path)), "nonprivate preparation accepted")
 }

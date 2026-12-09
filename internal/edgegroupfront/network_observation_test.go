@@ -146,17 +146,13 @@ func TestPublicFrontUnixObservationPermissionsAndNoClobber(t *testing.T) {
 	testkit.Require(t, !(err != nil || info.Mode().Perm() != 0600), info, err)
 	result, err := frontnetwork.Read(context.Background(), cfg.NetworkSocket, query.EdgeID, query.GroupID, query.Slot, query.RemoteAddr)
 	testkit.Require(t, !(err != nil || result.Sample.ConnectionID != "connection-a" || result.Sample.TCPInfoAvailable), result, err)
-	if _, err := service.startNetworkObservation(cfg); err == nil {
-		t.Fatal("second listener replaced serving socket")
-	}
+	testkit.WantErr(t, testkit.Err(service.startNetworkObservation(cfg)), "second listener replaced serving socket")
 	testkit.NoErr(t, stop(context.Background()))
 	if _, err := os.Stat(cfg.NetworkSocket); !os.IsNotExist(err) {
 		t.Fatal("closed socket was retained", err)
 	}
 	testkit.NoErr(t, os.WriteFile(cfg.NetworkSocket, []byte("owned"), 0600))
-	if _, err := service.startNetworkObservation(cfg); err == nil {
-		t.Fatal("regular file was overwritten")
-	}
+	testkit.WantErr(t, testkit.Err(service.startNetworkObservation(cfg)), "regular file was overwritten")
 	file, _ := os.Open(cfg.NetworkSocket)
 	defer file.Close()
 	contents, _ := io.ReadAll(file)
@@ -176,7 +172,5 @@ func TestPublicFrontUnixObservationRecoversOwnedStaleSocket(t *testing.T) {
 	stop, err := service.startNetworkObservation(cfg)
 	testkit.Require(t, err == nil, "owned stale socket prevented optional observer recovery", err)
 	t.Cleanup(func() { stop(context.Background()) })
-	if _, err := service.startNetworkObservation(cfg); err == nil {
-		t.Fatal("second observer replaced active lock owner")
-	}
+	testkit.WantErr(t, testkit.Err(service.startNetworkObservation(cfg)), "second observer replaced active lock owner")
 }

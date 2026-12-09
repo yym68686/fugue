@@ -12,8 +12,7 @@ import (
 
 func retentionInventoryTx(t *testing.T, db *sql.DB, readOnly bool) *sql.Tx {
 	t.Helper()
-	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly}))(t)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	return tx
 }
@@ -23,22 +22,15 @@ func TestRetentionInventoryPostgresDeduplicatesNativeRootsAndUnknownComplement(t
 	digest := seedHotInventoryHistory(t, db)
 	unknown := "sha256:" + strings.Repeat("b", 64)
 	inline := "sha256:" + strings.Repeat("c", 64)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at)
- VALUES($1,$2,7,262144,1,now())`, unknown, inputFormatV1); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO fugue_platform_artifact_contents(content_hash,content_json,size_bytes,created_at,updated_at)
- VALUES($1,'{}',9,now(),now()),($2,'{}',7,now(),now())`, inline, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at)
+ VALUES($1,$2,7,262144,1,now())`, unknown, inputFormatV1)))
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifact_contents(content_hash,content_json,size_bytes,created_at,updated_at)
+ VALUES($1,'{}',9,now(),now()),($2,'{}',7,now(),now())`, inline, digest)))
 	// An archive's stored verified label is neither a cold-retention policy
 	// disposition nor permission to delete its source.
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_archives(content_hash,archive_format,source_format,raw_bytes,segment_bytes,segment_count,object_prefix,backend_hash,state,source_epoch,verified_digest,fencing_token,created_at,verified_at,updated_at)
- VALUES($1,'compiler-input-archive-v1',$2,7,65536,1,'neutral/archive',$1,'verified',0,$1,1,now(),now(),now())`, unknown, inputFormatV1); err != nil {
-		t.Fatal(err)
-	}
-	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_archives(content_hash,archive_format,source_format,raw_bytes,segment_bytes,segment_count,object_prefix,backend_hash,state,source_epoch,verified_digest,fencing_token,created_at,verified_at,updated_at)
+ VALUES($1,'compiler-input-archive-v1',$2,7,65536,1,'neutral/archive',$1,'verified',0,$1,1,now(),now(),now())`, unknown, inputFormatV1)))
+	report := testkit.Must(RunCompilerInputRetentionInventory(t.Context(), address))(t)
 	testkit.Requiref(t, !(!report.UniverseComplete || !report.Native.Closure.MetadataComplete || !report.Native.CoherentMetadata || report.ClassificationComplete || report.ExecutionAuthorized || len(report.AuditSHA256) != 64 || len(report.Entries) != 3 || len(report.UncoveredSources) == 0), "incorrect audit scope: %+v", report)
 	testkit.Require(t, !(report.Totals["H"].Inputs != 1 || report.Totals["H"].LogicalBytes != 7 || report.Totals["U"].Inputs != 2 || report.Totals["U"].LogicalBytes != 16 || report.Totals["C"].Inputs != 0 || report.Totals["D"].Inputs != 0), "double counted roots/inline duplicate or inferred deletion", report.Totals)
 	for _, entry := range report.Entries {
@@ -55,9 +47,7 @@ func TestRetentionInventoryPostgresUniverseAndClosureShareSnapshot(t *testing.T)
 	before, err := compilerInputRetentionInventorySnapshot(t.Context(), tx)
 	mustNoErr(t, err)
 	newDigest := "sha256:" + strings.Repeat("d", 64)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at) VALUES($1,$2,11,262144,1,now())`, newDigest, inputFormatV1); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at) VALUES($1,$2,11,262144,1,now())`, newDigest, inputFormatV1)))
 	after, err := compilerInputRetentionInventorySnapshot(t.Context(), tx)
 	testkit.Require(t, !(err != nil || before.AuditSHA256 != after.AuditSHA256 || len(after.Entries) != 1), "audit spliced an independently updated universe", before.AuditSHA256, after.AuditSHA256, err)
 	fresh, err := RunCompilerInputRetentionInventory(t.Context(), address)
@@ -101,11 +91,8 @@ func TestRetentionInventoryPostgresV4LegacyLocationDoesNotMeanLegacyChunks(t *te
 		mustNoErr(t, migrate(t.Context(), address))
 	}
 	digest := "sha256:" + strings.Repeat("f", 64)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at,storage_location) VALUES($1,$2,13,262144,1,now(),'legacy')`, digest, inputFormatSeparatedV4); err != nil {
-		t.Fatal(err)
-	}
-	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at,storage_location) VALUES($1,$2,13,262144,1,now(),'legacy')`, digest, inputFormatSeparatedV4)))
+	report := testkit.Must(RunCompilerInputRetentionInventory(t.Context(), address))(t)
 	for _, entry := range report.Entries {
 		if entry.Digest == digest {
 			testkit.Require(t, !(entry.LocalRepresentation != "separated-components" || entry.Location != "legacy" || entry.Class != "U"), "v4 falsely depends on old chunks or became discardable", entry)

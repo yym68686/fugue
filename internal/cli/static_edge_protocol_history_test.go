@@ -44,15 +44,11 @@ func TestStaticEdgeHistoricalQUICRequirementsPersistAndChangeIntentIdentity(t *t
 	required, err := normalizeStaticEdgeCutover(o)
 	mustNoErr(t, err)
 	testkit.Require(t, !(!reflect.DeepEqual(required.RequiredHTTP3Ports, []int{443, 31443}) || staticEdgeCutoverID(required) == staticEdgeCutoverID(base)), "historical coverage not bound to intent")
-	if _, err := runCutoverFixture(required); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(runCutoverFixture(required)))
 	journal, err := readStaticEdgeCutoverJournal(staticEdgeCutoverID(required))
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(journal.Options.RequiredHTTP3Ports, required.RequiredHTTP3Ports)), "history lost on resume: %+v %v", journal, err)
 	for _, port := range []int{0, -1, 65536} {
 		o.RequiredHTTP3Ports = []int{port}
-		if _, err := normalizeStaticEdgeCutover(o); err == nil {
-			t.Fatalf("accepted port %d", port)
-		}
+		testkit.WantErrf(t, testkit.Err(normalizeStaticEdgeCutover(o)), "accepted port %d", port)
 	}
 }

@@ -72,9 +72,7 @@ func TestEnvironmentRetirementPatchAndRollbackAreManifestBound(t *testing.T) {
 	for _, field := range []string{"uid", "resourceVersion"} {
 		changed := deepCopyJSONMap(t, live)
 		mapField(changed, "metadata")[field] = "999"
-		if _, err := p.Apply(mustJSON(t, changed)); err == nil {
-			t.Fatal("CAS mutation accepted", field)
-		}
+		testkit.WantErr(t, testkit.Err(p.Apply(mustJSON(t, changed))), "CAS mutation accepted", field)
 	}
 	for _, n := range []string{"RETIRED_A", "RETIRED_B"} {
 		changed := deepCopyJSONMap(t, live)
@@ -85,9 +83,7 @@ func TestEnvironmentRetirementPatchAndRollbackAreManifestBound(t *testing.T) {
 				e["value"] = "raced"
 			}
 		}
-		if _, err := p.Apply(mustJSON(t, changed)); err == nil {
-			t.Fatal("changed old value accepted")
-		}
+		testkit.WantErr(t, testkit.Err(p.Apply(mustJSON(t, changed))), "changed old value accepted")
 	}
 	reverse := cluster.envRetirements[retirementResourceKey(old)]
 	testkit.Require(t, !(len(reverse) != 1 || reverse[0].Entry["name"] != "NEW"), "rollback lacks exact inverse authority", reverse)
@@ -118,9 +114,7 @@ func TestCommittedEnvironmentRetirementRequiresBoundLiveTarget(t *testing.T) {
 				container, _, _ := retirementContainer(live, "containers", "dns")
 				container["image"] = "foreign"
 			}
-			final := declarativerelease.Observation{Primary: id, UID: "uid-one", Generation: 9, Resources: []declarativerelease.ResourceObservation{
-				{Identity: id, UID: "uid-one", Present: true, Generation: 9, ObjectDigest: digestJSON(sanitizeObservedResource(live))},
-			}}
+			final := declarativerelease.Observation{Primary: id, UID: "uid-one", Generation: 9, Resources: []declarativerelease.ResourceObservation{{Identity: id, UID: "uid-one", Present: true, Generation: 9, ObjectDigest: digestJSON(sanitizeObservedResource(live))}}}
 			switch scenario {
 			case "no retirement":
 				old = deepCopyJSONMap(t, next)
@@ -178,9 +172,7 @@ func TestEnvironmentRetirementRejectsDriftAndForeignOwnership(t *testing.T) {
 				delete(entry, "value")
 				entry["valueFrom"] = map[string]any{"secretKeyRef": map[string]any{"name": "private", "key": "value"}}
 			}
-			if _, _, err := retirementPatch(desired, live, r.Workload.FieldManager, retired); err == nil {
-				t.Fatal("unreviewed deletion accepted")
-			}
+			testkit.WantErr(t, testkit.Err2(retirementPatch(desired, live, r.Workload.FieldManager, retired)), "unreviewed deletion accepted")
 		})
 	}
 }
@@ -369,9 +361,7 @@ func TestEnvironmentRetirementLeavesReferenceChangesToOrdinarySSA(t *testing.T) 
 	set := func(item map[string]any) []byte {
 		return mustJSON(t, map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{item}})
 	}
-	if err := cluster.BindManifestTransition(r, set(next), set(old)); err != nil {
-		t.Fatal("normal reference addition was blocked", err)
-	}
+	testkit.NoErr(t, cluster.BindManifestTransition(r, set(next), set(old)), "normal reference addition was blocked")
 	reverse := cluster.envRetirements[retirementResourceKey(old)]
 	testkit.Require(t, !(len(reverse) != 1 || reverse[0].Entry["name"] != "NEW"), "reference deletion entered literal retirement bridge")
 }
@@ -391,13 +381,9 @@ func TestEnvironmentRetirementAcceptsOnlyKubernetesEmptyStringDefault(t *testing
 			delete(entry, "value")
 		}
 	}
-	if _, _, err := retirementPatch(desired, live, r.Workload.FieldManager, retired); err != nil {
-		t.Fatal("API omitted literal empty value rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err2(retirementPatch(desired, live, r.Workload.FieldManager, retired)), "API omitted literal empty value rejected")
 	anySlice(c["env"])[1].(map[string]any)["valueFrom"] = map[string]any{"fieldRef": map[string]any{"fieldPath": "metadata.name"}}
-	if _, _, err := retirementPatch(desired, live, r.Workload.FieldManager, retired); err == nil {
-		t.Fatal("reference treated as empty literal")
-	}
+	testkit.WantErr(t, testkit.Err2(retirementPatch(desired, live, r.Workload.FieldManager, retired)), "reference treated as empty literal")
 }
 
 func TestEnvironmentRetirementApplyRetriesOnlyObservationCASUpdates(t *testing.T) {

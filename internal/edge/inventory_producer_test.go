@@ -55,21 +55,17 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 				t.Fatalf("heartbeat transport is not fixed bearer auth: url=%s headers=%v", request.URL.String(), request.Header)
 			}
 			claims, err := platformcontrol.ParsePlatformComponentIdentity(identityKeyring, strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer "), now)
-			if err != nil || claims.NodeID != nodeID || claims.ScopeKey != groupID || claims.Component != model.PlatformConsumerComponentEdgeWorker {
-				t.Fatalf("heartbeat bearer is not freshly group/node bound: claims=%+v err=%v", claims, err)
-			}
+			testkit.Requiref(t, !(err != nil || claims.NodeID != nodeID || claims.ScopeKey != groupID || claims.Component != model.PlatformConsumerComponentEdgeWorker), "heartbeat bearer is not freshly group/node bound: claims=%+v err=%v", claims, err)
 			var heartbeat edgecontrol.GroupInventoryHeartbeat
 			decoder := json.NewDecoder(request.Body)
 			decoder.DisallowUnknownFields()
 			mustNoErr(t, decoder.Decode(&heartbeat))
-			if heartbeat.GroupID != groupID || heartbeat.ProducerNodeID != nodeID || heartbeat.ProducerGeneration != 8 ||
+			testkit.Requiref(t, !(heartbeat.GroupID != groupID || heartbeat.ProducerNodeID != nodeID || heartbeat.ProducerGeneration != 8 ||
 				heartbeat.FaultDomainID != "fault-domain-primary-b" || heartbeat.EdgePoolID != "edge-pool-public-b" ||
 				heartbeat.ExpectedSequence != 9 || heartbeat.Inventory.Sequence != 10 || heartbeat.Inventory.ActiveEpoch.FenceSequence != 1 ||
 				heartbeat.Inventory.ActiveEpoch.ReleaseEpoch != workerSourceCommit || len(heartbeat.Inventory.Instances) != 1 ||
 				heartbeat.Inventory.Instances[0].EdgeID != nodeID || heartbeat.Inventory.Instances[0].InstanceUID != "pod-uid-us-b" ||
-				heartbeat.Inventory.Instances[0].ReleaseEpoch != workerSourceCommit {
-				t.Fatalf("heartbeat is not group/node/cursor bound: %+v", heartbeat)
-			}
+				heartbeat.Inventory.Instances[0].ReleaseEpoch != workerSourceCommit), "heartbeat is not group/node/cursor bound: %+v", heartbeat)
 			return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
 				Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 10,
 				Generation: "inventory-server-generation", InventoryDigest: "sha256:" + strings.Repeat("c", 64),
@@ -105,9 +101,7 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 
 func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.T) {
 	now := time.Date(2026, 8, 7, 20, 30, 0, 0, time.UTC)
-	service := NewService(config.EdgeConfig{
-		EdgeID: "edge-node-de-1", EdgeGroupID: "edge-group-country-de", EdgeSlot: model.EdgeSlotA,
-	}, log.New(io.Discard, "", 0))
+	service := NewService(config.EdgeConfig{EdgeID: "edge-node-de-1", EdgeGroupID: "edge-group-country-de", EdgeSlot: model.EdgeSlotA}, log.New(io.Discard, "", 0))
 	service.recordInventoryHeartbeatSuccess(42, now)
 	service.recordSyncSuccess(testBundle("route-generation-after-heartbeat"), `"etag"`, now.Add(time.Second), false)
 
@@ -185,9 +179,7 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 	service.mu.Unlock()
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
-			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{
-				GroupID: groupID, InventorySequence: 2, InventoryProducerGeneration: 2,
-			}), nil
+			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID, InventorySequence: 2, InventoryProducerGeneration: 2}), nil
 		}
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
@@ -349,9 +341,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 	service.InventoryProducerHTTPClient = &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		if request.Method == http.MethodGet {
 			attempt := getAttempts.Add(1)
-			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{
-				GroupID: groupID, InventorySequence: 10 + uint64(attempt), InventoryProducerGeneration: 8 + uint64(attempt),
-			}), nil
+			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID, InventorySequence: 10 + uint64(attempt), InventoryProducerGeneration: 8 + uint64(attempt)}), nil
 		}
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
 		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
@@ -400,9 +390,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 		return
 	}
 	mustNoErr(t, err)
-	if getAttempts.Load() != 2 || postAttempts.Load() != 2 || service.Status().InventoryHeartbeatGeneration != 11 {
-		t.Fatalf("heartbeat retry did not converge: gets=%d posts=%d status=%+v", getAttempts.Load(), postAttempts.Load(), service.Status())
-	}
+	testkit.Requiref(t, !(getAttempts.Load() != 2 || postAttempts.Load() != 2 || service.Status().InventoryHeartbeatGeneration != 11), "heartbeat retry did not converge: gets=%d posts=%d status=%+v", getAttempts.Load(), postAttempts.Load(), service.Status())
 }
 
 func TestInventoryProducerDoesNotRetryHTTPFailure(t *testing.T) {
@@ -489,24 +477,22 @@ func writeInventoryActivationFixture(t *testing.T, now time.Time, groupID, slot,
 func writeInventoryActivationFixtureWithBundle(t *testing.T, now time.Time, groupID, slot, sourceCommit, bundleGeneration string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "activation.json")
-	_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
 		GroupID: groupID, ExpectedGeneration: 0, ExpectedSlot: slot, TargetSlot: slot,
 		BundleGeneration: bundleGeneration, WorkerSourceCommit: sourceCommit,
 		WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Operation: edgegroupfront.ActivationOperationInit,
 		Reason: "inventory producer test activation",
-	}, now)
-	mustNoErr(t, err)
+	}, now)))
 	return path
 }
 
 func writeInventoryProducerKeyringFixture(t *testing.T, groupID string) (string, string) {
 	t.Helper()
 	activeKey := "inventory-platform-identity-key-0123456789abcdef"
-	raw, err := json.Marshal(map[string]any{
+	raw := testkit.Must(json.Marshal(map[string]any{
 		"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
 		"active_key_id": "inventory-platform-current", "active_key": activeKey,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	path := filepath.Join(t.TempDir(), "keyring.json")
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	return path, activeKey

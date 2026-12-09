@@ -44,8 +44,7 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 	}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordResourceUsageSamples(nil, now.Add(-2*time.Hour)))
 
-	samples, err := s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{})
-	mustNoErr(t, err)
+	samples := testkit.Must(s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{}))(t)
 	testkit.Requiref(t, len(samples) == 1, "expected one current app sample, got %+v", samples)
 	if samples[0].CPUMilliCores == nil || *samples[0].CPUMilliCores != recentCPU {
 		t.Fatalf("expected recent cpu sample %d, got %+v", recentCPU, samples[0].CPUMilliCores)
@@ -99,12 +98,7 @@ func TestCreateAppRejectsInvalidResourcePolicyFields(t *testing.T) {
 }
 
 func baseResourcePolicyTestSpec(mutator func(*model.AppSpec)) model.AppSpec {
-	spec := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}
+	spec := model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	mutator(&spec)
 	return spec
 }

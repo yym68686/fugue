@@ -33,7 +33,7 @@ func TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort(t *testing.
 	}
 	const method = "AppReleaseRetirement"
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,6 @@ func TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort(t *testing.
 				return true
 			})
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

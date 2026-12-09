@@ -53,14 +53,12 @@ func TestPinnedCellInputsRequireSameAuthorityAndExactMembership(t *testing.T) {
 	for _, scenario := range []string{"valid", "static scope", "static authority", "dns scope", "dns authority", "membership digest", "missing member", "legacy alias", "ambient placement", "missing query"} {
 		t.Run(scenario, func(t *testing.T) {
 			intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Generation: "intent", Scope: "authority-cell:cell-a", AuthorityCellID: "cell-a", EdgeTopology: &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "cell-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}}
-			topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-			testkit.NoErr(t, err)
+			topology := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(intent))(t)
 			digest, _ := platformconfig.Digest(topology)
 			raw, _ := json.Marshal(intent)
 			a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, ScopeKey: intent.Scope, Generation: intent.Generation}
 			json.Unmarshal(raw, &a.Content)
-			static, err := DecodeStaticIntent(a)
-			testkit.NoErr(t, err)
+			static := testkit.Must(DecodeStaticIntent(a))(t)
 			policy := Policy{AuthorityCellID: "cell-a", TargetScope: intent.Scope}
 			dns := ProjectionPolicyInput{Scope: intent.Scope, AuthorityCellID: "cell-a", ConsumerTopologyDigest: digest, DNSPlacementMode: platformconfig.DNSPlacementConsumerReadiness, DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "disabled", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120}}
 			switch scenario {

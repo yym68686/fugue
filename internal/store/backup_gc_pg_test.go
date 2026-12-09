@@ -17,8 +17,7 @@ import (
 func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	cutoff := time.Date(2026, time.July, 29, 8, 0, 0, 0, time.UTC)
@@ -26,8 +25,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 	mock.ExpectQuery(`(?s)FROM fugue_backup_artifacts WHERE status IN \('deleted', 'expired'\).*physical_deleted_at IS NULL.*NOT EXISTS \(.*fugue_backup_restore_plans.*status NOT IN \('succeeded', 'failed', 'canceled'\).*NOT EXISTS \(.*fugue_backup_restore_runs.*ORDER BY physical_delete_attempted_at ASC NULLS FIRST, deleted_at ASC, id ASC LIMIT \$2`).
 		WithArgs(cutoff, 20).
 		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.ArtifactColumns(), ", ")))
-	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: cutoff, Limit: 20})
-	mustNoErr(t, err)
+	candidates := testkit.Must(stateStore.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: cutoff, Limit: 20}))(t)
 	testkit.Requiref(t, len(candidates) == 0, "unexpected candidates: %#v", candidates)
 
 	completedAt := cutoff.Add(time.Minute)
@@ -40,10 +38,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 		id      string
 		present bool
 		want    error
-	}{
-		{"active-artifact", true, ErrConflict},
-		{"absent-artifact", false, ErrNotFound},
-	} {
+	}{{"active-artifact", true, ErrConflict}, {"absent-artifact", false, ErrNotFound}} {
 		mock.ExpectQuery(markQuery).WithArgs(tc.id, completedAt).
 			WillReturnRows(sqlmock.NewRows([]string{"marked", "present"}).AddRow(false, tc.present))
 		if err := stateStore.MarkBackupArtifactPhysicalDeleted(tc.id, completedAt); !errors.Is(err, tc.want) {
@@ -100,8 +95,7 @@ func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	createdAt := time.Date(2026, time.July, 30, 1, 0, 0, 0, time.UTC)
@@ -128,12 +122,9 @@ func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *test
 		WithArgs(artifact.TenantID).
 		WillReturnRows(backupUsageArtifactRows(physicalDeletedAt, physicalAttemptedAt, "", artifact))
 
-	artifacts, err := stateStore.ListBackupUsageArtifacts(artifact.TenantID, false)
-	mustNoErr(t, err)
+	artifacts := testkit.Must(stateStore.ListBackupUsageArtifacts(artifact.TenantID, false))(t)
 	testkit.Requiref(t, !(len(artifacts) != 1 || artifacts[0].Artifact.ID != artifact.ID), "unexpected artifacts: %+v", artifacts)
-	if artifacts[0].Artifact.Manifest.Metadata["backup_target_url"] != "s3://bucket@auto/root/repository" {
-		t.Fatalf("lost narrow repository metadata projection: %+v", artifacts[0].Artifact.Manifest)
-	}
+	testkit.Requiref(t, artifacts[0].Artifact.Manifest.Metadata["backup_target_url"] == "s3://bucket@auto/root/repository", "lost narrow repository metadata projection: %+v", artifacts[0].Artifact.Manifest)
 	if artifacts[0].PhysicalDeletedAt == nil || !artifacts[0].PhysicalDeletedAt.Equal(physicalDeletedAt) || artifacts[0].PhysicalDeleteAttemptedAt == nil || !artifacts[0].PhysicalDeleteAttemptedAt.Equal(physicalAttemptedAt) {
 		t.Fatalf("physical state was not scanned: %+v", artifacts[0])
 	}
@@ -174,8 +165,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 			WillReturnRows(backupGCRestorePlanRows(plan))
 		mock.ExpectCommit()
 
-		created, err := s.CreateBackupRestorePlan(plan)
-		mustNoErr(t, err)
+		created := testkit.Must(s.CreateBackupRestorePlan(plan))(t)
 		testkit.Requiref(t, !(created.ID != plan.ID || created.ArtifactID != artifact.ID), "unexpected restore plan: %+v", created)
 		assertBackupSchedulePGExpectations(t, mock)
 	})
@@ -233,8 +223,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 			WillReturnRows(backupScheduleArtifactRows(deleted))
 		mock.ExpectCommit()
 
-		got, err := s.MarkBackupArtifactDeleted(artifact.ID, artifact.TenantID, false)
-		mustNoErr(t, err)
+		got := testkit.Must(s.MarkBackupArtifactDeleted(artifact.ID, artifact.TenantID, false))(t)
 		testkit.Requiref(t, got.Status == model.BackupArtifactStatusDeleted, "unexpected deleted artifact: %+v", got)
 		assertBackupSchedulePGExpectations(t, mock)
 	})

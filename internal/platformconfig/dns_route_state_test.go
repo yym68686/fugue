@@ -55,9 +55,7 @@ func TestInactiveDNSRequiresExplicitPolicyAndExactStateEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := errorPageDNSFixture()
 			mutate(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("unsafe inactive DNS accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "unsafe inactive DNS accepted")
 		})
 	}
 }

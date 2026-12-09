@@ -49,8 +49,7 @@ func TestPreviousValidationRechecksContentAndEnvelope(t *testing.T) {
 	for _, change := range []string{"content", "metadata", "reference", "scope", "status"} {
 		t.Run(change, func(t *testing.T) {
 			a := largeDNSValidationArtifact(t)
-			p, err := platformconfig.DecodePreviousTrafficPublication(a)
-			testkit.NoErr(t, err)
+			p := testkit.Must(platformconfig.DecodePreviousTrafficPublication(a))(t)
 			testkit.NoErr(t, platformconfig.ValidatePreviousTrafficPublication(*p))
 			switch change {
 			case "content":

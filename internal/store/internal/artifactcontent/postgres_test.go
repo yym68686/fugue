@@ -55,9 +55,7 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 	other.ContentHash, err = Hash(other.Content)
 	testkit.NoErr(t, err)
 	other.CreatedAt, other.UpdatedAt = now, now
-	if _, err := repository.Put(t.Context(), concurrent, other, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(repository.Put(t.Context(), concurrent, other, false)))
 	type result struct {
 		content model.PlatformArtifactContent
 		err     error
@@ -87,21 +85,15 @@ func TestPlatformArtifactContentPostgresDoesNotRewriteExistingBytes(t *testing.T
 		t.Fatal("concurrent committed original was not reused", got.err)
 	}
 	for _, corrupt := range []string{"payload", "size"} {
-		if _, err := tx.Exec(`SAVEPOINT content_corruption`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(`SAVEPOINT content_corruption`)))
 		statement := `UPDATE fugue_platform_artifact_contents SET content_json='{"corrupt":true}' WHERE content_hash=$1`
 		if corrupt == "size" {
 			statement = `UPDATE fugue_platform_artifact_contents SET size_bytes=size_bytes+1 WHERE content_hash=$1`
 		}
-		if _, err := tx.Exec(statement, content.ContentHash); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(statement, content.ContentHash)))
 		if _, err := repository.Put(t.Context(), tx, content, true); !errors.Is(err, conflict) {
 			t.Fatal("corrupt existing "+corrupt+" was overwritten", err)
 		}
-		if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT content_corruption`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(`ROLLBACK TO SAVEPOINT content_corruption`)))
 	}
 }

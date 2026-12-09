@@ -12,8 +12,7 @@ import (
 func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 	read := func(path string) []byte {
 		t.Helper()
-		raw, err := os.ReadFile("../../" + path)
-		mustNoErr(t, err)
+		raw := testkit.Must(os.ReadFile("../../" + path))(t)
 		return raw
 	}
 	active, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/components.json")))

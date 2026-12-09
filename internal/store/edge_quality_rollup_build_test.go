@@ -18,31 +18,25 @@ func TestEdgeQualityPercentilesPostgresMatchGroupedReference(t *testing.T) {
 	dsn := testpostgres.Database(t, "edge-quality-percentile")
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	schemaDB, err := sql.Open("pgx", dsn)
-	mustNoErr(t, err)
+	schemaDB := testkit.Must(sql.Open("pgx", dsn))(t)
 	t.Cleanup(func() { _ = schemaDB.Close() })
 	stateStore := &Store{databaseURL: dsn, db: schemaDB, dbReady: true}
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	for index, ttfb := range []int64{100, 300, 200} {
-		if _, err := schemaDB.ExecContext(ctx, `
+		testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `
 INSERT INTO fugue_edge_performance_samples (id, edge_id, edge_group_id, hostname, ttfb_ms, sample_count, sampled_at)
 VALUES ($1, 'edge-a', 'edge-group-a', 'service.example.test', $2, $3, $4)`,
-			model.NewID("sample"), ttfb, index+1, now.Add(time.Duration(index-3)*time.Minute)); err != nil {
-			t.Fatalf("insert sample: %v", err)
-		}
+			model.NewID("sample"), ttfb, index+1, now.Add(time.Duration(index-3)*time.Minute))), "insert sample")
 	}
-	if _, err := schemaDB.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `
 INSERT INTO fugue_edge_performance_samples (
 	id, edge_id, edge_group_id, hostname, path_prefix, method, traffic_class,
 	client_country, client_region, client_asn, ttfb_ms, sample_count, sampled_at
 ) VALUES (
 	'exact-dimensions', '', 'edge-group-b', 'Mixed.Example.Test.', '/assets/app.js', 'get', 'STATIC_CACHEABLE',
 	'US', 'CA', 'AS64500', 444, 2, $1
-)`, now.Add(-time.Minute)); err != nil {
-		t.Fatalf("insert exact-dimension sample: %v", err)
-	}
-	session, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
-	mustNoErr(t, err)
+)`, now.Add(-time.Minute))), "insert exact-dimension sample")
+	session := testkit.Must(stateStore.BeginEdgeQualityRollupBuild(ctx))(t)
 	defer session.Rollback()
 	testkit.Require(t, session.Commit(nil, nil, map[string]time.Time{"5m": now}) != nil, "unfenced session committed a watermark")
 	if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
@@ -55,8 +49,7 @@ INSERT INTO fugue_edge_performance_samples (
 	}), "iterate Postgres sample cursor")
 	testkit.Requiref(t, reflect.DeepEqual(chunkLengths, []int{2, 2}), "Postgres sample cursor chunks = %v, want [2 2]", chunkLengths)
 	session.SetPercentileWindows([]contract.EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
-	got, err := session.Percentiles()
-	mustNoErr(t, err)
+	got := testkit.Must(session.Percentiles())(t)
 	bucketKey := "0\x00" + strings.Join([]string{"service.example.test", "", "", "", "global", "global", "edge-group-a", ""}, "\x00")
 	want := contract.EdgeQualityPercentiles{P10: 100, P50: 200, P95: 300, P99: 300}
 	if got := got[bucketKey][contract.EdgeQualityPercentileTTFB]; got != want {
@@ -79,25 +72,20 @@ INSERT INTO fugue_edge_performance_samples (
 		UpdatedAt:        now,
 	}
 	mustNoErr(t, session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}))
-	if _, err := schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`); err != nil {
-		t.Fatalf("install test constraint for future watermarks: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`)), "install test constraint for future watermarks")
 
-	failed, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
-	mustNoErr(t, err)
+	failed := testkit.Must(stateStore.BeginEdgeQualityRollupBuild(ctx))(t)
 	defer failed.Rollback()
 	if owned, err := failed.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
 		t.Fatalf("acquire failing API writer: owned=%t err=%v", owned, err)
 	}
-	fallbackWatermarks, err := failed.Watermarks()
-	mustNoErr(t, err)
+	fallbackWatermarks := testkit.Must(failed.Watermarks())(t)
 	testkit.Requiref(t, fallbackWatermarks["5m"].Equal(now), "Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
 	newRollup := oldRollup
 	newRollup.Score = 999
 	testkit.Require(t, failed.Commit([]model.EdgeQualityRollup{newRollup}, nil, map[string]time.Time{"5m": now.Add(5 * time.Minute)}) != nil, "expected Postgres watermark failure")
 	failed.Rollback()
-	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", time.Time{})
-	mustNoErr(t, err)
+	rollups := testkit.Must(stateStore.ListEdgeQualityRollups("service.example.test", "5m", time.Time{}))(t)
 	testkit.Requiref(t, !(len(rollups) != 1 || rollups[0].Score != 1), "failed Postgres build changed rollup LKG: %+v", rollups)
 }
 
@@ -112,11 +100,9 @@ func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {
 			watermarkTable = index
 		case strings.Contains(statement, "INSERT INTO fugue_edge_quality_rollup_watermarks"):
 			watermarkSeed = index
-			if !strings.Contains(statement, "MAX(window_ended_at)") ||
+			testkit.Requiref(t, !(!strings.Contains(statement, "MAX(window_ended_at)") ||
 				!strings.Contains(statement, "WHERE NOT EXISTS (SELECT 1 FROM fugue_edge_quality_rollup_watermarks)") ||
-				!strings.Contains(statement, "ON CONFLICT (window_name) DO NOTHING") {
-				t.Fatalf("watermark seed must preserve existing values and initialize from rollup LKG: %s", statement)
-			}
+				!strings.Contains(statement, "ON CONFLICT (window_name) DO NOTHING")), "watermark seed must preserve existing values and initialize from rollup LKG: %s", statement)
 		}
 	}
 	testkit.Requiref(t, !(watermarkTable < 0 || watermarkSeed <= watermarkTable), "watermark schema ordering invalid: table=%d seed=%d", watermarkTable, watermarkSeed)

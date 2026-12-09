@@ -23,8 +23,7 @@ func updateStoragePolicy(t testing.TB, s *Store, update func(*storagePolicySnaps
 	dir := t.TempDir()
 	write := func(name string, value any) {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), raw, 0600))
 	}
 	settings.Policy.Version = 1

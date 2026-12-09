@@ -13,8 +13,7 @@ import (
 )
 
 func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{db: db}
 	policy := storageaudit.Policy{Version: 1, Mode: "audit", EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),

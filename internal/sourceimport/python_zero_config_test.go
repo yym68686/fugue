@@ -28,8 +28,7 @@ uvicorn.run(app, host="0.0.0.0", port=4684)
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "token_manager.py"), []byte("class TokenManager: pass\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "immersive_glm_manager.py"), []byte("import cloudscraper\n"), 0o644))
 
-	analysis, err := analyzePythonProject(repoDir, ".")
-	mustNoErr(t, err)
+	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
 	testkit.Require(t, analysis.IsPythonProject, "expected python project to be detected")
 	testkit.Require(t, !analysis.HasDependencyManifest, "expected project without dependency manifest")
 	testkit.Requiref(t, analysis.DetectedPort == 4684, "expected detected port 4684, got %d", analysis.DetectedPort)
@@ -44,30 +43,18 @@ func TestBuildPythonOverlayFilesGeneratesRequirementsManifest(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import requests\n"), 0o644))
 
-	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, analysis.IsPythonProject, "expected python project analysis")
 	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
-	if files[0].RelativePath != "requirements.txt" {
-		t.Fatalf("expected requirements.txt overlay, got %q", files[0].RelativePath)
-	}
+	testkit.Requiref(t, files[0].RelativePath == "requirements.txt", "expected requirements.txt overlay, got %q", files[0].RelativePath)
 	testkit.Require(t, files[0].OnlyIfMissing, "expected generated requirements.txt to only write when missing")
-	if !strings.Contains(files[0].Content, "requests") {
-		t.Fatalf("expected generated requirements to contain requests, got %q", files[0].Content)
-	}
+	testkit.Requiref(t, strings.Contains(files[0].Content, "requests"), "expected generated requirements to contain requests, got %q", files[0].Content)
 }
 
 func TestInferPythonRequirementsSkipsAdditionalStdlibModules(t *testing.T) {
 	t.Parallel()
 
-	imports := map[string]struct{}{
-		"atexit":     {},
-		"fastapi":    {},
-		"github":     {},
-		"locale":     {},
-		"py_compile": {},
-		"tomllib":    {},
-	}
+	imports := map[string]struct{}{"atexit": {}, "fastapi": {}, "github": {}, "locale": {}, "py_compile": {}, "tomllib": {}}
 
 	got := inferPythonRequirements(imports, nil)
 	want := []string{"PyGithub", "fastapi"}
@@ -83,13 +70,10 @@ func TestBuildPythonOverlayFilesSkipsTestOnlyImports(t *testing.T) {
 	mustNoErr(t, os.MkdirAll(testsDir, 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(testsDir, "test_compliance_checks.py"), []byte("from check_constraints import check_constraints\n"), 0o644))
 
-	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Requiref(t, slices.Equal(analysis.InferredRequirements, []string{"fastapi"}), "unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 	testkit.Requiref(t, !(len(files) == 0 || files[0].RelativePath != "requirements.txt"), "expected requirements.txt overlay, got %v", files)
-	if strings.Contains(files[0].Content, "check_constraints") {
-		t.Fatalf("expected test-only import to be excluded from requirements, got %q", files[0].Content)
-	}
+	testkit.Requiref(t, !(strings.Contains(files[0].Content, "check_constraints")), "expected test-only import to be excluded from requirements, got %q", files[0].Content)
 }
 
 func TestBuildPythonOverlayFilesSkipsArchivedRuntimeImports(t *testing.T) {
@@ -101,8 +85,7 @@ func TestBuildPythonOverlayFilesSkipsArchivedRuntimeImports(t *testing.T) {
 	mustNoErr(t, os.MkdirAll(oldDir, 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(oldDir, "legacy_service.py"), []byte("import missing_legacy_dependency\n"), 0o644))
 
-	_, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	_, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Requiref(t, slices.Equal(analysis.InferredRequirements, []string{"fastapi"}), "unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 }
 
@@ -115,8 +98,7 @@ func TestBuildPythonOverlayFilesTreatsNestedSrcPackagesAsLocal(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filepath.Join(packageDir, "__init__.py"), []byte(""), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(packageDir, "main.py"), []byte("from local_service.api import router\nfrom fastapi import FastAPI\n"), 0o644))
 
-	_, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	_, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Requiref(t, slices.Equal(analysis.InferredRequirements, []string{"fastapi"}), "unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 }
 
@@ -127,8 +109,7 @@ func TestBuildPythonOverlayFilesSkipsProjectsWithExplicitManifest(t *testing.T) 
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("fastapi\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import fastapi\n"), 0o644))
 
-	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, analysis.HasDependencyManifest, "expected explicit manifest to be detected")
 	testkit.Requiref(t, len(files) == 0, "expected no generated overlay files, got %d", len(files))
 }
@@ -147,18 +128,11 @@ if __name__ == "__main__":
     asyncio.run(main())
 `), 0o644), "write main.py")
 
-	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
-	if got := analysis.SuggestedStartCommand; got != "python main.py" {
-		t.Fatalf("expected suggested startup command %q, got %q", "python main.py", got)
-	}
+	files, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
+	testkit.Equal(t, analysis.SuggestedStartCommand, "python main.py", "expected suggested startup command")
 	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
-	if files[0].RelativePath != "Procfile" {
-		t.Fatalf("expected Procfile overlay, got %q", files[0].RelativePath)
-	}
-	if files[0].Content != "web: python main.py\n" {
-		t.Fatalf("unexpected Procfile content: %q", files[0].Content)
-	}
+	testkit.Requiref(t, files[0].RelativePath == "Procfile", "expected Procfile overlay, got %q", files[0].RelativePath)
+	testkit.Requiref(t, files[0].Content == "web: python main.py\n", "unexpected Procfile content: %q", files[0].Content)
 	testkit.Require(t, files[0].OnlyIfMissing, "expected generated Procfile to only write when missing")
 }
 
@@ -172,8 +146,7 @@ func TestBuildPythonOverlayFilesKeepsExplicitProcfile(t *testing.T) {
     app.run_polling()
 `), 0o644), "write main.py")
 
-	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildPythonOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, analysis.HasProcfile, "expected explicit Procfile to be detected")
 	testkit.Requiref(t, len(files) == 0, "expected no overlay files when Procfile already exists, got %d", len(files))
 }
@@ -195,11 +168,8 @@ if __name__ == "__main__":
 `), 0o644), "write app.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
-	analysis, err := analyzePythonProject(repoDir, ".")
-	mustNoErr(t, err)
-	if got := analysis.SuggestedStartCommand; got != "python app.py" {
-		t.Fatalf("expected suggested startup command %q, got %q", "python app.py", got)
-	}
+	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
+	testkit.Equal(t, analysis.SuggestedStartCommand, "python app.py", "expected suggested startup command")
 	testkit.Requiref(t, analysis.DetectedPort == 5000, "expected detected port 5000, got %d", analysis.DetectedPort)
 }
 
@@ -217,11 +187,8 @@ if __name__ == "__main__":
 `), 0o644), "write main.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram\n"), 0o644))
 
-	analysis, err := analyzePythonProject(repoDir, ".")
-	mustNoErr(t, err)
-	if got := analysis.SuggestedStartCommand; got != "python main.py" {
-		t.Fatalf("expected suggested startup command %q, got %q", "python main.py", got)
-	}
+	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
+	testkit.Equal(t, analysis.SuggestedStartCommand, "python main.py", "expected suggested startup command")
 	testkit.Require(t, analysis.HasPollingEntrypoint, "expected polling entrypoint to be detected")
 }
 
@@ -239,8 +206,7 @@ def index():
 `), 0o644), "write service.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
-	analysis, err := analyzePythonProject(repoDir, ".")
-	mustNoErr(t, err)
+	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
 	want := "python -m flask --app service:application run --host 0.0.0.0 --port ${PORT:-8000}"
 	if got := analysis.SuggestedStartCommand; got != want {
 		t.Fatalf("expected suggested startup command %q, got %q", want, got)
@@ -262,8 +228,7 @@ else:
 `), 0o644), "write bot.py")
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644))
 
-	analysis, err := analyzePythonProject(repoDir, ".")
-	mustNoErr(t, err)
+	analysis := testkit.Must(analyzePythonProject(repoDir, "."))(t)
 	testkit.Require(t, analysis.HasWebhookEntrypoint, "expected webhook entrypoint to be detected")
 	testkit.Require(t, analysis.HasPollingEntrypoint, "expected polling entrypoint to be detected")
 	testkit.Require(t, pythonProjectPrefersBackgroundNetwork(analysis), "expected dual-mode bot to prefer background network")

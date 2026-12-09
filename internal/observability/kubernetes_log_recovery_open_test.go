@@ -29,14 +29,9 @@ func TestCursorPendingRotationDoesNotRequirePodLogOpen(t *testing.T) {
 			key := logTargetKey(target)
 			hash := sha256.Sum256([]byte("before"))
 			if checkpoint {
-				c.restored = map[string]logCheckpointPosition{logCheckpointKey(key): {
-					Time: at.UnixNano(), Visited: now.Unix(),
-					Boundary: map[string]int{base64.RawURLEncoding.EncodeToString(hash[:]): 1},
-				}}
+				c.restored = map[string]logCheckpointPosition{logCheckpointKey(key): {Time: at.UnixNano(), Visited: now.Unix(), Boundary: map[string]int{base64.RawURLEncoding.EncodeToString(hash[:]): 1}}}
 			} else {
-				c.cursors = map[string]kubernetesLogCursor{key: {
-					Time: at, Boundary: map[[32]byte]int{hash: 1}, RecoveringRotation: true,
-				}}
+				c.cursors = map[string]kubernetesLogCursor{key: {Time: at, Boundary: map[[32]byte]int{hash: 1}, RecoveringRotation: true}}
 			}
 			directory, _, _ := rotationLogDirectory(target)
 			podOpens, inventories, files := 0, 0, 0
@@ -60,8 +55,7 @@ func TestCursorPendingRotationDoesNotRequirePodLogOpen(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
-			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport}))(t)
 			c.client = client
 			rotationPoll(t, c, target)
 			want := []string{"retained", "after"}
@@ -107,8 +101,7 @@ func TestCursorDirectRotationFailureKeepsRetryAndNodeCircuit(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
-			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport}))(t)
 			c.client = client
 			rotationPoll(t, c, target)
 			cur := c.cursors[key]

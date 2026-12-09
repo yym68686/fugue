@@ -29,9 +29,7 @@ func inventoryPodFixture() *corev1.PodList {
 		}},
 	}}
 	pod := corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", UID: "fixture-pod-uid", Labels: map[string]string{
-			"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "app-a",
-		}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", UID: "fixture-pod-uid", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "app-a"}},
 		Spec: corev1.PodSpec{NodeName: "node-a", Containers: containers, InitContainers: []corev1.Container{{
 			Name: "sidecar", RestartPolicy: &always,
 			Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("25m")}},
@@ -49,8 +47,7 @@ func inventoryPodFixture() *corev1.PodList {
 
 func inventoryPodEncodings(t testing.TB, pods *corev1.PodList) ([]byte, []byte) {
 	t.Helper()
-	text, err := json.Marshal(pods)
-	mustNoErr(t, err)
+	text := testkit.Must(json.Marshal(pods))(t)
 	var binary bytes.Buffer
 	mustNoErr(t, clusterCoreProtobuf.Encode(pods, &binary))
 	return text, binary.Bytes()
@@ -104,31 +101,21 @@ func TestClusterPodInventoryNegotiationPreservesInventory(t *testing.T) {
 			if scenario == "not-acceptable" {
 				expectedCalls = 2
 			}
-			if calls.Load() != expectedCalls {
-				t.Fatalf("calls=%d want %d", calls.Load(), expectedCalls)
-			}
+			testkit.Requiref(t, calls.Load() == expectedCalls, "calls=%d want %d", calls.Load(), expectedCalls)
 			switch scenario {
 			case "forbidden", "not-found":
-				if got != nil || available || err != nil {
-					t.Fatalf("did not preserve label-scoped fallback: %v %v %v", got, available, err)
-				}
+				testkit.Requiref(t, !(got != nil || available || err != nil), "did not preserve label-scoped fallback: %v %v %v", got, available, err)
 			case "corrupt", "server-error":
-				if got != nil || available || err == nil {
-					t.Fatalf("failed inventory was accepted: %v %v %v", got, available, err)
-				}
+				testkit.Requiref(t, !(got != nil || available || err == nil), "failed inventory was accepted: %v %v %v", got, available, err)
 			default:
-				if err != nil || !available || len(got) != 1 || len(got["node-a"]) != 1 {
-					t.Fatalf("incomplete inventory: %v %v %v", got, available, err)
-				}
+				testkit.Requiref(t, !(err != nil || !available || len(got) != 1 || len(got["node-a"]) != 1), "incomplete inventory: %v %v %v", got, available, err)
 				if scenario == "json" {
 					want = got
 				}
 				requests := clusterNodePodRequests(got["node-a"])
-				if !reflect.DeepEqual(got, want) || requests.cpuMilliCores != 1410 || requests.memoryBytes != 2<<30 ||
+				testkit.Requiref(t, !(!reflect.DeepEqual(got, want) || requests.cpuMilliCores != 1410 || requests.memoryBytes != 2<<30 ||
 					got["node-a"][0].Metadata.UID != "fixture-pod-uid" ||
-					len(managedPodsFromActiveSnapshot(got)["node-a"]) != 1 {
-					t.Fatalf("transport changed resource or ownership projection: got %#v want %#v", got, want)
-				}
+					len(managedPodsFromActiveSnapshot(got)["node-a"]) != 1), "transport changed resource or ownership projection: got %#v want %#v", got, want)
 			}
 		})
 	}

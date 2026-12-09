@@ -64,18 +64,14 @@ func TestShadowRecoveryCarriesOnlyExactSourcesIntoServing(t *testing.T) {
 	compiled := celldns.Compile(t, req)
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
-	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	mustNoErr(t, err)
+	plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now))(t)
 	var probe platformconfig.DNSReadinessProbe
 	for _, requirement := range plans.Probes {
 		probe = requirement
 		break
 	}
 	testkit.Require(t, probe.ID != "", "missing source probe fixture")
-	parent := NewService(config.DNSConfig{
-		PlatformScopeKey: platformconfig.AuthorityCellScope("cell-dns"), EdgeGroupID: "cell-dns",
-		CachePath: filepath.Join(t.TempDir(), "dns"),
-	}, nil)
+	parent := NewService(config.DNSConfig{PlatformScopeKey: platformconfig.AuthorityCellScope("cell-dns"), EdgeGroupID: "cell-dns", CachePath: filepath.Join(t.TempDir(), "dns")}, nil)
 	parent.PlatformTokenFile = filepath.Join(t.TempDir(), "token")
 	shadow := parent.newIsolatedDNSShadowValidator()
 	testkit.Require(t, !(shadow == nil || shadow.probeHistoryStore() == parent.probeHistoryStore()), "shadow must keep its ordinary probe state separate")
@@ -133,10 +129,8 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 	release := model.PlatformArtifactRelease{ID: "dns-full", ArtifactID: compiled.ReleaseArtifact.ID, ArtifactKind: compiled.ReleaseArtifact.ArtifactKind, ScopeKey: compiled.ReleaseArtifact.ScopeKey, Generation: compiled.ReleaseArtifact.Generation, ReleaseChannel: "full", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now}
 	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
-	payload, _, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-	mustNoErr(t, err)
-	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	mustNoErr(t, err)
+	payload, _ := testkit.Must2(s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate))(t)
+	plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now))(t)
 	// Exercise authenticated observations with distinct earlier probe times,
 	// then advance only the approved publication identity.
 	checkedAt := now
@@ -165,13 +159,10 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 		// Advance the mocked probe clock without a real-time sleep. The scheduler
 		// runs each sweep; authenticated recovery state is never seeded by the test.
 		s.servingDNSProbes.digest = ""
-		_, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe)
-		mustNoErr(t, err)
+		_, facts := testkit.Must2(s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe))(t)
 		if delta == -time.Second {
 			for _, f := range facts {
-				if !dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()) {
-					t.Fatal("baseline did not recover", f.ProbeHistory)
-				}
+				testkit.Require(t, dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()), "baseline did not recover", f.ProbeHistory)
 			}
 		}
 	}
@@ -193,16 +184,12 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 		})
 	}
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
-	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	mustNoErr(t, err)
+	plans = testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now))(t)
 	checkedAt = time.Now().UTC()
-	_, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe)
-	mustNoErr(t, err)
+	_, facts := testkit.Must2(s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe))(t)
 	testkit.Require(t, len(facts) != 0, "no current authorized facts")
 	for _, f := range facts {
-		if !dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()) {
-			t.Fatalf("unchanged authorized route lost continuous recovery on publication advance: history=%v", f.ProbeHistory)
-		}
+		testkit.Requiref(t, dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()), "unchanged authorized route lost continuous recovery on publication advance: history=%v", f.ProbeHistory)
 	}
 }
 
@@ -227,13 +214,10 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 			}
 			snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 		}
-		plans, err := dnsroutesource.Build(artifact, snapshot, celldns.Keys(), now)
-		mustNoErr(t, err)
+		plans := testkit.Must(dnsroutesource.Build(artifact, snapshot, celldns.Keys(), now))(t)
 		sources := plans.Choose(func(string) bool { return true })
-		plan, err := plans.Replay(sources)
-		mustNoErr(t, err)
-		keys, err := dnsRouteRecoveryKeys(artifact, plans)
-		mustNoErr(t, err)
+		plan := testkit.Must(plans.Replay(sources))(t)
+		keys := testkit.Must(dnsRouteRecoveryKeys(artifact, plans))(t)
 		p := dnsServingPayload{Plan: plan, Queries: decoded.QueryViews, routeSources: sources, sourceBindings: plans.Bindings, sourceRecoveryKeys: keys, Policy: decoded.Policy}
 		p.indexSourceRequirements()
 		return plans, p
@@ -290,13 +274,12 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 				// retained grant, and the physical target now presents the
 				// successfully observed successor proof.
 				observations := observe()
-				refreshed, err := s.refreshedDNSServingFacts(context.Background(), old, func(_ context.Context, host, path, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
+				refreshed := testkit.Must(s.refreshedDNSServingFacts(context.Background(), old, func(_ context.Context, host, path, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
 					if host == oldProbe.Hostname && path == oldProbe.Path && address == oldProbe.Address {
 						return retained.Proof, nil
 					}
 					return routeprobe.Proof{}, routeprobe.ErrUnavailable
-				}, "readiness_incomplete", bridge, observations)
-				mustNoErr(t, err)
+				}, "readiness_incomplete", bridge, observations))(t)
 				for _, f := range refreshed.facts {
 					if f.ProbeID == oldProbe.ID {
 						fallback = f
@@ -386,9 +369,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 			case "cached":
 				facts = []dnsReadinessFact{previous}
 				observe(facts)
-				if len(facts[0].ProbeHistory) != len(previous.ProbeHistory) {
-					t.Fatal("cached proof counted twice")
-				}
+				testkit.Require(t, len(facts[0].ProbeHistory) == len(previous.ProbeHistory), "cached proof counted twice")
 				return
 			case "wrong binding":
 				f := makeFact()
@@ -397,9 +378,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 				f.Proof.TrafficRelease = &wrong
 				rows := []dnsReadinessFact{f}
 				observe(rows)
-				if rows[0].Ready || len(rows[0].ProbeHistory) != 0 {
-					t.Fatal("unapproved publication contributed recovery")
-				}
+				testkit.Require(t, !(rows[0].Ready || len(rows[0].ProbeHistory) != 0), "unapproved publication contributed recovery")
 			case "restart":
 				s = NewService(config.DNSConfig{}, nil)
 			case "changed DNS":
@@ -448,9 +427,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 				wrongVariant.ProbeID = alternate.ID
 				facts = []dnsReadinessFact{wrongVariant, makeFact()}
 				observe(facts)
-				if facts[0].Ready || !dnsAvailabilityRecovered(recovery, facts[1], time.Minute, at) {
-					t.Fatal("unmatched release variant erased a matched physical success")
-				}
+				testkit.Require(t, !(facts[0].Ready || !dnsAvailabilityRecovered(recovery, facts[1], time.Minute, at)), "unmatched release variant erased a matched physical success")
 				return
 			}
 			at = at.Add(time.Second)

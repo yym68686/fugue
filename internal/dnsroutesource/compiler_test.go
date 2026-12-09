@@ -67,34 +67,22 @@ func TestWarmCompilerStillRejectsRevocationCorruptionAndLedgerMismatch(t *testin
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, dns, policies, activations, now)
 	var compiler dnsroutesource.Compiler
-	if _, err := compiler.Build(dns, snapshot, celldns.Keys(), now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(compiler.Build(dns, snapshot, celldns.Keys(), now)))
 	keys := celldns.Keys()
 	keys.RevokedKeyIDs = map[string]struct{}{keys.PrimaryKeyID: {}}
-	if _, err := compiler.Build(dns, snapshot, keys, now); err == nil {
-		t.Fatal("cache bypassed key revocation")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Build(dns, snapshot, keys, now)), "cache bypassed key revocation")
 	bad := clone(snapshot)
 	bad.Scopes[0].Publications[0].Route.Content["schema_version"] = "corrupted"
-	if _, err := compiler.Build(dns, bad, celldns.Keys(), now); err == nil {
-		t.Fatal("cache trusted claimed content hash instead of actual bytes")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Build(dns, bad, celldns.Keys(), now)), "cache trusted claimed content hash instead of actual bytes")
 	badDNS := dns
 	badDNS.Content = maps.Clone(dns.Content)
 	badDNS.Content["schema_version"] = "corrupted"
-	if _, err := compiler.Build(badDNS, snapshot, celldns.Keys(), now); err == nil {
-		t.Fatal("cache trusted DNS claimed digest instead of actual content")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Build(badDNS, snapshot, celldns.Keys(), now)), "cache trusted DNS claimed digest instead of actual content")
 	bad = clone(snapshot)
 	bad.Scopes[0].Lanes[0].FencingToken++
-	if _, err := compiler.Build(dns, bad, celldns.Keys(), now); err == nil {
-		t.Fatal("cache bypassed mutable ledger binding")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Build(dns, bad, celldns.Keys(), now)), "cache bypassed mutable ledger binding")
 	beforeRelease := snapshot.Scopes[0].Publications[0].Release.ReleasedAt.Add(-time.Second)
-	if _, err := compiler.Build(dns, snapshot, celldns.Keys(), beforeRelease); err == nil {
-		t.Fatal("cache bypassed publication time validation")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Build(dns, snapshot, celldns.Keys(), beforeRelease)), "cache bypassed publication time validation")
 }
 
 func TestCompilerConcurrentCallersOwnTheirPlans(t *testing.T) {
@@ -131,9 +119,7 @@ func BenchmarkSourceCompiler(b *testing.B) {
 	for _, name := range []string{"uncached", "warm", "lane-change"} {
 		b.Run(name, func(b *testing.B) {
 			var compiler dnsroutesource.Compiler
-			if _, err := compiler.Build(dns, snapshot, celldns.Keys(), now); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, testkit.Err(compiler.Build(dns, snapshot, celldns.Keys(), now)))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {

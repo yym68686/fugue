@@ -134,9 +134,7 @@ func (s *Server) buildEdgeQualityRankResponseFromRollups(query edgeQualityRankQu
 
 func edgeQualityShadowComparison(policy model.EdgeRoutePolicy, candidates []model.EdgeQualityRankCandidate) *model.EdgeQualityShadowComparison {
 	if len(candidates) == 0 {
-		return &model.EdgeQualityShadowComparison{
-			Reason: "no eligible candidates for quality comparison",
-		}
+		return &model.EdgeQualityShadowComparison{Reason: "no eligible candidates for quality comparison"}
 	}
 	qualityGroupID := strings.TrimSpace(candidates[0].EdgeGroupID)
 	legacyGroupID := strings.TrimSpace(policy.EdgeGroupID)

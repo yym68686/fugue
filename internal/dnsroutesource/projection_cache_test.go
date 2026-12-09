@@ -58,9 +58,7 @@ func TestPublicationProjectionReuseReappliesCurrentSelectionAndOwnsResults(t *te
 	cell := payload.Source.Intent.EdgeTopology.Cells[0].ID
 	for i := range 70 {
 		pub.Release.FencingToken += int64(i + 1)
-		if _, _, err := cache.buildVerified(dns, payload.Source, payload.Policy, pub, cell); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(cache.buildVerified(dns, payload.Source, payload.Policy, pub, cell)))
 	}
 	testkit.Require(t, !(len(cache.entries) > 64 || len(cache.order) > 64 || cache.bytes > 8<<20), "publication cache exceeded retention budget")
 }

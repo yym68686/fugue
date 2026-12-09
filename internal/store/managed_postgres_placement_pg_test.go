@@ -119,8 +119,7 @@ func expectPGPlacementRuntimeForUpdate(
 
 func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -146,14 +145,9 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	expectPGLifecycleAppHydration(mock, appID,
-		pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, desired.RuntimeID, desired.PrimaryNodeName),
-	)
+	expectPGLifecycleAppHydration(mock, appID, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, desired.RuntimeID, desired.PrimaryNodeName))
 
-	updated, err := s.SyncObservedManagedPostgresPlacement(
-		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	)
-	mustNoErr(t, err)
+	updated := testkit.Must(s.SyncObservedManagedPostgresPlacement(pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	postgres := OwnedManagedPostgresSpec(updated)
 	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.PrimaryNodeName != desired.PrimaryNodeName), "PostgreSQL-backed placement did not persist exact bound target: %+v", postgres)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -161,8 +155,7 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 
 func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -195,14 +188,9 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	expectPGLifecycleAppHydration(mock, appID,
-		pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, desired),
-	)
+	expectPGLifecycleAppHydration(mock, appID, pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, desired))
 
-	updated, err := s.SyncObservedManagedPostgresPlacement(
-		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	)
-	mustNoErr(t, err)
+	updated := testkit.Must(s.SyncObservedManagedPostgresPlacement(pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	postgres := OwnedManagedPostgresSpec(updated)
 	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
 		postgres.PrimaryNodeName != desired.PrimaryNodeName), "offline failover was not persisted atomically: %+v", postgres)
@@ -211,8 +199,7 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 
 func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomically(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -253,11 +240,10 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	completed, err := s.CompleteManagedPostgresSwitchoverWithPlacement(
+	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(
 		operationID, "/tmp/switchover.yaml", "switchover complete",
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil ||
 		completed.TargetRuntimeID != desired.RuntimeID), "PostgreSQL-backed switchover did not complete: %+v", completed)
 	mustNoErr(t, mock.ExpectationsWereMet())

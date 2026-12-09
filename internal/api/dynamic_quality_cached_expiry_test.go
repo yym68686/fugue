@@ -35,9 +35,7 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 	if _, _, reason := state.UsableSelection("query", "same", nil, route.Policy, later); reason != "network_evidence_unavailable" {
 		t.Fatalf("got reason %q", reason)
 	}
-	if _, err := compileBoundPhysicalQualitySelection(receipt, later); err == nil {
-		t.Fatal("expired primary should also fail independent publication validation")
-	}
+	testkit.WantErr(t, testkit.Err(compileBoundPhysicalQualitySelection(receipt, later)), "expired primary should also fail independent publication validation")
 	state.Finished("query", dynamicQualityEntry{ContextDigest: "same", Failure: "capture failed"}, route.Policy, captured.Add(time.Minute))
 	if got, _, why := state.UsableSelection("query", "same", nil, route.Policy, captured.Add(time.Minute)); why != "" || !reflect.DeepEqual(got, entry.Compiled) {
 		t.Fatal("failed refresh discarded still-valid quality evidence")

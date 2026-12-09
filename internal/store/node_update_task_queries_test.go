@@ -10,23 +10,19 @@ import (
 )
 
 func TestPostgresNodeUpdateTaskSummaryProjectsOutLargeFields(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://test", dbReady: true}
 	query := `SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, '{}'::jsonb AS payload_json, result_message, error_message, '[]'::jsonb AS logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at FROM fugue_node_update_tasks WHERE id = $1 AND tenant_id = $2 AND node_updater_id = $3 AND status = $4 ORDER BY created_at DESC, id DESC LIMIT $5`
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs("task", "tenant", "worker", "completed", 1).WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	if _, err := s.ListNodeUpdateTasksWithOptions("tenant", false, "worker", "completed", NodeUpdateTaskListOptions{TaskID: "task", Summary: true, Limit: 1}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ListNodeUpdateTasksWithOptions("tenant", false, "worker", "completed", NodeUpdateTaskListOptions{TaskID: "task", Summary: true, Limit: 1})))
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresNodeUpdateTaskSummaryRealDatabase(t *testing.T) {
 	s := metricsProjectionTestDB(t)
 	for _, tenant := range []string{"tenant-a", "tenant-b"} {
-		_, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,tenant_id,node_updater_id,task_type,status,payload_json,logs_json,created_at,updated_at) VALUES($1,$1,'worker','diagnose-node','completed',jsonb_build_object('detail',repeat('x',100000)),jsonb_build_array(jsonb_build_object('message',repeat('y',100000))),now(),now())`, tenant)
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,tenant_id,node_updater_id,task_type,status,payload_json,logs_json,created_at,updated_at) VALUES($1,$1,'worker','diagnose-node','completed',jsonb_build_object('detail',repeat('x',100000)),jsonb_build_array(jsonb_build_object('message',repeat('y',100000))),now(),now())`, tenant)))
 	}
 	full, err := s.ListNodeUpdateTasks("tenant-a", false, "worker", "completed")
 	mustNoErr(t, err)

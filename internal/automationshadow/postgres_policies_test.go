@@ -29,9 +29,7 @@ func TestPostgresShadowPoliciesAreReadOnlyAndProjected(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query)))
 	}
 	exec(`INSERT INTO public.fugue_tenants(id,name,slug,status,created_at,updated_at)
 VALUES ('tenant','Tenant','tenant','active',now(),now())`)
@@ -51,9 +49,7 @@ VALUES
 	testkit.NoErr(t, err)
 	defer db.Close()
 	projection := PostgresPolicies{DB: db}
-	if _, err := projection.ListAutomationShadowPolicies(ctx); err == nil {
-		t.Fatal("unprovisioned role can list policies")
-	}
+	testkit.WantErr(t, testkit.Err(projection.ListAutomationShadowPolicies(ctx)), "unprovisioned role can list policies")
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.list_policies_v1() TO " + role)
 	for _, query := range []string{
@@ -61,9 +57,7 @@ VALUES
 		"UPDATE public.fugue_automation_policies SET mode='disabled'",
 		"SELECT metadata_json FROM fugue_automation_shadow.list_policies_v1()",
 	} {
-		if _, err := db.ExecContext(ctx, query); err == nil {
-			t.Fatalf("projection role could execute %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "projection role could execute %s", query)
 	}
 	rows, err := projection.ListAutomationShadowPolicies(ctx)
 	testkit.Requiref(t, !(err != nil || len(rows) != 3), "cannot read ordered projection: rows=%d err=%v", len(rows), err)

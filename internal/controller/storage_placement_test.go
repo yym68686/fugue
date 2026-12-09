@@ -90,9 +90,7 @@ func newStoragePlacementFixture(t *testing.T) *storagePlacementFixture {
 			}
 			obj = map[string]any{"items": items}
 		case r.URL.Path == "/apis/longhorn.io/v1beta2/volumes":
-			if r.URL.Query().Get("fieldSelector") != "metadata.name=volume-data" {
-				t.Error("volume identity not scoped")
-			}
+			testkit.Check(t, r.URL.Query().Get("fieldSelector") == "metadata.name=volume-data", "volume identity not scoped")
 			v := longhornPlacementVolume{}
 			v.Metadata.Name = "volume-data"
 			v.Status.CurrentNodeID = f.volumeNode
@@ -166,9 +164,7 @@ func TestStoragePlacementRejectsCSIOnlyNodeAndAllowsDisklessManager(t *testing.T
 	if reason := plan.rejection(storageFixtureNode("compute-only")); !strings.Contains(reason, "Ready Longhorn") {
 		t.Fatalf("CSI-only node accepted: %q", reason)
 	}
-	if reason := plan.rejection(storageFixtureNode("storage-ready")); reason != "" {
-		t.Fatalf("diskless manager must support attachment: %s", reason)
-	}
+	testkit.Equal(t, plan.rejection(storageFixtureNode("storage-ready")), "", "diskless manager must support attachment")
 	// A pre-existing Pending pin is not evidence that the node can attach.
 	app := managedAppLiveGuardTestApp(nil)
 	var pod kubePod
@@ -262,8 +258,7 @@ func TestStoragePlacementNewPVCRespectsDelayedBindingAndTopology(t *testing.T) {
 	mode := storagev1.VolumeBindingWaitForFirstConsumer
 	f.class.VolumeBindingMode = &mode
 	f.class.AllowedTopologies = []corev1.TopologySelectorTerm{{MatchLabelExpressions: []corev1.TopologySelectorLabelRequirement{{Key: kubeHostnameLabelKey, Values: []string{"compute-only"}}}}}
-	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "new-data", Class: "network-storage"}})
-	mustNoErr(t, err)
+	plan := testkit.Must(loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "new-data", Class: "network-storage"}}))(t)
 	testkit.Require(t, plan.rejection(storageFixtureNode("storage-ready")) != "", "allowedTopologies ignored")
 	testkit.Require(t, f.reads["/apis/storage.k8s.io/v1/volumeattachments"] <= 0, "new delayed-binding PVC incorrectly required an existing attachment")
 }
@@ -275,11 +270,8 @@ func TestStoragePlacementBoundNonCSIVolumeDoesNotRequireCSINode(t *testing.T) {
 	f.pv.Spec.CSI = nil
 	f.pv.Spec.NFS = &corev1.NFSVolumeSource{Server: "nfs.example.test", Path: "/exports"}
 	f.failPath = "/apis/storage.k8s.io/v1/csi"
-	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: "network-storage"}})
-	mustNoErr(t, err)
-	if reason := plan.rejection(storageFixtureNode("compute-only")); reason != "" {
-		t.Fatalf("non-CSI shared volume incorrectly requires a CSI attachment node: %s", reason)
-	}
+	plan := testkit.Must(loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: "network-storage"}}))(t)
+	testkit.Equal(t, plan.rejection(storageFixtureNode("compute-only")), "", "non-CSI shared volume incorrectly requires a CSI attachment node")
 }
 
 func TestStoragePlacementRechecksBeforeWritingAndDoesNotBlockStop(t *testing.T) {
@@ -302,19 +294,15 @@ func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *
 	f := newStoragePlacementFixture(t)
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "storage tenant")
-	rt, _, err := state.CreateRuntime(tenant.ID, "storage runtime", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	rt, _ := testkit.Must2(state.CreateRuntime(tenant.ID, "storage runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "network-storage", StorageSize: "10Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}})
 	app.Spec.RuntimeID = rt.ID
 	app.TenantID = tenant.ID
 	f.pvc.Spec.VolumeName = ""
 	svc := &Service{Store: state, newKubeClient: func(string) (*kubeClient, error) { return f.client, nil }}
-	if _, err := svc.managedSchedulingConstraintsForApp(context.Background(), app); err == nil {
-		t.Fatal("owned runtime bypassed storage eligibility")
-	}
+	testkit.WantErr(t, testkit.Err(svc.managedSchedulingConstraintsForApp(context.Background(), app)), "owned runtime bypassed storage eligibility")
 	app.Spec.RuntimeID = model.DefaultManagedRuntimeID
-	scheduling, err := svc.managedSchedulingConstraintsForApp(context.Background(), app)
-	mustNoErr(t, err)
+	scheduling := testkit.Must(svc.managedSchedulingConstraintsForApp(context.Background(), app))(t)
 	testkit.Require(t, scheduling.NodeSelector[kubeHostnameLabelKey] == "storage-ready", scheduling)
 	var pod kubePod
 	pod.Metadata.Name = runtime.RuntimeAppResourceName(app) + "-ready"
@@ -327,17 +315,13 @@ func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *
 	}
 	app.Spec.Replicas = 0
 	f.failPath = "/"
-	if _, err := svc.managedSchedulingConstraintsForApp(context.Background(), app); err != nil {
-		t.Fatalf("stop cannot need eligible storage: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(svc.managedSchedulingConstraintsForApp(context.Background(), app)), "stop cannot need eligible storage")
 }
 
 func TestStoragePlacementErrorsNameTheClaimAndNode(t *testing.T) {
 	p := &storagePlacement{claims: []storagePlacementClaim{{name: "workspace", driver: longhornCSIDriver}}}
 	reason := p.rejection(storageFixtureNode("worker"))
-	if !strings.Contains(reason, "workspace") || !strings.Contains(reason, longhornCSIDriver) {
-		t.Fatal(fmt.Sprintf("unhelpful rejection %q", reason))
-	}
+	testkit.Require(t, !(!strings.Contains(reason, "workspace") || !strings.Contains(reason, longhornCSIDriver)), fmt.Sprintf("unhelpful rejection %q", reason))
 }
 
 func TestStoragePlacementRejectsInsufficientCSIStorageCapacity(t *testing.T) {
@@ -356,8 +340,7 @@ func TestStoragePlacementLoadsRequestedSizeAndCapacityTopology(t *testing.T) {
 	f := newStoragePlacementFixture(t)
 	f.pvc.Spec.VolumeName = ""
 	f.capacities.Items = []storagev1.CSIStorageCapacity{{StorageClassName: f.class.Name, Capacity: resource.NewQuantity(5<<30, resource.BinarySI), NodeTopology: &metav1.LabelSelector{MatchLabels: map[string]string{kubeHostnameLabelKey: "storage-ready"}}}}
-	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: f.class.Name, RequestedBytes: 10 << 30}})
-	mustNoErr(t, err)
+	plan := testkit.Must(loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: f.class.Name, RequestedBytes: 10 << 30}}))(t)
 	if reason := plan.rejection(storageFixtureNode("storage-ready")); !strings.Contains(reason, "CSIStorageCapacity") {
 		t.Fatalf("oversized claim accepted: %s", reason)
 	}
@@ -365,21 +348,15 @@ func TestStoragePlacementLoadsRequestedSizeAndCapacityTopology(t *testing.T) {
 	enough := f.capacities.Items[0]
 	enough.Capacity = resource.NewQuantity(20<<30, resource.BinarySI)
 	plan.capacities = append(plan.capacities, enough)
-	if reason := plan.rejection(storageFixtureNode("storage-ready")); reason != "" {
-		t.Fatalf("available pool rejected: %s", reason)
-	}
+	testkit.Equal(t, plan.rejection(storageFixtureNode("storage-ready")), "", "available pool rejected")
 	plan.capacities = plan.capacities[1:]
 	plan.capacities[0].MaximumVolumeSize = resource.NewQuantity(1<<30, resource.BinarySI)
 	if reason := plan.rejection(storageFixtureNode("storage-ready")); !strings.Contains(reason, "CSIStorageCapacity") {
 		t.Fatalf("maximum volume size ignored: %s", reason)
 	}
 	plan.capacities = nil
-	if reason := plan.rejection(storageFixtureNode("storage-ready")); reason != "" {
-		t.Fatalf("unknown capacity treated as zero: %s", reason)
-	}
+	testkit.Equal(t, plan.rejection(storageFixtureNode("storage-ready")), "", "unknown capacity treated as zero")
 	plan.claims[0].pv = &f.pv
 	plan.capacities = f.capacities.Items
-	if reason := plan.rejection(storageFixtureNode("storage-ready")); reason != "" {
-		t.Fatalf("existing allocation charged again: %s", reason)
-	}
+	testkit.Equal(t, plan.rejection(storageFixtureNode("storage-ready")), "", "existing allocation charged again")
 }

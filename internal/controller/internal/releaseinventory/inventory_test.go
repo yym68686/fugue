@@ -8,8 +8,7 @@ import (
 )
 
 func TestSelectedKubernetesObjectsCannotRewriteCachedInventory(t *testing.T) {
-	replica := map[string]any{"metadata": map[string]any{"name": "replica", "uid": "replica-uid",
-		"ownerReferences": []any{map[string]any{"kind": "Deployment", "uid": "deployment-uid"}}}}
+	replica := map[string]any{"metadata": map[string]any{"name": "replica", "uid": "replica-uid", "ownerReferences": []any{map[string]any{"kind": "Deployment", "uid": "deployment-uid"}}}}
 	pod := map[string]any{"metadata": map[string]any{"name": "pod", "labels": map[string]any{runtime.FugueLabelAppReleaseID: "old-release"},
 		"ownerReferences": []any{map[string]any{"kind": "unexpected-owner-kind", "uid": "replica-uid"}}},
 		"spec": map[string]any{"nodeName": "original-node"}}

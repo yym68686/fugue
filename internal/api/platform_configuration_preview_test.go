@@ -22,14 +22,11 @@ func configurationPreviewFixture(t *testing.T, s *Server) (model.PlatformArtifac
 	t.Helper()
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		var content map[string]any
 		mustNoErr(t, json.Unmarshal(raw, &content))
-		a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content})
-		mustNoErr(t, err)
-		a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		mustNoErr(t, err)
+		a := testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content}))(t)
+		a = testkit.Must(s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 		return a
 	}
 	p, consumers, _ := pinnedDNSFixture()
@@ -43,9 +40,7 @@ func configurationPreviewFixture(t *testing.T, s *Server) (model.PlatformArtifac
 		PhysicalRoutes:    []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}},
 	}
 	source := save(model.PlatformArtifactKindPolicySnapshot, "global", p.Generation, p)
-	if _, err := platformproducer.DecodeProjectionPolicy(source, consumers, nil); err != nil {
-		t.Fatal("invalid test projection policy", err)
-	}
+	testkit.NoErr(t, testkit.Err(platformproducer.DecodeProjectionPolicy(source, consumers, nil)), "invalid test projection policy")
 	base := save(model.PlatformArtifactKindPlatformIntent, "global", "preview-base", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "preview-base",
 		ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, DNSConsumers: consumers,
 		DNS: []platformconfig.DNSIntent{{Hostname: "mail._domainkey.example.test", Type: "TXT", TTL: 60, Values: []string{"public-verification-value"}}},
@@ -92,21 +87,15 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 			}
 		}
 		testkit.Require(t, !(!found || !issue || len(result.Intent.DNSConsumers) != 1 || len(result.Policy.DNSQueryPolicy.PhysicalRoutes) != 1), "static DNS or declared dynamic policy lost")
-		if response.Body.Len() > 64<<10 {
-			t.Fatal("small configuration preview unexpectedly expanded", response.Body.Len())
-		}
-		if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: result.Intent, Policy: result.Policy, RuntimeSnapshot: result.RuntimeSnapshot}); err == nil {
-			t.Fatal("configuration-only preview substituted for publication evidence")
-		}
+		testkit.Require(t, response.Body.Len() <= 64<<10, "small configuration preview unexpectedly expanded", response.Body.Len())
+		testkit.WantErr(t, testkit.Err(platformconfig.Compile(platformconfig.CompileRequest{Intent: result.Intent, Policy: result.Policy, RuntimeSnapshot: result.RuntimeSnapshot})), "configuration-only preview substituted for publication evidence")
 	}
 	// Full diagnostics and the producer keep the fail-closed path.
 	for _, view := range []string{"runtime", "runtime_summary"} {
 		full := performJSONRequest(t, s, http.MethodGet, path+"&view="+view, admin, nil)
 		testkit.Require(t, full.Code == 503, "runtime view silently accepted unavailable evidence", view, full.Code)
 	}
-	if _, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), control); err == nil {
-		t.Fatal("producer bypassed missing runtime")
-	}
+	testkit.WantErr(t, testkit.Err(s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), control)), "producer bypassed missing runtime")
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "preview changed stored artifacts")
 	for _, channel := range []string{"shadow", "gray", "full"} {
@@ -140,9 +129,7 @@ func TestConfigurationPreviewDoesNotExportRetainedReplayEvidence(t *testing.T) {
 	proof := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 60}
 	s.dynamicQuality.Finished(key, dynamicQualityEntry{ContextDigest: "preview", Attempted: now, Compiled: compiledPhysicalDNSSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}, Evidence: blob}}, proof, now)
 	r := performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+policy.ID, admin, nil)
-	if r.Code != 200 || r.Body.Len() > 64<<10 || strings.Contains(r.Body.String(), "physical_evidence") {
-		t.Fatal("configuration preview exports replay evidence", r.Code, r.Body.Len())
-	}
+	testkit.Require(t, !(r.Code != 200 || r.Body.Len() > 64<<10 || strings.Contains(r.Body.String(), "physical_evidence")), "configuration preview exports replay evidence", r.Code, r.Body.Len())
 	if got, _, why := s.dynamicQuality.UsableSelection(key, "preview", nil, proof, now); why != "" || !reflect.DeepEqual(got.Evidence, blob) {
 		t.Fatal("preview mutated evidence cache")
 	}
@@ -156,8 +143,7 @@ func TestConfigurationPreviewDistinguishesUncollectedEvidenceFromInvalidConfigur
 	snapshot := model.EdgeRouteIntentSnapshot{GeneratedAt: time.Now().UTC(), Routes: []model.EdgeRouteIntent{{Hostname: "app.example.test", PathPrefix: "/", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime-a", ServicePort: 80}}}
 	zone := model.HostedZone{ID: "zone-a", TenantID: app.TenantID, ZoneName: "example.test", Status: model.HostedZoneStatusActive}
 	record := model.DNSRecord{ID: "record-a", ZoneID: zone.ID, TenantID: app.TenantID, FQDN: "missing.example.test", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"missing-app"}, TTL: 60}
-	result, err := projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, []model.HostedZone{zone}, []model.DNSRecord{record}, nil)
-	mustNoErr(t, err)
+	result := testkit.Must(projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, []model.HostedZone{zone}, []model.DNSRecord{record}, nil))(t)
 	hasIssue := func(code string) bool {
 		for _, issue := range result.Issues {
 			if issue.Code == code {

@@ -25,16 +25,13 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 	}
 	setPolicy := func() {
 		t.Helper()
-		raw, err := json.Marshal(policy)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(json.Marshal(policy))(t)
 		testkit.NoErr(t, json.Unmarshal(raw, &gate.Content))
 	}
 	setPolicy()
 	trusted := func(model.PlatformArtifact) bool { return true }
 	untrusted := func(model.PlatformArtifact) bool { return false }
-	if _, err := MappingPolicy(gate, untrusted); err == nil {
-		t.Fatal("untrusted gate was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(MappingPolicy(gate, untrusted)), "untrusted gate was accepted")
 	pinned, err := MappingPolicy(gate, trusted)
 	testkit.Requiref(t, !(err != nil || pinned.DNSPolicyArtifactID != sourceID), "valid gate: %v", err)
 	source := model.PlatformArtifact{
@@ -45,9 +42,7 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 	if clients, err := MappingClients(pinned, source, trusted); err != nil || len(clients) != 1 || clients[0].NodeID != "dns-a" {
 		t.Fatalf("valid input: clients=%+v err=%v", clients, err)
 	}
-	if _, err := MappingClients(pinned, source, untrusted); err == nil {
-		t.Fatal("untrusted source was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(MappingClients(pinned, source, untrusted)), "untrusted source was accepted")
 	for name, corrupt := range map[string]func(*model.PlatformArtifact){
 		"different ID":     func(a *model.PlatformArtifact) { a.ID = "replacement" },
 		"different scope":  func(a *model.PlatformArtifact) { a.ScopeKey = "another-scope" },
@@ -58,9 +53,7 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := source
 			corrupt(&changed)
-			if _, err := MappingClients(pinned, changed, trusted); err == nil {
-				t.Fatal("invalid source was accepted")
-			}
+			testkit.WantErr(t, testkit.Err(MappingClients(pinned, changed, trusted)), "invalid source was accepted")
 		})
 	}
 	policy.Mode = "paused"

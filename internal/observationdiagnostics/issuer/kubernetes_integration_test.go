@@ -80,9 +80,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 75*time.Second)
 	defer cancel()
 	create := metav1.CreateOptions{}
-	ns, err := admin.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{GenerateName: "diagnostic-proof-"},
-	}, create)
+	ns, err := admin.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "diagnostic-proof-"}}, create)
 	mustRehearse(t, "create test namespace", err)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -94,9 +92,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 
 	account := func(name string) *corev1.ServiceAccount {
 		t.Helper()
-		sa, err := admin.CoreV1().ServiceAccounts(ns.Name).Create(ctx, &corev1.ServiceAccount{
-			ObjectMeta: metav1.ObjectMeta{Name: name},
-		}, create)
+		sa, err := admin.CoreV1().ServiceAccounts(ns.Name).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, create)
 		mustRehearse(t, "create test service account", err)
 		return sa
 	}
@@ -130,9 +126,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 
 	mint := func(sa string, audience []string, bound *authv1.BoundObjectReference) string {
 		t.Helper()
-		issued, err := admin.CoreV1().ServiceAccounts(ns.Name).CreateToken(ctx, sa, &authv1.TokenRequest{
-			Spec: authv1.TokenRequestSpec{Audiences: audience, BoundObjectRef: bound},
-		}, create)
+		issued, err := admin.CoreV1().ServiceAccounts(ns.Name).CreateToken(ctx, sa, &authv1.TokenRequest{Spec: authv1.TokenRequestSpec{Audiences: audience, BoundObjectRef: bound}}, create)
 		mustRehearse(t, "create disposable token", err)
 		return issued.Status.Token
 	}
@@ -177,9 +171,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	pod := running("app=diagnostic-fixture", "front")
 
 	ownedToken := func(pod corev1.Pod, audience ...string) string {
-		return mint(frontend.Name, audience, &authv1.BoundObjectReference{
-			APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID,
-		})
+		return mint(frontend.Name, audience, &authv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID})
 	}
 	ca, key := testCA(t, time.Now())
 	binding := Binding{
@@ -239,9 +231,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	}, create)
 	mustRehearse(t, "create the observer workload fixture", err)
 	workerPod := running("app=observer-fixture", "observation")
-	workerToken := mint(worker.Name, []string{Audience}, &authv1.BoundObjectReference{
-		APIVersion: "v1", Kind: "Pod", Name: workerPod.Name, UID: workerPod.UID,
-	})
+	workerToken := mint(worker.Name, []string{Audience}, &authv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: workerPod.Name, UID: workerPod.UID})
 	signer, err = New(kube, ca, key, []Binding{binding, {
 		Namespace: ns.Name, ServiceAccount: worker.Name, ServiceAccountUID: string(worker.UID),
 		Kind: "DaemonSet", Name: daemon.Name, UID: string(daemon.UID), Container: "observation", Image: image, Role: Worker,
@@ -263,8 +253,7 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	fetch := func(token string) observationdiagnostics.FetchCertificate {
 		t.Helper()
 		issuerCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: enrollment.Certificate().Raw})
-		get, err := observationdiagnostics.HTTPSCertificateFetcher(enrollment.URL, issuerCA,
-			func() ([]byte, error) { return []byte(token), nil })
+		get, err := observationdiagnostics.HTTPSCertificateFetcher(enrollment.URL, issuerCA, func() ([]byte, error) { return []byte(token), nil })
 		mustRehearse(t, "create enrollment HTTPS client", err)
 		return get
 	}
@@ -279,9 +268,7 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	mustRehearse(t, "enroll observer over HTTPS via real TokenReview", err)
 	wrongRole, err := observationdiagnostics.NewWorkerRenewalWithTrust(t.TempDir(), trustFile, fetch(frontToken))
 	mustRehearse(t, "configure role mismatch test", err)
-	if _, err := wrongRole.Refresh(ctx); err == nil {
-		t.Fatal("a genuine Front token produced an accepted observer credential")
-	}
+	testkit.WantErr(t, testkit.Err(wrongRole.Refresh(ctx)), "a genuine Front token produced an accepted observer credential")
 
 	server, listener, err := observationdiagnostics.ListenWithTrust("127.0.0.1:0", frontDir, trustFile, namespace, uid, observationdiagnostics.Front,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{\"ready\":true}\n") }))
@@ -318,9 +305,7 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	} {
 		req, err := http.NewRequestWithContext(ctx, tc.method, "https://"+listener.Addr().String()+tc.path, nil)
 		mustRehearse(t, "create local diagnostic probe", err)
-		transport := &http.Transport{TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: tc.sni, Certificates: tc.certs,
-		}, DisableKeepAlives: true}
+		transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: tc.sni, Certificates: tc.certs}, DisableKeepAlives: true}
 		client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 		resp, err := client.Do(req)
 		transport.CloseIdleConnections()

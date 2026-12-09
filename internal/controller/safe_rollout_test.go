@@ -24,9 +24,7 @@ func TestSafeZeroDowntimeRolloutProbeFailureAutoAborts(t *testing.T) {
 	t.Parallel()
 
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}},
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not ready", http.StatusServiceUnavailable)
 	}))
@@ -41,20 +39,15 @@ func TestSafeZeroDowntimeRolloutProbeFailureAutoAborts(t *testing.T) {
 
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "gate failed")), "expected gate failure, got %v", err)
-	updatedCandidate, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	updatedCandidate := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, updatedCandidate.Status == model.AppReleaseStatusFailed, "expected failed candidate release, got %+v", updatedCandidate)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after abort, got %+v", policy)
-	evidence, err := stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: candidate.TenantID, PlatformAdmin: true, OperationID: op.ID})
-	mustNoErr(t, err)
+	evidence := testkit.Must(stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: candidate.TenantID, PlatformAdmin: true, OperationID: op.ID}))(t)
 	testkit.Requiref(t, safeRolloutEvidenceHasType(evidence, model.OperationEvidenceTypeAppReleaseGateFailure), "expected app release gate failure evidence, got %+v", evidence)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "gate_check", model.ReleaseStepStatusFailed) || !releaseStepsContainPhase(steps, "abort", model.ReleaseStepStatusCompleted)), "expected failed gate and abort release steps, got %+v", steps)
-	events, err := stateStore.ListAuditEvents(candidate.TenantID, true, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents(candidate.TenantID, true, 100))(t)
 	testkit.Requiref(t, !(!auditEventsContainAction(events, "app.release.gate.fail") || !auditEventsContainAction(events, "app.release.abort.auto")), "expected gate fail and auto abort audit events, got %+v", events)
 }
 
@@ -69,11 +62,7 @@ func TestSafeZeroDowntimeRolloutCanaryMetricsFailureAutoAborts(t *testing.T) {
 		StepWeights:           []int{5, 10, 100},
 		MinObservationSeconds: 0,
 	}
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		WindowSeconds:        60,
-		MinCandidateRequests: 1,
-		Max5xxRate:           0.01,
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 1, Max5xxRate: 0.01}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -94,14 +83,11 @@ func TestSafeZeroDowntimeRolloutCanaryMetricsFailureAutoAborts(t *testing.T) {
 
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "canary gate failed")), "expected canary gate failure, got %v", err)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after canary abort, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "canary_shift", model.ReleaseStepStatusCompleted) || !releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusFailed)), "expected canary shift and failed canary gate steps, got %+v", steps)
-	updatedCandidate, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	updatedCandidate := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, !(updatedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(updatedCandidate.StatusReason, "canary gate failed")), "expected failed candidate release with canary reason, got %+v", updatedCandidate)
 }
 
@@ -114,20 +100,11 @@ func TestSafeZeroDowntimeCandidateRevisionFiltersSharedStatefulObjects(t *testin
 		ProjectID: "project_demo",
 		Name:      "api",
 		Spec: model.AppSpec{
-			Image:    "ghcr.io/example/api:v2",
-			Ports:    []int{8080},
-			Replicas: 1,
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-				Enabled:  true,
-				Mode:     model.AppZeroDowntimeModeSafe,
-				Strategy: model.AppZeroDowntimeStrategyStableCandidate,
-			}},
-			Postgres: &model.AppPostgresSpec{
-				Database:    "api",
-				User:        "api",
-				Password:    "secret",
-				StorageSize: "1Gi",
-			},
+			Image:      "ghcr.io/example/api:v2",
+			Ports:      []int{8080},
+			Replicas:   1,
+			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}},
+			Postgres:   &model.AppPostgresSpec{Database: "api", User: "api", Password: "secret", StorageSize: "1Gi"},
 		},
 	}
 	revision := safeRolloutCandidateRevision("rel_candidate")
@@ -223,10 +200,7 @@ func TestCleanupSafeRolloutRetiredResourcesDeletesOnlyRevisionObjects(t *testing
 	testkit.Requiref(t, !(preconditions[got[0]] != "deployment-uid" || preconditions[got[1]] != "service-uid"), "retired revision deletes must carry UID preconditions: %+v", preconditions)
 	mu.Unlock()
 
-	canonical := model.AppRelease{
-		DeploymentName: runtime.RuntimeAppResourceName(app),
-		ServiceName:    runtime.RuntimeAppServiceName(app),
-	}
+	canonical := model.AppRelease{DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}
 	testkit.Require(t, svc.cleanupSafeRolloutRetiredResources(context.Background(), app, canonical) != nil, "unbound canonical resource must remain retained and report migration required")
 	mu.Lock()
 	defer mu.Unlock()
@@ -239,11 +213,8 @@ func TestReconcileServingReleaseCanonicalTargetAfterStableAlignment(t *testing.T
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Alignment fixture")
 	project := mustCreateProject(t, stateStore, tenant.ID, "alignment", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image: "registry.example/demo:v2", Ports: []int{8080}, Replicas: 1,
-	})
-	mustNoErr(t, err)
-	release, err := stateStore.CreateAppRelease(model.AppRelease{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/demo:v2", Ports: []int{8080}, Replicas: 1}))(t)
+	release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{
 		TenantID:         app.TenantID,
 		AppID:            app.ID,
 		Role:             model.AppReleaseRoleStable,
@@ -252,17 +223,14 @@ func TestReconcileServingReleaseCanonicalTargetAfterStableAlignment(t *testing.T
 		DeploymentName:   "app-demo-candidate-old",
 		ServiceName:      "app-demo-candidate-old",
 		UpstreamURL:      "http://app-demo-candidate-old.tenant-demo.svc.cluster.local:8080",
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
 		Mode:            model.AppTrafficModeSingle,
 		StableReleaseID: release.ID,
 		StableWeight:    100,
-	}); err != nil {
-		t.Fatalf("create traffic policy: %v", err)
-	}
+	})), "create traffic policy")
 
 	deployment := readyKubeDeployment(runtime.RuntimeAppResourceName(app), 1)
 	setKubeDeploymentPrimaryImage(&deployment, app.Name, app.Spec.Image)
@@ -274,9 +242,7 @@ func TestReconcileServingReleaseCanonicalTargetAfterStableAlignment(t *testing.T
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/services/"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": runtime.RuntimeAppServiceName(app)}})
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/endpointslices"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{
-				"endpoints": []map[string]any{{"addresses": []string{"10.0.0.4"}, "conditions": map[string]any{"ready": true}}},
-			}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"endpoints": []map[string]any{{"addresses": []string{"10.0.0.4"}, "conditions": map[string]any{"ready": true}}}}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -285,8 +251,7 @@ func TestReconcileServingReleaseCanonicalTargetAfterStableAlignment(t *testing.T
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, svc.reconcileServingReleaseCanonicalTargetIfReady(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app))
-	aligned, err := stateStore.GetAppRelease(app.TenantID, true, release.ID)
-	mustNoErr(t, err)
+	aligned := testkit.Must(stateStore.GetAppRelease(app.TenantID, true, release.ID))(t)
 	testkit.Requiref(t, !(aligned.DeploymentName != runtime.RuntimeAppResourceName(app) || aligned.ServiceName != runtime.RuntimeAppServiceName(app) ||
 		aligned.Status != model.AppReleaseStatusServing || aligned.Role != model.AppReleaseRoleStable), "serving release was not aligned to canonical workload: %+v", aligned)
 }
@@ -302,11 +267,7 @@ func TestSafeZeroDowntimeRolloutCanaryComparisonFailureAutoAborts(t *testing.T) 
 		StepWeights:           []int{5, 100},
 		MinObservationSeconds: 0,
 	}
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		WindowSeconds:        60,
-		MinCandidateRequests: 10,
-		Max5xxRate:           0.10,
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.10}
 	svc := &Service{
 		safeRolloutEdgeBundleObserver: staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: true}},
 		Store:                         stateStore,
@@ -339,11 +300,9 @@ func TestSafeZeroDowntimeRolloutCanaryComparisonFailureAutoAborts(t *testing.T) 
 
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "canary gate failed") || !strings.Contains(err.Error(), "candidate 5xx rate")), "expected comparative canary gate failure, got %v", err)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after comparative canary abort, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusFailed) || !releaseStepsContainPhase(steps, "abort", model.ReleaseStepStatusCompleted)), "expected failed comparative canary gate and abort, got %+v", steps)
 }
 
@@ -358,11 +317,7 @@ func TestSafeZeroDowntimeRolloutCanaryGateUsesRawRequestFactsBeforeRollups(t *te
 		StepWeights:           []int{5, 100},
 		MinObservationSeconds: 0,
 	}
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		WindowSeconds:        60,
-		MinCandidateRequests: 10,
-		Max5xxRate:           0.10,
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 10, Max5xxRate: 0.10}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -381,8 +336,7 @@ func TestSafeZeroDowntimeRolloutCanaryGateUsesRawRequestFactsBeforeRollups(t *te
 			Summary:              map[string]any{"active_connections": 0},
 		}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	querier := &rawPreferredReleaseMetricsQuerier{
 		rollup: map[string]any{
 			"request_count":            0,
@@ -416,8 +370,7 @@ func TestSafeZeroDowntimeRolloutCanaryGateUsesRawRequestFactsBeforeRollups(t *te
 
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	testkit.Require(t, querier.rawCalls != 0, "expected canary gate to query raw request facts")
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != state.Candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected candidate promoted after raw request comparison, got %+v", policy)
 }
 
@@ -432,11 +385,7 @@ func TestSafeZeroDowntimeRolloutCanarySampleDeficitContinuesToNextWeight(t *test
 		StepWeights:           []int{1, 5, 100},
 		MinObservationSeconds: 0,
 	}
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		WindowSeconds:        60,
-		MinCandidateRequests: 1,
-		Max5xxRate:           0.10,
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 1, Max5xxRate: 0.10}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
@@ -463,15 +412,12 @@ func TestSafeZeroDowntimeRolloutCanarySampleDeficitContinuesToNextWeight(t *test
 			{"request_count": 10, "error_5xx_rate": 0, "edge_upstream_error_rate": 0, "status_2xx_rate": 1.0, "p95_ttfb_ms": 100, "p99_duration_ms": 200, "has_status_class_counts": true},
 		}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusSkipped) || !releaseStepsContainPhase(steps, "canary_gate", model.ReleaseStepStatusCompleted)), "expected inconclusive low-weight canary gate followed by completed canary gate, got %+v", steps)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != state.Candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected candidate promoted after later canary sample, got %+v", policy)
 }
 
@@ -500,11 +446,9 @@ func TestSafeZeroDowntimeRolloutCanaryWaitsForEdgeBundleBeforeObservation(t *tes
 	mustNoErr(t, err)
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, errors.Is(err, errSafeRolloutTrafficPending), "expected nonterminal canary edge bundle wait, got %v", err)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeCanary || policy.CandidateReleaseID != state.Candidate.ID || policy.StableWeight != 50 || policy.CandidateWeight != 50), "expected shifted intent preserved while confirmation waits, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "canary_edge_bundle_wait", model.ReleaseStepStatusRunning) ||
 		releaseStepsContainPhase(steps, "abort", model.ReleaseStepStatusCompleted)), "expected pending confirmation without rollback, got %+v", steps)
 	for _, step := range steps {
@@ -521,17 +465,13 @@ func TestSafeZeroDowntimeRolloutSkipsCandidateWhenPodTemplateUnchanged(t *testin
 	candidate.Spec.Image = previous.Spec.Image
 
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	testkit.Requiref(t, state == nil, "expected no safe rollout state for unchanged pod template, got %+v", state)
-	releases, err := stateStore.ListAppReleases(model.AppReleaseFilter{TenantID: candidate.TenantID, AppID: candidate.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	releases := testkit.Must(stateStore.ListAppReleases(model.AppReleaseFilter{TenantID: candidate.TenantID, AppID: candidate.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(releases) != 1 || releases[0].Role != model.AppReleaseRoleStable), "expected only stable release for unchanged pod template, got %+v", releases)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != releases[0].ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100), "expected stable-only traffic policy for unchanged pod template, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "candidate_create", model.ReleaseStepStatusSkipped), "expected skipped candidate_create step for unchanged pod template, got %+v", steps)
 }
 
@@ -542,7 +482,7 @@ func TestSafeZeroDowntimeRolloutPrepareRepairsStaleStableCandidateUpstream(t *te
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	prepared := svc.Renderer.PrepareApp(previous)
 	staleRevision := runtime.AppRevisionRenderOptions{Role: runtime.AppRevisionRoleCandidate, ReleaseID: "apprel_stale"}
-	stale, err := stateStore.CreateAppRelease(model.AppRelease{
+	stale := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{
 		TenantID:         previous.TenantID,
 		AppID:            previous.ID,
 		Role:             model.AppReleaseRoleStable,
@@ -555,9 +495,8 @@ func TestSafeZeroDowntimeRolloutPrepareRepairsStaleStableCandidateUpstream(t *te
 		Status:           model.AppReleaseStatusServing,
 		ReleaseMessage:   "promoted stale candidate metadata",
 		SpecSnapshot:     cloneControllerAppSpec(&previous.Spec),
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:        previous.TenantID,
 		AppID:           previous.ID,
 		Mode:            model.AppTrafficModeSingle,
@@ -565,12 +504,9 @@ func TestSafeZeroDowntimeRolloutPrepareRepairsStaleStableCandidateUpstream(t *te
 		StableWeight:    100,
 		CandidateWeight: 0,
 		StickyCookie:    "Fugue-Release-Stickiness",
-	}); err != nil {
-		t.Fatalf("upsert stale traffic policy: %v", err)
-	}
+	})), "upsert stale traffic policy")
 
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	testkit.Require(t, state != nil, "expected safe rollout state")
 	canonicalDeployment := runtime.RuntimeAppResourceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: svc.Renderer.StrictDrain})
 	canonicalService := runtime.RuntimeAppServiceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: svc.Renderer.StrictDrain})
@@ -580,11 +516,9 @@ func TestSafeZeroDowntimeRolloutPrepareRepairsStaleStableCandidateUpstream(t *te
 		state.StableRelease.ServiceName != canonicalService ||
 		state.StableRelease.UpstreamURL != canonicalUpstream), "expected canonical stable routing fields, got %+v", state.StableRelease)
 	testkit.Requiref(t, !(strings.Contains(state.StableRelease.DeploymentName, "candidate") || strings.Contains(state.StableRelease.ServiceName, "candidate")), "expected stable baseline not to point at candidate resources, got %+v", state.StableRelease)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != stale.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic to repaired stable release, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "stable_baseline", model.ReleaseStepStatusCompleted), "expected completed stable_baseline step, got %+v", steps)
 }
 
@@ -597,19 +531,15 @@ func TestSafeZeroDowntimeRolloutAlignsPromotedStableReleaseToCanonicalService(t 
 		Logger:                        log.New(io.Discard, "", 0),
 		safeRolloutEdgeBundleObserver: staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: true, RequiredNodes: 1, ReadyNodes: 1, Summary: map[string]any{"ready_nodes": 1}}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	testkit.Require(t, state.StableAlignmentAllowed, "expected stable alignment to be allowed after successful promote")
-	promotedBeforeAlignment, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	promotedBeforeAlignment := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, !(!strings.Contains(promotedBeforeAlignment.DeploymentName, "candidate") || !strings.Contains(promotedBeforeAlignment.ServiceName, "candidate")), "expected promoted release to initially point at candidate revision, got %+v", promotedBeforeAlignment)
 
-	aligned, err := svc.alignSafeRolloutPromotedStableRelease(context.Background(), op, state)
-	mustNoErr(t, err)
+	aligned := testkit.Must(svc.alignSafeRolloutPromotedStableRelease(context.Background(), op, state))(t)
 	testkit.Require(t, aligned, "expected canonical stable release edge bundle confirmation to pass")
-	updated, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	prepared := svc.Renderer.PrepareApp(candidate)
 	canonicalDeployment := runtime.RuntimeAppResourceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: svc.Renderer.StrictDrain})
 	canonicalService := runtime.RuntimeAppServiceNameWithOptions(prepared, runtime.RenderOptions{StrictDrain: svc.Renderer.StrictDrain})
@@ -617,11 +547,9 @@ func TestSafeZeroDowntimeRolloutAlignsPromotedStableReleaseToCanonicalService(t 
 	testkit.Requiref(t, !(updated.Role != model.AppReleaseRoleStable || updated.Status != model.AppReleaseStatusServing), "expected aligned release to stay serving stable, got %+v", updated)
 	testkit.Requiref(t, !(updated.DeploymentName != canonicalDeployment || updated.ServiceName != canonicalService || updated.UpstreamURL != canonicalUpstream), "expected promoted release to point at canonical stable service, got %+v", updated)
 	testkit.Requiref(t, !(strings.Contains(updated.DeploymentName, "candidate") || strings.Contains(updated.ServiceName, "candidate")), "expected aligned stable release not to point at candidate resources, got %+v", updated)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != updated.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected traffic to stay on promoted stable release, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "stable_release_alignment", model.ReleaseStepStatusCompleted) ||
 		!releaseStepsContainPhase(steps, "stable_release_edge_bundle_wait", model.ReleaseStepStatusCompleted)), "expected canonical stable release alignment steps, got %+v", steps)
 }
@@ -630,26 +558,18 @@ func TestSafeZeroDowntimeRolloutCandidateRolloutFailureAutoAborts(t *testing.T) 
 	t.Parallel()
 
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(io.Discard, "", 0),
-	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 
 	reason := "candidate revision rollout failed: ImagePullBackOff"
 	mustNoErr(t, svc.abortSafeZeroDowntimeRollout(context.Background(), op, state, reason))
-	updatedCandidate, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	updatedCandidate := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, !(updatedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(updatedCandidate.StatusReason, "ImagePullBackOff")), "expected failed candidate release with image pull reason, got %+v", updatedCandidate)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after candidate rollout failure, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "abort", model.ReleaseStepStatusCompleted), "expected completed abort step, got %+v", steps)
-	events, err := stateStore.ListAuditEvents(candidate.TenantID, true, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents(candidate.TenantID, true, 100))(t)
 	testkit.Requiref(t, auditEventsContainAction(events, "app.release.abort.auto"), "expected auto abort audit event, got %+v", events)
 }
 
@@ -670,14 +590,12 @@ func TestSafeZeroDowntimeRolloutFailureRestoresPreviousSpec(t *testing.T) {
 			return nil
 		},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 
 	reason := "candidate rollout wait failed: pod api-abc container api failed: CrashLoopBackOff"
 	mustNoErr(t, svc.abortSafeZeroDowntimeRollout(context.Background(), op, state, reason))
 	testkit.Requiref(t, !(!restoreCalled || !strings.Contains(restoreReason, "CrashLoopBackOff")), "expected previous restore hook with rollout failure reason, called=%t reason=%q", restoreCalled, restoreReason)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "abort", model.ReleaseStepStatusCompleted), "expected abort step before restore, got %+v", steps)
 }
 
@@ -695,15 +613,13 @@ func TestSafeZeroDowntimeRolloutWaitsForEdgeBundleBeforeStableAlignment(t *testi
 		serviceURLForApp:              func(context.Context, model.App) string { return upstream.URL },
 		safeRolloutEdgeBundleObserver: staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: false, RequiredNodes: 2, ReadyNodes: 1, Summary: map[string]any{"waiting_nodes": []string{"edge-de-1:serving_lkg"}}}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 
 	if err := svc.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
 		t.Fatalf("expected pending traffic confirmation, got %v", err)
 	}
 	testkit.Require(t, !(state.StableAlignmentAllowed || state.ServingVerified), "unconfirmed traffic permitted stable alignment or claimed serving")
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, !(!releaseStepsContainPhase(steps, "edge_bundle_wait", model.ReleaseStepStatusRunning) ||
 		releaseStepsContainPhase(steps, "stable_alignment", model.ReleaseStepStatusCompleted)), "expected pending edge bundle wait and no completed alignment step, got %+v", steps)
 }
@@ -712,9 +628,7 @@ func TestSafeZeroDowntimeRolloutPausesAlignmentWhenCandidateFailsRetireGate(t *t
 	t.Parallel()
 
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}},
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}}}
 	var requests int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -737,8 +651,7 @@ func TestSafeZeroDowntimeRolloutPausesAlignmentWhenCandidateFailsRetireGate(t *t
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, !(!errors.Is(err, errSafeRolloutCanonicalPending) || !strings.Contains(safeRolloutPendingResult(err), "promoted release health probe failed")), "complete safe rollout should remain pending instead of aborting promoted release: %v", err)
 	testkit.Require(t, !(state.StableAlignmentAllowed || state.ServingVerified), "failed active probe claimed stable alignment or serving proof")
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "pre_alignment_retire_gate", model.ReleaseStepStatusSkipped), "expected skipped pre-alignment retire gate step, got %+v", steps)
 }
 
@@ -757,20 +670,16 @@ func TestSafeZeroDowntimeRolloutRetiresPreviousAfterDrainMetricsReachZero(t *tes
 		safeRolloutEdgeBundleObserver:  staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: true, RequiredNodes: 1, ReadyNodes: 1, Summary: map[string]any{"ready_nodes": 1}}},
 		safeRolloutDrainMetricsQuerier: staticSafeRolloutDrainQuerier{metrics: safeRolloutDrainMetrics{Ready: true, ActiveConnections: 0, MaxActiveConnections: 4, FinalCount: 1, Summary: map[string]any{"active_connections": 0, "max_active_connections": 4}}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	testkit.Require(t, state.StableAlignmentAllowed, "expected stable alignment to be allowed after edge and candidate retire gates pass")
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	retiredPrevious, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	retiredPrevious := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(retiredPrevious.Role != model.AppReleaseRoleRetired || retiredPrevious.Status != model.AppReleaseStatusRetired), "expected previous release retired after zero active drain metrics, got %+v", retiredPrevious)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "previous_retire", model.ReleaseStepStatusCompleted), "expected completed previous_retire step, got %+v", steps)
-	events, err := stateStore.ListAuditEvents(candidate.TenantID, true, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents(candidate.TenantID, true, 100))(t)
 	testkit.Requiref(t, auditEventsContainAction(events, "app.release.previous_retired"), "expected previous retired audit event, got %+v", events)
 }
 
@@ -802,17 +711,13 @@ func TestSafeZeroDowntimeRolloutRetainsPreviousWhenRevisionDeploymentGone(t *tes
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	state.StableRelease.DeploymentName = "app-demo-previous-candidate"
-	if _, err := stateStore.UpdateAppRelease(state.StableRelease); err != nil {
-		t.Fatalf("update stable release deployment name: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.UpdateAppRelease(state.StableRelease)), "update stable release deployment name")
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	retiredPrevious, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	retiredPrevious := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(retiredPrevious.Role != model.AppReleaseRolePrevious || retiredPrevious.Status != model.AppReleaseStatusDraining), "missing Deployment cannot prove its Pods have drained, got %+v", retiredPrevious)
 }
 
@@ -831,16 +736,13 @@ func TestSafeZeroDowntimeRolloutPausesPreviousRetireWhenDrainMetricsStillActive(
 		safeRolloutEdgeBundleObserver:  staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: true, RequiredNodes: 1, ReadyNodes: 1, Summary: map[string]any{"ready_nodes": 1}}},
 		safeRolloutDrainMetricsQuerier: staticSafeRolloutDrainQuerier{metrics: safeRolloutDrainMetrics{Ready: false, ActiveConnections: 2, MaxActiveConnections: 4, SampleCount: 1, Summary: map[string]any{"active_connections": 2, "max_active_connections": 4}}},
 	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	drainingPrevious, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	drainingPrevious := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(drainingPrevious.Role != model.AppReleaseRolePrevious || drainingPrevious.Status != model.AppReleaseStatusDraining), "expected previous release to remain draining while active connections exist, got %+v", drainingPrevious)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "previous_retire", model.ReleaseStepStatusSkipped), "expected skipped previous_retire step, got %+v", steps)
 }
 
@@ -859,23 +761,18 @@ func TestSafeZeroDowntimeRolloutIntegrationStatelessAppSuccess(t *testing.T) {
 		FinalCount:           1,
 		Summary:              map[string]any{"active_connections": 0, "max_active_connections": 1},
 	})
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	testkit.Require(t, state.StableAlignmentAllowed, "expected stable alignment to be allowed after successful safe rollout gates")
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != state.Candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected promoted candidate to receive all traffic, got %+v", policy)
-	promoted, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	promoted := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, !(promoted.Role != model.AppReleaseRoleStable || promoted.Status != model.AppReleaseStatusServing || promoted.PromotedAt == nil), "expected candidate promoted to serving stable, got %+v", promoted)
-	previousRelease, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	previousRelease := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(previousRelease.Role != model.AppReleaseRoleRetired || previousRelease.Status != model.AppReleaseStatusRetired), "expected drained previous release retired, got %+v", previousRelease)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	for _, phase := range []string{"candidate_create", "candidate_ready", "gate_check", "final_gate", "promote", "edge_bundle_wait", "pre_alignment_retire_gate", "pre_previous_retire_gate", "previous_retire"} {
 		testkit.Requiref(t, releaseStepsContainPhase(steps, phase, model.ReleaseStepStatusCompleted), "expected completed phase %q, got %+v", phase, steps)
 	}
@@ -896,19 +793,15 @@ func TestSafeZeroDowntimeRolloutIntegrationLongRequestKeepsPreviousDraining(t *t
 		SampleCount:          3,
 		Summary:              map[string]any{"active_connections": 1, "max_active_connections": 1},
 	})
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	previousRelease, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	previousRelease := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(previousRelease.Role != model.AppReleaseRolePrevious || previousRelease.Status != model.AppReleaseStatusDraining), "expected previous release to keep draining while long request is active, got %+v", previousRelease)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != state.Candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100), "expected new requests to stay on promoted candidate while previous drains, got %+v", policy)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Requiref(t, releaseStepsContainPhase(steps, "previous_retire", model.ReleaseStepStatusSkipped), "expected previous retire to pause for active long request, got %+v", steps)
 }
 
@@ -916,22 +809,15 @@ func TestSafeZeroDowntimeRolloutIntegrationCandidateCrashLoopKeepsStable(t *test
 	t.Parallel()
 
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(io.Discard, "", 0),
-	}
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate rollout failed: CrashLoopBackOff"))
 
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != state.StableRelease.ID || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable release to keep all traffic after crashloop, got %+v", policy)
-	stable, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	stable := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(stable.Role != model.AppReleaseRoleStable || stable.Status != model.AppReleaseStatusReady), "expected existing stable release to remain ready stable, got %+v", stable)
-	failedCandidate, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	failedCandidate := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, !(failedCandidate.Status != model.AppReleaseStatusFailed || !strings.Contains(failedCandidate.StatusReason, "CrashLoopBackOff")), "expected failed crashloop candidate, got %+v", failedCandidate)
 }
 
@@ -939,9 +825,7 @@ func TestSafeZeroDowntimeRolloutIntegrationBusinessProbeFailureKeepsStable(t *te
 	t.Parallel()
 
 	stateStore, previous, candidate, op := newSafeRolloutTestState(t)
-	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{
-		Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}},
-	}
+	candidate.Spec.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{Probes: []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "business readiness failed", http.StatusServiceUnavailable)
 	}))
@@ -956,11 +840,9 @@ func TestSafeZeroDowntimeRolloutIntegrationBusinessProbeFailureKeepsStable(t *te
 
 	err = svc.completeSafeZeroDowntimeRollout(context.Background(), op, state)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "gate failed")), "expected business probe gate failure, got %v", err)
-	policy, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != state.StableRelease.ID || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable release to keep all traffic after probe failure, got %+v", policy)
-	stable, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	stable := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, stable.Role == model.AppReleaseRoleStable, "expected existing stable release to remain stable, got %+v", stable)
 }
 
@@ -981,23 +863,18 @@ func TestSafeZeroDowntimeRolloutIntegrationPreviousStableRollbackWindowRecoverab
 		SampleCount:          1,
 		Summary:              map[string]any{"active_connections": 1, "max_active_connections": 2},
 	})
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	mustNoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
 
-	previousRelease, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	previousRelease := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(previousRelease.Role != model.AppReleaseRolePrevious || previousRelease.Status != model.AppReleaseStatusDraining || previousRelease.RetentionUntil == nil), "expected previous release retained as rollback target, got %+v", previousRelease)
-	promotedCandidate, err := stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
-	mustNoErr(t, err)
+	promotedCandidate := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.Candidate.ID))(t)
 	testkit.Requiref(t, promotedCandidate.RollbackTargetID == previousRelease.ID, "expected promoted candidate to point at rollback target %s, got %+v", previousRelease.ID, promotedCandidate)
 	principal := model.Principal{TenantID: candidate.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-integration-test"}
-	rollbackPolicy, err := svc.appReleaseService().PromoteRelease(context.Background(), principal, candidate, previousRelease, 100)
-	mustNoErr(t, err)
+	rollbackPolicy := testkit.Must(svc.appReleaseService().PromoteRelease(context.Background(), principal, candidate, previousRelease, 100))(t)
 	testkit.Requiref(t, !(rollbackPolicy.StableReleaseID != previousRelease.ID || rollbackPolicy.CandidateReleaseID != "" || rollbackPolicy.StableWeight != 100), "expected rollback to restore previous stable traffic, got %+v", rollbackPolicy)
-	restored, err := stateStore.GetAppRelease(candidate.TenantID, true, previousRelease.ID)
-	mustNoErr(t, err)
+	restored := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, previousRelease.ID))(t)
 	testkit.Requiref(t, !(restored.Role != model.AppReleaseRoleStable || restored.Status != model.AppReleaseStatusServing), "expected previous release restored to serving stable, got %+v", restored)
 }
 
@@ -1092,32 +969,20 @@ func newSafeRolloutTestState(t *testing.T) (*store.Store, model.App, model.App, 
 		Enabled:  true,
 		Mode:     model.AppZeroDowntimeModeSafe,
 		Strategy: model.AppZeroDowntimeStrategyStableCandidate,
-		Canary: &model.AppRolloutCanarySpec{
-			Enabled:               false,
-			InitialWeight:         0,
-			MaxWeight:             100,
-			MinObservationSeconds: 0,
-		},
+		Canary:   &model.AppRolloutCanarySpec{Enabled: false, InitialWeight: 0, MaxWeight: 100, MinObservationSeconds: 0},
 	}}
-	previous, err := stateStore.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
-		Image:      "ghcr.io/example/api:v1",
-		Ports:      []int{8080},
-		Replicas:   1,
-		Continuity: continuity,
-	})
-	mustNoErr(t, err)
+	previous := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:v1", Ports: []int{8080}, Replicas: 1, Continuity: continuity}))(t)
 	previous.Status.CurrentReplicas = 1
 	candidate := previous
 	candidate.Spec.Image = "ghcr.io/example/api:v2"
-	op, err := stateStore.CreateOperation(model.Operation{
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         previous.ID,
 		DesiredSpec:   &candidate.Spec,
 		ExecutionMode: model.ExecutionModeManaged,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
 		ID:                "attempt_safe",
 		TenantID:          tenant.ID,
 		ProjectID:         project.ID,
@@ -1128,9 +993,7 @@ func newSafeRolloutTestState(t *testing.T) (*store.Store, model.App, model.App, 
 		RootOperationID:   op.ID,
 		Status:            model.ReleaseAttemptStatusRollingOut,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
-	}); err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
+	})), "create release attempt")
 	return stateStore, previous, candidate, op
 }
 
@@ -1140,32 +1003,23 @@ func TestRetryDrainingAppReleaseRetirementUsesPersistedBinding(t *testing.T) {
 	now := time.Now().UTC()
 	claimed, ok, err := st.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !ok), "claim operation: %v", err)
-	previous, err := st.CreateAppRelease(model.AppRelease{ID: "previous-bound", TenantID: app.TenantID, AppID: app.ID,
+	previous := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "previous-bound", TenantID: app.TenantID, AppID: app.ID,
 		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime-v1",
-		ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service", SpecSnapshot: &app.Spec})
-	mustNoErr(t, err)
-	bound, err := st.BindAppReleaseWorkload(context.Background(), previous, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
+		ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service", SpecSnapshot: &app.Spec}))(t)
+	bound := testkit.Must(st.BindAppReleaseWorkload(context.Background(), previous, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
 		DeploymentName: "old-deployment", DeploymentUID: "old-deployment-uid", DeploymentGeneration: 1, ServiceName: "old-service", ServiceUID: "old-service-uid",
-		ReleaseKey: "old-release-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image})
-	mustNoErr(t, err)
+		ReleaseKey: "old-release-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image}))(t)
 	bound.Role, bound.Status, bound.PromotedAt = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining, &now
-	previous, err = st.UpdateAppRelease(bound)
-	mustNoErr(t, err)
-	if _, err = st.CompleteManagedOperation(op.ID, "", "completed"); err != nil {
-		t.Fatal(err)
-	}
-	stable, err := st.CreateAppRelease(model.AppRelease{ID: "current-stable", TenantID: app.TenantID, AppID: app.ID,
+	previous = testkit.Must(st.UpdateAppRelease(bound))(t)
+	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(op.ID, "", "completed")))
+	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "current-stable", TenantID: app.TenantID, AppID: app.ID,
 		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: "runtime-v2", ResolvedImageRef: "ghcr.io/example/api:v2",
-		DeploymentName: "current-deployment", ServiceName: "current-service", PromotedAt: &now})
-	mustNoErr(t, err)
-	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle,
-		StableReleaseID: stable.ID, StableWeight: 100, CandidateWeight: 0}); err != nil {
-		t.Fatal(err)
-	}
+		DeploymentName: "current-deployment", ServiceName: "current-service", PromotedAt: &now}))(t)
+	testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle,
+		StableReleaseID: stable.ID, StableWeight: 100, CandidateWeight: 0})))
 	svc := newSafeRolloutIntegrationService(st, "http://current-service", safeRolloutDrainMetrics{Ready: true, FinalCount: 1, Summary: map[string]any{"active_connections": 0}})
 	mustNoErr(t, svc.retryDrainingAppReleaseRetirement(context.Background(), app))
-	retired, err := st.GetAppRelease(app.TenantID, true, previous.ID)
-	mustNoErr(t, err)
+	retired := testkit.Must(st.GetAppRelease(app.TenantID, true, previous.ID))(t)
 	testkit.Requiref(t, !(retired.Role != model.AppReleaseRoleRetired || retired.Status != model.AppReleaseStatusRetired), "background retry did not retire drained bound release: %+v", retired)
 }
 
@@ -1175,21 +1029,13 @@ func TestRetryRetiredAppReleaseCleanupUsesUIDPreconditions(t *testing.T) {
 	now := time.Now().UTC()
 	claimed, ok, err := st.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !ok), "claim operation: %v", err)
-	retired, err := st.CreateAppRelease(model.AppRelease{ID: "retired-bound", TenantID: app.TenantID, AppID: app.ID,
-		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime-v1", ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service"})
-	mustNoErr(t, err)
-	retired, err = st.BindAppReleaseWorkload(context.Background(), retired, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: "old-deployment", DeploymentUID: "old-uid", DeploymentGeneration: 1, ServiceName: "old-service", ServiceUID: "old-service-uid", ReleaseKey: "old-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image})
-	mustNoErr(t, err)
-	stable, err := st.CreateAppRelease(model.AppRelease{ID: "stable-bound", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: "runtime-v2", ResolvedImageRef: "ghcr.io/example/api:v2"})
-	mustNoErr(t, err)
-	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	retired := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "retired-bound", TenantID: app.TenantID, AppID: app.ID,
+		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime-v1", ResolvedImageRef: app.Spec.Image, DeploymentName: "old-deployment", ServiceName: "old-service"}))(t)
+	retired = testkit.Must(st.BindAppReleaseWorkload(context.Background(), retired, model.AppReleaseWorkload{OperationID: claimed.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: "old-deployment", DeploymentUID: "old-uid", DeploymentGeneration: 1, ServiceName: "old-service", ServiceUID: "old-service-uid", ReleaseKey: "old-key", RuntimeID: "runtime-v1", ImageRef: app.Spec.Image}))(t)
+	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "stable-bound", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: "runtime-v2", ResolvedImageRef: "ghcr.io/example/api:v2"}))(t)
+	testkit.NoErr(t, testkit.Err(st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})))
 	retired.PromotedAt = &now
-	retired, err = retireFixtureRelease(t.Context(), st, retired)
-	mustNoErr(t, err)
+	retired = testkit.Must(retireFixtureRelease(t.Context(), st, retired))(t)
 	var calls int
 	svc := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true}, Renderer: runtime.Renderer{}, newKubeClient: func(string) (*kubeClient, error) {
 		calls++
@@ -1251,16 +1097,13 @@ func TestSafeZeroDowntimeRolloutKeepsPreviousWhenProofLostAfterDrain(t *testing.
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
 	svc := newSafeRolloutIntegrationService(stateStore, upstream.URL, safeRolloutDrainMetrics{Ready: true, FinalCount: 1, Summary: map[string]any{"active_connections": 0}})
-	state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	testkit.NoErr(t, svc.completeSafeZeroDowntimeRollout(context.Background(), op, state))
 	testkit.Require(t, state.StableAlignmentAllowed, "initial alignment proof was not accepted")
 	svc.safeRolloutEdgeBundleObserver = staticSafeRolloutEdgeObserver{observation: safeRolloutEdgeBundleObservation{Ready: false, RequiredNodes: 1, Summary: map[string]any{"reason": "edge_missing"}}}
 	svc.finalizeSafeZeroDowntimePreviousRetire(context.Background(), op, state)
-	retained, err := stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID)
-	mustNoErr(t, err)
+	retained := testkit.Must(stateStore.GetAppRelease(candidate.TenantID, true, state.StableRelease.ID))(t)
 	testkit.Requiref(t, !(retained.Role != model.AppReleaseRolePrevious || retained.Status != model.AppReleaseStatusDraining), "previous release retired with lost serving proof: %+v", retained)
-	steps, err := stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe")
-	mustNoErr(t, err)
+	steps := testkit.Must(stateStore.ListReleaseSteps(candidate.TenantID, true, "attempt_safe"))(t)
 	testkit.Require(t, !(releaseStepsContainPhase(steps, "previous_retire", model.ReleaseStepStatusCompleted) || releaseStepsContainPhase(steps, "previous_resource_cleanup", model.ReleaseStepStatusCompleted)), "retired or cleaned up without current proof")
 }

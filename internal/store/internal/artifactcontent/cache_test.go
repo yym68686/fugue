@@ -46,9 +46,7 @@ func TestPlatformContentCacheUsesActualBytesAndRemainsBounded(t *testing.T) {
 	a, b, d := contentCacheFixture("a"), contentCacheFixture("b"), contentCacheFixture("d")
 	c := newPlatformContentCache(1<<20, 2)
 	for _, raw := range [][]byte{a, b, a, d} {
-		if _, err := c.decode(raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(c.decode(raw)))
 	}
 	if _, found := c.getEntry(sha256.Sum256(b)); found {
 		t.Fatal("least recently used content was not evicted")
@@ -62,9 +60,7 @@ func TestPlatformContentCacheUsesActualBytesAndRemainsBounded(t *testing.T) {
 	decoded, _ := decodeJSON(a)
 	c = newPlatformContentCache(256+platformContentSize(decoded), 10)
 	for _, raw := range [][]byte{a, b, d} {
-		if _, err := c.decode(raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(c.decode(raw)))
 		testkit.Require(t, !(len(c.entries) != 1 || c.bytes > c.maxBytes), "decoded byte budget exceeded")
 	}
 	c = newPlatformContentCache(100, 10)
@@ -77,12 +73,8 @@ func TestDecodeBodyRejectsMismatchedTransportDigest(t *testing.T) {
 	first := contentCacheFixture("transport-original")
 	newer := contentCacheFixture("transport-replacement")
 	expected := sha256.Sum256(first)
-	if _, err := DecodeBody(first, expected[:]); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := DecodeBody(newer, expected[:]); err == nil {
-		t.Fatal("cached digest accepted different transport bytes")
-	}
+	testkit.NoErr(t, testkit.Err(DecodeBody(first, expected[:])))
+	testkit.WantErr(t, testkit.Err(DecodeBody(newer, expected[:])), "cached digest accepted different transport bytes")
 }
 
 func BenchmarkPlatformContentDecode(b *testing.B) {

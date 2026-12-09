@@ -128,8 +128,7 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 			defer mu.Unlock()
 			testkit.Requiref(t, !(mode == "preview" && len(writes) != 0), "preview wrote manager state: %v", writes)
 			testkit.Requiref(t, !(mode != "preview" && strings.Join(writes, ",") != "origin:stage,edge:stage,origin:activate,edge:activate"), "unexpected operation order or implicit rollback: %v", writes)
-			journalRaw, err := os.ReadFile(filepath.Join(outDir, "operation.json"))
-			mustNoErr(t, err)
+			journalRaw := testkit.Must(os.ReadFile(filepath.Join(outDir, "operation.json")))(t)
 			var result staticEdgeAppAddResult
 			mustNoErr(t, json.Unmarshal(journalRaw, &result))
 			testkit.Requiref(t, !(result.Executed != (mode == "execute") || result.DNSChanged), "inaccurate operation result: %+v", result)
@@ -139,14 +138,10 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 }
 
 func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
-	edgeConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["old.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]}]}}},"tls":{"automation":{"policies":[{"subjects":["old.example.test"]}]}}}}`))
-	mustNoErr(t, err)
-	originConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[{"handle":[{"handler":"static_response","status_code":404}]}]}}}}}`))
-	mustNoErr(t, err)
-	edgeServer, err := staticEdgeAppHTTPServer(edgeConfig, "")
-	mustNoErr(t, err)
-	originServer, err := staticEdgeAppHTTPServer(originConfig, "")
-	mustNoErr(t, err)
+	edgeConfig := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["old.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]}]}}},"tls":{"automation":{"policies":[{"subjects":["old.example.test"]}]}}}}`)))(t)
+	originConfig := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[{"handle":[{"handler":"static_response","status_code":404}]}]}}}}}`)))(t)
+	edgeServer := testkit.Must(staticEdgeAppHTTPServer(edgeConfig, ""))(t)
+	originServer := testkit.Must(staticEdgeAppHTTPServer(originConfig, ""))(t)
 	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(edgeConfig, edgeServer, "old.example.test", "app.example.test", "/api"))
 	staticEdgeAppAddTLSSubject(edgeConfig, "old.example.test", "app.example.test")
 	testkit.NoErr(t, staticEdgeAppAddOriginRoute(originServer, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"))
@@ -197,10 +192,8 @@ func TestStaticEdgeAppRouteRejectsDuplicateHostsAndMalformedConfig(t *testing.T)
 }
 
 func TestStaticEdgeAppRouteClonesHostOnlyRouteSet(t *testing.T) {
-	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"headers"}]},{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"reverse_proxy"}]}]}}}}}`))
-	mustNoErr(t, err)
-	server, err := staticEdgeAppHTTPServer(config, "public")
-	mustNoErr(t, err)
+	config := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"headers"}]},{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"reverse_proxy"}]}]}}}}}`)))(t)
+	server := testkit.Must(staticEdgeAppHTTPServer(config, "public"))(t)
 	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(config, server, "template.example.test", "new.example.test", "/"))
 	routes := server["routes"].([]any)
 	testkit.Requiref(t, len(routes) == 4, "expected cloned route set, got %d routes", len(routes))
@@ -227,20 +220,16 @@ func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 	matched, err = staticEdgeAppExistingEdgeRoutesMatch(server, "template.example.test", "new.example.test", "/")
 	testkit.Requiref(t, !(err != nil || matched), "expected mismatched existing edge route, matched=%v err=%v", matched, err)
 
-	originConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[]}}}}}`))
-	mustNoErr(t, err)
-	origin, err := staticEdgeAppHTTPServer(originConfig, "origin")
-	mustNoErr(t, err)
+	originConfig := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[]}}}}}`)))(t)
+	origin := testkit.Must(staticEdgeAppHTTPServer(originConfig, "origin"))(t)
 	mustNoErr(t, staticEdgeAppAddOriginRoute(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"))
 	testkit.Require(t, staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"), "expected matching existing origin route")
 	testkit.Require(t, !staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "other.ns.svc.cluster.local:3000"), "accepted origin route with a different upstream")
 }
 
 func TestStaticEdgeAppHTTPServersSelectsAllPublicRouteServers(t *testing.T) {
-	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"https":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"redirect":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"loopback":{"routes":[{"handle":[]}]}}}}}`))
-	mustNoErr(t, err)
-	servers, err := staticEdgeAppHTTPServers(config, "", "template.example.test")
-	mustNoErr(t, err)
+	config := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"https":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"redirect":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"loopback":{"routes":[{"handle":[]}]}}}}}`)))(t)
+	servers := testkit.Must(staticEdgeAppHTTPServers(config, "", "template.example.test"))(t)
 	testkit.Requiref(t, len(servers) == 2, "expected two public route servers, got %d", len(servers))
 }
 
@@ -272,10 +261,8 @@ func TestStaticEdgeAppBundleBaselineRequiresExactActiveDigest(t *testing.T) {
 }
 
 func TestStaticEdgeAppCaddyConfigRoundTripPreservesJSONNumbers(t *testing.T) {
-	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"read_timeout":9007199254740993,"routes":[]}}}}}`))
-	mustNoErr(t, err)
-	raw, err := json.Marshal(config)
-	mustNoErr(t, err)
+	config := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"read_timeout":9007199254740993,"routes":[]}}}}}`)))(t)
+	raw := testkit.Must(json.Marshal(config))(t)
 	testkit.Requiref(t, strings.Contains(string(raw), "9007199254740993"), "large number was changed by config round trip: %s", raw)
 }
 
@@ -284,17 +271,13 @@ func TestStaticEdgeAppGeneratedOriginRoutePassesCaddyValidation(t *testing.T) {
 	if caddy == "" {
 		t.Skip("FUGUE_TEST_CADDY is not configured")
 	}
-	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"listen":["127.0.0.1:19880"],"routes":[]}}}}}`))
-	mustNoErr(t, err)
-	server, err := staticEdgeAppHTTPServer(config, "origin")
-	mustNoErr(t, err)
+	config := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"listen":["127.0.0.1:19880"],"routes":[]}}}}}`)))(t)
+	server := testkit.Must(staticEdgeAppHTTPServer(config, "origin"))(t)
 	testkit.NoErr(t, staticEdgeAppAddOriginRoute(server, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"))
-	raw, err := json.Marshal(config)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(config))(t)
 	configPath := filepath.Join(t.TempDir(), "caddy.json")
 	testkit.NoErr(t, os.WriteFile(configPath, raw, 0600))
 	cmd := exec.Command(caddy, "validate", "--config", configPath)
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
-	_, err = cmd.CombinedOutput()
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(cmd.CombinedOutput()))
 }

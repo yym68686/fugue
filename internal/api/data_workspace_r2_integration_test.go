@@ -37,7 +37,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 	}
 	prefix := strings.Trim(strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_PREFIX")), "/")
 	prefix = path.Join(prefix, "integration", fmt.Sprintf("r2-%d", time.Now().UnixNano()))
-	backend, err := newDataObjectBackend(model.DataBackend{
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
 		Name:     "r2-integration",
 		Provider: model.DataBackendProviderCloudflareR2,
 		Bucket:   bucket,
@@ -50,46 +50,35 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 			Token:           strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_SESSION_TOKEN")),
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
-	})
-	mustNoErr(t, err)
+	}))(t)
 	ctx := context.Background()
 	sourcePath := filepathForR2IntegrationSource(t, objectstorage.MultipartPartSize+1024)
-	digest, err := sha256FileForR2Integration(sourcePath)
-	mustNoErr(t, err)
+	digest := testkit.Must(sha256FileForR2Integration(sourcePath))(t)
 	objectKey := model.DataObjectKey(digest)
 	defer func() {
 		_ = backend.DeleteObjects(ctx, []string{backend.ObjectKey(objectKey)})
 	}()
-	uploadID, err := backend.CreateMultipartUpload(ctx, objectKey)
-	mustNoErr(t, err)
+	uploadID := testkit.Must(backend.CreateMultipartUpload(ctx, objectKey))(t)
 	defer func() {
 		_ = backend.AbortMultipartUpload(ctx, objectKey, uploadID)
 	}()
-	parts, err := (&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize)
-	mustNoErr(t, err)
+	parts := testkit.Must((&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize))(t)
 	testkit.Requiref(t, len(parts) == 2, "expected two multipart parts, got %+v", parts)
-	firstETag, err := uploadR2IntegrationPart(parts[0].UploadURL, sourcePath, parts[0].Offset, parts[0].Size)
-	mustNoErr(t, err)
-	listed, err := backend.ListMultipartParts(ctx, objectKey, uploadID)
-	mustNoErr(t, err)
+	firstETag := testkit.Must(uploadR2IntegrationPart(parts[0].UploadURL, sourcePath, parts[0].Offset, parts[0].Size))(t)
+	listed := testkit.Must(backend.ListMultipartParts(ctx, objectKey, uploadID))(t)
 	testkit.Requiref(t, !(len(listed) != 1 || listed[0].PartNumber != 1 || listed[0].ETag == ""), "expected only first uploaded part, got %+v", listed)
 	parts[0].ETag = firstETag
 	parts[0].Completed = true
-	secondETag, err := uploadR2IntegrationPart(parts[1].UploadURL, sourcePath, parts[1].Offset, parts[1].Size)
-	mustNoErr(t, err)
+	secondETag := testkit.Must(uploadR2IntegrationPart(parts[1].UploadURL, sourcePath, parts[1].Offset, parts[1].Size))(t)
 	parts[1].ETag = secondETag
 	parts[1].Completed = true
 	mustNoErr(t, backend.CompleteMultipartUpload(ctx, objectKey, uploadID, parts))
-	exists, err := backend.HeadObject(ctx, objectKey)
-	mustNoErr(t, err)
+	exists := testkit.Must(backend.HeadObject(ctx, objectKey))(t)
 	testkit.Require(t, exists, "completed object does not exist")
-	body, _, err := backend.GetObject(ctx, objectKey)
-	mustNoErr(t, err)
+	body, _ := testkit.Must2(backend.GetObject(ctx, objectKey))(t)
 	defer body.Close()
 	hash := sha256.New()
-	if _, err := io.Copy(hash, body); err != nil {
-		t.Fatalf("read completed object: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(io.Copy(hash, body)), "read completed object")
 	if got := hex.EncodeToString(hash.Sum(nil)); got != digest {
 		t.Fatalf("downloaded R2 object checksum mismatch: got %s want %s", got, digest)
 	}
@@ -97,8 +86,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 
 func filepathForR2IntegrationSource(t *testing.T, size int64) string {
 	t.Helper()
-	file, err := os.CreateTemp(t.TempDir(), "fugue-r2-source-*")
-	mustNoErr(t, err)
+	file := testkit.Must(os.CreateTemp(t.TempDir(), "fugue-r2-source-*"))(t)
 	defer file.Close()
 	chunk := []byte("fugue-r2-integration-data\n")
 	var written int64
@@ -107,9 +95,7 @@ func filepathForR2IntegrationSource(t *testing.T, size int64) string {
 		if remaining := size - written; remaining < n {
 			n = remaining
 		}
-		if _, err := file.Write(chunk[:n]); err != nil {
-			t.Fatalf("write source: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(file.Write(chunk[:n])), "write source")
 		written += n
 	}
 	return file.Name()

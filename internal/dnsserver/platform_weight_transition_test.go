@@ -103,15 +103,13 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 			if !hosts[plan.Records[0].Hostname] {
 				return
 			}
-			old, err := buildDNSServingState(record, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now)
-			mustNoErr(t, err)
+			old = testkit.Must(buildDNSServingState(record, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now))(t)
 			nextFacts := append([]dnsReadinessFact(nil), facts...)
 			for i := range nextFacts {
 				nextFacts[i].ProbeID = remap[nextFacts[i].ProbeID]
 				nextFacts[i].Proof.Digest = "sha256:" + strings.Repeat("f", 64)
 			}
-			successor, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt, Candidate: bridge.candidate}, next, "new-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			mustNoErr(t, err)
+			successor := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt, Candidate: bridge.candidate}, next, "new-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
 			old.transition = &dnsRecordTransition{state: successor, hosts: hosts}
 			query := new(dns.Msg)
 			query.SetQuestion(dns.Fqdn(plan.Records[0].Hostname), dns.TypeA)

@@ -40,9 +40,7 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 		{"forbidden", apierrors.NewForbidden(corev1.Resource("configmaps"), statusName(key), errors.New("denied")), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "system"}, Data: map[string]string{"status.json": string(raw)},
-			})
+			client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "system"}, Data: map[string]string{"status.json": string(raw)}})
 			reads := 0
 			client.PrependReactor("get", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
 				reads++

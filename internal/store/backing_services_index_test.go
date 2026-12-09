@@ -21,13 +21,7 @@ func TestHydrateAppBackingServicesWithIndexPreservesBindingsAndDedupesServices(t
 		Status:    model.BackingServiceStatusActive,
 		CreatedAt: now.Add(time.Second),
 	}
-	secondService := model.BackingService{
-		ID:        "svc_two",
-		TenantID:  "tenant_one",
-		Name:      "second",
-		Status:    model.BackingServiceStatusActive,
-		CreatedAt: now,
-	}
+	secondService := model.BackingService{ID: "svc_two", TenantID: "tenant_one", Name: "second", Status: model.BackingServiceStatusActive, CreatedAt: now}
 	deletedService := model.BackingService{
 		ID:        "svc_deleted",
 		TenantID:  "tenant_one",

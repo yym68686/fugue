@@ -21,8 +21,7 @@ func taskTicketFixture(t *testing.T) (*Store, *archiveTestObjects, NodeTaskInput
 	t.Helper()
 	s, objects, backend, contract := coldTaskAdmissionFixture(t)
 	contract.ExpectedPlanSHA256 = ""
-	plan, err := s.planNodeTaskInputPreparation(t.Context(), contract, backend)
-	mustNoErr(t, err)
+	plan := testkit.Must(s.planNodeTaskInputPreparation(t.Context(), contract, backend))(t)
 	return s, objects, plan
 }
 
@@ -44,8 +43,7 @@ func TestTaskPreparationTicketPostgresIsolatedRestoreThenTrustedConfirmation(t *
 	testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.TaskActivated || confirmed.RetirementAuthorized || len(confirmed.Pins) != 1), "fresh trusted confirmation", confirmed, err)
 	// Clearing caches/pools and disabling GET cannot substitute old chunks:
 	// the fixture dropped that relation before planning.
-	db, err := openPostgresDatabase(s.databaseURL)
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(keys)
@@ -57,9 +55,7 @@ func TestTaskPreparationTicketPostgresIsolatedRestoreThenTrustedConfirmation(t *
 func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	s, objects, plan := taskTicketFixture(t)
 	insertTaskConfigurationLKG(t, s, "activation-root")
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`)))
 	contract := plan.Ticket.Contract
 	contract.ExpectedPlanSHA256 = ""
 	var err error
@@ -71,9 +67,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	quotedRole := quotePostgresIntegrationIdentifier(t, role)
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schema)
 	password := postgresFixturePassword()
-	if _, err := s.db.Exec("CREATE ROLE " + quotedRole + " LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '" + password + "'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec("CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + quotedRole, "DROP ROLE " + quotedRole} {
 			if _, err := s.db.Exec(q); err != nil {
@@ -81,11 +75,9 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 			}
 		}
 	})
-	if _, err := s.db.Exec("GRANT USAGE ON SCHEMA " + quotedSchema + " TO " + quotedRole +
-		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA " + quotedSchema + " TO " + quotedRole +
-		"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA " + quotedSchema + " TO " + quotedRole); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotedSchema+" TO "+quotedRole+
+		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotedSchema+" TO "+quotedRole+
+		"; GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA "+quotedSchema+" TO "+quotedRole)))
 	u, err := url.Parse(s.databaseURL)
 	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
@@ -108,9 +100,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	mustNoErr(t, schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx))
-	if _, err := tx.Exec(`SET LOCAL work_mem='1MB'; SET LOCAL statement_timeout='5s'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`SET LOCAL work_mem='1MB'; SET LOCAL statement_timeout='5s'; SET LOCAL max_parallel_workers_per_gather=0`)))
 	// A real disk sort must be stopped by PostgreSQL, not merely by a
 	// claimed resource bound or a test that only inspects current_setting.
 	var bytes int64
@@ -124,9 +114,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	}
 	ordinary := &Store{db: db, databaseURL: u.String()}
 	ordinary.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
-	if _, err := restoreNodeTaskInputs(t.Context(), db, plan.Ticket, plan.VerificationKey, objects); err != nil {
-		t.Fatal("ordinary worker restore", err)
-	}
+	testkit.NoErr(t, testkit.Err(restoreNodeTaskInputs(t.Context(), db, plan.Ticket, plan.VerificationKey, objects)), "ordinary worker restore")
 	confirmed, err := ordinary.confirmNodeTaskInputPreparation(t.Context(), plan.Ticket)
 	testkit.Require(t, !(err != nil || !confirmed.Prepared), "ordinary trusted confirmation", confirmed, err)
 	if task, err := ordinary.ClaimNodeUpdateTask(plan.Ticket.Contract.TaskID, plan.Ticket.Contract.UpdaterID); err != nil || task.Status != "running" {
@@ -146,9 +134,7 @@ func TestTaskPreparationTicketPostgresRejectsChangedStateBeforeGET(t *testing.T)
 				"created-at": `UPDATE fugue_platform_input_manifests SET created_at=created_at+interval '1 second'`,
 				"terminal":   `UPDATE fugue_node_update_tasks SET status='completed'`,
 			}[name]
-			if _, err := s.db.Exec(query); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			r, err := restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
 			testkit.Require(t, !(err == nil || r.Prepared || r.TaskActivated || r.Usage.GetRequests != 0), "changed state accepted", r, err)
 		})
@@ -159,9 +145,7 @@ func TestTaskPreparationTicketPostgresConfirmationRejectsRevokedOrChangedState(t
 	for _, name := range []string{"keyring", "pin", "owner", "epoch", "geometry", "artifact"} {
 		t.Run(name, func(t *testing.T) {
 			s, objects, plan := taskTicketFixture(t)
-			if _, err := restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(restoreNodeTaskInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)))
 			query := map[string]string{
 				"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`,
 				"owner":    `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`,
@@ -170,9 +154,7 @@ func TestTaskPreparationTicketPostgresConfirmationRejectsRevokedOrChangedState(t
 				"artifact": `UPDATE fugue_platform_artifacts SET content_json='{}' WHERE id='activation-artifact-000'`,
 			}[name]
 			if query != "" {
-				if _, err := s.db.Exec(query); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			} else {
 				s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("changed", "changed", "", "", nil))
 			}
@@ -212,10 +194,8 @@ func TestTaskPreparationTicketPostgresTamperExpiryAndBudgets(t *testing.T) {
 			}
 			// Even a correctly signed expired/over-budget ticket is rejected.
 			if name == "expired" || name == "future" || name == "inputs-limit" || name == "raw-limit" {
-				raw, err := taskPreparationTicketPayload(x)
-				mustNoErr(t, err)
-				_, signature, err := signing.SignPreparation(artifacttrust.TaskPreparation, raw)
-				mustNoErr(t, err)
+				raw := testkit.Must(taskPreparationTicketPayload(x))(t)
+				_, signature := testkit.Must2(signing.SignPreparation(artifacttrust.TaskPreparation, raw))(t)
 				x.Signature = signature
 			}
 			if r, err := restoreNodeTaskInputs(t.Context(), s.db, x, key, objects); err == nil || r.Usage.GetRequests != 0 || r.Prepared {
@@ -247,7 +227,5 @@ func TestTaskPreparationWorkerRejectsPlatformAndWriterSecrets(t *testing.T) {
 		t.Fatal("dedicated reader not selected", err)
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_READER_ACCESS_KEY_ID", "")
-	if _, err := NodeTaskPreparationReaderFromEnv(); err == nil {
-		t.Fatal("missing reader silently fell back")
-	}
+	testkit.WantErr(t, testkit.Err(NodeTaskPreparationReaderFromEnv()), "missing reader silently fell back")
 }

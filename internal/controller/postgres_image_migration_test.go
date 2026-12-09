@@ -115,8 +115,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			const country = "de"
 			if shared {
 				mustNoErr(t, state.SyncManagedSharedLocationRuntimes([]map[string]string{{runtime.LocationCountryCodeLabelKey: country}}))
-				pool, err := state.ListRuntimes(tenant.ID, true)
-				mustNoErr(t, err)
+				pool := testkit.Must(state.ListRuntimes(tenant.ID, true))(t)
 				for _, placement := range pool {
 					if placement.Type == model.RuntimeTypeManagedShared && placement.Labels[runtime.LocationCountryCodeLabelKey] == country {
 						appSpec.Postgres.RuntimeID = placement.ID
@@ -125,8 +124,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				}
 				testkit.Require(t, !(appSpec.Postgres.RuntimeID == "" || appSpec.Postgres.RuntimeID == model.DefaultManagedRuntimeID), "location-shared runtime was not created")
 			} else {
-				physical, _, err := state.CreateRuntime(tenant.ID, "dedicated", model.RuntimeTypeManagedOwned, "in-cluster", nil)
-				mustNoErr(t, err)
+				physical, _ := testkit.Must2(state.CreateRuntime(tenant.ID, "dedicated", model.RuntimeTypeManagedOwned, "in-cluster", nil))(t)
 				appSpec.Postgres.RuntimeID = physical.ID
 			}
 			reverted := strings.HasPrefix(scenario, "reverted-")
@@ -141,13 +139,11 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			app, err := state.CreateApp(tenant.ID, project.ID, "database-client", "", appSpec)
 			mustNoErr(t, err)
 			if independent {
-				service, err := state.CreateBackingService(tenant.ID, project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: postgresSpec})
-				mustNoErr(t, err)
+				service := testkit.Must(state.CreateBackingService(tenant.ID, project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: postgresSpec}))(t)
 				if _, err := state.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
 					t.Fatal(err)
 				}
-				app, err = state.GetApp(app.ID)
-				mustNoErr(t, err)
+				app = testkit.Must(state.GetApp(app.ID))(t)
 			}
 			service := app.BackingServices[0]
 			if coldTarget {
@@ -170,8 +166,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				if _, err := state.CompleteManagedOperationWithResult(recovery.ID, "", "verified synthetic recovery", &app.Spec, nil); err != nil {
 					t.Fatal(err)
 				}
-				app, err = state.GetApp(app.ID)
-				mustNoErr(t, err)
+				app = testkit.Must(state.GetApp(app.ID))(t)
 				service = app.BackingServices[0]
 			}
 			resized := strings.HasPrefix(scenario, "resized-") || reverted
@@ -196,8 +191,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				if _, err = state.CompleteManagedOperation(resize.ID, "", "verified synthetic resize"); err != nil {
 					t.Fatal(err)
 				}
-				app, err = state.GetApp(app.ID)
-				mustNoErr(t, err)
+				app = testkit.Must(state.GetApp(app.ID))(t)
 				service = app.BackingServices[0]
 				resizeID = resize.ID
 			}
@@ -239,8 +233,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				spec["affinity"] = map[string]any{"nodeAffinity": map[string]any{"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": terms}}}
 			}
 			resourceMap := func(target model.ResourceSpec) map[string]any {
-				kube, err := managedPostgresKubeResources(target)
-				mustNoErr(t, err)
+				kube := testkit.Must(managedPostgresKubeResources(target))(t)
 				b, _ := json.Marshal(kube)
 				var m map[string]any
 				json.Unmarshal(b, &m)

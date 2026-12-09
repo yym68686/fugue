@@ -33,23 +33,18 @@ type reconfigurationFixture struct {
 
 func (f reconfigurationFixture) save(t *testing.T, p platformproducer.Policy) model.PlatformArtifact {
 	t.Helper()
-	raw, err := json.Marshal(p)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(p))(t)
 	var content map[string]any
 	testkit.NoErr(t, json.Unmarshal(raw, &content))
-	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	mustNoErr(t, err)
-	a, err := f.s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content})
-	mustNoErr(t, err)
-	a, err = f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
+	scope := testkit.Must(platformproducer.PolicyScopeForTarget(p.TargetScope))(t)
+	a := testkit.Must(f.s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content}))(t)
+	a = testkit.Must(f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 	return a
 }
 
 func (f *reconfigurationFixture) bindKey(t *testing.T) {
 	t.Helper()
-	key, err := producerReconfigurationKey(f.next, *f.request.ProducerReconfiguration)
-	mustNoErr(t, err)
+	key := testkit.Must(producerReconfigurationKey(f.next, *f.request.ProducerReconfiguration))(t)
 	f.request.IdempotencyKey = key
 }
 func (f reconfigurationFixture) release() (model.PlatformArtifactRelease, error) {
@@ -94,15 +89,11 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	key := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope, "full")
-	if _, err := tx.ExecContext(ctx, `UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key)))
 	mustNoErr(t, tx.Commit())
 	select {
 	case err := <-done:
-		if !errors.Is(err, ErrConflict) {
-			t.Fatal("queued release ignored changed target baseline", err)
-		}
+		testkit.Require(t, errors.Is(err, ErrConflict), "queued release ignored changed target baseline", err)
 	case <-ctx.Done():
 		t.Fatal("queued release did not complete")
 	}
@@ -172,9 +163,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	mustNoErr(t, err)
 	schema := model.NewID("reconfiguration")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
-	if _, err = base.Exec("CREATE SCHEMA " + quoted); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
 		if _, err := base.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
 			t.Error(err)
@@ -250,8 +239,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 		before.Cells[i].LegacyGroupID = "edge-group-old-" + strings.TrimPrefix(before.Cells[i].ID, "cell-")
 	}
 	rule := platformconfig.RoutePolicyConstraint{ID: "constraint", Hostname: "app.example.test", TenantID: "tenant-a", AppID: "app-a", EdgeGroupID: "edge-group-old-a", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}
-	digest, err := platformproducer.RouteConstraintDigest(rule)
-	mustNoErr(t, err)
+	digest := testkit.Must(platformproducer.RouteConstraintDigest(rule))(t)
 	f.policy.Generation = "producer-next"
 	f.policy.RoutePlacementTransition = &platformproducer.RoutePlacementTransition{PreviousTopology: before, NextTopology: next, Constraints: []platformproducer.RouteConstraintTransition{{Source: rule, SourceDigest: digest}}}
 	f.next = f.save(t, f.policy)
@@ -270,11 +258,7 @@ func (f reconfigurationFixture) freeze(t *testing.T, scope string) {
 		kind, channel = model.PlatformArtifactKindPolicySnapshot, "shadow"
 	}
 	key := platformsafety.ReleaseLaneKey(kind, scope, channel)
-	var err error
-
-	_, err = f.s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key)
-
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(f.s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key)))
 }
 
 func testProducerReconfiguration(t *testing.T, address string) {
@@ -318,9 +302,7 @@ func testProducerReconfiguration(t *testing.T, address string) {
 				lkg := f.lkg
 				if scenario == "expired LKG" {
 					lkg.ExpiresAt = time.Now().Add(-time.Second)
-					var err error
-					lkg, err = platformsafety.SignPlatformLKGSnapshot(lkg, celldns.Keys())
-					mustNoErr(t, err)
+					lkg = testkit.Must(platformsafety.SignPlatformLKGSnapshot(lkg, celldns.Keys()))(t)
 				} else {
 					lkg.SnapshotProvenance.Signature = "wrong"
 				}

@@ -34,9 +34,7 @@ func TestRuntimeJSONReadsOnlySelectedMetadataOnUnixSocket(t *testing.T) {
 	v, err := runtimeJSONAt(context.Background(), socket, Collector{Path: "/v1/snapshots/queue", Fields: []string{"count", "secret"}})
 	testkit.Requiref(t, !(err != nil || fmt.Sprint(v["count"]) != "9007199254740993" || v["secret"] != "[REDACTED]" || v["unselected"] != nil), "incorrect runtime projection: %v %v", v, err)
 	for _, path := range []string{"/v1/snapshots/../mutate", "/v1/snapshots/queue?token=x", "/admin"} {
-		if _, err := runtimeJSON(context.Background(), livediagnostics.ProbeRequest{}, Collector{Path: path, Fields: []string{"count"}}); err == nil {
-			t.Fatalf("unsafe runtime path %s", path)
-		}
+		testkit.WantErrf(t, testkit.Err(runtimeJSON(context.Background(), livediagnostics.ProbeRequest{}, Collector{Path: path, Fields: []string{"count"}})), "unsafe runtime path %s", path)
 	}
 }
 
@@ -44,8 +42,7 @@ func TestRuntimeJSONDeduplicatesHelpersAndVerifiesActualProvider(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("requires Unix peer credentials")
 	}
-	dir, err := os.MkdirTemp("/tmp", "runtime-peers-")
-	testkit.NoErr(t, err)
+	dir := testkit.Must(os.MkdirTemp("/tmp", "runtime-peers-"))(t)
 	defer os.RemoveAll(dir)
 	root, proc := filepath.Join(dir, "shared"), filepath.Join(dir, "proc")
 	socket := filepath.Join(root, runtimeobservation.SocketPath)
@@ -63,8 +60,7 @@ func TestRuntimeJSONDeduplicatesHelpersAndVerifiesActualProvider(t *testing.T) {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(proc, strconv.Itoa(pid), "stat"), []byte(fmt.Sprintf("%d (runtime) %s", pid, strings.Join(fields, " "))), 0600))
 	}
 	writeStat("42")
-	ln, err := net.Listen("unix", socket)
-	testkit.NoErr(t, err)
+	ln := testkit.Must(net.Listen("unix", socket))(t)
 	var truncated atomic.Bool
 	var dropped atomic.Bool
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,8 +69,7 @@ func TestRuntimeJSONDeduplicatesHelpersAndVerifiesActualProvider(t *testing.T) {
 	go server.Serve(ln)
 	defer server.Close()
 	c := Collector{Path: "/v1/snapshots/queue", Fields: []string{"count", "truncated", "overwritten", "dropped_events"}}
-	v, err := runtimeJSONForProcesses(context.Background(), c, proc, before)
-	testkit.NoErr(t, err)
+	v := testkit.Must(runtimeJSONForProcesses(context.Background(), c, proc, before))(t)
 	result, ok := v.(map[string]any)
 	testkit.Requiref(t, ok, "helpers incorrectly degraded provider: %#v", v)
 	rows := result["processes"].([]any)

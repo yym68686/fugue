@@ -21,13 +21,11 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 		Public: appHTTPProbe{
 			Target: "public_route",
 			rawHTTPDiagnostic: rawHTTPDiagnostic{
-				Method:     http.MethodGet,
-				URL:        "https://demo.apps.example.com/admin",
-				Status:     "200 OK",
-				StatusCode: http.StatusOK,
-				Headers: map[string][]string{
-					"Content-Type": {"text/html; charset=utf-8"},
-				},
+				Method:       http.MethodGet,
+				URL:          "https://demo.apps.example.com/admin",
+				Status:       "200 OK",
+				StatusCode:   http.StatusOK,
+				Headers:      map[string][]string{"Content-Type": {"text/html; charset=utf-8"}},
 				Body:         "<!doctype html><html><body>fallback</body></html>",
 				BodyEncoding: "utf-8",
 				BodySize:     50,
@@ -36,13 +34,11 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 		Internal: appHTTPProbe{
 			Target: "internal_service",
 			rawHTTPDiagnostic: rawHTTPDiagnostic{
-				Method:     http.MethodGet,
-				URL:        "http://demo.tenant-123.svc.cluster.local:3000/admin",
-				Status:     "404 Not Found",
-				StatusCode: http.StatusNotFound,
-				Headers: map[string][]string{
-					"Content-Type": {"application/json"},
-				},
+				Method:       http.MethodGet,
+				URL:          "http://demo.tenant-123.svc.cluster.local:3000/admin",
+				Status:       "404 Not Found",
+				StatusCode:   http.StatusNotFound,
+				Headers:      map[string][]string{"Content-Type": {"application/json"}},
 				Body:         `{"error":"route not found"}`,
 				BodyEncoding: "utf-8",
 				BodySize:     27,
@@ -50,19 +46,11 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 		},
 	}
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Source: &model.AppSource{
-			Type:          "upload",
-			BuildStrategy: model.AppBuildStrategyStaticSite,
-		},
-		Route: &model.AppRoute{PublicURL: "https://demo.apps.example.com"},
-		InternalService: &model.AppInternalService{
-			Name:      "demo",
-			Namespace: "tenant-123",
-			Host:      "demo.tenant-123.svc.cluster.local",
-			Port:      3000,
-		},
+		ID:              "app_123",
+		Name:            "demo",
+		Source:          &model.AppSource{Type: "upload", BuildStrategy: model.AppBuildStrategyStaticSite},
+		Route:           &model.AppRoute{PublicURL: "https://demo.apps.example.com"},
+		InternalService: &model.AppInternalService{Name: "demo", Namespace: "tenant-123", Host: "demo.tenant-123.svc.cluster.local", Port: 3000},
 	}
 
 	finalizeAppRequestCompareResult(&result, app, nil)
@@ -115,12 +103,11 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", apiServer.URL,
 		"--token", "token",
 		"app", "request", "compare", "demo", "/admin",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin"), "unexpected internal compare request %+v", gotInternalBody)
 	out := stdout.String()
@@ -171,20 +158,15 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", apiServer.URL,
 		"--token", "token",
 		"app", "request", "compare", "demo", "/install",
 		"--header-from-env", "Authorization=SERVICE_KEY",
 		"--require-env", "PUBLIC_BASE_URL",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
-	if internalProbeCalls.Load() != 0 {
-		t.Fatalf("expected no internal probe calls, got %d", internalProbeCalls.Load())
-	}
-	if publicProbeCalls.Load() != 0 {
-		t.Fatalf("expected no public probe calls, got %d", publicProbeCalls.Load())
-	}
+	}, &stdout, &stderr))
+	testkit.Requiref(t, internalProbeCalls.Load() == 0, "expected no internal probe calls, got %d", internalProbeCalls.Load())
+	testkit.Requiref(t, publicProbeCalls.Load() == 0, "expected no public probe calls, got %d", publicProbeCalls.Load())
 
 	out := stdout.String()
 	for _, want := range []string{

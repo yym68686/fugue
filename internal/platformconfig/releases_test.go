@@ -31,8 +31,7 @@ func TestSingleReleaseIgnoresUnusedStickyConsumerRequirement(t *testing.T) {
 
 func compiledReleaseRoutes(t *testing.T, result CompileResult) []CompiledRoute {
 	t.Helper()
-	raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(result.RouteArtifact.Content["routes"]))(t)
 	var routes []CompiledRoute
 	mustNoErr(t, json.Unmarshal(raw, &routes))
 	return routes
@@ -107,9 +106,7 @@ func TestReleaseCompilerRejectsUntrustedOrAmbiguousInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := releaseCompileFixture()
 			mutate(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("unsafe release input accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "unsafe release input accepted")
 		})
 	}
 }
@@ -118,8 +115,7 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 	for _, mode := range []string{model.AppTrafficModeSingle, model.AppTrafficModePaused} {
 		r := releaseCompileFixture()
 		r.Policy.TrafficConstraints[0].Mode = mode
-		compiled, err := Compile(r)
-		mustNoErr(t, err)
+		compiled := testkit.Must(Compile(r))(t)
 		upstreams := compiledReleaseRoutes(t, compiled)[0].Upstreams
 		testkit.Requiref(t, !(len(upstreams) != 1 || upstreams[0].Weight != 100), "mode %s: %+v", mode, upstreams)
 	}
@@ -132,8 +128,7 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 	} {
 		r := releaseCompileFixture()
 		mutate(&r)
-		compiled, err := Compile(r)
-		mustNoErr(t, err)
+		compiled := testkit.Must(Compile(r))(t)
 		testkit.Require(t, len(compiledReleaseRoutes(t, compiled)[0].Upstreams) == 0, "release revived disabled or unavailable route")
 	}
 }

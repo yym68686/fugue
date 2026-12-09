@@ -44,9 +44,7 @@ func TestCanonicalReplacementsPreserveR1Baseline(t *testing.T) {
 					t.Errorf("missing flag %s", flag.Name)
 					continue
 				}
-				if now.Value.Type() != flag.Type || now.DefValue != flag.Default {
-					t.Errorf("flag %s changed from %s=%s to %s=%s", flag.Name, flag.Type, flag.Default, now.Value.Type(), now.DefValue)
-				}
+				testkit.Checkf(t, !(now.Value.Type() != flag.Type || now.DefValue != flag.Default), "flag %s changed from %s=%s to %s=%s", flag.Name, flag.Type, flag.Default, now.Value.Type(), now.DefValue)
 			}
 		})
 	}
@@ -69,8 +67,7 @@ func TestTrafficShowIsReadOnlyAndReleaseListUsesVersions(t *testing.T) {
 	defer srv.Close()
 	for _, args := range [][]string{{"app", "traffic", "show", "demo"}, {"app", "release", "versions", "demo"}} {
 		var out, stderr bytes.Buffer
-		err := runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr)
-		mustNoErr(t, err)
+		testkit.NoErr(t, runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr))
 		var payload map[string]any
 		mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
 		testkit.Require(t, !(args[1] == "traffic" && payload["observed_state"] != "unknown"), payload)

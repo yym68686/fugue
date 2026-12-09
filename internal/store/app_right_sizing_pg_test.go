@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fugue/internal/testkit"
 	"regexp"
 	"testing"
 	"time"
@@ -13,8 +14,7 @@ import (
 func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -63,12 +63,7 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	mock.ExpectCommit()
 	mock.ExpectQuery(bindingQuery).WithArgs(appID).WillReturnRows(bindingRows())
 
-	updated, err := s.UpdateAppRightSizing(appID, model.AppRightSizingSpec{
-		Mode:        model.AppRightSizingModeRecommend,
-		WindowHours: 24,
-		MinSamples:  6,
-	})
-	mustNoErr(t, err)
+	updated := testkit.Must(s.UpdateAppRightSizing(appID, model.AppRightSizingSpec{Mode: model.AppRightSizingModeRecommend, WindowHours: 24, MinSamples: 6}))(t)
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend || got.WindowHours != 24 || got.MinSamples != 6 {
 		t.Fatalf("unexpected persisted right-sizing policy: %+v", got)
 	}

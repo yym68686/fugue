@@ -19,9 +19,7 @@ func TestPlatformComponentIdentityKeyringDoesNotReuseBundleKey(t *testing.T) {
 
 	keyring := platformComponentIdentityKeyringFromEnv()
 	testkit.Requiref(t, !(keyring.ActiveKeyID != "" || len(keyring.Keys) != 0), "bundle key must not populate component identity keyring: %+v", keyring)
-	if _, err := platformcontrol.IssuePlatformComponentIdentity(
-		keyring, platformComponentIdentityConfigTestClaims(), time.Now().UTC(), time.Minute,
-	); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
+	if _, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformComponentIdentityConfigTestClaims(), time.Now().UTC(), time.Minute); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
 		t.Fatalf("missing dedicated key must fail closed, got %v", err)
 	}
 }
@@ -33,24 +31,16 @@ func TestCompromisedBundleKeyCannotForgePlatformComponentIdentity(t *testing.T) 
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "component-key-1")
 
 	now := time.Now().UTC()
-	forgedKeyring := platformcontrol.DerivePlatformComponentIdentityKeyring(
-		"widely-distributed-bundle-key", "bundle-key-1", "", "", nil,
-	)
-	forgedToken, err := platformcontrol.IssuePlatformComponentIdentity(
-		forgedKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute,
-	)
+	forgedKeyring := platformcontrol.DerivePlatformComponentIdentityKeyring("widely-distributed-bundle-key", "bundle-key-1", "", "", nil)
+	forgedToken, err := platformcontrol.IssuePlatformComponentIdentity(forgedKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue syntactically valid forged component identity: %v", err)
 	apiKeyring := platformComponentIdentityKeyringFromEnv()
 	if _, err := platformcontrol.ParsePlatformComponentIdentity(apiKeyring, forgedToken, now); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
 		t.Fatalf("API verifier accepted a token signed with the distributed bundle key: %v", err)
 	}
-	legitimateToken, err := platformcontrol.IssuePlatformComponentIdentity(
-		apiKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute,
-	)
+	legitimateToken, err := platformcontrol.IssuePlatformComponentIdentity(apiKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue legitimate component identity: %v", err)
-	if _, err := platformcontrol.ParsePlatformComponentIdentity(apiKeyring, legitimateToken, now); err != nil {
-		t.Fatalf("API verifier rejected its dedicated component identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(platformcontrol.ParsePlatformComponentIdentity(apiKeyring, legitimateToken, now)), "API verifier rejected its dedicated component identity")
 }
 
 func TestPlatformComponentIdentityKeyringUsesDedicatedRotatingKeys(t *testing.T) {
@@ -68,13 +58,9 @@ func TestPlatformComponentIdentityKeyringUsesDedicatedRotatingKeys(t *testing.T)
 		}
 	}
 	now := time.Now().UTC()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(
-		keyring, platformComponentIdentityConfigTestClaims(), now, time.Minute,
-	)
+	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
 	testkit.NoErrf(t, err, "issue component identity: %v", err)
-	if _, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now.Add(30*time.Second)); err != nil {
-		t.Fatalf("parse component identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now.Add(30*time.Second))), "parse component identity")
 }
 
 func TestEdgeRouteIntentIdentityKeyringIsDedicated(t *testing.T) {
@@ -141,12 +127,7 @@ func TestPlatformConsumerHeartbeatAuditKeyringDoesNotFallBackToBundleKey(t *test
 
 	auditKeyring := platformConsumerHeartbeatAuditKeyringFromEnv()
 	testkit.Requiref(t, !(auditKeyring.PrimaryKey != "" || auditKeyring.PrimaryKeyID != ""), "bundle key must not populate heartbeat audit keyring: %+v", auditKeyring)
-	if _, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
-		ChainID:       "platform-consumer-heartbeat",
-		ChainSequence: 1,
-	}, auditKeyring); err == nil {
-		t.Fatal("missing dedicated component identity secret must fail heartbeat audit signing closed")
-	}
+	testkit.WantErr(t, testkit.Err(platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{ChainID: "platform-consumer-heartbeat", ChainSequence: 1}, auditKeyring)), "missing dedicated component identity secret must fail heartbeat audit signing closed")
 }
 
 func platformComponentIdentityConfigTestClaims() platformcontrol.PlatformComponentIdentityClaims {

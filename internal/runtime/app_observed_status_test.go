@@ -18,22 +18,11 @@ func TestCalculateAppObservedStatusDistinguishesAbsentFromQueryFailure(t *testin
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 
-	absent := CalculateAppObservedStatus(app, AppRuntimeObservation{
-		Complete:   true,
-		Fresh:      true,
-		ObservedAt: now,
-		ClusterID:  "cluster-uid",
-	})
+	absent := CalculateAppObservedStatus(app, AppRuntimeObservation{Complete: true, Fresh: true, ObservedAt: now, ClusterID: "cluster-uid"})
 	testkit.Requiref(t, !(absent.Phase != "unavailable" || absent.ReadyReplicas == nil || *absent.ReadyReplicas != 0), "authoritative absence must be unavailable with zero ready replicas: %+v", absent)
 	testkit.Requiref(t, !(absent.RuntimeObjectPresent == nil || *absent.RuntimeObjectPresent || !absent.Fresh), "authoritative absence must record a fresh false presence value: %+v", absent)
 
-	unknown := CalculateAppObservedStatus(app, AppRuntimeObservation{
-		Complete:     false,
-		Fresh:        false,
-		ObservedAt:   now,
-		ClusterID:    "cluster-uid",
-		ErrorMessage: "kubernetes timeout",
-	})
+	unknown := CalculateAppObservedStatus(app, AppRuntimeObservation{Complete: false, Fresh: false, ObservedAt: now, ClusterID: "cluster-uid", ErrorMessage: "kubernetes timeout"})
 	testkit.Requiref(t, !(unknown.Phase != "unknown" || unknown.ReadyReplicas != nil || unknown.RuntimeObjectPresent != nil || unknown.Fresh), "query failure must remain unknown, not absent: %+v", unknown)
 	testkit.Requiref(t, unknown.Reason == AppObservationReasonKubernetesQueryFailed, "unexpected unknown reason %q", unknown.Reason)
 }
@@ -56,9 +45,7 @@ func TestCalculateAppObservedStatusAuthoritativeAbsenceOverridesDisabledDesiredS
 }
 
 func TestCalculateAppObservedStatusDisabledRequiresExistingRuntimeObject(t *testing.T) {
-	status := CalculateAppObservedStatus(model.App{
-		Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 0},
-	}, AppRuntimeObservation{
+	status := CalculateAppObservedStatus(model.App{Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 0}}, AppRuntimeObservation{
 		ManagedApp: ManagedAppObject{},
 		Found:      true,
 		Complete:   true,
@@ -70,34 +57,21 @@ func TestCalculateAppObservedStatusDisabledRequiresExistingRuntimeObject(t *test
 }
 
 func TestCalculateAppObservedStatusRequiresClusterIdentityForAuthoritativeAbsence(t *testing.T) {
-	status := CalculateAppObservedStatus(model.App{
-		Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-	}, AppRuntimeObservation{
-		Complete:   true,
-		Fresh:      true,
-		ObservedAt: time.Now().UTC(),
-	})
+	status := CalculateAppObservedStatus(model.App{Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1}}, AppRuntimeObservation{Complete: true, Fresh: true, ObservedAt: time.Now().UTC()})
 	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.ReadyReplicas != nil || status.RuntimeObjectPresent != nil), "identity-free observation must not claim runtime absence: %+v", status)
 	testkit.Requiref(t, status.Reason == AppObservationReasonClusterIdentityMissing, "unexpected identity-free reason %q", status.Reason)
 }
 
 func TestObservedStatusJSONAlwaysCarriesClusterAndGenerationFields(t *testing.T) {
 	t.Parallel()
-	payload, err := json.Marshal(model.AppObservedStatus{
-		Phase: "unknown", EvidenceSource: AppObservationSourceKubernetesAPI, Reason: AppObservationReasonKubernetesQueryFailed,
-	})
-	mustNoErr(t, err)
+	payload := testkit.Must(json.Marshal(model.AppObservedStatus{Phase: "unknown", EvidenceSource: AppObservationSourceKubernetesAPI, Reason: AppObservationReasonKubernetesQueryFailed}))(t)
 	for _, field := range []string{`"cluster_id":""`, `"generation":0`, `"observed_generation":0`} {
 		testkit.Requiref(t, strings.Contains(string(payload), field), "observed contract omitted %s: %s", field, payload)
 	}
 }
 
 func TestCalculateAppObservedStatusRequiresObservationTimestamp(t *testing.T) {
-	status := CalculateAppObservedStatus(model.App{
-		Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-	}, AppRuntimeObservation{
-		Complete: true, Fresh: true, Found: false, ClusterID: "cluster-uid",
-	})
+	status := CalculateAppObservedStatus(model.App{Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1}}, AppRuntimeObservation{Complete: true, Fresh: true, Found: false, ClusterID: "cluster-uid"})
 	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.RuntimeObjectPresent != nil || status.ReadyReplicas != nil), "timestamp-free evidence must remain unknown: %+v", status)
 	testkit.Requiref(t, status.Reason == AppObservationReasonObservationTimestampMissing, "unexpected timestamp-free reason: %q", status.Reason)
 }
@@ -122,44 +96,19 @@ func TestCalculateAppObservedStatusRequiresCurrentGeneration(t *testing.T) {
 	app := model.App{Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1}}
 	managed := ManagedAppObject{
 		Metadata: ManagedAppMeta{Generation: 4},
-		Status: ManagedAppStatus{
-			Phase:              runtimeManagedAppReadyForObservedStatusTest,
-			ReadyReplicas:      1,
-			ObservedGeneration: 3,
-		},
+		Status:   ManagedAppStatus{Phase: runtimeManagedAppReadyForObservedStatusTest, ReadyReplicas: 1, ObservedGeneration: 3},
 	}
-	status := CalculateAppObservedStatus(app, AppRuntimeObservation{
-		ManagedApp: managed,
-		Found:      true,
-		Complete:   true,
-		Fresh:      true,
-		ObservedAt: time.Now(),
-		ClusterID:  "cluster-uid",
-	})
+	status := CalculateAppObservedStatus(app, AppRuntimeObservation{ManagedApp: managed, Found: true, Complete: true, Fresh: true, ObservedAt: time.Now(), ClusterID: "cluster-uid"})
 	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved), "unobserved generation must not be deployed: %+v", status)
 
 	managed.Metadata.Generation = 0
 	managed.Status.ObservedGeneration = 0
-	status = CalculateAppObservedStatus(app, AppRuntimeObservation{
-		ManagedApp: managed,
-		Found:      true,
-		Complete:   true,
-		Fresh:      true,
-		ObservedAt: time.Now(),
-		ClusterID:  "cluster-uid",
-	})
+	status = CalculateAppObservedStatus(app, AppRuntimeObservation{ManagedApp: managed, Found: true, Complete: true, Fresh: true, ObservedAt: time.Now(), ClusterID: "cluster-uid"})
 	testkit.Requiref(t, !(status.Phase != "unknown" || status.Fresh || status.Reason != AppObservationReasonGenerationNotObserved), "missing generation evidence must not be deployed: %+v", status)
 
 	managed.Metadata.Generation = 4
 	managed.Status.ObservedGeneration = managed.Metadata.Generation
-	status = CalculateAppObservedStatus(app, AppRuntimeObservation{
-		ManagedApp: managed,
-		Found:      true,
-		Complete:   true,
-		Fresh:      true,
-		ObservedAt: time.Now(),
-		ClusterID:  "cluster-uid",
-	})
+	status = CalculateAppObservedStatus(app, AppRuntimeObservation{ManagedApp: managed, Found: true, Complete: true, Fresh: true, ObservedAt: time.Now(), ClusterID: "cluster-uid"})
 	testkit.Requiref(t, !(status.Phase != "deployed" || !status.Fresh || status.ReadyReplicas == nil || *status.ReadyReplicas != 1), "current generation ready status must be deployed: %+v", status)
 }
 
@@ -170,10 +119,7 @@ func TestCalculateAppObservedStatusUsesObservedRuntimeIdentity(t *testing.T) {
 		Metadata: ManagedAppMeta{Generation: 2},
 		Status:   ManagedAppStatus{Phase: ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 2},
 	}
-	status := CalculateAppObservedStatus(app, AppRuntimeObservation{
-		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
-		ObservedAt: time.Now().UTC(), ClusterID: "cluster-target",
-	})
+	status := CalculateAppObservedStatus(app, AppRuntimeObservation{ManagedApp: managed, Found: true, Complete: true, Fresh: true, ObservedAt: time.Now().UTC(), ClusterID: "cluster-target"})
 	testkit.Requiref(t, !(status.Phase != "deployed" || status.RuntimeID != "runtime-target"), "observed runtime identity must win over stored source runtime: %+v", status)
 }
 
@@ -195,12 +141,7 @@ func TestCalculateAppObservedStatusPreservesServingLKGAfterFailedOperation(t *te
 	t.Parallel()
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:     "registry.example/argus-runtime:v1",
-			Ports:     []int{7777},
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
+		Spec:   model.AppSpec{Image: "registry.example/argus-runtime:v1", Ports: []int{7777}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	managed := ManagedAppObject{
@@ -238,12 +179,7 @@ func TestCalculateAppObservedStatusRestoresInvalidatedLKGWithFreshRuntimeEvidenc
 	readyAt := time.Now().UTC().Add(-time.Minute)
 	failure := &model.AppOperationFailure{ID: "op-right-sizing", Type: model.OperationTypeDeploy}
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:     "registry.example/argus-runtime:v1",
-			Ports:     []int{7777},
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
+		Spec: model.AppSpec{Image: "registry.example/argus-runtime:v1", Ports: []int{7777}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{
 			Phase:                 "unknown",
 			CurrentReplicas:       1,
@@ -277,12 +213,7 @@ func TestCalculateAppObservedStatusPreservesServingLKGAfterSuccessfulScale(t *te
 
 	readyAt := time.Now().UTC().Add(-time.Minute)
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:     "registry.example/argus-runtime:v1",
-			Ports:     []int{7777},
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
+		Spec: model.AppSpec{Image: "registry.example/argus-runtime:v1", Ports: []int{7777}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{
 			Phase:                 "scaled",
 			CurrentReplicas:       1,
@@ -324,13 +255,8 @@ func TestCalculateAppObservedStatusDoesNotRestoreUnknownWithoutCompletedLKG(t *t
 
 	failure := &model.AppOperationFailure{ID: "op-initial", Type: model.OperationTypeDeploy}
 	app := model.App{
-		Spec: model.AppSpec{Image: "registry.example/runtime:v1", Ports: []int{7777}, Replicas: 1},
-		Status: model.AppStatus{
-			Phase:               "unknown",
-			CurrentReplicas:     1,
-			LastOperationID:     failure.ID,
-			LastFailedOperation: failure,
-		},
+		Spec:   model.AppSpec{Image: "registry.example/runtime:v1", Ports: []int{7777}, Replicas: 1},
+		Status: model.AppStatus{Phase: "unknown", CurrentReplicas: 1, LastOperationID: failure.ID, LastFailedOperation: failure},
 	}
 	managed := ManagedAppObject{
 		Spec:     ManagedAppSpec{AppSpec: app.Spec},
@@ -350,10 +276,7 @@ func TestCalculateAppObservedStatusDoesNotRestoreUnknownWithoutCompletedLKG(t *t
 func TestCalculateAppObservedStatusDoesNotPromoteInitialFailureToLKG(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		Spec:   model.AppSpec{Image: "registry.example/runtime:v1", Ports: []int{7777}, Replicas: 1},
-		Status: model.AppStatus{Phase: "failed"},
-	}
+	app := model.App{Spec: model.AppSpec{Image: "registry.example/runtime:v1", Ports: []int{7777}, Replicas: 1}, Status: model.AppStatus{Phase: "failed"}}
 	managed := ManagedAppObject{
 		Spec:     ManagedAppSpec{AppSpec: app.Spec},
 		Metadata: ManagedAppMeta{Generation: 1},
@@ -394,14 +317,8 @@ func TestCalculateAppObservedStatusDoesNotPreserveLKGWithoutEndpointEvidence(t *
 func TestApplyAppObservedStatusPreservesStoredStateAndClearsUnknownReplicaClaim(t *testing.T) {
 	storedUpdatedAt := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
 	observedAt := time.Date(2026, 7, 29, 0, 0, 0, 0, time.UTC)
-	app := model.App{Status: model.AppStatus{
-		Phase: "deployed", CurrentRuntimeID: model.DefaultManagedRuntimeID,
-		CurrentReplicas: 1, UpdatedAt: storedUpdatedAt,
-	}}
-	updated := ApplyAppObservedStatus(app, model.AppObservedStatus{
-		Phase: "unknown", RuntimeID: model.DefaultManagedRuntimeID,
-		ObservedAt: observedAt, EvidenceSource: AppObservationSourceKubernetesAPI,
-	})
+	app := model.App{Status: model.AppStatus{Phase: "deployed", CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1, UpdatedAt: storedUpdatedAt}}
+	updated := ApplyAppObservedStatus(app, model.AppObservedStatus{Phase: "unknown", RuntimeID: model.DefaultManagedRuntimeID, ObservedAt: observedAt, EvidenceSource: AppObservationSourceKubernetesAPI})
 	if updated.StoredStatus == nil || updated.StoredStatus.Phase != "deployed" || updated.StoredStatus.CurrentReplicas != 1 {
 		t.Fatalf("durable status was not preserved: %+v", updated.StoredStatus)
 	}
@@ -411,12 +328,8 @@ func TestApplyAppObservedStatusPreservesStoredStateAndClearsUnknownReplicaClaim(
 func TestApplyAppObservedStatusDoesNotPromotePriorObservationToStoredState(t *testing.T) {
 	failed := &model.AppOperationFailure{ID: "op-failed", Type: model.OperationTypeDeploy}
 	app := model.App{
-		Status: model.AppStatus{Phase: "unknown", CurrentReplicas: 0},
-		StoredStatus: &model.AppStatus{
-			Phase:               "deployed",
-			CurrentReplicas:     2,
-			LastFailedOperation: failed,
-		},
+		Status:       model.AppStatus{Phase: "unknown", CurrentReplicas: 0},
+		StoredStatus: &model.AppStatus{Phase: "deployed", CurrentReplicas: 2, LastFailedOperation: failed},
 	}
 	updated := ApplyAppObservedStatus(app, model.AppObservedStatus{
 		Phase: "unavailable", RuntimeID: "runtime-a", ObservedAt: time.Now().UTC(), EvidenceSource: AppObservationSourceKubernetesAPI,
@@ -439,12 +352,7 @@ func TestCalculateAppObservedStatusFailsClosedOnRuntimeInvariants(t *testing.T) 
 		return AppRuntimeObservation{
 			ManagedApp: ManagedAppObject{
 				Metadata: ManagedAppMeta{Generation: 7},
-				Status: ManagedAppStatus{
-					Phase:              ManagedAppPhaseReady,
-					DesiredReplicas:    1,
-					ReadyReplicas:      1,
-					ObservedGeneration: 7,
-				},
+				Status:   ManagedAppStatus{Phase: ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 7},
 			},
 			Found:                   true,
 			Complete:                true,
@@ -482,9 +390,7 @@ func TestCalculateAppObservedStatusFailsClosedOnRuntimeInvariants(t *testing.T) 
 			evidence := base()
 			test.mutate(&evidence)
 			status := CalculateAppObservedStatus(app, evidence)
-			if status.Phase != "unavailable" {
-				t.Fatalf("invariant %s must fail a ready state closed, got %+v", test.violation, status)
-			}
+			testkit.Requiref(t, status.Phase == "unavailable", "invariant %s must fail a ready state closed, got %+v", test.violation, status)
 			testkit.Requiref(t, slices.Contains(status.InvariantViolations, test.violation), "missing invariant %s in %+v", test.violation, status.InvariantViolations)
 		})
 	}
@@ -499,11 +405,7 @@ func TestCalculateAppObservedStatusDoesNotDuplicateEvidenceInvariants(t *testing
 	}
 	managed := ManagedAppObject{
 		Metadata: ManagedAppMeta{Generation: 2},
-		Status: ManagedAppStatus{
-			Phase:              ManagedAppPhaseReady,
-			ReadyReplicas:      1,
-			ObservedGeneration: 2,
-		},
+		Status:   ManagedAppStatus{Phase: ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 2},
 	}
 	status := CalculateAppObservedStatus(app, AppRuntimeObservation{
 		ManagedApp:          managed,
@@ -519,9 +421,7 @@ func TestCalculateAppObservedStatusDoesNotDuplicateEvidenceInvariants(t *testing
 	for _, violation := range status.InvariantViolations {
 		counts[violation]++
 	}
-	if counts["current_image_mismatch"] != 1 || counts["image_missing"] != 1 {
-		t.Fatalf("runtime invariants must be unique, got %+v", status.InvariantViolations)
-	}
+	testkit.Requiref(t, !(counts["current_image_mismatch"] != 1 || counts["image_missing"] != 1), "runtime invariants must be unique, got %+v", status.InvariantViolations)
 }
 
 func boolPointer(value bool) *bool { return &value }

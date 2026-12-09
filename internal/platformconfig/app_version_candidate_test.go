@@ -23,14 +23,12 @@ func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
 	compact, quality := ConfigurationRuntimeInput(in), QualityEvidenceInput(in)
 	cd, _ := RuntimeSnapshotDigest(compact)
 	qd, _ := RuntimeSnapshotDigest(quality)
-	a := model.PlatformArtifact{Metadata: map[string]string{"compiler_version": CompactOnlyInputCompilerVersion,
-		"runtime_input_digest": cd, QualityEvidenceDigestMetadata: qd}}
+	a := model.PlatformArtifact{Metadata: map[string]string{"compiler_version": CompactOnlyInputCompilerVersion, "runtime_input_digest": cd, QualityEvidenceDigestMetadata: qd}}
 	got, err := RestoreAppVersionQualityInput(compact, quality.DNSSelections, a)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(got, in) || !reflect.DeepEqual(compact, ConfigurationRuntimeInput(in))), "could not rejoin exact input: %v", err)
 	changed := quality.DNSSelections[0]
 	changed.ObservedAt = changed.ObservedAt.Add(time.Second)
-	for _, invalid := range [][]DNSSelectionObservation{nil, {changed, quality.DNSSelections[1]},
-		{quality.DNSSelections[0], quality.DNSSelections[0]}} {
+	for _, invalid := range [][]DNSSelectionObservation{nil, {changed, quality.DNSSelections[1]}, {quality.DNSSelections[0], quality.DNSSelections[0]}} {
 		if _, err := RestoreAppVersionQualityInput(compact, invalid, a); !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 			t.Fatalf("accepted duplicate, missing or altered quality evidence: %v", err)
 		}
@@ -90,8 +88,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 			a.ContentHash, err = Digest(a.Content)
 			mustNoErr(t, err)
 		}
-		payload, err := DecodeDNSArtifact(c.DNSArtifact)
-		mustNoErr(t, err)
+		payload := testkit.Must(DecodeDNSArtifact(c.DNSArtifact))(t)
 		return payload, PreviousTrafficPublicationReference{
 			ReleaseSetID: id, ReleaseSetDigest: "sha256:" + strings.Repeat("b", 64), ReleaseID: "full-" + id, FencingToken: fence,
 			RouteArtifactID: c.RouteArtifact.ID, RouteArtifactDigest: c.RouteArtifact.ContentHash,
@@ -128,9 +125,8 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	now := at.Add(time.Second)
 	next.ObservedAt = now
 	prior := CompileRequest{Intent: intent, RuntimeSnapshot: *withHold.RuntimeInput, OmitOriginalInput: true}
-	candidate, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
-		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source)
-	mustNoErr(t, err)
+	candidate := testkit.Must(CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
+		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source))(t)
 	testkit.Require(t, !(!sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) ||
 		!reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) ||
 		!reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"])), "application version edit changed hosted addresses or their selectors")

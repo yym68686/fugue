@@ -19,9 +19,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
 			_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
-			if got := r.URL.Query().Get("tenant_id"); got != "tenant_123" {
-				t.Fatalf("expected tenant_123 project lookup, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("tenant_id"), "tenant_123", "expected tenant_123 project lookup, got")
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_source","tenant_id":"tenant_123","name":"default","slug":"default"},{"id":"project_backend","tenant_id":"tenant_123","name":"backend","slug":"backend"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/projects/project_source/split":
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&splitRequest))
@@ -34,7 +32,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--json",
@@ -42,17 +40,12 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 		"--apps", "api, worker",
 		"--to", "backend",
 		"--confirm",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, len(splitRequest.Targets) == 2, "expected two split targets, got %+v", splitRequest)
 	for _, target := range splitRequest.Targets {
-		if target.TargetProjectID != "project_backend" {
-			t.Fatalf("expected target project id, got %+v", splitRequest.Targets)
-		}
-		if strings.TrimSpace(target.TargetProjectName) != "" {
-			t.Fatalf("expected resolved project id without name, got %+v", splitRequest.Targets)
-		}
+		testkit.Requiref(t, target.TargetProjectID == "project_backend", "expected target project id, got %+v", splitRequest.Targets)
+		testkit.Requiref(t, strings.TrimSpace(target.TargetProjectName) == "", "expected resolved project id without name, got %+v", splitRequest.Targets)
 	}
 	testkit.Requiref(t, !(splitRequest.Targets[0].AppName != "api" || splitRequest.Targets[1].AppName != "worker"), "unexpected app targets %+v", splitRequest.Targets)
 	testkit.Requiref(t, splitRequest.IncludeOwnedServices, "expected include_owned_services default true")

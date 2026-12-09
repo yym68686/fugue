@@ -10,8 +10,7 @@ import (
 )
 
 func TestOperationsBoundedConcurrentCounters(t *testing.T) {
-	o, err := NewOperations("local-get", "network-get")
-	testkit.NoErr(t, err)
+	o := testkit.Must(NewOperations("local-get", "network-get"))(t)
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
@@ -24,11 +23,8 @@ func TestOperationsBoundedConcurrentCounters(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	v, err := o.Snapshot(t.Context())
-	testkit.NoErr(t, err)
+	v := testkit.Must(o.Snapshot(t.Context()))(t)
 	raw, _ := json.Marshal(v)
 	testkit.Requiref(t, !(strings.Contains(string(raw), "private") || !strings.Contains(string(raw), `"count":800`) || !strings.Contains(string(raw), `"total_ns":800000000`) || !strings.Contains(string(raw), `"max_ns":1000000`)), "incorrect bounded observation: %s", raw)
-	if _, err := NewOperations("same", "same"); err == nil {
-		t.Fatal("duplicate stages")
-	}
+	testkit.WantErr(t, testkit.Err(NewOperations("same", "same")), "duplicate stages")
 }

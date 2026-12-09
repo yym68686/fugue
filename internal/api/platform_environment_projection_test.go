@@ -44,9 +44,7 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 	pinnedCapture, err := server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), static)
 	mustNoErr(t, err)
 	testkit.Require(t, !(!reflect.DeepEqual(legacyCapture.Intent, pinnedCapture.Intent) || !reflect.DeepEqual(legacyCapture.Policy, pinnedCapture.Policy) || !reflect.DeepEqual(legacyCapture.DNSExclusions, pinnedCapture.DNSExclusions)), "pinned import changed legacy desired semantics")
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
-		Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "migration-policy", MinimumHealthyEdges: 2},
-	})
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "migration-policy", MinimumHealthyEdges: 2}})
 	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
@@ -103,8 +101,7 @@ func TestStaticTopologySurvivesProducerProjection(t *testing.T) {
 		Pools: []edgetopology.ServingPool{{ID: "pool-a"}},
 		Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}},
 	}
-	projection, err := server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), platformproducer.StaticIntentInput{EdgeTopology: &topology})
-	mustNoErr(t, err)
+	projection := testkit.Must(server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), platformproducer.StaticIntentInput{EdgeTopology: &topology}))(t)
 	if projection.Intent.EdgeTopology == nil || !reflect.DeepEqual(*projection.Intent.EdgeTopology, topology) ||
 		projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation {
 		t.Fatalf("topology or generation was lost in projection: %+v", projection.Intent)

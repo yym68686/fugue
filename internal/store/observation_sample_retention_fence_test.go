@@ -22,9 +22,7 @@ func TestPostgresSampleRetentionFenceAllowsIngestAndTenantCascade(t *testing.T) 
 	ctx := t.Context()
 	adminExec := func(query string) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 	adminExec(schemamigrate.PlatformQualityEvidenceRetentionSQL)
 	adminExec(schemamigrate.ObservationSampleRetentionFenceSQL)
@@ -62,28 +60,21 @@ INSERT INTO public.fugue_edge_performance_samples (id,sampled_at)
 	legacy, err := db.Conn(ctx)
 	mustNoErr(t, err)
 	defer legacy.Close()
-	if _, err := legacy.ExecContext(ctx, `SET ROLE `+role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(legacy.ExecContext(ctx, `SET ROLE `+role)))
 	defer legacy.ExecContext(ctx, `RESET ROLE`)
 	foreground, err := legacy.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer foreground.Rollback()
 	for _, table := range retainedObservationTables {
-		result, err := foreground.ExecContext(ctx, fmt.Sprintf(`DELETE FROM public.%s WHERE %s<clock_timestamp()`, table.table, table.timestamp))
-		mustNoErr(t, err)
+		result := testkit.Must(foreground.ExecContext(ctx, fmt.Sprintf(`DELETE FROM public.%s WHERE %s<clock_timestamp()`, table.table, table.timestamp)))(t)
 		if rows, err := result.RowsAffected(); err != nil || rows != 0 {
 			t.Fatalf("legacy delete affected %d rows in %s: %v", rows, table.table, err)
 		}
 	}
-	if _, err := foreground.ExecContext(ctx, `INSERT INTO public.fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json)
-        VALUES ('synthetic','fresh','example.test',now(),'{}')`); err != nil {
-		t.Fatalf("fenced legacy delete broke same-transaction sample ingestion: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(foreground.ExecContext(ctx, `INSERT INTO public.fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json)
+        VALUES ('synthetic','fresh','example.test',now(),'{}')`)), "fenced legacy delete broke same-transaction sample ingestion")
 	mustNoErr(t, foreground.Commit())
-	if _, err := legacy.ExecContext(ctx, `DELETE FROM public.fugue_tenants WHERE id='synthetic'`); err != nil {
-		t.Fatalf("fence prohibited a legitimate tenant cascade: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(legacy.ExecContext(ctx, `DELETE FROM public.fugue_tenants WHERE id='synthetic'`)), "fence prohibited a legitimate tenant cascade")
 	var tenantSample, anonymousSample, freshSample bool
 	testkit.NoErr(t, db.QueryRowContext(ctx, `SELECT
           EXISTS(SELECT 1 FROM public.fugue_resource_usage_samples WHERE id='tenant-sample'),
@@ -100,9 +91,7 @@ func TestPostgresSampleRetentionWorkerUsesDurableFencedBatches(t *testing.T) {
 	ctx := t.Context()
 	adminExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query, args...)))
 	}
 	adminExec(schemamigrate.PlatformQualityEvidenceRetentionSQL)
 	adminExec(schemamigrate.ObservationSampleRetentionFenceSQL)
@@ -160,9 +149,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 		`DELETE FROM public.fugue_edge_network_samples WHERE false`,
 		`UPDATE fugue_observation_maintenance.sample_retention_progress SET total_deleted=0`,
 	} {
-		if _, err := worker.ExecContext(ctx, operation); err == nil {
-			t.Fatal("sample worker obtained excess permissions")
-		}
+		testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, operation)), "sample worker obtained excess permissions")
 	}
 	adminExec(`INSERT INTO public.fugue_edge_network_samples (edge_id,id,hostname,observed_at,sample_json)
     VALUES ('synthetic','older','example.test',now()-interval '9 days','{}'),
@@ -181,10 +168,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	activation, err := db.Conn(ctx)
 	mustNoErr(t, err)
 	defer activation.Close()
-	for _, q := range []string{
-		`SELECT pg_advisory_xact_lock(315609238744311::bigint)`,
-		`SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`,
-	} {
+	for _, q := range []string{`SELECT pg_advisory_xact_lock(315609238744311::bigint)`, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`} {
 		func() {
 			inFlight, err := db.BeginTx(ctx, nil)
 			mustNoErr(t, err)
@@ -193,9 +177,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 			if strings.Contains(q, "$1") {
 				args = append(args, key)
 			}
-			if _, err := inFlight.ExecContext(ctx, q, args...); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(inFlight.ExecContext(ctx, q, args...)))
 			_, err = activation.ExecContext(ctx, schemamigrate.ObservationSampleRetentionActivateSQL)
 			if _, resetErr := activation.ExecContext(ctx, `ROLLBACK`); resetErr != nil {
 				t.Fatal(resetErr)
@@ -208,8 +190,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 		adminExec(schemamigrate.ObservationSampleRetentionActivateSQL)
 	}
 	pass(worker, false, "completed", 0) // A quiet producer did not advance its demand.
-	tx, err := worker.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(worker.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	pass(tx, true, "completed", 1)
 	competing := openWorker()
@@ -245,9 +226,7 @@ func TestPostgresSampleRetentionWorkerCapacityPreservesProtectedHistory(t *testi
 	ctx := t.Context()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 	exec(schemamigrate.PlatformQualityEvidenceRetentionSQL)
 	exec(schemamigrate.ObservationSampleRetentionFenceSQL)

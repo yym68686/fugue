@@ -14,21 +14,17 @@ func TestStorageGrowthAPIPreservesHAAndNodePin(t *testing.T) {
 			s := newStoreTestDatabase(t, "")
 			tenant := mustCreateTenant(t, s, "Resize test")
 			project := mustCreateProject(t, s, tenant.ID, "sample", "")
-			primary, _, err := s.CreateRuntime(tenant.ID, "primary", model.RuntimeTypeManagedOwned, "", nil)
-			mustNoErr(t, err)
-			standby, _, err := s.CreateRuntime(tenant.ID, "standby", model.RuntimeTypeManagedOwned, "", nil)
-			mustNoErr(t, err)
+			primary, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "primary", model.RuntimeTypeManagedOwned, "", nil))(t)
+			standby, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "standby", model.RuntimeTypeManagedOwned, "", nil))(t)
 			_, key := mustCreateAPIKey(t, s, tenant.ID, "operator", []string{"app.write"})
-			app, err := s.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: primary.ID, Image: "example/app:v1", Replicas: 1, Postgres: &model.AppPostgresSpec{RuntimeID: primary.ID, FailoverTargetRuntimeID: standby.ID, Instances: 2, SynchronousReplicas: 1, PrimaryNodeName: "worker", StorageSize: "5Gi", StorageClassName: "expandable"}})
-			mustNoErr(t, err)
+			app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: primary.ID, Image: "example/app:v1", Replicas: 1, Postgres: &model.AppPostgresSpec{RuntimeID: primary.ID, FailoverTargetRuntimeID: standby.ID, Instances: 2, SynchronousReplicas: 1, PrimaryNodeName: "worker", StorageSize: "5Gi", StorageClassName: "expandable"}}))(t)
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 			response := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", key, map[string]any{"target_runtime_id": primary.ID, "target_node_name": pin, "storage_size": "10Gi"}, http.StatusAccepted)
 			var body struct {
 				Operation model.Operation `json:"operation"`
 			}
 			mustDecodeJSON(t, response, &body)
-			op, err := s.GetOperation(body.Operation.ID)
-			mustNoErr(t, err)
+			op := testkit.Must(s.GetOperation(body.Operation.ID))(t)
 			pg := op.DesiredSpec.Postgres
 			testkit.Requiref(t, !(pg == nil || pg.StorageSize != "10Gi" || pg.Instances != 2 || pg.SynchronousReplicas != 1 || pg.PrimaryNodeName != "worker" || pg.FailoverTargetRuntimeID != standby.ID), "capacity operation altered topology: %+v", pg)
 		})

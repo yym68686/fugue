@@ -18,18 +18,14 @@ func TestRuntimeSharingGrantExposesRuntimeAndNodeToGrantee(t *testing.T) {
 	grantee := mustCreateTenant(t, s, "Grantee Tenant")
 	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "runtime-owner", []string{"runtime.write"})
 	_, granteeKey := mustCreateAPIKey(t, s, grantee.ID, "viewer", []string{"project.write"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "shared-node", "https://shared-node.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-node", "https://shared-node.example.com", nil, "", ""))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID, granteeKey, nil, http.StatusForbidden)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", ownerKey, map[string]any{
-		"tenant_id": grantee.ID,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", ownerKey, map[string]any{"tenant_id": grantee.ID})
 	mustStatus(t, recorder, http.StatusOK)
 	var grantResponse struct {
 		Grant model.RuntimeAccessGrant `json:"grant"`
@@ -69,21 +65,15 @@ func TestRuntimeSharingMutationRequiresOwner(t *testing.T) {
 	other := mustCreateTenant(t, s, "Mutation Other")
 	third := mustCreateTenant(t, s, "Mutation Third")
 	_, otherKey := mustCreateAPIKey(t, s, other.ID, "other-writer", []string{"runtime.write"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "owner-node", "https://owner-node.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "owner-node", "https://owner-node.example.com", nil, "", ""))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", otherKey, map[string]any{
-		"tenant_id": third.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", otherKey, map[string]any{"tenant_id": third.ID})
 	mustStatus(t, recorder, http.StatusForbidden)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", otherKey, map[string]any{
-		"access_mode": model.RuntimeAccessModePrivate,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", otherKey, map[string]any{"access_mode": model.RuntimeAccessModePrivate})
 	mustStatus(t, recorder, http.StatusForbidden)
 }
 
@@ -94,23 +84,17 @@ func TestPlatformAdminCanManageRuntimeSharingAcrossTenants(t *testing.T) {
 
 	owner := mustCreateTenant(t, s, "Admin Share Owner")
 	grantee := mustCreateTenant(t, s, "Admin Share Grantee")
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "admin-shared-node", "https://admin-shared-node.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "admin-shared-node", "https://admin-shared-node.example.com", nil, "", ""))(t)
 
 	server := NewServer(s, auth.New(s, "bootstrap-secret"), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", "bootstrap-secret", map[string]any{
-		"tenant_id": grantee.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/grants", "bootstrap-secret", map[string]any{"tenant_id": grantee.ID})
 	mustStatus(t, recorder, http.StatusOK)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes/"+runtimeObj.ID+"/sharing", "bootstrap-secret", nil, http.StatusOK)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", "bootstrap-secret", map[string]any{
-		"access_mode": model.RuntimeAccessModePublic,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", "bootstrap-secret", map[string]any{"access_mode": model.RuntimeAccessModePublic})
 	mustStatus(t, recorder, http.StatusOK)
 }
 
@@ -124,21 +108,15 @@ func TestSetRuntimeAccessModeRequiresPlatformAdmin(t *testing.T) {
 	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "owner-writer", []string{"runtime.write"})
 	_, adminKey := mustCreateAPIKey(t, s, owner.ID, "owner-admin", []string{"platform.admin"})
 	_, consumerKey := mustCreateAPIKey(t, s, consumer.ID, "consumer", []string{"project.write"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "shared-cluster-node", "https://shared-cluster-node.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-cluster-node", "https://shared-cluster-node.example.com", nil, "", ""))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", ownerKey, map[string]any{
-		"access_mode": model.RuntimeAccessModePlatformShared,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", ownerKey, map[string]any{"access_mode": model.RuntimeAccessModePlatformShared})
 	mustStatus(t, recorder, http.StatusForbidden)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", adminKey, map[string]any{
-		"access_mode": model.RuntimeAccessModePlatformShared,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", adminKey, map[string]any{"access_mode": model.RuntimeAccessModePlatformShared})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Runtime model.Runtime `json:"runtime"`
@@ -158,16 +136,12 @@ func TestRuntimeOwnerCanSetPublicAccessAndOffer(t *testing.T) {
 	consumer := mustCreateTenant(t, s, "Public Offer Consumer")
 	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "owner-writer", []string{"runtime.write"})
 	_, consumerKey := mustCreateAPIKey(t, s, consumer.ID, "consumer", []string{"project.write"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "public-offer-node", "https://public-offer-node.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "public-offer-node", "https://public-offer-node.example.com", nil, "", ""))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", ownerKey, map[string]any{
-		"access_mode": model.RuntimeAccessModePublic,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/sharing/mode", ownerKey, map[string]any{"access_mode": model.RuntimeAccessModePublic})
 	mustStatus(t, recorder, http.StatusOK)
 	var accessModeResponse struct {
 		Runtime model.Runtime `json:"runtime"`
@@ -176,11 +150,7 @@ func TestRuntimeOwnerCanSetPublicAccessAndOffer(t *testing.T) {
 	testkit.Requiref(t, accessModeResponse.Runtime.AccessMode == model.RuntimeAccessModePublic, "expected public access mode, got %q", accessModeResponse.Runtime.AccessMode)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/public-offer", ownerKey, map[string]any{
-		"reference_bundle": map[string]any{
-			"cpu_millicores":    2000,
-			"memory_mebibytes":  4096,
-			"storage_gibibytes": 30,
-		},
+		"reference_bundle":                   map[string]any{"cpu_millicores": 2000, "memory_mebibytes": 4096, "storage_gibibytes": 30},
 		"reference_monthly_price_microcents": 400 * int64(1_000_000),
 	})
 	mustStatus(t, recorder, http.StatusOK)

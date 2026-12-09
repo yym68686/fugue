@@ -23,12 +23,8 @@ func cliDNSDecisionFixture(t *testing.T) dnsserver.DNSDecisionReceipt {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	query := new(dns.Msg)
 	query.SetQuestion("outside.test.", dns.TypeA)
-	wire, err := query.Pack()
-	mustNoErr(t, err)
-	input, err := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{map[string]any{
-		"query_at": now, "applied_at": now, "max_stale_seconds": 3600, "authorities": []any{}, "entries": []any{}, "selections": []any{},
-	}}})
-	mustNoErr(t, err)
+	wire := testkit.Must(query.Pack())(t)
+	input := testkit.Must(json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{map[string]any{"query_at": now, "applied_at": now, "max_stale_seconds": 3600, "authorities": []any{}, "entries": []any{}, "selections": []any{}}}}))(t)
 	receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, DecisionID: "test-1", ProcessID: "test", NodeID: "dns-test", ObservedAt: now,
 		Hostname: "outside.test", QType: dns.TypeA, QueryID: query.Id, RCode: dns.RcodeRefused,
 		AnswerPublication: &dnsserver.DNSDecisionPublication{},

@@ -71,9 +71,7 @@ func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) 
 					w.Header().Get(routeproof.BundleExpiryHeader) != b.ValidUntil.Format(time.RFC3339Nano) ||
 					w.Header().Get(routeproof.ExpiryHeader) != b.ValidUntil.Add(time.Hour).Format(time.RFC3339Nano) ||
 					w.Header().Get(routeproof.AppTrafficHeader) != ""), "retained proof lost original lease or renewed its deadline", w)
-				if _, err := routeprobe.ParseResponse(w.Result(), "0123456789abcdef0123456789abcdef", now); err == nil {
-					t.Fatal("retained observation admitted as a new release proof")
-				}
+				testkit.WantErr(t, testkit.Err(routeprobe.ParseResponse(w.Result(), "0123456789abcdef0123456789abcdef", now)), "retained observation admitted as a new release proof")
 			}
 			after, _ := s.Bundle()
 			testkit.Require(t, reflect.DeepEqual(before, after), "observation changed immutable serving configuration")

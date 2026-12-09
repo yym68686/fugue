@@ -80,8 +80,7 @@ func TestLogAdmissionObservationRetainsIndependentImmutableSourceAndGapEvidence(
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: at.Add(time.Second), Outcome: "drained"})
 	check := func() {
 		t.Helper()
-		v, err := p.DiagnosticSources(t.Context())
-		mustNoErr(t, err)
+		v := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 		result := v.(map[string]any)
 		row := result["sources"].([]logSourceObservation)[0]
 		gap := result["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[0]

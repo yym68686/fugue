@@ -26,8 +26,7 @@ func TestHistoricalReleaseWorkloadMigrationPostgres(t *testing.T) {
 	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "history", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "history", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "history", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}}))(t)
 	testHistoricalReleaseWorkloadMigration(t, s, app)
 	testStoppedHistoricalRetirement(t, s, app)
 }
@@ -49,9 +48,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			if scenario != "missing_source" {
 				mustNoErr(t, s.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: r.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}))
 			}
-			if _, err = s.CompleteManagedOperation(op.ID, "", "done"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "", "done")))
 			op, err = s.GetOperation(op.ID)
 			mustNoErr(t, err)
 			stable, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
@@ -65,9 +62,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			case "policy_changed":
 				copy := policy
 				copy.StableReleaseID = r.ID
-				if _, err = s.UpsertAppTrafficPolicy(copy); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
 			case "retention":
 				future := time.Now().Add(time.Hour)
 				r.RetentionUntil = &future
@@ -78,9 +73,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 			case "release_changed":
 				copy := r
 				copy.UpstreamURL = "http://changed"
-				if _, err = s.UpdateAppRelease(copy); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.UpdateAppRelease(copy)))
 			case "canceled":
 				cancel()
 			}
@@ -113,8 +106,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 					}
 				}
 				testkit.Requiref(t, wins == 1, "concurrent commits=%d", wins)
-				stored, err := s.GetAppRelease(app.TenantID, false, r.ID)
-				mustNoErr(t, err)
+				stored := testkit.Must(s.GetAppRelease(app.TenantID, false, r.ID))(t)
 				testkit.Require(t, (stored.RevisionWorkload != nil) == AppReleaseIsRetired(stored), "binding visible outside tombstone")
 				return
 			}
@@ -126,9 +118,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 				return
 			}
 			testkit.Require(t, !(err != nil || !AppReleaseIsRetired(retired) || retired.RevisionWorkload == nil || !reflect.DeepEqual(retired.SpecSnapshot, r.SpecSnapshot)), "atomic stopped retirement failed", err)
-			if _, err = s.UpdateAppRelease(r); err == nil {
-				t.Fatal("old writer resurrected tombstone")
-			}
+			testkit.WantErr(t, testkit.Err(s.UpdateAppRelease(r)), "old writer resurrected tombstone")
 		})
 	}
 }
@@ -184,9 +174,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			mustNoErr(t, err)
 			op, err = s.GetOperation(op.ID)
 			mustNoErr(t, err)
-			if _, err = s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{{Name: "apply", DurationMilliseconds: 42}}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{{Name: "apply", DurationMilliseconds: 42}})))
 			op, err = s.GetOperation(op.ID)
 			testkit.Require(t, !(err != nil || len(op.ControllerTimingSegments) != 1), "missing timing facts", err)
 			if scenario == "missing_promotion" || scenario == "promotion_after_receipt" {
@@ -210,9 +198,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			if scenario == "stale_release" {
 				updated := r
 				updated.ServiceName = "changed"
-				if _, err := s.UpdateAppRelease(updated); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.UpdateAppRelease(updated)))
 			}
 			if scenario == "stale_operation" {
 				op.UpdatedAt = op.UpdatedAt.Add(-time.Second)
@@ -252,9 +238,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			copy := bound
 			copy.RevisionWorkload, copy.UpdatedAt = nil, r.UpdatedAt
 			testkit.Require(t, reflect.DeepEqual(copy, r), "migration changed serving/lifecycle data")
-			if _, err := s.MigrateAppReleaseWorkload(ctx, r, op, w); err == nil {
-				t.Fatal("stale migration rewrote immutable binding")
-			}
+			testkit.WantErr(t, testkit.Err(s.MigrateAppReleaseWorkload(ctx, r, op, w)), "stale migration rewrote immutable binding")
 		})
 	}
 }

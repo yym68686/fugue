@@ -32,9 +32,7 @@ func TestLogSpoolAcknowledgesDurableFIFOAndReplaysAfterRestart(t *testing.T) {
 	first, second := []byte(`{"line":"first"}`), []byte(`{"line":"second"}`)
 	mustNoErr(t, spool.append(first))
 	mustNoErr(t, spool.append(second))
-	if _, err := openLogSpool(dir, 256); err == nil {
-		t.Fatal("a second process acquired the single-writer spool")
-	}
+	testkit.WantErr(t, testkit.Err(openLogSpool(dir, 256)), "a second process acquired the single-writer spool")
 	mustNoErr(t, spool.close())
 
 	spool, err = openLogSpool(dir, 256)
@@ -58,16 +56,14 @@ func TestLogSpoolFullNeverEvictsAndAcknowledgementReleasesExactCapacity(t *testi
 	dir := privateLogSpoolDir(t)
 	payload := []byte(`{"ok":true}`)
 	frameSize := int64(len(payload) + logSpoolFrameOverhead)
-	spool, err := openLogSpool(dir, 2*frameSize)
-	mustNoErr(t, err)
+	spool := testkit.Must(openLogSpool(dir, 2*frameSize))(t)
 	defer spool.close()
 	mustNoErr(t, spool.append(payload))
 	mustNoErr(t, spool.append(payload))
 	if err := spool.append(payload); !errors.Is(err, errLogSpoolFull) {
 		t.Fatalf("full spool did not apply backpressure: %v", err)
 	}
-	head, _, err := spool.head()
-	mustNoErr(t, err)
+	head, _ := testkit.Must2(spool.head())(t)
 	mustNoErr(t, spool.ack(head))
 	mustNoErr(t, spool.append(payload))
 	testkit.Requiref(t, len(spool.batch) == 2, "full spool silently evicted data: %d batches", len(spool.batch))
@@ -93,23 +89,19 @@ func TestLogSpoolKeepsSourceDataForAmbiguousDownstreamAck(t *testing.T) {
 
 func TestLogSpoolRejectsCorruptCommittedBatchAndNonPrivateDirectory(t *testing.T) {
 	dir := privateLogSpoolDir(t)
-	spool, err := openLogSpool(dir, 256)
-	mustNoErr(t, err)
+	spool := testkit.Must(openLogSpool(dir, 256))(t)
 	mustNoErr(t, spool.append([]byte(`{"line":"protected"}`)))
 	name := spool.batch[0].receipt
 	mustNoErr(t, spool.close())
 	file := filepath.Join(dir, name)
 	mustNoErr(t, os.WriteFile(file, []byte("truncated"), 0600))
-	if _, err := openLogSpool(dir, 256); err == nil {
-		t.Fatal("corrupt committed data must block startup, not be silently dropped")
-	}
+	testkit.WantErr(t, testkit.Err(openLogSpool(dir, 256)), "corrupt committed data must block startup, not be silently dropped")
 }
 
 func TestLogSpoolRemovesUncommittedScratchAndRejectsSequenceGap(t *testing.T) {
 	dir := privateLogSpoolDir(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, logSpoolScratch), []byte("uncommitted"), 0600))
-	spool, err := openLogSpool(dir, 256)
-	mustNoErr(t, err)
+	spool := testkit.Must(openLogSpool(dir, 256))(t)
 	if _, err := os.Stat(filepath.Join(dir, logSpoolScratch)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("an uncommitted scratch frame survived recovery", err)
 	}
@@ -118,15 +110,12 @@ func TestLogSpoolRemovesUncommittedScratchAndRejectsSequenceGap(t *testing.T) {
 	name := spool.batch[1].receipt
 	mustNoErr(t, spool.close())
 	mustNoErr(t, os.Rename(filepath.Join(dir, name), filepath.Join(dir, "00000000000000000004-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.batch")))
-	if _, err := openLogSpool(dir, 256); err == nil {
-		t.Fatal("non-contiguous committed journal must fail closed")
-	}
+	testkit.WantErr(t, testkit.Err(openLogSpool(dir, 256)), "non-contiguous committed journal must fail closed")
 }
 
 func TestLogSpoolRejectsInvalidPayloadAndByteBudget(t *testing.T) {
 	dir := privateLogSpoolDir(t)
-	spool, err := openLogSpool(dir, logSpoolFrameOverhead+4)
-	mustNoErr(t, err)
+	spool := testkit.Must(openLogSpool(dir, logSpoolFrameOverhead+4))(t)
 	defer spool.close()
 	testkit.Require(t, spool.append([]byte("not JSON")) != nil, "invalid JSON entered the durable queue")
 	if err := spool.append([]byte(`{"line":"long"}`)); !errors.Is(err, errLogSpoolFull) {
@@ -140,8 +129,7 @@ func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
 	spool, err := openLogSpool(dir, 4096)
 	mustNoErr(t, err)
 	defer spool.close()
-	events := []Event{{Source: "fixture-tenant-1", Kind: EventKindLog, Message: "one"},
-		{Source: "fixture-tenant-2", Kind: EventKindLog, Message: "two"}}
+	events := []Event{{Source: "fixture-tenant-1", Kind: EventKindLog, Message: "one"}, {Source: "fixture-tenant-2", Kind: EventKindLog, Message: "two"}}
 	raw, err := json.Marshal(events)
 	mustNoErr(t, err)
 	mustNoErr(t, spool.append(raw))
@@ -166,9 +154,7 @@ func TestLogSpoolWaitsForAllBackendReceiptsBeforeReleasingBatch(t *testing.T) {
 
 func TestDrainOnlyDoesNotCreateMissingJournal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing")
-	p := NewPipeline(Config{
-		KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: path, KubernetesLogSpoolMaxBytes: 8 << 20,
-	}, nil)
+	p := NewPipeline(Config{KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: path, KubernetesLogSpoolMaxBytes: 8 << 20}, nil)
 	if err := p.acquireLogSpool(); err == nil || p.logSpool.Load() != nil {
 		t.Fatal("drain-only mode acquired a missing journal")
 	}
@@ -296,8 +282,7 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	testkit.Require(t, first.ingestLogLineWithTransport(t.Context(), "fixture/source", "node log",
 		map[string]string{"tenant_id": "fixture-tenant", "password": "do-not-store"}, ts, true, nil, tracker.begin("fixture", ts), true), "local record not admitted")
 	await(func() bool { return tracker.sourceDelivered("fixture") && attempts.Load() > 0 })
-	_, payload, err := first.logSpool.Load().head()
-	mustNoErr(t, err)
+	_, payload := testkit.Must2(first.logSpool.Load().head())(t)
 	var events []Event
 	if err := json.Unmarshal(payload, &events); err != nil || len(events) != 1 || events[0].Attributes["password"] != "" ||
 		events[0].Attributes["tenant_id"] != "fixture-tenant" || events[0].Message != "node log" {

@@ -100,7 +100,6 @@ func TestRollbackSemanticArtifactGenerationMatchesEdgeDNSAPI(t *testing.T) {
 	}
 	bundle.Version = edgeDNSBundleVersion(bundle)
 	bundle.Generation = bundle.Version
-	artifact, err := rollbackpreflight.BuildDNSAnswerBundleArtifact(bundle)
-	mustNoErr(t, err)
+	artifact := testkit.Must(rollbackpreflight.BuildDNSAnswerBundleArtifact(bundle))(t)
 	testkit.Requiref(t, artifact.Generation == bundle.Generation, "semantic DNS artifact generation = %s, want %s", artifact.Generation, bundle.Generation)
 }

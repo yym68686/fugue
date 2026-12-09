@@ -107,15 +107,13 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			mustNoErr(t, err)
 			policyID := ""
 			if mode == "legacy" {
-				policy, err := db.UpsertBackupPolicy(model.BackupPolicy{Name: "legacy-policy", Target: target, BackendID: backend.ID, Enabled: true, Schedule: "@hourly", RetainCount: 3})
-				mustNoErr(t, err)
+				policy := testkit.Must(db.UpsertBackupPolicy(model.BackupPolicy{Name: "legacy-policy", Target: target, BackendID: backend.ID, Enabled: true, Schedule: "@hourly", RetainCount: 3}))(t)
 				policyID = policy.ID
 			}
 			run, err := db.CreateBackupRun(model.BackupRun{ID: runID, PolicyID: policyID, Target: target, BackendID: backend.ID, Status: model.BackupRunStatusFailed, ErrorCode: "backup_failed", ErrorMessage: "artifact persistence failed", FinishedAt: &created})
 			mustNoErr(t, err)
 			if mode == "existing-artifact" {
-				_, err := db.CreateBackupArtifact(model.BackupArtifact{RunID: runID, Target: target, BackendID: backend.ID, Kind: manifest.Kind, ManifestObjectKey: logicalKey})
-				mustNoErr(t, err)
+				testkit.NoErr(t, testkit.Err(db.CreateBackupArtifact(model.BackupArtifact{RunID: runID, Target: target, BackendID: backend.ID, Kind: manifest.Kind, ManifestObjectKey: logicalKey})))
 			}
 			s := NewServer(db, auth.New(db, "bootstrap-test"), nil, ServerConfig{})
 			s.newBackupLonghornClient = func(string) (*kubeLogsClient, error) {

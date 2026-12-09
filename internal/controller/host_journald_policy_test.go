@@ -41,22 +41,14 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 	}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-a"), "expected one sequential task for worker-a, got %+v", tasks)
-	if tasks[0].Payload["dry_run"] != "false" || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["allow_restart"] != "true" || tasks[0].Payload["max_retention_sec"] != "30day" || tasks[0].Payload["system_max_use"] != "1G" {
-		t.Fatalf("unexpected task payload: %+v", tasks[0].Payload)
-	}
+	testkit.Requiref(t, !(tasks[0].Payload["dry_run"] != "false" || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["allow_restart"] != "true" || tasks[0].Payload["max_retention_sec"] != "30day" || tasks[0].Payload["system_max_use"] != "1G"), "unexpected task payload: %+v", tasks[0].Payload)
 
-	if _, err := stateStore.ClaimNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID); err != nil {
-		t.Fatalf("claim first task: %v", err)
-	}
-	if _, err := stateStore.CompleteNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID, model.NodeUpdateTaskStatusCompleted, "journald policy applied", ""); err != nil {
-		t.Fatalf("complete first task: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.ClaimNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID)), "claim first task")
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID, model.NodeUpdateTaskStatusCompleted, "journald policy applied", "")), "complete first task")
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
-	tasks, err = stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks = testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-b"), "expected one sequential task for worker-b, got %+v", tasks)
 }
 
@@ -64,7 +56,7 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 	t.Parallel()
 
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
-	if _, _, err := stateStore.EnrollNodeUpdater(
+	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-old",
 		"https://worker-old.example.com",
@@ -74,19 +66,12 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 		"v35",
 		"join-v35",
 		[]string{"heartbeat", "tasks"},
-	); err != nil {
-		t.Fatalf("enroll updater: %v", err)
-	}
-	svc := &Service{Store: stateStore, Config: config.ControllerConfig{
-		HostJournaldPolicyEnabled:   true,
-		HostJournaldMaxRetentionSec: "30day;rm",
-		HostJournaldSystemMaxUse:    "1G",
-	}}
+	)), "enroll updater")
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{HostJournaldPolicyEnabled: true, HostJournaldMaxRetentionSec: "30day;rm", HostJournaldSystemMaxUse: "1G"}}
 	testkit.Require(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()) != nil, "expected invalid journald policy to fail closed")
 	svc.Config.HostJournaldMaxRetentionSec = "30day"
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", "")
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", ""))(t)
 	testkit.Requiref(t, len(tasks) == 0, "unsupported updater received a task: %+v", tasks)
 }
 
@@ -115,12 +100,8 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	testkit.Requiref(t, !(err != nil || len(tasks) != 1), "unexpected pending tasks: %v %+v", err, tasks)
-	if _, err := stateStore.ClaimNodeUpdateTask(tasks[0].ID, updater.ID); err != nil {
-		t.Fatalf("claim task: %v", err)
-	}
-	if _, err := stateStore.CompleteNodeUpdateTask(tasks[0].ID, updater.ID, model.NodeUpdateTaskStatusFailed, "", "journald unavailable"); err != nil {
-		t.Fatalf("fail task: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.ClaimNodeUpdateTask(tasks[0].ID, updater.ID)), "claim task")
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteNodeUpdateTask(tasks[0].ID, updater.ID, model.NodeUpdateTaskStatusFailed, "", "journald unavailable")), "fail task")
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	failedTasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusFailed)
 	testkit.Requiref(t, !(err != nil || len(failedTasks) != 1), "unexpected failed task history: %v %+v", err, failedTasks)
@@ -129,15 +110,9 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 func TestControllerHostJournaldPolicyPayloadIsStable(t *testing.T) {
 	t.Parallel()
 
-	first, err := controllerHostJournaldPolicyPayload("30day", "1G")
-	mustNoErr(t, err)
-	second, err := controllerHostJournaldPolicyPayload("30day", "1G")
-	mustNoErr(t, err)
+	first := testkit.Must(controllerHostJournaldPolicyPayload("30day", "1G"))(t)
+	second := testkit.Must(controllerHostJournaldPolicyPayload("30day", "1G"))(t)
 	testkit.Requiref(t, !(first["policy_hash"] == "" || first["policy_hash"] != second["policy_hash"]), "policy hash is not stable: %v %v", first, second)
-	if _, err := controllerHostJournaldPolicyPayload("0day", "1G"); err == nil {
-		t.Fatal("expected zero retention to be rejected")
-	}
-	if _, err := controllerHostJournaldPolicyPayload("30day", "1Gi"); err == nil {
-		t.Fatal("expected unsupported SystemMaxUse suffix to be rejected")
-	}
+	testkit.WantErr(t, testkit.Err(controllerHostJournaldPolicyPayload("0day", "1G")), "expected zero retention to be rejected")
+	testkit.WantErr(t, testkit.Err(controllerHostJournaldPolicyPayload("30day", "1Gi")), "expected unsupported SystemMaxUse suffix to be rejected")
 }

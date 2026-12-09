@@ -50,8 +50,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 		}}
 	testkit.Require(t, promotion.MatchesJournal(j), "synthetic cutover must be a real Guardian outcome")
 	record := func(name, kind, key string, data any) corev1.ConfigMap {
-		raw, err := declarativerelease.CanonicalJSON(data)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(declarativerelease.CanonicalJSON(data))(t)
 		immutable := true
 		return corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, UID: "fixture-uid", ResourceVersion: "1", Labels: map[string]string{
 			"app.kubernetes.io/managed-by": "fugue-release-guardian", "fugue.pro/authority-store": "true", "fugue.pro/group": group,
@@ -99,9 +98,7 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 				generation++
 			}
 			index := record(indexName, "node-worker-index", "index.json", releaseguardian.NodeWorkerIndex{
-				Schema: "edge-node-worker-index/v1", Group: group, Nodes: map[string]releaseguardian.NodeWorkerIndexHead{
-					j.NodeUID: {JournalDigest: j.Digest, Generation: generation},
-				},
+				Schema: "edge-node-worker-index/v1", Group: group, Nodes: map[string]releaseguardian.NodeWorkerIndexHead{j.NodeUID: {JournalDigest: j.Digest, Generation: generation}},
 			})
 			index.Immutable = nil
 			indexReads := 0
@@ -165,21 +162,13 @@ func TestNodeLocalCapacityRecoveryUsesExactCompletedRollback(t *testing.T) {
 			got, err := client.nodeWorkerTarget(t.Context(), base, n, svc, group)
 			switch scenario {
 			case "verified":
-				if err != nil || got.journalDigest != j.Digest || got.releaseDigest != j.ReleaseDigest || got.target.FrontGeneration != 12 || got.target.Slot != "b" {
-					t.Fatal("did not recover the committed release", got, err)
-				}
+				testkit.Require(t, !(err != nil || got.journalDigest != j.Digest || got.releaseDigest != j.ReleaseDigest || got.target.FrontGeneration != 12 || got.target.Slot != "b"), "did not recover the committed release", got, err)
 			case "reverted", "changed peer head":
-				if err != nil || got.journalDigest != j.Digest || got.releaseDigest != "" || got.target.FrontGeneration != 13 || got.target.Slot != "a" {
-					t.Fatal("rollback did not restore the predecessor or incorrectly attested the candidate", got, err)
-				}
+				testkit.Require(t, !(err != nil || got.journalDigest != j.Digest || got.releaseDigest != "" || got.target.FrontGeneration != 13 || got.target.Slot != "a"), "rollback did not restore the predecessor or incorrectly attested the candidate", got, err)
 			case "foreign node UID":
-				if err != nil || got != (nodeWorkerRecoveryAuthority{}) {
-					t.Fatal("old physical node must not grant authority", got, err)
-				}
+				testkit.Require(t, !(err != nil || got != (nodeWorkerRecoveryAuthority{})), "old physical node must not grant authority", got, err)
 			default:
-				if err == nil {
-					t.Fatal("unproven recovery history admitted")
-				}
+				testkit.Require(t, err != nil, "unproven recovery history admitted")
 			}
 		})
 	}

@@ -102,8 +102,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 				offline[i].Ready, offline[i].Reason, offline[i].ProbeHistory = false, "probe_unavailable", nil
 			}
 		}
-		failover, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", offline, now)
-		mustNoErr(t, err)
+		failover := testkit.Must(buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", offline, now))(t)
 		response := failover.answer(question, "", now)
 		testkit.Require(t, !(response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].(*dns.A).A.String() != "93.184.216.35"), "offline primary blocked independently authorized backup", response)
 		receipt := captureDecision(t, failover, question, "", now)
@@ -211,9 +210,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 	missing.Artifact.Content["readiness_plan"] = platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{}, Records: []platformconfig.DNSReadinessRecord{}}
 	missing.Artifact = celldns.Sign(t, missing.Artifact, missing.Artifact.ID, 1)
 	missing.Assignment.ContentHash = missing.Artifact.ContentHash
-	if _, _, err := s.verifyDNSServingRelease(c.ReleaseArtifact, missing); err == nil {
-		t.Fatal("active route disguised as an inactive omission")
-	}
+	testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(c.ReleaseArtifact, missing)), "active route disguised as an inactive omission")
 
 	copy := candidate
 	encoded, _ = json.Marshal(candidate.Artifact)
@@ -225,9 +222,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 	}
 	copy.Artifact = celldns.Sign(t, copy.Artifact, copy.Artifact.ID, 1)
 	copy.Assignment.ContentHash = copy.Artifact.ContentHash
-	if _, _, err := s.verifyDNSServingRelease(c.ReleaseArtifact, copy); err == nil {
-		t.Fatal("untrusted embedded Cell signature accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(c.ReleaseArtifact, copy)), "untrusted embedded Cell signature accepted")
 	if transition {
 		copy = candidate
 		encoded, _ = json.Marshal(candidate.Artifact)
@@ -235,9 +230,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		copy.Artifact.Content["previous_traffic_publication"].(map[string]any)["dns"].(map[string]any)["provenance"].(map[string]any)["signature"] = "forged"
 		copy.Artifact = celldns.Sign(t, copy.Artifact, copy.Artifact.ID, 1)
 		copy.Assignment.ContentHash = copy.Artifact.ContentHash
-		if _, _, err := s.verifyDNSServingRelease(c.ReleaseArtifact, copy); err == nil {
-			t.Fatal("untrusted previous endpoint ownership signature accepted")
-		}
+		testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(c.ReleaseArtifact, copy)), "untrusted previous endpoint ownership signature accepted")
 	}
 
 }
@@ -261,15 +254,12 @@ func TestCellDNSOmittedInactiveRouteStaysAbsentAfterOfflineRecovery(t *testing.T
 	r := model.PlatformArtifactRelease{ID: "dns-release", ArtifactID: c.ReleaseArtifact.ID, ArtifactKind: c.ReleaseArtifact.ArtifactKind, ScopeKey: c.ReleaseArtifact.ScopeKey, Generation: c.ReleaseArtifact.Generation, ReleaseChannel: "full", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now}
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", Revision: 1, ArtifactReleaseID: r.ID, ReleaseSetID: c.ReleaseArtifact.ID, ArtifactID: c.DNSArtifact.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, ScopeKey: c.DNSArtifact.ScopeKey, ExpectedGeneration: c.DNSArtifact.Generation, GenerationSequence: c.DNSArtifact.GenerationSequence, ContentHash: c.DNSArtifact.ContentHash, FencingToken: r.FencingToken, ReleaseChannel: r.ReleaseChannel}
 	candidate := dnsPlatformCandidate{Artifact: c.DNSArtifact, Assignment: a, Release: r}
-	p, routeID, err := s.verifyDNSServingRelease(c.ReleaseArtifact, candidate)
-	mustNoErr(t, err)
+	p, routeID := testkit.Must2(s.verifyDNSServingRelease(c.ReleaseArtifact, candidate))(t)
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: c.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true}
 	mustNoErr(t, s.signDNSCheckpoint(&checkpoint))
 	raw, _ := json.Marshal(checkpoint)
-	recovered, err := s.decodeDNSCheckpoint(raw)
-	mustNoErr(t, err)
-	st, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", nil, now)
-	mustNoErr(t, err)
+	recovered := testkit.Must(s.decodeDNSCheckpoint(raw))(t)
+	st := testkit.Must(buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", nil, now))(t)
 	question := new(dns.Msg)
 	question.SetQuestion("app.example.test.", dns.TypeA)
 	if answer := st.answer(question, "", now); answer.Rcode != dns.RcodeNameError || len(answer.Answer) != 0 {

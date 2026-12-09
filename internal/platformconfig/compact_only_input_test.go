@@ -35,9 +35,7 @@ func TestCompactOnlyInputIsExplicitPreservesCommitmentAndOldContracts(t *testing
 	replay, err := Compile(req)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(c, replay)), "non-deterministic compact-only compilation", err)
 	delete(c.ReleaseArtifact.Metadata, QualityEvidenceDigestMetadata)
-	if _, err := ArtifactRetainsOriginalInput(c.ReleaseArtifact); err == nil {
-		t.Fatal("partial contract accepted")
-	}
+	testkit.WantErr(t, testkit.Err(ArtifactRetainsOriginalInput(c.ReleaseArtifact)), "partial contract accepted")
 }
 
 func TestQualityEvidenceProjectionOmitsArbitraryReplayAndPreservesClocks(t *testing.T) {

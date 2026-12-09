@@ -21,9 +21,7 @@ func TestObserveLogTargetClassifiesUnknownTerminationWithoutLeakingRuntimeDetail
 					Name:         "app",
 					ContainerID:  "containerd://runtime-id",
 					RestartCount: 0,
-					State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-						Reason: "ContainerStatusUnknown",
-					}},
+					State:        corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{Reason: "ContainerStatusUnknown"}},
 				}},
 			},
 		},
@@ -33,8 +31,7 @@ func TestObserveLogTargetClassifiesUnknownTerminationWithoutLeakingRuntimeDetail
 	got := observeLogTarget(target)
 	testkit.Requiref(t, !(got.PodPhase != "Failed" || got.ContainerState != "terminated" || !got.StatusUnknown ||
 		!got.ContainerIDPresent || got.FinishedAtPresent || got.RestartCount != 0), "unexpected lifecycle classification: %+v", got)
-	raw, err := json.Marshal(got)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(got))(t)
 	testkit.Requiref(t, !(strings.Contains(string(raw), "runtime-id") || strings.Contains(string(raw), "ContainerStatusUnknown")), "lifecycle projection leaked runtime identifier or arbitrary status reason: %s", raw)
 }
 
@@ -44,14 +41,10 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 		pod: corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{UID: "pod-uid"},
 			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
-				Name:         "app",
-				ContainerID:  "containerd://current-id",
-				RestartCount: 2,
-				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-					ContainerID: "containerd://previous-id",
-					FinishedAt:  finished,
-					Reason:      "OOMKilled",
-				}},
+				Name:                 "app",
+				ContainerID:          "containerd://current-id",
+				RestartCount:         2,
+				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "containerd://previous-id", FinishedAt: finished, Reason: "OOMKilled"}},
 			}}},
 		},
 		container: "app",
@@ -63,13 +56,7 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 		lifecycle.RestartCount != 2), "unexpected previous-container lifecycle: %+v", lifecycle)
 
 	p := NewPipeline(Config{}, nil)
-	p.observeLogSource(logSourceObservation{
-		Identity:   "source",
-		Target:     lifecycle,
-		Outcome:    "open_error",
-		ErrorClass: "not_found",
-		ObservedAt: time.Now().UTC(),
-	})
+	p.observeLogSource(logSourceObservation{Identity: "source", Target: lifecycle, Outcome: "open_error", ErrorClass: "not_found", ObservedAt: time.Now().UTC()})
 	p.observeLogSource(logSourceObservation{
 		Identity:   "source",
 		Target:     logTargetObservation{PodPhase: "Running", ContainerState: "running"},
@@ -78,8 +65,7 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 		GapReason:  "retention_window",
 		ObservedAt: time.Now().UTC(),
 	})
-	value, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	value := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	snapshot := value.(map[string]any)
 	row := snapshot["sources"].([]logSourceObservation)[0]
 	testkit.Requiref(t, row.LastErrorTarget == lifecycle, "error lifecycle was not retained: %+v", row.LastErrorTarget)

@@ -23,27 +23,19 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	foreign := mustCreateTenant(t, s, "another tenant")
 	project := mustCreateProject(t, s, foreign.ID, "other images", "")
 	foreignRef := "registry.push.example/fugue-apps/other:current"
-	other, err := s.CreateImportedApp(foreign.ID, project.ID, "other", "", model.AppSpec{Image: foreignRef, Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: foreignRef}, model.AppRoute{})
-	mustNoErr(t, err)
+	other := testkit.Must(s.CreateImportedApp(foreign.ID, project.ID, "other", "", model.AppSpec{Image: foreignRef, Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: foreignRef}, model.AppRoute{}))(t)
 	now := time.Now().UTC().Add(-10 * time.Second)
 	for i, entry := range []struct {
 		app model.App
 		ref string
 	}{{app, currentRef}, {other, foreignRef}} {
 		observed := now.Add(time.Duration(i) * time.Second)
-		if _, err := s.UpsertImageLocation(model.ImageLocation{TenantID: entry.app.TenantID, AppID: entry.app.ID, ImageRef: entry.ref, Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NodeID: "worker", Status: model.ImageLocationStatusPresent, LastSeenAt: &observed, SizeBytes: int64(100 + i)}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.UpsertImageLocation(model.ImageLocation{TenantID: entry.app.TenantID, AppID: entry.app.ID, ImageRef: entry.ref, Digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", NodeID: "worker", Status: model.ImageLocationStatusPresent, LastSeenAt: &observed, SizeBytes: int64(100 + i)})))
 	}
-	principals := []model.Principal{
-		{TenantID: tenant.ID},
-		{TenantID: foreign.ID},
-		{Scopes: map[string]struct{}{"platform.admin": {}}},
-	}
+	principals := []model.Principal{{TenantID: tenant.ID}, {TenantID: foreign.ID}, {Scopes: map[string]struct{}{"platform.admin": {}}}}
 	baseline := make(map[appimages.UsageScope]projectImageUsageResponse)
 	for _, principal := range principals {
-		response, err := server.loadProjectImageUsageResponse(context.Background(), principal)
-		mustNoErr(t, err)
+		response := testkit.Must(server.loadProjectImageUsageResponse(context.Background(), principal))(t)
 		baseline[projectImageUsageCacheKey(principal)] = response
 	}
 	mustNoErr(t, server.refreshDistributedProjectImageUsageSnapshots(context.Background()))

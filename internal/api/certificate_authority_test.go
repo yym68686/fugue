@@ -40,9 +40,7 @@ func TestHostedZoneRequiresIndependentOwnership(t *testing.T) {
 	s, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	_, key := mustCreateAPIKey(t, s, app.TenantID, "workspace", []string{"dns.read", "dns.write"})
 	now := time.Now().UTC()
-	if _, err := s.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.8", Healthy: true, Status: model.EdgeHealthHealthy, LastSeenAt: &now}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.8", Healthy: true, Status: model.EdgeHealthHealthy, LastSeenAt: &now})))
 	seedVerifiedDNSDelegationFixture(t, server, "example.test")
 	name := "claimed.example.test"
 	r := performJSONRequest(t, server, http.MethodPost, "/v1/dns/zones", key, map[string]string{"zone_name": name})

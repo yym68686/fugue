@@ -50,9 +50,7 @@ func TestDNSRouteReferencesCompileLeasedAliasesAndPlatformOwners(t *testing.T) {
 		replay, err := Compile(r)
 		testkit.Require(t, !(err != nil || !reflect.DeepEqual(result.DNSArtifact.Content, replay.DNSArtifact.Content)), "reference order changed output", err)
 		r.Intent.Routes[0].UpstreamURL = "http://changed:8080"
-		if _, err := Compile(r); err == nil {
-			t.Fatal("changed referenced path reused old readiness")
-		}
+		testkit.WantErr(t, testkit.Err(Compile(r)), "changed referenced path reused old readiness")
 	}
 }
 
@@ -66,14 +64,10 @@ func TestDNSRouteReferencesCompileExplicitSameTenantPathOwners(t *testing.T) {
 		{Hostname: r.Intent.Routes[0].Hostname, PathPrefix: "/v1", AppID: "app-b"},
 	}
 	rebindPlacement(&r)
-	if _, err := Compile(r); err != nil {
-		t.Fatalf("explicit path ownership should compile: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(Compile(r)), "explicit path ownership should compile")
 	r.Intent.DNS[0].Route.Bindings[1].AppID = "app-c"
 	rebindPlacement(&r)
-	if _, err := Compile(r); err == nil {
-		t.Fatal("binding for a different route owner compiled")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(r)), "binding for a different route owner compiled")
 }
 
 func TestDNSRouteReferencesRejectMissingForeignAndConflictingInputs(t *testing.T) {
@@ -101,9 +95,7 @@ func TestDNSRouteReferencesRejectMissingForeignAndConflictingInputs(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			r := routeDNSFixture()
 			change(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("invalid route binding compiled")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "invalid route binding compiled")
 		})
 	}
 }
@@ -115,7 +107,5 @@ func TestDNSRouteNormalizationCopiesReferencesAndUnresolvedCannotServe(t *testin
 	testkit.Require(t, r.Intent.DNS[0].Route.Hostnames[0] != normalized.DNS[0].Route.Hostnames[0], "normalization shares references")
 	mustNoErr(t, ValidatePlatformIntent(r.Intent))
 	testkit.Require(t, ValidateDNSIntents(r.Intent.DNS) != nil, "unresolved route reference passed wire validation")
-	if _, err := ResolveDNSFlatten(r.Intent.DNS, r.RuntimeSnapshot, r.Policy); err == nil {
-		t.Fatal("flatten accepted unresolved route reference")
-	}
+	testkit.WantErr(t, testkit.Err(ResolveDNSFlatten(r.Intent.DNS, r.RuntimeSnapshot, r.Policy)), "flatten accepted unresolved route reference")
 }

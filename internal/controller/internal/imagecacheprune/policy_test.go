@@ -34,26 +34,16 @@ func TestAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
 	}
 	for _, reason := range []string{"deleted_image_generation", "stale_replica", "excess_replica"} {
 		plan := model.ImageCachePrunePlan{Candidates: []model.ImageCachePruneCandidate{{Reason: reason}}}
-		if unsafe := UnsafeDeleteReason(plan); unsafe != "" {
-			t.Fatalf("explicit removal reason %q was rejected as %q", reason, unsafe)
-		}
+		testkit.Equal(t, UnsafeDeleteReason(plan), "", "explicit removal reason")
 	}
-	mixed := DeleteCandidates([]model.ImageCachePruneCandidate{
-		{Reason: "missing_control_plane_image", Target: "unsafe"},
-		{Reason: "deleted_image_generation", Target: "safe"},
-	})
+	mixed := DeleteCandidates([]model.ImageCachePruneCandidate{{Reason: "missing_control_plane_image", Target: "unsafe"}, {Reason: "deleted_image_generation", Target: "safe"}})
 	testkit.Requiref(t, !(len(mixed) != 1 || mixed[0].Target != "safe"), "automatic delete filter did not preserve only the authorized target: %+v", mixed)
 }
 
 func TestNodePressureUsesAvailableCapacity(t *testing.T) {
 	t.Parallel()
 
-	node := model.ImageCacheNodeInventory{
-		FilesystemTotalBytes:  1_000,
-		FilesystemFreeBytes:   100,
-		FilesystemUsedPercent: 70,
-		Status:                "reported",
-	}
+	node := model.ImageCacheNodeInventory{FilesystemTotalBytes: 1_000, FilesystemFreeBytes: 100, FilesystemUsedPercent: 70, Status: "reported"}
 	testkit.Require(t, NodePressure(node), "expected 90% unavailable capacity to be treated as node pressure")
 }
 

@@ -113,11 +113,9 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	testkit.Requiref(t, !(retriedRecord != record || retriedDesired.RecordDigest != record.RecordDigest || retriedDesired.Generation != 4), "retried record=%+v desired=%+v", retriedRecord, retriedDesired)
 	executionMap, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), executionSnapshotName(key, 4), metav1.GetOptions{})
 	testkit.Requiref(t, !(err != nil || executionMap.Immutable == nil || !*executionMap.Immutable || executionMap.Data["record-digest"] != record.RecordDigest), "fresh execution snapshot=%+v err=%v", executionMap, err)
-	retriedSnapshot, err := store.Load(context.Background(), key)
-	mustNoErr(t, err)
+	retriedSnapshot := testkit.Must(store.Load(context.Background(), key))(t)
 	testkit.Requiref(t, !(retriedSnapshot.Bundle.Prepared.Prewrite.ResourceVersion != "11" || retriedSnapshot.Bundle.Prepared.PlanDigest == snapshot.Bundle.Prepared.PlanDigest), "fresh execution snapshot was not selected: %+v", retriedSnapshot.Bundle.Prepared)
-	immutableTarget, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{})
-	mustNoErr(t, err)
+	immutableTarget := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{}))(t)
 	var embedded declarativerelease.ExecutionPlan
 	if err := decodeStrict([]byte(immutableTarget.Data["execution-plan.json"]), &embedded); err != nil || embedded.Prewrite.ResourceVersion != "10" {
 		t.Fatalf("immutable target execution plan changed: %+v err=%v", embedded, err)
@@ -144,8 +142,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		Prepared: declarativerelease.ExecutionPlan{
 			Component: key.Component, ConfigSHA: targetSHA, DegradedPredecessor: true,
 			Forward: declarativerelease.TargetIdentity{ConfigSHA: targetSHA},
-			LKG: declarativerelease.TargetIdentity{Present: true, ConfigSHA: stableSHA, ManifestSHA: stableSHA,
-				OCIRevision: stableSHA, ImageRef: repository + "@" + imageDigest},
+			LKG:     declarativerelease.TargetIdentity{Present: true, ConfigSHA: stableSHA, ManifestSHA: stableSHA, OCIRevision: stableSHA, ImageRef: repository + "@" + imageDigest},
 		},
 		Release: declarativerelease.PlanRelease{
 			ComponentID: key.Component, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: stableSHA,
@@ -204,10 +201,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	localFenced := fenced
 	failedImageDigest := "sha256:" + strings.Repeat("e", 64)
 	bundle.Prepared.Forward.ImageRef = repository + "@" + failedImageDigest
-	localFenced.Record = ReleaseRecord{
-		Component: key.Component, Group: key.Group, ConfigSHA: targetSHA,
-		ImageDigest: failedImageDigest, RecordDigest: otherDigest,
-	}
+	localFenced.Record = ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: failedImageDigest, RecordDigest: otherDigest}
 	localFenced.PreviousStatus = &ReleaseStatus{
 		Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest,
 		TargetRecordDigest: otherDigest, LastSuccessfulLKG: testDigest,
@@ -215,10 +209,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 	}
 	bundle.Release.RetrySameLKG = false
 	bundle.Release.SupersedesFailedConfigSHA = targetSHA
-	bundle.Prepared.Prewrite = declarativerelease.Observation{
-		Present: true, ConfigSHA: targetSHA, ManifestSHA: targetSHA, OCIRevision: targetSHA,
-		ImageRef: bundle.Prepared.Forward.ImageRef,
-	}
+	bundle.Prepared.Prewrite = declarativerelease.Observation{Present: true, ConfigSHA: targetSHA, ManifestSHA: targetSHA, OCIRevision: targetSHA, ImageRef: bundle.Prepared.Forward.ImageRef}
 	testkit.Require(t, !(!fencedDesiredReplacementEligible(localFenced, bundle, record) || !publishDesiredEligible(localFenced, bundle, record)), "exact superseded local failure was rejected")
 	legacyConfigBundle := bundle
 	legacyConfigBundle.Prepared.Prewrite.ConfigSHA = strings.Repeat("3", 40)
@@ -418,8 +409,7 @@ func TestAdoptCurrentStableUsesMonitorAndDesiredResourceVersionCAS(t *testing.T)
 
 	next, err := store.AdoptCurrentStable(context.Background(), key, expected, "20", stable, monitor.RecordDigest)
 	testkit.Requiref(t, !(err != nil || next.RecordDigest != stable.RecordDigest || next.Generation != 8), "adopted=%+v err=%v", next, err)
-	stored, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
-	mustNoErr(t, err)
+	stored := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{}))(t)
 	var observed DesiredRelease
 	if err := decodeStrict([]byte(stored.Data["desired.json"]), &observed); err != nil || observed != next {
 		t.Fatalf("stored desired=%+v err=%v", observed, err)
@@ -443,8 +433,7 @@ func TestEdgeRouteRecoveryPublishAllowsExactDegradedPredecessor(t *testing.T) {
 	}
 	snapshot.Record.ConfigSHA = stableSHA
 	bundle := ExecutionBundle{
-		Prepared: declarativerelease.ExecutionPlan{Component: key.Component, ConfigSHA: targetSHA,
-			DegradedPredecessor: true, DegradedRoute: true},
+		Prepared: declarativerelease.ExecutionPlan{Component: key.Component, ConfigSHA: targetSHA, DegradedPredecessor: true, DegradedRoute: true},
 		Release: declarativerelease.PlanRelease{ComponentID: key.Component, SupersedesFailedConfigSHA: stableSHA,
 			Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de"}}},
 	}
@@ -562,16 +551,14 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			sealed, err := test.status.Seal()
-			mustNoErr(t, err)
+			sealed := testkit.Must(test.status.Seal())(t)
 			statusRaw, _ := declarativerelease.CanonicalJSON(sealed)
 			desiredRaw, _ := declarativerelease.CanonicalJSON(test.desired)
 			client := kubernetesfake.NewSimpleClientset(
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": string(statusRaw)}},
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": string(desiredRaw)}},
 			)
-			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
-			mustNoErr(t, err)
+			store := testkit.Must(NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}}))(t)
 			store.now = func() time.Time { return now }
 			got, waitErr := store.WaitForTerminal(context.Background(), key, candidate, time.Second)
 			if test.wantErr {
@@ -592,10 +579,7 @@ func TestWaitForTerminalDoesNotTreatInterruptedDeploymentAsSuccess(t *testing.T)
 	raw, err := declarativerelease.CanonicalJSON(interrupted)
 	mustNoErr(t, err)
 	const namespace = "fugue-system"
-	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace},
-		Data:       map[string]string{"status.json": string(raw)},
-	})
+	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace}, Data: map[string]string{"status.json": string(raw)}})
 	store, err := NewKubeStore(client, []TargetConfig{{Key: s.Key, Namespace: namespace, MonitorComponent: s.Key.Component, DependencyService: "test-service"}})
 	mustNoErr(t, err)
 	store.now = func() time.Time { return now }
@@ -642,8 +626,7 @@ func guardianStableFixture(t *testing.T, key Key, now time.Time) (map[string]str
 	terminal := declarativerelease.ExecutionResult{APIVersion: declarativerelease.ExecutionPlanAPIVersion, Kind: declarativerelease.ExecutionResultKind, Component: key.Component, ConfigSHA: stableSHA, ExecutionPlanDigest: prepared.PlanDigest, Status: "verified", Reason: "forward-verified", ForwardApplyCount: 1, Final: guardianObservation(stableTarget)}
 	terminalRaw, _ := declarativerelease.CanonicalJSON(terminal)
 	terminal.ReceiptDigest = digest(terminalRaw)
-	monitor, err := declarativerelease.NewMonitorRecord(plan, artifact, prepared, terminal, forward, lkg)
-	mustNoErr(t, err)
+	monitor := testkit.Must(declarativerelease.NewMonitorRecord(plan, artifact, prepared, terminal, forward, lkg))(t)
 	data := map[string]string{}
 	for name, value := range map[string]any{"release-plan.json": plan, "artifact-receipt.json": artifact, "execution-plan.json": prepared, "record.json": monitor, "terminal-result.json": terminal} {
 		raw, _ := declarativerelease.CanonicalJSON(value)
@@ -699,21 +682,19 @@ func guardianPlan(t *testing.T, baseSHA, headSHA string, release declarativerele
 
 func guardianArtifact(t *testing.T, plan declarativerelease.Plan, topDigest string) declarativerelease.ArtifactReceipt {
 	t.Helper()
-	receipt, err := declarativerelease.MaterializeArtifactReceipt(plan, plan.Releases[0].ComponentID, declarativerelease.RegistryVerification{
+	receipt := testkit.Must(declarativerelease.MaterializeArtifactReceipt(plan, plan.Releases[0].ComponentID, declarativerelease.RegistryVerification{
 		Image: "ghcr.io/example/edge-control@" + topDigest, IndexDigest: topDigest,
 		ManifestDigest: "sha256:" + strings.Repeat("4", 64), ConfigDigest: "sha256:" + strings.Repeat("5", 64),
 		OCIRevision: plan.HeadSHA, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return receipt
 }
 
 func guardianManifests(t *testing.T, plan declarativerelease.Plan, artifact declarativerelease.ArtifactReceipt) ([]byte, []byte) {
 	t.Helper()
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-de","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"Recreate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/edge-control:old","name":"edge-control"}]}}}}],"kind":"ComponentResourceSet"}`)
-	rendered, err := declarativerelease.RenderManifests(plan, plan.Releases[0].ComponentID, artifact, bytes.NewReader(manifest), bytes.NewReader(manifest))
-	mustNoErr(t, err)
+	rendered := testkit.Must(declarativerelease.RenderManifests(plan, plan.Releases[0].ComponentID, artifact, bytes.NewReader(manifest), bytes.NewReader(manifest)))(t)
 	return rendered.Forward, rendered.LKG
 }
 
@@ -743,17 +724,14 @@ func guardianObservation(target declarativerelease.TargetIdentity) declarativere
 
 func stableDataHealth(t *testing.T, data map[string]string) []declarativerelease.HealthProbe {
 	t.Helper()
-	plan, err := declarativerelease.DecodePlan(strings.NewReader(data["release-plan.json"]))
-	mustNoErr(t, err)
+	plan := testkit.Must(declarativerelease.DecodePlan(strings.NewReader(data["release-plan.json"])))(t)
 	return plan.Releases[0].Health
 }
 
 func TestCommittedReleaseTargetAliasRetainsEveryServingIdentity(t *testing.T) {
 	key := Key{Component: "edge-worker", Group: "group-a"}
-	canonical, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, testDigest, testDigest)
-	mustNoErr(t, err)
-	alias, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	mustNoErr(t, err)
+	canonical := testkit.Must(NewReleaseRecord(key, testSHA, testDigest, testDigest, testDigest, testDigest))(t)
+	alias := testkit.Must(NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest))(t)
 	testkit.Require(t, SameCommittedReleaseTarget(alias, canonical), "verified target with predecessor alias rejected")
 	for name, change := range map[string]func(*ReleaseRecord){
 		"component": func(r *ReleaseRecord) { r.Component = "foreign" },

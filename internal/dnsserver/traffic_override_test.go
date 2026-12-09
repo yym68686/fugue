@@ -21,10 +21,9 @@ import (
 )
 
 func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	mustNoErr(t, err)
+	publicKey, privateKey := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	now := time.Now().UTC()
-	override, err := trafficoverride.Sign(model.TrafficOverride{
+	override := testkit.Must(trafficoverride.Sign(model.TrafficOverride{
 		Hostname:           "app.example.com",
 		Generation:         1,
 		State:              model.TrafficOverrideStateStaged,
@@ -39,8 +38,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 		SignedAt:           now,
 		CreatedAt:          now,
 		UpdatedAt:          now,
-	}, base64.RawStdEncoding.EncodeToString(privateKey), "test-key-1")
-	mustNoErr(t, err)
+	}, base64.RawStdEncoding.EncodeToString(privateKey), "test-key-1"))(t)
 	feed := trafficOverrideFeedResponse{Feed: trafficOverrideFeed{
 		Schema:      trafficOverrideFeedSchema,
 		Generation:  1,
@@ -72,9 +70,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 	if got := service.overlayRecords("app.example.com", miekgdns.TypeA); len(got) != 1 || got[0].Values[0] != "192.0.2.10" {
 		t.Fatalf("expected cached overlay answer, got %+v", got)
 	}
-	if _, err := os.Stat(service.override.path); err != nil {
-		t.Fatalf("expected atomically activated cache: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(service.override.path)), "expected atomically activated cache")
 	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "temporary failure", http.StatusServiceUnavailable)
 	})

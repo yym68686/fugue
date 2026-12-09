@@ -24,8 +24,7 @@ func TestAppReleaseWorkloadBindingPostgres(t *testing.T) {
 	mustNoErr(t, schemamigrate.MigrateAppReleaseWorkload(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "revision", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "revision", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "revision", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}}))(t)
 	testAppReleaseWorkloadBinding(t, s, app)
 }
 
@@ -52,18 +51,12 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 		case "stale":
 			expected.UpdatedAt = expected.UpdatedAt.Add(-1)
 		}
-		if _, err := s.BindAppReleaseWorkload(context.Background(), expected, w); err == nil {
-			t.Fatal("invalid bind accepted", field)
-		}
+		testkit.WantErr(t, testkit.Err(s.BindAppReleaseWorkload(context.Background(), expected, w)), "invalid bind accepted", field)
 	}
 	injected := release
 	injected.RevisionWorkload = &workload
-	if _, err := s.UpdateAppRelease(injected); err == nil {
-		t.Fatal("ordinary update bound a workload")
-	}
-	if _, err := s.CreateAppRelease(injected); err == nil {
-		t.Fatal("ordinary create bound a workload")
-	}
+	testkit.WantErr(t, testkit.Err(s.UpdateAppRelease(injected)), "ordinary update bound a workload")
+	testkit.WantErr(t, testkit.Err(s.CreateAppRelease(injected)), "ordinary create bound a workload")
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
 	for _, uid := range []string{"first", "second"} {
@@ -108,14 +101,10 @@ func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 	copy := identity
 	copy.DeploymentUID = "replacement"
 	bad.RevisionWorkload = &copy
-	if _, err := s.UpdateAppRelease(bad); err == nil {
-		t.Fatal("binding replaced by status update")
-	}
+	testkit.WantErr(t, testkit.Err(s.UpdateAppRelease(bad)), "binding replaced by status update")
 	bad = updated
 	bad.TenantID = "other"
-	if _, err := s.UpdateAppRelease(bad); err == nil {
-		t.Fatal("binding moved to another tenant")
-	}
+	testkit.WantErr(t, testkit.Err(s.UpdateAppRelease(bad)), "binding moved to another tenant")
 	for _, field := range []string{"source", "image", "runtime", "snapshot", "missing_snapshot"} {
 		bad = updated
 		// Also exercise an old writer that does not know the binding column.

@@ -25,19 +25,8 @@ func TestSchemaMigratorHasIndependentMinimalImage(t *testing.T) {
 	} {
 		testkit.Requiref(t, strings.Contains(dockerfile, want), "schema migrator Dockerfile missing %q:\n%s", want, dockerfile)
 	}
-	for _, forbidden := range []string{
-		"fugue-api",
-		"fugue-controller",
-		"internal/store",
-		"COPY internal ./internal",
-		"kubectl",
-		"helm",
-		"ENTRYPOINT [\"/bin/",
-		"CMD ",
-	} {
+	for _, forbidden := range []string{"fugue-api", "fugue-controller", "internal/store", "COPY internal ./internal", "kubectl", "helm", "ENTRYPOINT [\"/bin/", "CMD "} {
 		testkit.Requiref(t, !strings.Contains(dockerfile, forbidden), "schema migrator Dockerfile contains forbidden capability %q:\n%s", forbidden, dockerfile)
 	}
-	if got := strings.Count(dockerfile, "COPY --from=build"); got != 2 {
-		t.Fatalf("runtime image copy count = %d, want binary plus CA bundle", got)
-	}
+	testkit.Equal(t, strings.Count(dockerfile, "COPY --from=build"), 2, "runtime image copy count")
 }

@@ -41,21 +41,13 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 	addr := strings.TrimPrefix(server.URL, "https://")
 	got, err := fetchCourierCapsule(t.Context(), clientTLS, b, addr)
 	testkit.Requiref(t, !(err != nil || !bytes.Equal(raw, got)), "exact courier failed: %v", err)
-	if _, err := fetchCourierCapsule(t.Context(), clientTLS, logCheckpointSeedBinding{
-		LeaseUID: b.LeaseUID, ResourceVersion: b.ResourceVersion + "-other", Pointer: b.Pointer, NodeName: b.NodeName, NodeUID: b.NodeUID,
-	}, addr); err == nil {
-		t.Fatal("courier returned a different capsule")
-	}
+	testkit.WantErr(t, testkit.Err(fetchCourierCapsule(t.Context(), clientTLS, logCheckpointSeedBinding{LeaseUID: b.LeaseUID, ResourceVersion: b.ResourceVersion + "-other", Pointer: b.Pointer, NodeName: b.NodeName, NodeUID: b.NodeUID}, addr)), "courier returned a different capsule")
 	foreign, err := configs[2].config(false)
 	mustNoErr(t, err)
-	if _, err := fetchCourierCapsule(t.Context(), foreign, b, addr); err == nil {
-		t.Fatal("courier accepted a different client with a signed leaf")
-	}
+	testkit.WantErr(t, testkit.Err(fetchCourierCapsule(t.Context(), foreign, b, addr)), "courier accepted a different client with a signed leaf")
 	withoutCert := clientTLS.Clone()
 	withoutCert.Certificates = nil
-	if _, err := fetchCourierCapsule(t.Context(), withoutCert, b, addr); err == nil {
-		t.Fatal("courier accepted a client without a certificate")
-	}
+	testkit.WantErr(t, testkit.Err(fetchCourierCapsule(t.Context(), withoutCert, b, addr)), "courier accepted a client without a certificate")
 	var followed atomic.Int32
 	redirect := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/unexpected" {
@@ -100,14 +92,11 @@ func courierFixtureTLS(t *testing.T, now time.Time) []LogCheckpointCourierTLS {
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	const serverName, clientName = "sender.fixture.test", "receiver.fixture.test"
 	build := func(sn int64, name, peer string, usage x509.ExtKeyUsage) LogCheckpointCourierTLS {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		mustNoErr(t, err)
+		key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 		leaf := base(sn)
 		leaf.DNSNames, leaf.ExtKeyUsage, leaf.KeyUsage = []string{name}, []x509.ExtKeyUsage{usage}, x509.KeyUsageDigitalSignature
-		cert, err := x509.CreateCertificate(rand.Reader, &leaf, &ca, key.Public(), caKey)
-		mustNoErr(t, err)
-		material, err := x509.MarshalPKCS8PrivateKey(key)
-		mustNoErr(t, err)
+		cert := testkit.Must(x509.CreateCertificate(rand.Reader, &leaf, &ca, key.Public(), caKey))(t)
+		material := testkit.Must(x509.MarshalPKCS8PrivateKey(key))(t)
 		dir := t.TempDir()
 		for path, data := range map[string][]byte{
 			"tls.crt":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}),

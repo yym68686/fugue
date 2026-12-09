@@ -93,9 +93,7 @@ func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
 	client, helper = net.Pipe()
 	defer client.Close()
 	go func() { done <- ServeBoundHelper(ctx, helper, &target) }()
-	if _, err := PrepareHelper(client, target); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(PrepareHelper(client, target)))
 	invocation.Target.ContainerID = "replacement"
 	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
 		t.Fatal("changed target was accepted")

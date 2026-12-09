@@ -20,12 +20,7 @@ import (
 func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID:        "app_123",
-		TenantID:  "tenant_123",
-		ProjectID: "project_123",
-		Name:      "demo-app",
-	}
+	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "demo-app"}
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	var state struct {
 		sync.Mutex
@@ -109,10 +104,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 				policies = append(policies, *state.policy)
 			}
 			state.Unlock()
-			_ = json.NewEncoder(w).Encode(model.AutomationPolicyListResponse{
-				Policies:    policies,
-				GeneratedAt: now,
-			})
+			_ = json.NewEncoder(w).Encode(model.AutomationPolicyListResponse{Policies: policies, GeneratedAt: now})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/automations/automation_policy_123":
 			state.Lock()
@@ -191,10 +183,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 			}
 			removed := *state.policy
 			state.policy = nil
-			_ = json.NewEncoder(w).Encode(model.DeleteAutomationPolicyResponse{
-				Deleted: true,
-				Policy:  removed,
-			})
+			_ = json.NewEncoder(w).Encode(model.DeleteAutomationPolicyResponse{Deleted: true, Policy: removed})
 
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
@@ -230,12 +219,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
 	mustNoErr(t, err)
-	for _, want := range []string{
-		"request_metric=http_status",
-		"request_window=3m",
-		"request_status_codes=502,504",
-		"action_contract=app.restart",
-	} {
+	for _, want := range []string{"request_metric=http_status", "request_window=3m", "request_status_codes=502,504", "action_contract=app.restart"} {
 		testkit.Requiref(t, strings.Contains(showOutput, want), "show output missing %q: %q", want, showOutput)
 	}
 
@@ -266,12 +250,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	testkit.Requiref(t, state.putCount == 2, "stale update was retried: put_count=%d", state.putCount)
 	state.Unlock()
 
-	deleteOutput, err := runAutomationCommand(
-		server.URL,
-		"automation", "delete", "automation_policy_123",
-		"--generation", "2",
-	)
-	mustNoErr(t, err)
+	deleteOutput := testkit.Must(runAutomationCommand(server.URL, "automation", "delete", "automation_policy_123", "--generation", "2"))(t)
 	testkit.Requiref(t, !(!strings.Contains(deleteOutput, "deleted=true") ||
 		!strings.Contains(deleteOutput, "generation=2")), "unexpected delete output %q", deleteOutput)
 }
@@ -329,9 +308,7 @@ func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want)), "expected error containing %q, got %v", test.want, err)
 		})
 	}
-	if got := requests.Load(); got != 2 {
-		t.Fatalf("only create app lookups should have reached the server, got %d requests", got)
-	}
+	testkit.Equal(t, requests.Load(), 2, "only create app lookups should have reached the server, got")
 }
 
 func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
@@ -341,35 +318,26 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 		time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC),
 		model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123"},
 		model.CreateAutomationPolicyRequest{
-			Name: "recovery",
-			Kind: model.AutomationPolicyKindAppRecovery,
-			Scope: model.AutomationScope{
-				Type: model.AutomationScopeApp,
-				ID:   "app_123",
-			},
-			Mode: model.GatePolicyModeDisabled,
-			Rules: []model.AutomationRuleInput{
-				automationCLIRuleInput("gateway"),
-				automationCLIRuleInput("worker"),
-			},
+			Name:  "recovery",
+			Kind:  model.AutomationPolicyKindAppRecovery,
+			Scope: model.AutomationScope{Type: model.AutomationScopeApp, ID: "app_123"},
+			Mode:  model.GatePolicyModeDisabled,
+			Rules: []model.AutomationRuleInput{automationCLIRuleInput("gateway"), automationCLIRuleInput("worker")},
 		},
 	)
-	rules, err := automationRuleInputsFromPolicy(policy)
-	mustNoErr(t, err)
+	rules := testkit.Must(automationRuleInputsFromPolicy(policy))(t)
 	if _, err := selectAutomationRule(rules, ""); err == nil ||
 		!strings.Contains(err.Error(), "--rule-id is required") {
 		t.Fatalf("expected ambiguous rule error, got %v", err)
 	}
-	index, err := selectAutomationRule(rules, "worker")
-	mustNoErr(t, err)
+	index := testkit.Must(selectAutomationRule(rules, "worker"))(t)
 	testkit.Requiref(t, index == 1, "expected worker index 1, got %d", index)
 }
 
 func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	t.Parallel()
 
-	output, err := runAutomationCommand("", "automation", "--help")
-	mustNoErr(t, err)
+	output := testkit.Must(runAutomationCommand("", "automation", "--help"))(t)
 	for _, want := range []string{
 		`fugue automation create my-app --name "API unavailable recovery"`,
 		"fugue automation update automation_policy_123 --generation 1 --mode shadow",
@@ -377,8 +345,7 @@ func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(output, want), "help output missing %q: %q", want, output)
 	}
 
-	deleteHelp, err := runAutomationCommand("", "automation", "delete", "--help")
-	mustNoErr(t, err)
+	deleteHelp := testkit.Must(runAutomationCommand("", "automation", "delete", "--help"))(t)
 	testkit.Requiref(t, strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2"), "delete help omits CAS generation: %q", deleteHelp)
 }
 
@@ -389,11 +356,7 @@ func automationCLITestPolicy(
 ) model.AutomationPolicy {
 	rules := make([]model.AutomationRule, 0, len(request.Rules))
 	for _, input := range request.Rules {
-		requiredEvidence := append([]string{
-			"app_readiness",
-			"app_request_outcomes",
-			"app_revision",
-		}, input.Trigger.RequiredEvidence...)
+		requiredEvidence := append([]string{"app_readiness", "app_request_outcomes", "app_revision"}, input.Trigger.RequiredEvidence...)
 		requiredEvidence = uniqueSortedAutomationTestStrings(requiredEvidence)
 		rules = append(rules, model.AutomationRule{
 			ID:          input.ID,
@@ -407,10 +370,7 @@ func automationCLITestPolicy(
 				MinimumSamples:        input.Trigger.MinimumSamples,
 				MinimumFailureDomains: input.Trigger.MinimumFailureDomains,
 			},
-			Action: model.AutomationAction{
-				Type:       input.Action.Type,
-				Parameters: cloneStringMap(input.Action.Parameters),
-			},
+			Action: model.AutomationAction{Type: input.Action.Type, Parameters: cloneStringMap(input.Action.Parameters)},
 			Safety: model.AutomationSafetyPolicy{
 				ActionContractID:       "app.restart",
 				GatePolicyID:           "automation.app-restart",
@@ -449,13 +409,9 @@ func automationCLIRuleInput(id string) model.AutomationRuleInput {
 	return model.AutomationRuleInput{
 		ID: id,
 		Trigger: model.AutomationTriggerInput{
-			Type:   model.AutomationTriggerRequestMetric,
-			Source: automationRequestOutcomeSource,
-			RequestMetric: &model.AutomationRequestMetricSelector{
-				Metric:      automationHTTPStatusMetric,
-				Window:      "2m",
-				StatusCodes: []int{503, 504},
-			},
+			Type:                  model.AutomationTriggerRequestMetric,
+			Source:                automationRequestOutcomeSource,
+			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: automationHTTPStatusMetric, Window: "2m", StatusCodes: []int{503, 504}},
 			MinimumSamples:        3,
 			MinimumFailureDomains: 1,
 		},
@@ -465,12 +421,7 @@ func automationCLIRuleInput(id string) model.AutomationRuleInput {
 
 func assertAutomationMutationOmitsServerSafety(t *testing.T, raw []byte) {
 	t.Helper()
-	for _, forbidden := range [][]byte{
-		[]byte(`"safety"`),
-		[]byte(`"invariant_id"`),
-		[]byte(`"gate_policy_id"`),
-		[]byte(`"action_contract_id"`),
-	} {
+	for _, forbidden := range [][]byte{[]byte(`"safety"`), []byte(`"invariant_id"`), []byte(`"gate_policy_id"`), []byte(`"action_contract_id"`)} {
 		testkit.Checkf(t, !bytes.Contains(raw, forbidden), "mutation body contains server-owned field %s: %s", forbidden, raw)
 	}
 }

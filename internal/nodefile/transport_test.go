@@ -34,15 +34,13 @@ func fileTLSFixture(t *testing.T) (*x509.CertPool, func(int64, string, x509.ExtK
 	roots.AddCert(certCA)
 	issue := func(serial int64, name string, use x509.ExtKeyUsage) tls.Certificate {
 		t.Helper()
-		public, key, err := ed25519.GenerateKey(rand.Reader)
-		testkit.NoErr(t, err)
+		public, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 		template := &x509.Certificate{
 			SerialNumber: big.NewInt(serial), DNSNames: []string{name},
 			NotBefore: ca.NotBefore, NotAfter: ca.NotAfter,
 			KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use},
 		}
-		raw, err := x509.CreateCertificate(rand.Reader, template, certCA, public, caKey)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(x509.CreateCertificate(rand.Reader, template, certCA, public, caKey))(t)
 		return tls.Certificate{Certificate: [][]byte{raw}, PrivateKey: key}
 	}
 	return roots, issue
@@ -85,15 +83,11 @@ func TestNodeFileTransportVerifiesBothPeerIdentities(t *testing.T) {
 		{"exact peers", node, valid, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			client, err := NewFileClient(listener.Addr().String(), tc.target, &tls.Config{
-				RootCAs: roots, Certificates: []tls.Certificate{tc.cert},
-			})
+			client, err := NewFileClient(listener.Addr().String(), tc.target, &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{tc.cert}})
 			testkit.NoErr(t, err)
 			got, err := client.Execute(t.Context(), input)
 			testkit.Requiref(t, !(!errors.Is(err, tc.want) || tc.want != nil && len(got) != 0 || tc.want == nil && string(got) != "accepted receipt"), "unexpected receipt %q or error %v", got, err)
 		})
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("executor dispatched %d times", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 1, "executor dispatched %d times", calls.Load())
 }

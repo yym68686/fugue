@@ -25,8 +25,7 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
-		out, err := exec.Command("git", args...).CombinedOutput()
-		mustNoErr(t, err)
+		out := testkit.Must(exec.Command("git", args...).CombinedOutput())(t)
 		return strings.TrimSpace(string(out))
 	}
 	write := func(dir, content string) {

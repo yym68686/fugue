@@ -147,8 +147,7 @@ func TestCommittedRecoveryResumesExactVerifiedMonitorBeforeDesiredCAS(t *testing
 	bundle := ExecutionBundle{Prepared: prepared, Files: files, Release: release}
 	bundle.Release.Delivery = &declarativerelease.Delivery{Writer: "guardian", Group: key.Group}
 	bundle.Release.Transition = &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "group-a"}}
-	record, err := NewReleaseRecord(key, bundle.Prepared.ConfigSHA, artifact.TopDigest, bundle.Prepared.Forward.ManifestDigest, otherDigest, canonical.HealthContractDigest)
-	mustNoErr(t, err)
+	record := testkit.Must(NewReleaseRecord(key, bundle.Prepared.ConfigSHA, artifact.TopDigest, bundle.Prepared.Forward.ManifestDigest, otherDigest, canonical.HealthContractDigest))(t)
 	s := Snapshot{Key: key, Managed: true, Record: record, Bundle: bundle, CurrentMonitorData: data, CurrentRecordDigest: canonical.RecordDigest, LastSuccessfulLKG: canonical.RecordDigest, Desired: DesiredRelease{Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest}, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)}
 	testkit.Require(t, CommittedMonitorRecoveryEligible(s), "exact persisted monitor cannot finish Desired CAS")
 	s.CurrentRecordDigest = record.RecordDigest

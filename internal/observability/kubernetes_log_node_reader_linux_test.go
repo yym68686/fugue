@@ -26,13 +26,11 @@ func newNodeReaderFixture(t *testing.T) (*nodeLogReader, kubernetesLogTarget, st
 	target := kubernetesLogTarget{pod: corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "fixture-ns", Name: "fixture-pod", UID: "fixture-uid"},
 		Spec:       corev1.PodSpec{NodeName: "fixture-node"},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", RestartCount: 1,
-			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}}},
+		Status:     corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "app", RestartCount: 1, LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}}},
 	}, container: "app"}
 	dir := filepath.Join(root, "fixture-ns_fixture-pod_fixture-uid", "app")
 	mustNoErr(t, os.MkdirAll(dir, 0700))
-	reader, err := newNodeLogReader(root, "fixture-node")
-	mustNoErr(t, err)
+	reader := testkit.Must(newNodeLogReader(root, "fixture-node"))(t)
 	t.Cleanup(func() { _ = reader.Close() })
 	return reader, target, dir
 }
@@ -55,10 +53,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 	foreign := *target.pod.DeepCopy()
 	foreign.Spec.NodeName = "other-node"
 	var discovery, payload atomic.Int32
-	c, pipeline := coverageCollector(t, Config{
-		Enabled: true, KubernetesLogNodeName: target.pod.Spec.NodeName,
-		KubernetesLogNamespaces: []string{target.pod.Namespace}, QueueSize: 32,
-	}, func(w http.ResponseWriter, r *http.Request) {
+	c, pipeline := coverageCollector(t, Config{Enabled: true, KubernetesLogNodeName: target.pod.Spec.NodeName, KubernetesLogNamespaces: []string{target.pod.Namespace}, QueueSize: 32}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/namespaces/"+target.pod.Namespace+"/pods" {
 			payload.Add(1)
 			http.Error(w, "API log endpoint not allowed", http.StatusForbidden)
@@ -73,10 +68,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 			<-r.Context().Done()
 			return
 		}
-		_ = json.NewEncoder(w).Encode(corev1.PodList{
-			ListMeta: metav1.ListMeta{ResourceVersion: "101"},
-			Items:    []corev1.Pod{target.pod, foreign},
-		})
+		_ = json.NewEncoder(w).Encode(corev1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "101"}, Items: []corev1.Pod{target.pod, foreign}})
 	})
 	c.nodeReader, c.deliveries = reader, &logDeliveryTracker{}
 	c.checkpoint = &logCheckpoint{requireReceiver: true}
@@ -150,16 +142,12 @@ func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 	testkit.Require(t, !(err != nil || z.Close() != nil || file.Close() != nil), "failed to write fixture archive")
 	read := func(target kubernetesLogTarget) string {
 		t.Helper()
-		stream, err := reader.open(t.Context(), target, 1024)
-		mustNoErr(t, err)
+		stream := testkit.Must(reader.open(t.Context(), target, 1024))(t)
 		defer stream.Close()
-		body, err := io.ReadAll(stream)
-		mustNoErr(t, err)
+		body := testkit.Must(io.ReadAll(stream))(t)
 		return string(body)
 	}
-	if got := read(target); got != "2026-01-01T00:00:00Z rotated-tail\n2026-01-01T00:00:02Z now\n" {
-		t.Fatalf("missed or reordered rotation and CRI stream fragments: %q", got)
-	}
+	testkit.Equal(t, read(target), "2026-01-01T00:00:00Z rotated-tail\n2026-01-01T00:00:02Z now\n", "missed or reordered rotation and CRI stream fragments")
 	target.previous = true
 	if got := read(target); !strings.HasSuffix(got, " previous\n") || strings.Contains(got, "now") {
 		t.Fatalf("previous restart has incorrect contents: %q", got)
@@ -201,9 +189,7 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 	testkit.Require(t, !(p.kubernetesLogLocalLines.Load() != 1 || p.kubernetesLogAPILines.Load() != 1), "transport counters do not distinguish local and remote admissions")
 	mustNoErr(t, os.Remove(filepath.Join(dir, "1.log")))
 	c.collectOnce(t.Context())
-	if unexpectedReads.Load() != 0 || remoteReads.Load() < 1 || p.kubernetesLogSelectedTargets.Load() != 2 {
-		t.Fatalf("local fallback or remote coverage regression: unexpected=%d remote=%d", unexpectedReads.Load(), remoteReads.Load())
-	}
+	testkit.Requiref(t, !(unexpectedReads.Load() != 0 || remoteReads.Load() < 1 || p.kubernetesLogSelectedTargets.Load() != 2), "local fallback or remote coverage regression: unexpected=%d remote=%d", unexpectedReads.Load(), remoteReads.Load())
 }
 
 func TestNodeLogDoesNotFollowSymlinksOrOpenNonRegularLogFiles(t *testing.T) {

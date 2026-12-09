@@ -21,8 +21,7 @@ import (
 
 func bootstrapJSON(t *testing.T, obj any) string {
 	t.Helper()
-	raw, err := json.Marshal(obj)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(obj))(t)
 	return string(raw)
 }
 
@@ -124,8 +123,7 @@ func TestOrphanPostgresNeverInitializedPausesOnlyExactUnscheduledInitDB(t *testi
 			writes := 0
 			c := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPatch && req.URL.Path == postgresJobPath(ns, f.name) {
-					next, err := patchBootstrapFixture(t, req, f.job)
-					mustNoErr(t, err)
+					next := testkit.Must(patchBootstrapFixture(t, req, f.job))(t)
 					f.job = next
 					writes++
 					return okJSONResponse("{}"), nil
@@ -161,22 +159,16 @@ func TestOrphanPostgresNeverInitializedPausesOnlyExactUnscheduledInitDB(t *testi
 			status, err := reconcile()
 			switch scenario {
 			case "safe":
-				if err != nil || writes != 1 || status[0].Phase == model.ManagedPostgresRuntimePhaseSuspended || pgretire.Object(f.job["spec"])["suspend"] != true {
-					t.Fatalf("requested pause is not yet observed: writes=%d status=%+v err=%v", writes, status, err)
-				}
+				testkit.Requiref(t, !(err != nil || writes != 1 || status[0].Phase == model.ManagedPostgresRuntimePhaseSuspended || pgretire.Object(f.job["spec"])["suspend"] != true), "requested pause is not yet observed: writes=%d status=%+v err=%v", writes, status, err)
 				f.settle(t)
 				for i := 0; i < 2; i++ {
 					status, err = reconcile()
 					testkit.Requiref(t, !(err != nil || writes != 1 || status[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || !strings.Contains(status[0].Message, "unbound storage claim retained")), "pause did not settle idempotently: writes=%d status=%+v err=%v", writes, status, err)
 				}
 			case "resumed":
-				if err != nil || writes != 1 || pgretire.Object(f.job["spec"])["suspend"] != false {
-					t.Fatalf("Fugue-owned hold did not release: writes=%d err=%v", writes, err)
-				}
+				testkit.Requiref(t, !(err != nil || writes != 1 || pgretire.Object(f.job["spec"])["suspend"] != false), "Fugue-owned hold did not release: writes=%d err=%v", writes, err)
 			default:
-				if writes != 0 || (len(status) != 0 && status[0].Phase == model.ManagedPostgresRuntimePhaseSuspended) {
-					t.Fatalf("unsafe suspension for %s: writes=%d status=%+v err=%v", scenario, writes, status, err)
-				}
+				testkit.Requiref(t, !(writes != 0 || (len(status) != 0 && status[0].Phase == model.ManagedPostgresRuntimePhaseSuspended)), "unsafe suspension for %s: writes=%d status=%+v err=%v", scenario, writes, status, err)
 			}
 		})
 	}

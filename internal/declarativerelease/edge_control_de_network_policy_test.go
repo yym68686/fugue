@@ -9,11 +9,9 @@ import (
 )
 
 func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
-	registryFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	mustNoErr(t, err)
+	registryFile := testkit.Must(os.Open("../../deploy/releases/edge-groups.json"))(t)
 	defer registryFile.Close()
-	registry, err := DecodeEdgeGroupRegistry(registryFile)
-	mustNoErr(t, err)
+	registry := testkit.Must(DecodeEdgeGroupRegistry(registryFile))(t)
 	var de, us *EdgeGroup
 	for index := range registry.Groups {
 		switch registry.Groups[index].ID {
@@ -55,9 +53,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	workerRule := map[string]any{
 		"from": []any{map[string]any{
 			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-			"podSelector": map[string]any{"matchLabels": map[string]any{
-				"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": de.Control.ManifestVariables["GROUP_ID"],
-			}},
+			"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-control-client": "true", "fugue.io/edge-group-id": de.Control.ManifestVariables["GROUP_ID"]}},
 		}},
 		"ports": []any{map[string]any{"port": float64(8443), "protocol": "TCP"}},
 	}
@@ -74,11 +70,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 			stripWorkerTLSProjection(t, pod, basePod, "edge-control-de", "r3")
 			container := pod["containers"].([]any)[0].(map[string]any)
 			env := container["env"].([]any)
-			if !reflect.DeepEqual(env[len(env)-1], map[string]any{
-				"name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP", "value": "10.43.125.37",
-			}) {
-				t.Fatal("DE must use the verified API TLS ClusterIP without changing its server name")
-			}
+			testkit.Require(t, reflect.DeepEqual(env[len(env)-1], map[string]any{"name": "FUGUE_EDGE_CONTROL_ROUTE_INTENT_BOOTSTRAP_IP", "value": "10.43.125.37"}), "DE must use the verified API TLS ClusterIP without changing its server name")
 			compressionEntries := 0
 			for _, raw := range env {
 				entry := raw.(map[string]any)
@@ -88,30 +80,22 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 				testkit.Require(t, reflect.DeepEqual(entry, map[string]any{"name": "FUGUE_EDGE_CONTROL_COMPRESS_STATE_WRITES", "value": "true"}), "DE must preserve the authority ledger using the bounded compressed format")
 				compressionEntries++
 			}
-			if compressionEntries != 1 {
-				t.Fatalf("DE compressed state writes declarations=%d, want 1", compressionEntries)
-			}
+			testkit.Requiref(t, compressionEntries == 1, "DE compressed state writes declarations=%d, want 1", compressionEntries)
 		case "Service":
 			spec := item["spec"].(map[string]any)
 			ports := spec["ports"].([]any)
 			workerPort := map[string]any{"name": "worker-tls", "port": json.Number("8443"), "protocol": "TCP", "targetPort": "worker-tls"}
-			if len(ports) != 2 || !reflect.DeepEqual(ports[1], workerPort) {
-				t.Fatalf("DE requires a dedicated Worker TLS port: %v", ports)
-			}
+			testkit.Requiref(t, !(len(ports) != 2 || !reflect.DeepEqual(ports[1], workerPort)), "DE requires a dedicated Worker TLS port: %v", ports)
 			spec["ports"] = ports[:1]
-			if !equalCanonicalJSON(item, baseItems[i]) {
-				t.Fatal("DE original Service or selector changed")
-			}
+			testkit.Require(t, equalCanonicalJSON(item, baseItems[i]), "DE original Service or selector changed")
 		}
 	}
 }
 
 func materializedNetworkPolicyIngress(t *testing.T, path string, variables map[string]string) []any {
 	t.Helper()
-	raw, err := os.ReadFile("../../" + path)
-	mustNoErr(t, err)
-	raw, err = MaterializeManifestTemplate(raw, variables)
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../" + path))(t)
+	raw = testkit.Must(MaterializeManifestTemplate(raw, variables))(t)
 	var set struct {
 		Items []map[string]any `json:"items"`
 	}

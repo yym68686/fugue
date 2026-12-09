@@ -18,8 +18,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 	f := newManagedPostgresResizeExecutorFixture(t)
 	f.snapshot.Cluster.Status.SystemID = "current-system"
 	o := f.snapshot.Observation
-	target, err := managedPostgresLiveResourceSpec(o.DesiredResources)
-	mustNoErr(t, err)
+	target := testkit.Must(managedPostgresLiveResourceSpec(o.DesiredResources))(t)
 	for _, name := range []string{"explicit", "legacy cpu", "legacy memory", "wrong cluster", "wrong system", "missing identity", "same pod", "wrong target"} {
 		t.Run(name, func(t *testing.T) {
 			const previousPodUID = "old-primary"
@@ -69,9 +68,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 			state := newStoreTestDatabase(t, "")
 			tenant := mustCreateTenant(t, state, "runtime restore")
 			project := mustCreateProject(t, state, tenant.ID, "test", "")
-			if _, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20})))
 			bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, CPULimitMilliCores: 200, MemoryLimitMebibytes: 1536}
 			app, err := state.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
 				Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
@@ -103,23 +100,18 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 				DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}},
 			})
 			mustNoErr(t, err)
-			if _, err := state.CompleteManagedOperation(resize.ID, "", "verified"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.CompleteManagedOperation(resize.ID, "", "verified")))
 			app, err = state.GetApp(app.ID)
 			mustNoErr(t, err)
 			targetKube, err := managedPostgresKubeResources(target)
 			mustNoErr(t, err)
 			if name != "unproven" {
-				if _, err := state.RecordOperationEvidence(model.OperationEvidence{
+				testkit.NoErr(t, testkit.Err(state.RecordOperationEvidence(model.OperationEvidence{
 					TenantID: tenant.ID, AppID: app.ID, OperationID: resize.ID, Type: model.OperationEvidenceTypePostgresResizeVerified,
 					SubjectKind: "Pod", SubjectNamespace: ns, SubjectName: o.PodName, SubjectUID: "previous-pod",
 					PayloadVersion: managedPostgresResizeEvidencePayloadVersion,
-					Payload: map[string]any{"cluster_name": cluster, "cluster_uid": "cluster-uid", "system_id": "system-id",
-						"pod_uid": "previous-pod", "resources": targetKube},
-				}); err != nil {
-					t.Fatal(err)
-				}
+					Payload:        map[string]any{"cluster_name": cluster, "cluster_uid": "cluster-uid", "system_id": "system-id", "pod_uid": "previous-pod", "resources": targetKube},
+				})))
 			}
 			switch name {
 			case "foreign drift":

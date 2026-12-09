@@ -96,9 +96,8 @@ func TestVerifyCommittedDeploymentRequiresExactSuccessorAndFreshOwnership(t *tes
 func TestCommittedGuardianCandidateFenceRequiresExactPublishedFailure(t *testing.T) {
 	key := releaseguardian.Key{Component: "edge-worker-de", Group: "de"}
 	stableDigest := "sha256:" + strings.Repeat("1", 64)
-	candidate, err := releaseguardian.NewReleaseRecord(key, strings.Repeat("2", 40), "sha256:"+strings.Repeat("3", 64),
-		"sha256:"+strings.Repeat("4", 64), stableDigest, "sha256:"+strings.Repeat("5", 64))
-	testkit.NoErr(t, err)
+	candidate := testkit.Must(releaseguardian.NewReleaseRecord(key, strings.Repeat("2", 40), "sha256:"+strings.Repeat("3", 64),
+		"sha256:"+strings.Repeat("4", 64), stableDigest, "sha256:"+strings.Repeat("5", 64)))(t)
 	snapshot := releaseguardian.Snapshot{
 		Key: key, Record: candidate, Managed: true, CurrentRecordDigest: stableDigest, LastSuccessfulLKG: stableDigest,
 		Desired: releaseguardian.DesiredRelease{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.DesiredReleaseKind,

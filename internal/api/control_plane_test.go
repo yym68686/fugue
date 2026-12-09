@@ -23,58 +23,29 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name": "fugue-fugue-api",
-							"labels": map[string]any{
-								"app.kubernetes.io/component": "api",
-								"app.kubernetes.io/instance":  "fugue",
-							},
-						},
+						"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}},
 						"spec": map[string]any{
 							"replicas": 2,
 							"template": map[string]any{
-								"spec": map[string]any{
-									"containers": []map[string]any{
-										{
-											"name":  "api",
-											"image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158",
-										},
-									},
-								},
+								"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
 							},
 						},
-						"status": map[string]any{
-							"readyReplicas":     2,
-							"updatedReplicas":   2,
-							"availableReplicas": 2,
-						},
+						"status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 					},
 					{
 						"metadata": map[string]any{
-							"name": "fugue-fugue-controller",
-							"labels": map[string]any{
-								"app.kubernetes.io/component": "controller",
-								"app.kubernetes.io/instance":  "fugue",
-							},
+							"name":   "fugue-fugue-controller",
+							"labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"},
 						},
 						"spec": map[string]any{
 							"replicas": 2,
 							"template": map[string]any{
 								"spec": map[string]any{
-									"containers": []map[string]any{
-										{
-											"name":  "controller",
-											"image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158",
-										},
-									},
+									"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
 								},
 							},
 						},
-						"status": map[string]any{
-							"readyReplicas":     2,
-							"updatedReplicas":   2,
-							"availableReplicas": 2,
-						},
+						"status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 					},
 				},
 			})
@@ -85,21 +56,12 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 					"items": []map[string]any{
 						{
 							"metadata": map[string]any{
-								"namespace": "fugue-system",
-								"name":      "fugue-shared-workspace-provisioner-abc",
-								"labels": map[string]any{
-									"app.kubernetes.io/component": "shared-workspace-provisioner",
-									"app.kubernetes.io/instance":  "fugue",
-								},
-								"ownerReferences": []map[string]any{
-									{"kind": "ReplicaSet", "name": "fugue-shared-workspace-provisioner"},
-								},
+								"namespace":       "fugue-system",
+								"name":            "fugue-shared-workspace-provisioner-abc",
+								"labels":          map[string]any{"app.kubernetes.io/component": "shared-workspace-provisioner", "app.kubernetes.io/instance": "fugue"},
+								"ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "fugue-shared-workspace-provisioner"}},
 							},
-							"status": map[string]any{
-								"phase":   "Pending",
-								"reason":  "Unschedulable",
-								"message": "0/3 nodes are available",
-							},
+							"status": map[string]any{"phase": "Pending", "reason": "Unschedulable", "message": "0/3 nodes are available"},
 						},
 					},
 				})
@@ -107,28 +69,15 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
 						{
-							"metadata": map[string]any{
-								"name":              "fugue-fugue-api-abc",
-								"creationTimestamp": "2026-04-14T00:00:00Z",
-							},
+							"metadata": map[string]any{"name": "fugue-fugue-api-abc", "creationTimestamp": "2026-04-14T00:00:00Z"},
 							"spec": map[string]any{
-								"nodeName": "gcp2",
-								"containers": []map[string]any{
-									{
-										"name":  "api",
-										"image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158",
-									},
-								},
+								"nodeName":   "gcp2",
+								"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
 							},
 							"status": map[string]any{
-								"phase":     "Running",
-								"startTime": "2026-04-14T00:00:05Z",
-								"containerStatuses": []map[string]any{
-									{
-										"name":  "api",
-										"ready": true,
-									},
-								},
+								"phase":             "Running",
+								"startTime":         "2026-04-14T00:00:05Z",
+								"containerStatuses": []map[string]any{{"name": "api", "ready": true}},
 							},
 						},
 					},
@@ -137,28 +86,15 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
 						{
-							"metadata": map[string]any{
-								"name":              "fugue-fugue-controller-xyz",
-								"creationTimestamp": "2026-04-14T00:00:00Z",
-							},
+							"metadata": map[string]any{"name": "fugue-fugue-controller-xyz", "creationTimestamp": "2026-04-14T00:00:00Z"},
 							"spec": map[string]any{
-								"nodeName": "gcp3",
-								"containers": []map[string]any{
-									{
-										"name":  "controller",
-										"image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158",
-									},
-								},
+								"nodeName":   "gcp3",
+								"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
 							},
 							"status": map[string]any{
-								"phase":     "Running",
-								"startTime": "2026-04-14T00:00:06Z",
-								"containerStatuses": []map[string]any{
-									{
-										"name":  "controller",
-										"ready": true,
-									},
-								},
+								"phase":             "Running",
+								"startTime":         "2026-04-14T00:00:06Z",
+								"containerStatuses": []map[string]any{{"name": "controller", "ready": true}},
 							},
 						},
 					},
@@ -172,16 +108,9 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	}))
 	defer kubeServer.Close()
 
-	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
-		ControlPlaneNamespace:       "fugue-system",
-		ControlPlaneReleaseInstance: "fugue",
-	})
+	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/cluster/control-plane", nil)
@@ -208,12 +137,8 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	if len(response.ControlPlane.Components[1].ObservedPods) != 1 {
 		t.Fatalf("expected controller observed pods, got %+v", response.ControlPlane.Components[1].ObservedPods)
 	}
-	if response.ControlPlane.Components[0].Status != controlPlaneStatusReady {
-		t.Fatalf("expected api status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[0].Status)
-	}
-	if response.ControlPlane.Components[1].Status != controlPlaneStatusReady {
-		t.Fatalf("expected controller status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[1].Status)
-	}
+	testkit.Requiref(t, response.ControlPlane.Components[0].Status == controlPlaneStatusReady, "expected api status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[0].Status)
+	testkit.Requiref(t, response.ControlPlane.Components[1].Status == controlPlaneStatusReady, "expected controller status %q, got %q", controlPlaneStatusReady, response.ControlPlane.Components[1].Status)
 	testkit.Requiref(t, !(len(response.ControlPlane.Warnings) != 1 || response.ControlPlane.Warnings[0].Name != "fugue-shared-workspace-provisioner"), "expected non-core pending pod warning, got %+v", response.ControlPlane.Warnings)
 }
 
@@ -225,9 +150,7 @@ func TestGetControlPlaneStatusRequiresPlatformAdmin(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Control Plane Tenant")
 	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"project.write"})
 
-	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
-		ControlPlaneNamespace: "fugue-system",
-	})
+	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	req := httptest.NewRequest(http.MethodGet, "/v1/cluster/control-plane", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()

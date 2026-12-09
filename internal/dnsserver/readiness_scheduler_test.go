@@ -114,9 +114,7 @@ func TestDNSReadinessBlackholeDoesNotStarveHealthyRoutes(t *testing.T) {
 		healthy.Add(1)
 		return routeprobe.Proof{}, errors.New("synthetic route rejection")
 	})
-	if healthy.Load() != 500 || peak.Load() > 8 || time.Since(started) >= 30*time.Second {
-		t.Fatalf("healthy routes starved: completed=%d peak=%d duration=%s", healthy.Load(), peak.Load(), time.Since(started))
-	}
+	testkit.Requiref(t, !(healthy.Load() != 500 || peak.Load() > 8 || time.Since(started) >= 30*time.Second), "healthy routes starved: completed=%d peak=%d duration=%s", healthy.Load(), peak.Load(), time.Since(started))
 	for _, fact := range facts[171:] {
 		testkit.Require(t, !(fact.Reason != "probe_failed" || fact.Ready), "route observation missing or fabricated", fact)
 	}
@@ -152,9 +150,7 @@ func TestDNSReadinessPartialTimeoutsDoNotStarveAnotherTarget(t *testing.T) {
 		}
 		return routeprobe.Proof{}, routeprobe.ErrUnavailable
 	})
-	if healthy.Load() != 6 || slow.Load() < 3 || time.Since(started) >= 3*time.Second {
-		t.Fatal("partially responsive target monopolized observation window", healthy.Load(), slow.Load(), time.Since(started))
-	}
+	testkit.Require(t, !(healthy.Load() != 6 || slow.Load() < 3 || time.Since(started) >= 3*time.Second), "partially responsive target monopolized observation window", healthy.Load(), slow.Load(), time.Since(started))
 }
 
 func TestDNSReadinessReusesCapacityAfterAnotherTargetCompletes(t *testing.T) {
@@ -280,10 +276,7 @@ func TestDNSProbeSweepDeadlineDoesNotEraseLiveRecoveryHistory(t *testing.T) {
 }
 
 func TestDNSReadinessRenewsBeforeMeasuredSweepGap(t *testing.T) {
-	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{
-		{ID: "unobserved", Hostname: "new", Address: "192.0.2.1"},
-		{ID: "serving", Hostname: "serving", Address: "192.0.2.1"},
-	}}
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "unobserved", Hostname: "new", Address: "192.0.2.1"}, {ID: "serving", Hostname: "serving", Address: "192.0.2.1"}}}
 	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, FactFreshnessSeconds: 120, MaxConcurrency: 1}
 	scheduler := &dnsReadinessScheduler{}
 	checked := time.Now().UTC()
@@ -404,14 +397,8 @@ func TestDNSReadinessRefreshesProofNearExpiryBeforeUnobservedRoutes(t *testing.T
 		Plan   *platformconfig.DNSReadinessPlan
 		Policy *platformconfig.DNSReadinessPolicy
 	}{scheduler.scope, plan, policy})
-	scheduler.attempts = map[string]time.Time{
-		"primary":     started.Add(-110 * time.Second),
-		"comfortable": started.Add(-20 * time.Second),
-	}
-	scheduler.expires = map[string]time.Time{
-		"primary":     started.Add(10 * time.Second),
-		"comfortable": started.Add(10 * time.Minute),
-	}
+	scheduler.attempts = map[string]time.Time{"primary": started.Add(-110 * time.Second), "comfortable": started.Add(-20 * time.Second)}
+	scheduler.expires = map[string]time.Time{"primary": started.Add(10 * time.Second), "comfortable": started.Add(10 * time.Minute)}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	first := ""
@@ -437,8 +424,7 @@ func TestDNSReadinessReportsBudgetExhaustionAndBindsEveryFactToSweep(t *testing.
 		<-ctx.Done()
 		return routeprobe.Proof{}, ctx.Err()
 	})
-	raw, err := os.ReadFile(path + ".probe-observations.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(path + ".probe-observations.json"))(t)
 	var observations []struct {
 		ObservationID   string `json:"observation_id"`
 		BudgetExhausted bool   `json:"budget_exhausted"`

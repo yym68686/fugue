@@ -27,10 +27,9 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 	refs := []inputarchive.HotReference{}
 	for _, scope := range []string{"scope-neutral-a", "scope-neutral-b"} {
 		id := "parent-" + scope
-		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
+		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: id, Content: map[string]any{"artifact_ids": []string{"child-" + scope}},
-			Metadata: map[string]string{"policy_generation": "shared-policy-generation"}})
-		mustNoErr(t, err)
+			Metadata: map[string]string{"policy_generation": "shared-policy-generation"}}))(t)
 		refs = append(refs, inputarchive.HotReference{Kind: "artifact", ID: a.ID})
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -74,17 +73,13 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 		if i%2 == 1 {
 			kind = "caddy_route_config"
 		}
-		if _, err := db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at)
- VALUES($1,$2,$3,'shared-generation','validated',$4,now(),now())`, id, kind, scope, "sha256:"+strings.Repeat("a", 64)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at)
+ VALUES($1,$2,$3,'shared-generation','validated',$4,now(),now())`, id, kind, scope, "sha256:"+strings.Repeat("a", 64))))
 		// A repeated generation must retain both declared edges, and every
 		// candidate/serving/LKG/pinned/rollback slot keeps its original scope.
-		if _, err := db.Exec(`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,
  candidate_generation,serving_unverified_generation,verified_lkg_generation,pinned_rollback_generation,rollback_target_generation,released_at,created_at,updated_at)
- VALUES($1,$2,$3,$4,'shared-generation','stable','superseded','shared-generation','serving','lkg','pinned','rollback',now(),now(),now())`, fmt.Sprintf("release-ledger-%d", i), id, kind, scope); err != nil {
-			t.Fatal(err)
-		}
+ VALUES($1,$2,$3,$4,'shared-generation','stable','superseded','shared-generation','serving','lkg','pinned','rollback',now(),now(),now())`, fmt.Sprintf("release-ledger-%d", i), id, kind, scope)))
 		refs = append(refs, inputarchive.HotReference{Kind: "generation", ID: "shared-generation", ArtifactKind: kind, ScopeKey: scope},
 			inputarchive.HotReference{Kind: "release", ID: fmt.Sprintf("release-ledger-%d", i)})
 	}
@@ -98,12 +93,8 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 	testkit.Require(t, !(err != nil || len(batch) != len(refs) || batchQueries.queries != 2), "32 scoped identities must use two complete ledger reads", len(batch), batchQueries.queries, err)
 	// A concurrent ledger replacement must remain invisible to all subsequent
 	// reads from this exact RR snapshot, including the batch/single comparison.
-	if _, err = db.Exec(`UPDATE fugue_platform_artifacts SET content_hash=$1 WHERE id='artifact-ledger-0'`, "sha256:"+strings.Repeat("b", 64)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(`UPDATE fugue_platform_artifact_releases SET pinned_rollback_generation='replacement' WHERE id='release-ledger-0'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifacts SET content_hash=$1 WHERE id='artifact-ledger-0'`, "sha256:"+strings.Repeat("b", 64))))
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifact_releases SET pinned_rollback_generation='replacement' WHERE id='release-ledger-0'`)))
 	singleQueries := &hotInventoryQueryCounter{inputQueryer: tx}
 	start = time.Now()
 	for i, ref := range refs {
@@ -129,13 +120,7 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 	if got, err := resolveCompilerInputHotBatch(t.Context(), tx, missing); err != nil || len(got) != 0 {
 		t.Fatal("batch invented missing or cross-scope ledger identities", got, err)
 	}
-	if _, err = tx.Exec(`SET LOCAL statement_timeout='1ms'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(`SELECT pg_sleep(0.02)`); err == nil {
-		t.Fatal("transaction abort was not exercised")
-	}
-	if _, err = resolveCompilerInputHotBatch(t.Context(), tx, refs); err == nil {
-		t.Fatal("failed ledger batch was misreported as missing identities")
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`SET LOCAL statement_timeout='1ms'`)))
+	testkit.WantErr(t, testkit.Err(tx.Exec(`SELECT pg_sleep(0.02)`)), "transaction abort was not exercised")
+	testkit.WantErr(t, testkit.Err(resolveCompilerInputHotBatch(t.Context(), tx, refs)), "failed ledger batch was misreported as missing identities")
 }

@@ -99,9 +99,7 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 	}
 	unrecovered := errors.New("signed recovery not reached")
 	err = worker.observeShadowDNSRouteSources(t.Context(), client, id, candidate, payload, probe, func(dnsServingPayload, []dnsReadinessFact) error { return unrecovered })
-	if !errors.Is(err, unrecovered) || reads.Load() != 2 || bodies.Load() != 1 || probes.Load() == 0 {
-		t.Fatalf("first sweep: %v; reads=%d bodies=%d probes=%d", err, reads.Load(), bodies.Load(), probes.Load())
-	}
+	testkit.Requiref(t, !(!errors.Is(err, unrecovered) || reads.Load() != 2 || bodies.Load() != 1 || probes.Load() == 0), "first sweep: %v; reads=%d bodies=%d probes=%d", err, reads.Load(), bodies.Load(), probes.Load())
 	cursor := worker.Config.CachePath + ".platform-source-cursor.json"
 	if _, err := os.Stat(cursor); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("unrecovered shadow wrote cursor", err)
@@ -168,9 +166,7 @@ func TestIsolatedDNSShadowDefersOnlyAfterExactServingAdvance(t *testing.T) {
 			parent.platformServing.Store(&dnsServingState{record: dnsServingCheckpoint{Positive: true, Candidate: candidate}})
 			worker := &Service{shadowValidationParent: parent}
 			got := worker.dnsShadowAlreadyAdvanced(t.Context(), platformconsumer.Client{BaseURL: server.URL}, platformconsumer.Identity{Token: "fixture"}, shadow)
-			if got != tc.deferProbe || checks.Load() != tc.checks {
-				t.Fatalf("defer=%v checks=%d, want defer=%v checks=%d", got, checks.Load(), tc.deferProbe, tc.checks)
-			}
+			testkit.Requiref(t, !(got != tc.deferProbe || checks.Load() != tc.checks), "defer=%v checks=%d, want defer=%v checks=%d", got, checks.Load(), tc.deferProbe, tc.checks)
 		})
 	}
 }
@@ -195,9 +191,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 		case "/v1/platform-state/consumers/identity":
 			json.NewEncoder(w).Encode(map[string]any{"token": "scoped", "expires_at": time.Now().Add(time.Minute), "component": "dns-server", "node_id": "dns-a", "authority_id": "cell-dns", "consumer_id": "dns-server:cell-dns:dns-a", "scope_key": assignment.ScopeKey, "artifact_kinds": []string{assignment.ArtifactKind}})
 		case "/v1/platform-state/consumers/assignment":
-			if r.URL.Query().Get("serving_only") == "true" {
-				t.Error("shadow read serving assignment")
-			}
+			testkit.Check(t, r.URL.Query().Get("serving_only") != "true", "shadow read serving assignment")
 			json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{assignment}})
 		case "/v1/platform-state/consumers/artifacts/dns-child":
 			json.NewEncoder(w).Encode(dnsPlatformCandidate{Artifact: c.DNSArtifact, Assignment: assignment, Release: release})
@@ -210,9 +204,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 				w.WriteHeader(400)
 				return
 			}
-			if h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "old-serving" || h.Sequence <= sequence.Load() {
-				t.Error("shadow rewrote serving or replayed cursor")
-			}
+			testkit.Check(t, !(h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "old-serving" || h.Sequence <= sequence.Load()), "shadow rewrote serving or replayed cursor")
 			sequence.Store(h.Sequence)
 			reports.Add(1)
 			observed <- struct{}{}
@@ -253,9 +245,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 		t.Fatal("serving synchronization blocked shadow")
 	}
 	s.platformConsumerMu.Unlock()
-	if reports.Load() != 1 || s.Status().PlatformCandidate.State != "shadow_verified" {
-		t.Fatal("successor not verified", s.Status().PlatformCandidate)
-	}
+	testkit.Require(t, !(reports.Load() != 1 || s.Status().PlatformCandidate.State != "shadow_verified"), "successor not verified", s.Status().PlatformCandidate)
 	before := s.platformServing.Load()
 	rejected.Store(true)
 	s.syncIsolatedDNSShadowOnce(context.Background(), worker)
@@ -263,9 +253,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 	rejected.Store(false)
 	restarted := s.newIsolatedDNSShadowValidator()
 	s.syncIsolatedDNSShadowOnce(context.Background(), restarted)
-	if reports.Load() != 3 || s.Status().PlatformCandidate.State != "shadow_verified" {
-		t.Fatal("shadow cursor did not survive restart", s.Status().PlatformCandidate)
-	}
+	testkit.Require(t, !(reports.Load() != 3 || s.Status().PlatformCandidate.State != "shadow_verified"), "shadow cursor did not survive restart", s.Status().PlatformCandidate)
 	for len(observed) > 0 {
 		<-observed
 	}

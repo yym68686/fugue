@@ -45,9 +45,7 @@ func compareHandoffFields(t testing.TB, content map[string]any) {
 		}
 		want, wantErr := handoffDecodedFields(full, source)
 		got, gotErr := handoffDecodedFields(projected, source)
-		if fmt.Sprint(wantErr) != fmt.Sprint(gotErr) || !reflect.DeepEqual(want, got) {
-			t.Fatalf("handoff decode changed: source=%t full=%v projected=%v equal=%t", source, wantErr, gotErr, reflect.DeepEqual(want, got))
-		}
+		testkit.Requiref(t, !(fmt.Sprint(wantErr) != fmt.Sprint(gotErr) || !reflect.DeepEqual(want, got)), "handoff decode changed: source=%t full=%v projected=%v equal=%t", source, wantErr, gotErr, reflect.DeepEqual(want, got))
 	}
 }
 
@@ -110,8 +108,7 @@ func TestDNSHandoffFieldsOwnDecodedUnknownBehavior(t *testing.T) {
 		"ignored":        strings.Repeat("x", 256<<10),
 	}
 	before, _ := json.Marshal(content)
-	raw, err := marshalDNSHandoffFields(content, false)
-	mustNoErr(t, err)
+	raw := testkit.Must(marshalDNSHandoffFields(content, false))(t)
 	var result map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &result))
 	result["policy"].(map[string]any)["future_behavior"].(map[string]any)["enabled"] = false
@@ -128,10 +125,7 @@ func TestDNSHandoffDocumentsPreserveNodeBehaviorAndOwnership(t *testing.T) {
 			"dns_authorities":     []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}},
 			"dns_client_policies": []any{map[string]any{"node_id": "first"}, map[string]any{"node_id": "second"}},
 		},
-		"consumer_views": []any{
-			map[string]any{"node_id": "first", "edge_group_id": "legacy"},
-			map[string]any{"node_id": "second", "edge_group_id": "legacy"},
-		},
+		"consumer_views": []any{map[string]any{"node_id": "first", "edge_group_id": "legacy"}, map[string]any{"node_id": "second", "edge_group_id": "legacy"}},
 		"query_views": []any{
 			map[string]any{"node_id": "first", "edge_group_id": "legacy", "records": []any{
 				map[string]any{"name": "second.example.test", "future": []any{"one", "two"}},
@@ -161,9 +155,7 @@ func TestDNSHandoffDocumentsPreserveNodeBehaviorAndOwnership(t *testing.T) {
 func TestDNSHandoffDocumentsKeepCustomEncoderOrder(t *testing.T) {
 	calls := 0
 	plain := model.PlatformArtifact{Content: map[string]any{}}
-	custom := model.PlatformArtifact{Content: map[string]any{
-		"ignored": countedHandoffJSON{json.RawMessage("invalid"), &calls},
-	}}
+	custom := model.PlatformArtifact{Content: map[string]any{"ignored": countedHandoffJSON{json.RawMessage("invalid"), &calls}}}
 	for _, pair := range [][2]model.PlatformArtifact{{plain, custom}, {custom, plain}} {
 		if _, _, ok := decodeDNSHandoffDocumentsOnce(pair[0], pair[1]); ok || calls != 0 {
 			t.Fatalf("reusable decode evaluated a custom encoder, calls=%d", calls)

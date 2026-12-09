@@ -27,9 +27,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	mustNoErr(t, err)
 	defer db.Close()
 	schema := fmt.Sprintf("lifecycle_test_%d", time.Now().UnixNano())
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE SCHEMA "+schema)))
 	defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
 	query := u.Query()
 	query.Set("search_path", schema)
@@ -67,32 +65,23 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(all) != 30001), "retention history truncated: %d %v", len(all), err)
 	allElapsed := time.Since(started)
 	testkit.Require(t, reflect.DeepEqual(all[0], active[0]), "old active lifecycle changed between projections")
-	encoded, err := json.Marshal(all)
-	mustNoErr(t, err)
+	encoded := testkit.Must(json.Marshal(all))(t)
 	testkit.Require(t, !strings.Contains(string(encoded), "payload "), "lifecycle result contains deployment files")
 	// Database privileges make payload independence a hard invariant, rather
 	// than relying only on a wall-clock performance assertion.
 	role := schema + "_reader"
-	if _, err := db.Exec("CREATE ROLE " + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE ROLE "+role)))
 	defer func() {
 		_, _ = isolated.Exec("RESET ROLE")
 		_, _ = db.Exec("DROP OWNED BY " + role)
 		_, _ = db.Exec("DROP ROLE " + role)
 	}()
-	if _, err := db.Exec("GRANT USAGE ON SCHEMA " + schema + " TO " + role + "; GRANT SELECT (id,app_id,type,status,created_at,started_at,completed_at) ON " + schema + ".fugue_operations TO " + role); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := isolated.Exec("SET ROLE " + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+schema+" TO "+role+"; GRANT SELECT (id,app_id,type,status,created_at,started_at,completed_at) ON "+schema+".fugue_operations TO "+role)))
+	testkit.NoErr(t, testkit.Err(isolated.Exec("SET ROLE "+role)))
 	if _, err := s.ListOperations("", true); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Fatalf("old reader did not require payload privileges: %v", err)
 	}
-	if _, err := s.ListActiveOperationLifecycles(); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ListActiveOperationLifecycles()))
 	if got, err := s.ListOperationLifecycles(); err != nil || len(got) != len(all) {
 		t.Fatalf("retention reader depended on payloads: %d %v", len(got), err)
 	}

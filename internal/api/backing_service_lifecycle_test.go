@@ -44,8 +44,7 @@ func TestSuspendBackingServiceQueuesOperationWithoutPersistingDesiredStateEarly(
 		t.Fatalf("accepted response must project suspending phase, got %+v", payload.BackingService.RuntimeStatus)
 	}
 
-	persisted, err := stateStore.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(stateStore.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.Suspended {
 		t.Fatalf("desired state must not persist before controller verification, got %+v", persisted.Spec.Postgres)
 	}
@@ -56,18 +55,9 @@ func TestResumeBackingServiceQueuesOperationAndProjectsResumingState(t *testing.
 	t.Parallel()
 
 	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
-	suspend, err := stateStore.CreateOperation(model.Operation{
-		TenantID:  app.TenantID,
-		Type:      model.OperationTypeDatabaseSuspend,
-		AppID:     app.ID,
-		ServiceID: service.ID,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperation(suspend.ID, "", "suspended for resume test"); err != nil {
-		t.Fatalf("complete setup suspend operation: %v", err)
-	}
-	service, err = stateStore.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	suspend := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: service.ID}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(suspend.ID, "", "suspended for resume test")), "complete setup suspend operation")
+	service = testkit.Must(stateStore.GetBackingService(service.ID))(t)
 
 	response := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resume", apiKey, nil, http.StatusAccepted)
 	var payload struct {
@@ -82,8 +72,7 @@ func TestResumeBackingServiceQueuesOperationAndProjectsResumingState(t *testing.
 	if payload.BackingService.RuntimeStatus == nil || payload.BackingService.RuntimeStatus.Phase != model.ManagedPostgresRuntimePhaseResuming {
 		t.Fatalf("accepted response must project resuming phase, got %+v", payload.BackingService.RuntimeStatus)
 	}
-	persisted, err := stateStore.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(stateStore.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || !persisted.Spec.Postgres.Suspended {
 		t.Fatalf("resume must not persist before controller verification, got %+v", persisted.Spec.Postgres)
 	}
@@ -97,20 +86,14 @@ func TestSuspendBackingServiceRejectsRunningOwnerWithoutBinding(t *testing.T) {
 		if binding.ServiceID != service.ID {
 			continue
 		}
-		if _, err := stateStore.UnbindBackingService(binding.ID); err != nil {
-			t.Fatalf("remove owner binding: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(stateStore.UnbindBackingService(binding.ID)), "remove owner binding")
 	}
-	app, err := stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Require(t, !app.HasServiceBinding(service.ID), "test setup still has a service binding")
 
 	response := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/suspend", apiKey, nil, http.StatusConflict)
-	if !strings.Contains(response.Body.String(), "stop every app") {
-		t.Fatalf("expected actionable running-app rejection, got %s", response.Body.String())
-	}
-	operations, err := stateStore.ListOperations(app.TenantID, false)
-	mustNoErr(t, err)
+	testkit.Requiref(t, strings.Contains(response.Body.String(), "stop every app"), "expected actionable running-app rejection, got %s", response.Body.String())
+	operations := testkit.Must(stateStore.ListOperations(app.TenantID, false))(t)
 	testkit.Requiref(t, len(operations) == 0, "unsafe suspend must not queue an operation, got %+v", operations)
 	assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.suspend", "rejected_bound_app_running")
 }
@@ -157,8 +140,7 @@ func TestBackingServiceLifecycleRetryReusesSameOperationAndOppositeConflicts(t *
 	}
 	mustDecodeJSON(t, retry, &retryPayload)
 	testkit.Requiref(t, retryPayload.Operation.ID == firstPayload.Operation.ID, "expected retry to reuse operation %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
-	operations, err := stateStore.ListOperations(app.TenantID, false)
-	mustNoErr(t, err)
+	operations := testkit.Must(stateStore.ListOperations(app.TenantID, false))(t)
 	activeLifecycleCount := 0
 	for _, operation := range operations {
 		if operation.ServiceID == service.ID && operation.Type == model.OperationTypeDatabaseSuspend &&
@@ -178,12 +160,8 @@ func TestBackingServiceLifecycleConvergenceMatchesControllerReadiness(t *testing
 	t.Parallel()
 
 	service := model.BackingService{
-		Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Instances: 3}},
-		RuntimeStatus: &model.BackingServiceRuntimeStatus{
-			Phase:            model.ManagedPostgresRuntimePhaseActive,
-			ReadyInstances:   1,
-			DesiredInstances: 3,
-		},
+		Spec:          model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Instances: 3}},
+		RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: model.ManagedPostgresRuntimePhaseActive, ReadyInstances: 1, DesiredInstances: 3},
 	}
 	testkit.Require(t, backingServiceLifecycleConverged(service, false), "primary-ready active service must be considered converged while replicas recover")
 	service.Spec.Postgres.Suspended = true
@@ -214,8 +192,7 @@ func TestBackingServiceGetOverlaysObservedRuntimeStatus(t *testing.T) {
 	if payload.BackingService.RuntimeStatus == nil || payload.BackingService.RuntimeStatus.Phase != model.ManagedPostgresRuntimePhaseSuspended {
 		t.Fatalf("expected observed suspended runtime status, got %+v", payload.BackingService.RuntimeStatus)
 	}
-	persisted, err := server.store.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(server.store.GetBackingService(service.ID))(t)
 	if persisted.RuntimeStatus != nil {
 		t.Fatalf("observed runtime status must not be persisted, got %+v", persisted.RuntimeStatus)
 	}
@@ -253,33 +230,17 @@ func TestBackingServiceLifecycleRefreshesStaleTransitionToTerminal(t *testing.T)
 			if !test.suspended {
 				completeManagedPostgresLifecycleForTest(t, stateStore, app, service, model.OperationTypeDatabaseResume)
 			}
-			service, err := stateStore.GetBackingService(service.ID)
-			mustNoErr(t, err)
-			cacheManagedPostgresStatus(server, app.ID, runtime.ManagedBackingServiceStatus{
-				ServiceID:        service.ID,
-				Phase:            test.transitionalPhase,
-				ReadyInstances:   0,
-				DesiredInstances: 1,
-			})
+			service = testkit.Must(stateStore.GetBackingService(service.ID))(t)
+			cacheManagedPostgresStatus(server, app.ID, runtime.ManagedBackingServiceStatus{ServiceID: service.ID, Phase: test.transitionalPhase, ReadyInstances: 0, DesiredInstances: 1})
 			installManagedAppInventoryServer(t, server, []runtime.ManagedAppObject{{
 				APIVersion: runtime.ManagedAppAPIVersion,
 				Kind:       runtime.ManagedAppKind,
-				Spec: runtime.ManagedAppSpec{
-					AppID:     app.ID,
-					TenantID:  app.TenantID,
-					ProjectID: app.ProjectID,
-					Name:      app.Name,
-				},
+				Spec:       runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Name: app.Name},
 				Status: runtime.ManagedAppStatus{
 					Phase:           runtime.ManagedAppPhaseDisabled,
 					DesiredReplicas: 0,
 					ReadyReplicas:   0,
-					BackingServices: []runtime.ManagedBackingServiceStatus{{
-						ServiceID:        service.ID,
-						Phase:            test.terminalPhase,
-						ReadyInstances:   test.terminalReady,
-						DesiredInstances: 1,
-					}},
+					BackingServices: []runtime.ManagedBackingServiceStatus{{ServiceID: service.ID, Phase: test.terminalPhase, ReadyInstances: test.terminalReady, DesiredInstances: 1}},
 				},
 			}})
 
@@ -292,16 +253,14 @@ func TestBackingServiceLifecycleRefreshesStaleTransitionToTerminal(t *testing.T)
 				t.Fatalf("expected fresh terminal phase %q, got %+v", test.terminalPhase, getPayload.BackingService.RuntimeStatus)
 			}
 
-			before, err := stateStore.ListOperations(app.TenantID, false)
-			mustNoErr(t, err)
+			before := testkit.Must(stateStore.ListOperations(app.TenantID, false))(t)
 			repeat := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+test.endpoint, apiKey, nil, http.StatusOK)
 			var repeatPayload struct {
 				AlreadyCurrent bool `json:"already_current"`
 			}
 			mustDecodeJSON(t, repeat, &repeatPayload)
 			testkit.Require(t, repeatPayload.AlreadyCurrent, "expected already_current=true after fresh terminal observation")
-			after, err := stateStore.ListOperations(app.TenantID, false)
-			mustNoErr(t, err)
+			after := testkit.Must(stateStore.ListOperations(app.TenantID, false))(t)
 			testkit.Requiref(t, len(after) == len(before), "terminal repeat queued a duplicate operation: before=%d after=%d", len(before), len(after))
 		})
 	}
@@ -316,7 +275,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 	projectA := mustCreateProject(t, stateStore, tenant.ID, "project-a", "")
 	projectB := mustCreateProject(t, stateStore, tenant.ID, "project-b", "")
 	createDisabled := func(project model.Project, name string) (model.App, model.BackingService) {
-		app, err := stateStore.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{
+		app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{
 			Image:     "ghcr.io/example/demo:latest",
 			Ports:     []int{8080},
 			Replicas:  1,
@@ -326,21 +285,15 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 				User:        name,
 				Password:    name + "-secret",
 				StorageSize: "1Gi",
-				Resources: &model.ResourceSpec{
-					CPUMilliCores:   500,
-					MemoryMebibytes: 512,
-				},
+				Resources:   &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512},
 			},
-		})
-		mustNoErr(t, err)
+		}))(t)
 		zero := 0
-		scale, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero})
-		mustNoErr(t, err)
+		scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
 		if _, err := stateStore.CompleteManagedOperation(scale.ID, "", "disabled"); err != nil {
 			t.Fatalf("complete disable for %s: %v", name, err)
 		}
-		app, err = stateStore.GetApp(app.ID)
-		mustNoErr(t, err)
+		app = testkit.Must(stateStore.GetApp(app.ID))(t)
 		return app, app.BackingServices[0]
 	}
 	appA, serviceA := createDisabled(projectA, "postgres-a")
@@ -376,13 +329,7 @@ func TestBackingServiceLifecycleEnforcesProjectScopedPrincipal(t *testing.T) {
 
 func completeManagedPostgresLifecycleForTest(t *testing.T, stateStore *store.Store, app model.App, service model.BackingService, operationType string) {
 	t.Helper()
-	operation, err := stateStore.CreateOperation(model.Operation{
-		TenantID:  app.TenantID,
-		Type:      operationType,
-		AppID:     app.ID,
-		ServiceID: service.ID,
-	})
-	mustNoErr(t, err)
+	operation := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: operationType, AppID: app.ID, ServiceID: service.ID}))(t)
 	if _, err := stateStore.CompleteManagedOperation(operation.ID, "", "terminal lifecycle test setup"); err != nil {
 		t.Fatalf("complete %s setup operation: %v", operationType, err)
 	}
@@ -404,28 +351,16 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 			User:        "demo",
 			Password:    "lifecycle-secret",
 			StorageSize: "1Gi",
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   750,
-				MemoryMebibytes: 1024,
-			},
+			Resources:   &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024},
 		},
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned backing service, got %+v", app.BackingServices)
 	if replicas == 0 {
 		zero := 0
-		op, err := stateStore.CreateOperation(model.Operation{
-			TenantID:        tenant.ID,
-			Type:            model.OperationTypeScale,
-			AppID:           app.ID,
-			DesiredReplicas: &zero,
-		})
-		mustNoErr(t, err)
-		if _, err := stateStore.CompleteManagedOperation(op.ID, "", "disabled for database lifecycle test"); err != nil {
-			t.Fatalf("complete app disable: %v", err)
-		}
-		app, err = stateStore.GetApp(app.ID)
-		mustNoErr(t, err)
+		op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
+		testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "disabled for database lifecycle test")), "complete app disable")
+		app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	}
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "database-operator", []string{"app.write"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -436,11 +371,8 @@ func managedPostgresLifecycleFixture(t *testing.T, replicas int) (*store.Store, 
 	installManagedAppInventoryServer(t, server, []runtime.ManagedAppObject{{
 		APIVersion: runtime.ManagedAppAPIVersion,
 		Kind:       runtime.ManagedAppKind,
-		Metadata: runtime.ManagedAppMeta{
-			Name:      runtime.ManagedAppResourceName(app),
-			Namespace: runtime.NamespaceForTenant(app.TenantID),
-		},
-		Spec: runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Name: app.Name},
+		Metadata:   runtime.ManagedAppMeta{Name: runtime.ManagedAppResourceName(app), Namespace: runtime.NamespaceForTenant(app.TenantID)},
+		Spec:       runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Name: app.Name},
 		Status: runtime.ManagedAppStatus{
 			Phase:           phase,
 			DesiredReplicas: replicas,
@@ -475,10 +407,8 @@ func cacheManagedPostgresStatus(server *Server, appID string, status runtime.Man
 	server.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items: map[string]runtime.ManagedAppObject{
 			appID: {
-				Spec: runtime.ManagedAppSpec{AppID: appID},
-				Status: runtime.ManagedAppStatus{
-					BackingServices: []runtime.ManagedBackingServiceStatus{status},
-				},
+				Spec:   runtime.ManagedAppSpec{AppID: appID},
+				Status: runtime.ManagedAppStatus{BackingServices: []runtime.ManagedBackingServiceStatus{status}},
 			},
 		},
 		OK:          true,
@@ -489,8 +419,7 @@ func cacheManagedPostgresStatus(server *Server, appID string, status runtime.Man
 
 func assertBackingServiceLifecycleAudit(t *testing.T, stateStore *store.Store, tenantID, action, result string) {
 	t.Helper()
-	events, err := stateStore.ListAuditEvents(tenantID, false, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents(tenantID, false, 100))(t)
 	for _, event := range events {
 		if event.Action == action && event.Metadata["result"] == result {
 			return
@@ -501,8 +430,7 @@ func assertBackingServiceLifecycleAudit(t *testing.T, stateStore *store.Store, t
 
 func countAuditAction(t *testing.T, stateStore *store.Store, tenantID, action string) int {
 	t.Helper()
-	events, err := stateStore.ListAuditEvents(tenantID, false, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents(tenantID, false, 100))(t)
 	count := 0
 	for _, event := range events {
 		if event.Action == action {
@@ -514,8 +442,7 @@ func countAuditAction(t *testing.T, stateStore *store.Store, tenantID, action st
 
 func assertNoLifecycleOperation(t *testing.T, stateStore *store.Store, tenantID string) {
 	t.Helper()
-	operations, err := stateStore.ListOperations(tenantID, false)
-	mustNoErr(t, err)
+	operations := testkit.Must(stateStore.ListOperations(tenantID, false))(t)
 	for _, operation := range operations {
 		testkit.Requiref(t, !(operation.Type == model.OperationTypeDatabaseSuspend || operation.Type == model.OperationTypeDatabaseResume), "unexpected lifecycle operation: %+v", operation)
 	}
@@ -639,11 +566,8 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 					"annotations":       map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOff},
 					"ownerReferences":   []map[string]any{{"uid": ownerUID}},
 				},
-				"spec": map[string]any{"instances": 1},
-				"status": map[string]any{
-					"readyInstances": 1,
-					"currentPrimary": "orphan-postgres-1",
-				},
+				"spec":   map[string]any{"instances": 1},
+				"status": map[string]any{"readyInstances": 1, "currentPrimary": "orphan-postgres-1"},
 			})
 			return
 		}
@@ -684,9 +608,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	}
 	mustDecodeJSON(t, list, &listPayload)
 	testkit.Requiref(t, !(len(listPayload.Orphans) != 1 || listPayload.Orphans[0].AppID != managed.Spec.AppID || len(listPayload.Orphans[0].BackingServices) != 1), "unexpected orphan summary: %+v", listPayload.Orphans)
-	if !listPayload.Orphans[0].Actionable || listPayload.Orphans[0].ValidationStatus != managedPostgresOrphanValidationReady {
-		t.Fatalf("expected storage-verified actionable orphan, got %+v", listPayload.Orphans[0])
-	}
+	testkit.Requiref(t, !(!listPayload.Orphans[0].Actionable || listPayload.Orphans[0].ValidationStatus != managedPostgresOrphanValidationReady), "expected storage-verified actionable orphan, got %+v", listPayload.Orphans[0])
 	if service := listPayload.Orphans[0].BackingServices[0]; service.RuntimePhase != model.ManagedPostgresRuntimePhaseActive || service.ReadyInstances == nil || *service.ReadyInstances != 1 {
 		t.Fatalf("expected live CNPG runtime observation, got %+v", service)
 	}
@@ -707,9 +629,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	suspend := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/suspend", bootstrapKey, nil, http.StatusAccepted)
 	assertResponseOmitsSecrets(t, suspend.Body.String(), databasePassword, databaseURL, repositoryToken)
 	testkit.Requiref(t, !(len(lifecyclePatches) != 1 || len(lifecyclePatches[0]) != 4 || lifecyclePatches[0][0]["path"] != "/metadata/uid" || lifecyclePatches[0][0]["value"] != managed.Metadata.UID || lifecyclePatches[0][1]["value"] != managed.Metadata.ResourceVersion), "expected one resource-version-fenced lifecycle patch, got %+v", lifecyclePatches)
-	if lifecyclePatches[0][2]["path"] != "/spec/backingServices/0/spec/postgres/suspended" || lifecyclePatches[0][2]["value"] != true || lifecyclePatches[0][3]["path"] != "/metadata/annotations" {
-		t.Fatalf("expected lifecycle patch to contain only suspended field and explicit intent annotation, got %+v", lifecyclePatches[0])
-	}
+	testkit.Requiref(t, !(lifecyclePatches[0][2]["path"] != "/spec/backingServices/0/spec/postgres/suspended" || lifecyclePatches[0][2]["value"] != true || lifecyclePatches[0][3]["path"] != "/metadata/annotations"), "expected lifecycle patch to contain only suspended field and explicit intent annotation, got %+v", lifecyclePatches[0])
 	for _, test := range []struct {
 		mode       string
 		statusCode int
@@ -752,9 +672,7 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	mustDecodeJSON(t, adopt, &adoptPayload)
 	testkit.Requiref(t, !(adoptPayload.AlreadyAdopted || adoptPayload.App.Spec.Replicas != 0 || adoptPayload.App.Status.CurrentReplicas != 0), "adopted app must remain disabled: %+v", adoptPayload.App)
 	testkit.Requiref(t, !(len(adoptPayload.BackingServices) != 1 || adoptPayload.BackingServices[0].Spec.Postgres == nil || adoptPayload.BackingServices[0].Spec.Postgres.Password != apiRedactedSecretValue), "expected one redacted adopted service, got %+v", adoptPayload.BackingServices)
-	if adoptPayload.BackingServices[0].OwnerAppID != managed.Spec.AppID {
-		t.Fatalf("expected exclusive bound service ownership to transfer to restored app, got %+v", adoptPayload.BackingServices[0])
-	}
+	testkit.Requiref(t, adoptPayload.BackingServices[0].OwnerAppID == managed.Spec.AppID, "expected exclusive bound service ownership to transfer to restored app, got %+v", adoptPayload.BackingServices[0])
 
 	managed.Status.Message = "managed app disabled after ownership was restored"
 	managed.Metadata.ResourceVersion = "4243"
@@ -769,13 +687,11 @@ func TestManagedPostgresOrphanListAndAdoptAreAdminOnlyAndSecretSafe(t *testing.T
 	managed.Metadata.ResourceVersion = "4244"
 	changed := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/orphans/"+managed.Spec.AppID+"/adopt", bootstrapKey, nil, http.StatusConflict)
 	assertResponseOmitsSecrets(t, changed.Body.String(), "changed-retained-password-must-not-leak")
-	persisted, err := stateStore.GetBackingService("service_orphan_api_test")
-	mustNoErr(t, err)
+	persisted := testkit.Must(stateStore.GetBackingService("service_orphan_api_test"))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.Password != databasePassword {
 		t.Fatalf("conflicting retry mutated retained service: %+v", persisted.Spec.Postgres)
 	}
-	events, err := stateStore.ListAuditEvents("", true, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents("", true, 100))(t)
 	var foundVersionedAudit bool
 	for _, event := range events {
 		if event.Action == "backing_service.orphan.adopt" &&
@@ -889,12 +805,7 @@ func retainedManagedPostgresOrphan(tenantID, projectID, password, databaseURL, r
 			ProjectID: projectID,
 			Name:      "orphan-api-test",
 			Source:    &model.AppSource{RepoURL: "https://github.com/example/private", RepoAuthToken: repositoryToken},
-			AppSpec: model.AppSpec{
-				Image:     "ghcr.io/example/demo:latest",
-				Ports:     []int{8080},
-				Replicas:  3,
-				RuntimeID: "runtime_managed_shared",
-			},
+			AppSpec:   model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 3, RuntimeID: "runtime_managed_shared"},
 			Bindings: []model.ServiceBinding{{
 				ID:        "binding_orphan_api_test",
 				TenantID:  tenantID,
@@ -931,11 +842,7 @@ func retainedManagedPostgresOrphan(tenantID, projectID, password, databaseURL, r
 			Phase:              runtime.ManagedAppPhaseDisabled,
 			Message:            "orphaned managed app: app not found in store; disabled workload and retained storage for audit",
 			ObservedGeneration: 7,
-			Conditions: []runtime.ManagedAppCondition{{
-				Type:   "OrphanWorkloadZero",
-				Status: "True",
-				Reason: "Verified",
-			}},
+			Conditions:         []runtime.ManagedAppCondition{{Type: "OrphanWorkloadZero", Status: "True", Reason: "Verified"}},
 		},
 	}
 }

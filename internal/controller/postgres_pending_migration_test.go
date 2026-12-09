@@ -85,8 +85,7 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 			if tc.currentClass {
 				cluster.Spec.Storage.StorageClass = "source-storage"
 			}
-			err := recoverUnboundPostgresMigrationReplicas(context.Background(), client, "tenant-demo", "sample-db", cluster, managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"})
-			mustNoErr(t, err)
+			testkit.NoErr(t, recoverUnboundPostgresMigrationReplicas(context.Background(), client, "tenant-demo", "sample-db", cluster, managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"}))
 			testkit.Requiref(t, reflect.DeepEqual(deletes, tc.want), "deletes %v, want %v", deletes, tc.want)
 		})
 	}

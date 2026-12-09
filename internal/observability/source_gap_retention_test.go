@@ -14,8 +14,7 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 	for range 4 {
 		wg.Go(func() {
 			for range 100 {
-				p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: time.Now().UTC(),
-					Outcome: "rotation_gap", GapEvents: 1, GapReason: "rotation_boundary_missing"})
+				p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: time.Now().UTC(), Outcome: "rotation_gap", GapEvents: 1, GapReason: "rotation_boundary_missing"})
 				if _, err := p.DiagnosticSources(t.Context()); err != nil {
 					t.Error(err)
 				}
@@ -23,8 +22,7 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	value, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	value := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	history := value.(map[string]any)["gap_history"].(map[string]any)
 	rows := history["receipts"].([]logGapObservation)
 	testkit.Require(t, !(len(rows) != logGapReceiptLimit || history["total"] != uint64(400) || history["evicted"] != uint64(400-logGapReceiptLimit)), "concurrent gaps lost or unbounded", history)
@@ -42,8 +40,7 @@ func TestGapHistorySurvivesDetailTruncationAndSourceEviction(t *testing.T) {
 	for i := range 2100 {
 		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("pending-%04d", i), ObservedAt: now.Add(time.Second), PendingAt: now, Outcome: "cycle_budget"})
 	}
-	value, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	value := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	snapshot := value.(map[string]any)
 	testkit.Require(t, !(snapshot["truncated"] != true || snapshot["evicted_sources"] == uint64(0)), "fixture did not exercise both detail truncation and source eviction")
 	history, ok := snapshot["gap_history"].(map[string]any)

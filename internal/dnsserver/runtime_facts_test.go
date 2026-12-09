@@ -25,8 +25,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 	t.Helper()
 	parent, candidate := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
-	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	mustNoErr(t, err)
+	payload, routeID := testkit.Must2(s.verifyDNSServingRelease(parent, candidate))(t)
 	now := time.Now().UTC()
 	facts := []dnsReadinessFact{}
 	for _, requirement := range payload.Plan.Probes {
@@ -38,8 +37,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 		facts = append(facts, dnsReadinessFact{ProbeID: requirement.ID, Ready: true, Proof: proof, Reason: "probe error with https://private.example.test and private-token"})
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "edge-group-a", Parent: parent, Candidate: candidate, AppliedAt: now, Positive: true}
-	st, err := buildDNSServingState(checkpoint, payload, routeID, "dns-a", "edge-group-a", facts, now)
-	mustNoErr(t, err)
+	st := testkit.Must(buildDNSServingState(checkpoint, payload, routeID, "dns-a", "edge-group-a", facts, now))(t)
 	s.platformServing.Store(st)
 	return s, st, now
 }
@@ -124,9 +122,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	s.platformServing.Store(nil)
 	r = httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
-	if r.Code != 503 || r.Header().Get("X-Fugue-DNS-Observation-Rejection") != "state_missing" || r.Header().Get("Cache-Control") != "private, no-store" || strings.Contains(r.Body.String(), "unpublished-candidate") {
-		t.Fatal("missing serving state used candidate", r.Code, r.Body.String())
-	}
+	testkit.Require(t, !(r.Code != 503 || r.Header().Get("X-Fugue-DNS-Observation-Rejection") != "state_missing" || r.Header().Get("Cache-Control") != "private, no-store" || strings.Contains(r.Body.String(), "unpublished-candidate")), "missing serving state used candidate", r.Code, r.Body.String())
 }
 
 func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) {
@@ -147,8 +143,7 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 
 	build := func(payload dnsServingPayload) *dnsServingState {
 		t.Helper()
-		st, err := buildDNSServingState(base.record, payload, base.routeID, view.NodeID, view.EdgeGroupID, facts, now)
-		mustNoErr(t, err)
+		st := testkit.Must(buildDNSServingState(base.record, payload, base.routeID, view.NodeID, view.EdgeGroupID, facts, now))(t)
 		return st
 	}
 	blocked := build(payload)
@@ -220,9 +215,7 @@ func TestDNSRuntimeFactsRejectionClassificationPreservesFailClosed(t *testing.T)
 			}
 			response := httptest.NewRecorder()
 			s.Handler().ServeHTTP(response, request)
-			if response.Code != http.StatusServiceUnavailable || response.Header().Get("X-Fugue-DNS-Observation-Rejection") != reason || strings.Contains(response.Body.String(), "private-token") {
-				t.Fatal("rejection classification changed readiness or leaked details", response.Code, response.Header(), response.Body.String())
-			}
+			testkit.Require(t, !(response.Code != http.StatusServiceUnavailable || response.Header().Get("X-Fugue-DNS-Observation-Rejection") != reason || strings.Contains(response.Body.String(), "private-token")), "rejection classification changed readiness or leaked details", response.Code, response.Header(), response.Body.String())
 		})
 	}
 }
@@ -264,13 +257,11 @@ func TestDNSRuntimeFactsReplacementDiagnosticsDoNotChangeVerdict(t *testing.T) {
 			header := response.Header()
 			testkit.Requiref(t, !(observed.checks != 2 || header.Get("Cache-Control") != "private, no-store"), "did not exercise the final comparison: checks=%d headers=%v", observed.checks, header)
 			if scenario == "replacement" {
-				if response.Code != http.StatusServiceUnavailable || header.Get("X-Fugue-DNS-Observation-Rejection") != "state_replaced" ||
+				testkit.Requiref(t, !(response.Code != http.StatusServiceUnavailable || header.Get("X-Fugue-DNS-Observation-Rejection") != "state_replaced" ||
 					header.Get(dnsfacts.ReplacementBaseHeader) != dnsfacts.ReplacementCandidate ||
 					header.Get(dnsfacts.ReplacementSelectionHeader) != dnsfacts.ReplacementBaseToBase ||
 					header.Get(dnsfacts.ReplacementRenewalHeader) != dnsfacts.ReplacementUnchanged ||
-					strings.Contains(response.Body.String(), dnsfacts.Schema) {
-					t.Fatalf("replacement did not fail closed with fixed diagnostics: %d %v %s", response.Code, header, response.Body.String())
-				}
+					strings.Contains(response.Body.String(), dnsfacts.Schema)), "replacement did not fail closed with fixed diagnostics: %d %v %s", response.Code, header, response.Body.String())
 				return
 			}
 			testkit.Require(t, !(header.Get(dnsfacts.ReplacementBaseHeader) != "" || header.Get(dnsfacts.ReplacementSelectionHeader) != "" || header.Get(dnsfacts.ReplacementRenewalHeader) != ""), "replacement metadata was emitted without a state_replaced verdict", header)

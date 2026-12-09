@@ -15,7 +15,7 @@ func TestAPIKeySQLAndAdministrationStayInTheirDomain(t *testing.T) {
 	table := regexp.MustCompile(`(?i)\b(from|join|insert\s+into|update|truncate(?:\s+table)?)\s+(?:only\s+)?(?:"?public"?\s*\.\s*)?"?fugue_api_keys\b`)
 	administration := regexp.MustCompile(`\.\s*APIKeyAdministration\b`)
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -38,12 +38,9 @@ func TestAPIKeySQLAndAdministrationStayInTheirDomain(t *testing.T) {
 			switch relative {
 			case "internal/api/api_key_administration.go", "internal/api/internal/apikeyadmin/handler.go", "internal/store/api_keys.go":
 			default:
-				if administration.Match(body) {
-					t.Errorf("%s accesses the API key administration port outside its composition or owner", relative)
-				}
+				testkit.Checkf(t, !(administration.Match(body)), "%s accesses the API key administration port outside its composition or owner", relative)
 			}
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

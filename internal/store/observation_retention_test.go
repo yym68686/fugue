@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -19,20 +20,14 @@ func testRetentionPolicy() observationstorage.ObservationRetentionPolicy {
 func TestObservationRetentionPolicyHasClosedScopeAndProtectedWindows(t *testing.T) {
 	p := testRetentionPolicy()
 	raw, _ := json.Marshal(p)
-	if _, err := observationstorage.ParseObservationRetentionPolicy(raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(observationstorage.ParseObservationRetentionPolicy(raw)))
 	for _, change := range []func(*observationstorage.ObservationRetentionPolicy){func(p *observationstorage.ObservationRetentionPolicy) { p.BatchRows = 1001 }, func(p *observationstorage.ObservationRetentionPolicy) { p.HeartbeatDays = 0 }, func(p *observationstorage.ObservationRetentionPolicy) { p.ProbeDays = 6 }, func(p *observationstorage.ObservationRetentionPolicy) { p.IntervalSeconds = 0 }} {
 		p := testRetentionPolicy()
 		change(&p)
 		raw, _ := json.Marshal(p)
-		if _, err := observationstorage.ParseObservationRetentionPolicy(raw); err == nil {
-			t.Fatal("unsafe retention accepted", p)
-		}
+		testkit.WantErr(t, testkit.Err(observationstorage.ParseObservationRetentionPolicy(raw)), "unsafe retention accepted", p)
 	}
-	if _, err := observationstorage.ParseObservationRetentionPolicy(append(raw[:len(raw)-1], []byte(`,"tables":["fugue_apps"]}`)...)); err == nil {
-		t.Fatal("config selected business tables")
-	}
+	testkit.WantErr(t, testkit.Err(observationstorage.ParseObservationRetentionPolicy(append(raw[:len(raw)-1], []byte(`,"tables":["fugue_apps"]}`)...))), "config selected business tables")
 }
 
 type observationTable struct{ table, timestamp string }
@@ -56,9 +51,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 			`INSERT INTO fugue_edge_performance_samples (id,sampled_at) VALUES ($1,$2)`,
 			`INSERT INTO fugue_resource_usage_samples (id,target_kind,target_id,observed_at) VALUES ($1,'app','synthetic',$2)`,
 		} {
-			if _, err := db.ExecContext(ctx, q, id, cutoff.Add(-time.Hour)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, q, id, cutoff.Add(-time.Hour))))
 		}
 	}
 	assertRetained := func(id string, want bool) {
@@ -109,43 +102,32 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	assertRetained("legacy", false)
 	assertDemand(time.Time{})
 	seed("retained")
-	transferDB, err := openPostgresDatabase(address)
-	mustNoErr(t, err)
+	transferDB := testkit.Must(openPostgresDatabase(address))(t)
 	defer transferDB.Close()
-	transfer, err := transferDB.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	transfer := testkit.Must(transferDB.BeginTx(ctx, nil))(t)
 	defer transfer.Rollback()
 	key := observationCheckpointKey(observationSampleRetentionOwnerKey)
-	if _, err := transfer.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(transfer.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, key)))
 	ingest("contended-fresh")
 	assertRetained("retained", true)
 	assertDemand(time.Time{})
-	if _, err := transfer.ExecContext(ctx, `INSERT INTO fugue_meta (key,value) VALUES ($1,'worker')`, key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(transfer.ExecContext(ctx, `INSERT INTO fugue_meta (key,value) VALUES ($1,'worker')`, key)))
 	mustNoErr(t, transfer.Commit())
 	ingest("worker-owned-fresh")
 	assertRetained("retained", true)
 	assertDemand(cutoff)
-	if _, err := db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid-demand' WHERE key=$1`,
-		observationCheckpointKey(observationSampleRetentionDemand+networkSampleRetention)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid-demand' WHERE key=$1`,
+		observationCheckpointKey(observationSampleRetentionDemand+networkSampleRetention))))
 	ingest("corrupt-demand-fresh")
 	assertDemand(cutoff)
-	failedIngest, err := beginObservationSampleIngestion(ctx, db)
-	mustNoErr(t, err)
+	failedIngest := testkit.Must(beginObservationSampleIngestion(ctx, db))(t)
 	defer failedIngest.Rollback()
 	if allowed, err := apiMayPruneDuringSampleIngestion(ctx, failedIngest, networkSampleRetention, cutoff.Add(time.Minute)); allowed || err != nil {
 		t.Fatalf("unexpected worker-owned ingestion decision: allowed=%t, %v", allowed, err)
 	}
 	mustNoErr(t, failedIngest.Rollback())
 	assertDemand(cutoff)
-	if _, err := db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid' WHERE key=$1`, key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid' WHERE key=$1`, key)))
 	ingest("invalid-owner-fresh")
 	assertRetained("retained", true)
 	assertDemand(cutoff)

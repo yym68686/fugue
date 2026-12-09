@@ -50,11 +50,8 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 		if index == 0 {
 			oldest = record
 		}
-		raw, err := declarativerelease.CanonicalJSON(record)
-		mustNoErr(t, err)
-		objects = append(objects, retentionConfigMap(routeBundleRecordName(group, record.RecordDigest), now.Add(time.Duration(index-48)*time.Hour), authorityLabels(group), map[string]string{
-			"fugue.pro/authority-kind": "route-bundle",
-		}, map[string]string{"record.json": string(raw)}, true))
+		raw := testkit.Must(declarativerelease.CanonicalJSON(record))(t)
+		objects = append(objects, retentionConfigMap(routeBundleRecordName(group, record.RecordDigest), now.Add(time.Duration(index-48)*time.Hour), authorityLabels(group), map[string]string{"fugue.pro/authority-kind": "route-bundle"}, map[string]string{"record.json": string(raw)}, true))
 	}
 	authority := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: oldest.RecordDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
 	authorityRaw, _ := declarativerelease.CanonicalJSON(authority)
@@ -65,9 +62,7 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 	mustNoErr(t, err)
 	result, err := pruner.Prune(ctx, now)
 	testkit.Requiref(t, !(err != nil || result.Candidates != 1 || result.Deleted != 1 || result.Remaining != 0), "result=%+v err=%v", result, err)
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, routeBundleRecordName(group, oldest.RecordDigest), metav1.GetOptions{}); err != nil {
-		t.Fatalf("current route record was pruned: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, routeBundleRecordName(group, oldest.RecordDigest), metav1.GetOptions{})), "current route record was pruned")
 }
 
 func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing.T) {
@@ -100,10 +95,7 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 	guardian, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
 	mustNoErr(t, err)
 	guardianRaw, _ := declarativerelease.CanonicalJSON(guardian)
-	objects = append(objects, retentionConfigMap(releaseRecordName(key, guardian.RecordDigest), now.Add(-48*time.Hour), guardianLabels(key), nil, map[string]string{
-		"guardian-record.json":      string(guardianRaw),
-		"lkg-monitor-record-digest": monitorRecords[0].RecordDigest,
-	}, true))
+	objects = append(objects, retentionConfigMap(releaseRecordName(key, guardian.RecordDigest), now.Add(-48*time.Hour), guardianLabels(key), nil, map[string]string{"guardian-record.json": string(guardianRaw), "lkg-monitor-record-digest": monitorRecords[0].RecordDigest}, true))
 
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10})
@@ -132,21 +124,15 @@ func TestArtifactPrunerFailsClosedBeforeDeletingInvalidInventory(t *testing.T) {
 		if index == 0 {
 			candidateName = name
 		}
-		objects = append(objects, retentionConfigMap(name, now.Add(time.Duration(index-48)*time.Hour), authorityLabels(group), map[string]string{
-			"fugue.pro/authority-kind": "route-bundle",
-		}, map[string]string{"record.json": string(raw)}, true))
+		objects = append(objects, retentionConfigMap(name, now.Add(time.Duration(index-48)*time.Hour), authorityLabels(group), map[string]string{"fugue.pro/authority-kind": "route-bundle"}, map[string]string{"record.json": string(raw)}, true))
 	}
-	objects = append(objects, retentionConfigMap("fugue-route-bundle-record-edge-pool-a-invalid", now.Add(-48*time.Hour), authorityLabels(group), map[string]string{
-		"fugue.pro/authority-kind": "route-bundle",
-	}, map[string]string{"record.json": `{}`}, true))
+	objects = append(objects, retentionConfigMap("fugue-route-bundle-record-edge-pool-a-invalid", now.Add(-48*time.Hour), authorityLabels(group), map[string]string{"fugue.pro/authority-kind": "route-bundle"}, map[string]string{"record.json": `{}`}, true))
 	client := fake.NewSimpleClientset(objects...)
 	pruner, _ := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10})
 	if result, err := pruner.Prune(context.Background(), now); err == nil {
 		t.Fatalf("invalid inventory was accepted: %+v", result)
 	}
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateName, metav1.GetOptions{}); err != nil {
-		t.Fatalf("valid artifact was deleted before validation completed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateName, metav1.GetOptions{})), "valid artifact was deleted before validation completed")
 }
 
 func retentionConfigMap(name string, created time.Time, baseLabels, extraLabels, data map[string]string, immutable bool) *corev1.ConfigMap {

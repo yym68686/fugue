@@ -183,8 +183,7 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 func TestRetainedDNSRefreshReusesOnlyBoundObservations(t *testing.T) {
 	parent, candidate := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
-	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	mustNoErr(t, err)
+	payload, routeID := testkit.Must2(s.verifyDNSServingRelease(parent, candidate))(t)
 	now := time.Now().UTC()
 	facts := make([]dnsReadinessFact, 0, len(payload.Plan.Probes))
 	for _, requirement := range payload.Plan.Probes {

@@ -44,8 +44,7 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 	_, reader, _ := db.CreateAPIKey(tenant.ID, "reader", []string{"storage.read"})
 	_, attacker, _ := db.CreateAPIKey(other.ID, "storage", []string{"storage.admin"})
 	account := strings.Repeat("a", 32)
-	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: strings.Repeat("b", 40), AccessKeyID: "management-id", SecretAccessKey: "synthetic-management-secret"})
-	mustNoErr(t, err)
+	secret := testkit.Must(db.SealObjectStorageSecret(model.DataBackendCredentials{Token: strings.Repeat("b", 40), AccessKeyID: "management-id", SecretAccessKey: "synthetic-management-secret"}))(t)
 	testkit.NoErr(t, db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}))
 	v := model.ObjectStore{ID: "object_store_sample", TenantID: tenant.ID, ProjectID: project.ID, Name: "events", Provider: "cloudflare-r2", Bucket: "fugue-objects-object-store-sample", Endpoint: "https://" + account + ".r2.cloudflarestorage.com", Region: "auto", Status: "active", ObjectCount: 100, UsedBytes: 2048, CreatedAt: time.Now().UTC()}
 	testkit.NoErr(t, db.SaveObjectStore(v))

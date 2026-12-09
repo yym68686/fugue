@@ -96,14 +96,11 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 		_, err = st.CompleteManagedOperation(op.ID, "", "done")
 	}
 	mustNoErr(t, err)
-	old, err = st.GetAppRelease(app.TenantID, false, old.ID)
-	mustNoErr(t, err)
-	stable, err := st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID,
+	old = testkit.Must(st.GetAppRelease(app.TenantID, false, old.ID))(t)
+	stable := testkit.Must(st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID,
 		RuntimeID: "runtime-current", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "workload-current",
-		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
-	mustNoErr(t, err)
-	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID,
-		Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}); err != nil {
+		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}))(t)
+	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}); err != nil {
 		t.Fatal(err)
 	}
 	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID,

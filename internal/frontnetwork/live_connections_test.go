@@ -39,9 +39,7 @@ func TestLiveFrontSocketBindsExactIdentityWithoutPersistingPeer(t *testing.T) {
 	} {
 		query, modified, now := liveFixture()
 		edit(&modified)
-		if _, err := SampleFromLiveConnections(query, modified, now); err == nil {
-			t.Fatal("accepted ambiguous, unavailable or foreign socket")
-		}
+		testkit.WantErr(t, testkit.Err(SampleFromLiveConnections(query, modified, now)), "accepted ambiguous, unavailable or foreign socket")
 	}
 	connections.Active[0].TCPInfo = map[string]json.RawMessage{"tcp_info_available": json.RawMessage("false")}
 	sample, err = SampleFromLiveConnections(query, connections, now)

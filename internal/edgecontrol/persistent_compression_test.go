@@ -38,9 +38,7 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			mustNoErr(t, os.WriteFile(path, corrupt, 0o600))
-			if _, err := rollback.readGroupState(path, groupID); err == nil {
-				t.Fatal("invalid compressed state was accepted")
-			}
+			testkit.WantErr(t, testkit.Err(rollback.readGroupState(path, groupID)), "invalid compressed state was accepted")
 		})
 	}
 	var tampered bytes.Buffer
@@ -51,9 +49,7 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 	_, _ = writer.Write(raw)
 	_ = writer.Close()
 	_ = os.WriteFile(path, tampered.Bytes(), 0o600)
-	if _, err := rollback.readGroupState(path, groupID); err == nil {
-		t.Fatal("compressed state bypassed checksum authentication")
-	}
+	testkit.WantErr(t, testkit.Err(rollback.readGroupState(path, groupID)), "compressed state bypassed checksum authentication")
 }
 
 func TestPersistentCompressionRetainsMetadataBeyondLegacyCeiling(t *testing.T) {

@@ -22,14 +22,10 @@ func TestEffectiveBaseURLUsesCloudDefaultAndEnvAliases(t *testing.T) {
 	}
 
 	t.Setenv("FUGUE_API_URL", "https://api.example.com")
-	if got := cli.effectiveBaseURL(); got != "https://api.example.com" {
-		t.Fatalf("expected FUGUE_API_URL to be used, got %q", got)
-	}
+	testkit.Equal(t, cli.effectiveBaseURL(), "https://api.example.com", "expected FUGUE_API_URL to be used, got")
 
 	t.Setenv("FUGUE_BASE_URL", "https://api.internal.example.com")
-	if got := cli.effectiveBaseURL(); got != "https://api.internal.example.com" {
-		t.Fatalf("expected FUGUE_BASE_URL to override FUGUE_API_URL, got %q", got)
-	}
+	testkit.Equal(t, cli.effectiveBaseURL(), "https://api.internal.example.com", "expected FUGUE_BASE_URL to override FUGUE_API_URL, got")
 }
 
 func TestNewClientMissingTokenErrorExplainsHowToConfigureAuth(t *testing.T) {
@@ -50,11 +46,9 @@ func TestResolveTenantSelectionAutoSelectsSingleVisibleTenant(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 
-	tenantID, err := resolveTenantSelection(client, "", "")
-	mustNoErr(t, err)
+	tenantID := testkit.Must(resolveTenantSelection(client, "", ""))(t)
 	testkit.Requiref(t, tenantID == "tenant_123", "unexpected tenant id %q", tenantID)
 }
 
@@ -73,9 +67,7 @@ func TestResolveTenantSelectionMultipleTenantsSuggestsAccount(t *testing.T) {
 	_, err = resolveTenantSelection(client, "", "")
 	testkit.Requiref(t, err != nil, "expected multiple tenant error")
 	for _, want := range []string{"multiple tenants are visible", "--account <email>", "--tenant <name>", "--tenant-id <id>"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("expected error %q to contain %q", err.Error(), want)
-		}
+		testkit.Requiref(t, strings.Contains(err.Error(), want), "expected error %q to contain %q", err.Error(), want)
 	}
 }
 
@@ -85,12 +77,8 @@ func TestResolveAppReferenceFallsBackToSingleAppInMatchedProject(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
-			if got := r.URL.Query().Get("include_live_status"); got != "false" {
-				t.Fatalf("expected include_live_status=false, got %q", got)
-			}
-			if got := r.URL.Query().Get("include_resource_usage"); got != "false" {
-				t.Fatalf("expected include_resource_usage=false, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("include_live_status"), "false", "expected include_live_status=false, got")
+			testkit.Equal(t, r.URL.Query().Get("include_resource_usage"), "false", "expected include_resource_usage=false, got")
 			switch {
 			case r.URL.Query().Get("q") == "sample-api-web":
 				_, _ = w.Write([]byte(`{"apps":[]}`))
@@ -100,9 +88,7 @@ func TestResolveAppReferenceFallsBackToSingleAppInMatchedProject(t *testing.T) {
 				t.Fatalf("unexpected app list query %s", r.URL.RawQuery)
 			}
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
-			if got := r.URL.Query().Get("tenant_id"); got != "" {
-				t.Fatalf("expected cross-tenant project lookup, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("tenant_id"), "", "expected cross-tenant project lookup, got")
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_123","tenant_id":"tenant_123","name":"sample-api-web","slug":"sample-api-web","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -110,10 +96,8 @@ func TestResolveAppReferenceFallsBackToSingleAppInMatchedProject(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
-	app, err := resolveAppReference(client, "sample-api-web", "", "")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
+	app := testkit.Must(resolveAppReference(client, "sample-api-web", "", ""))(t)
 	testkit.Requiref(t, app.ID == "app_123", "expected app_123, got %+v", app)
 }
 
@@ -124,21 +108,15 @@ func TestResolveAppReferenceUsesSlugQueryFallback(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
-			if got := r.URL.Query().Get("include_live_status"); got != "false" {
-				t.Fatalf("expected include_live_status=false, got %q", got)
-			}
-			if got := r.URL.Query().Get("include_resource_usage"); got != "false" {
-				t.Fatalf("expected include_resource_usage=false, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("include_live_status"), "false", "expected include_live_status=false, got")
+			testkit.Equal(t, r.URL.Query().Get("include_resource_usage"), "false", "expected include_resource_usage=false, got")
 			query := r.URL.Query().Get("q")
 			appListQueries = append(appListQueries, query)
 			if query == "My App" {
 				_, _ = w.Write([]byte(`{"apps":[]}`))
 				return
 			}
-			if query != "my-app" {
-				t.Fatalf("unexpected app query %q", query)
-			}
+			testkit.Requiref(t, query == "my-app", "unexpected app query %q", query)
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"my-app","spec":{"runtime_id":"runtime_123","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -146,14 +124,10 @@ func TestResolveAppReferenceUsesSlugQueryFallback(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
-	app, err := resolveAppReference(client, "My App", "", "")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
+	app := testkit.Must(resolveAppReference(client, "My App", "", ""))(t)
 	testkit.Requiref(t, app.ID == "app_123", "expected app_123, got %+v", app)
-	if got := strings.Join(appListQueries, ","); got != "My App,my-app" {
-		t.Fatalf("expected ref and slug queries, got %q", got)
-	}
+	testkit.Equal(t, strings.Join(appListQueries, ","), "My App,my-app", "expected ref and slug queries, got")
 }
 
 func TestResolveProjectSelectionSkipsLookupForDefaultProject(t *testing.T) {
@@ -164,11 +138,9 @@ func TestResolveProjectSelectionSkipsLookupForDefaultProject(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 
-	projectID, projectRequest, err := resolveProjectSelection(client, "tenant_123", "", "default")
-	mustNoErr(t, err)
+	projectID, projectRequest := testkit.Must2(resolveProjectSelection(client, "tenant_123", "", "default"))(t)
 	testkit.Requiref(t, projectID == "", "expected empty project id, got %q", projectID)
 	testkit.Requiref(t, projectRequest == nil, "expected no project creation request, got %+v", projectRequest)
 }
@@ -181,16 +153,12 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 
 	var importRequest importUploadRequest
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer admin-token" {
-			t.Fatalf("unexpected api auth header %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected api auth header")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/auth/context":
 			_, _ = w.Write([]byte(`{"principal":{"actor_type":"bootstrap","actor_id":"bootstrap","scopes":["platform.admin"],"platform_admin":true}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
-			if got := r.URL.Query().Get("tenant_id"); got != "tenant_acct" {
-				t.Fatalf("expected tenant_acct project lookup, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("tenant_id"), "tenant_acct", "expected tenant_acct project lookup, got")
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_target","tenant_id":"tenant_acct","name":"sample-api-web","slug":"sample-api-web"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[]}`))
@@ -212,19 +180,15 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve" {
 			t.Fatalf("unexpected web request %s %s", r.Method, r.URL.String())
 		}
-		if got := r.Header.Get("Authorization"); got != "Bearer admin-token" {
-			t.Fatalf("unexpected web auth header %q", got)
-		}
-		if got := r.URL.Query().Get("email"); got != "user@example.com" {
-			t.Fatalf("unexpected account query %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected web auth header")
+		testkit.Equal(t, r.URL.Query().Get("email"), "user@example.com", "unexpected account query")
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))
 	}))
 	defer webServer.Close()
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
+	testkit.NoErr(t, runDeployWithStreams([]string{
 		"--base-url", apiServer.URL,
 		"--web-base-url", webServer.URL,
 		"--token", "admin-token",
@@ -232,8 +196,7 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 		"--project", "sample-api-web",
 		"--dir", dir,
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, importRequest.TenantID == "tenant_acct", "expected tenant from workspace resolver, got %+v", importRequest)
 	testkit.Requiref(t, importRequest.ProjectID == "project_target", "expected resolved project id, got %+v", importRequest)
@@ -309,13 +272,7 @@ func TestRunDeployLocalOrdinaryUserAutoSelectsSingleWorkspace(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "user-token",
-		"--dir", dir,
-		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", server.URL, "--token", "user-token", "--dir", dir, "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, importRequest.TenantID == "tenant_user", "expected auto-selected tenant_user, got %+v", importRequest)
 }
 
@@ -373,14 +330,7 @@ func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "user-token",
-		"--dir", dir,
-		"--wait=false",
-		"--json",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runDeployWithStreams([]string{"--base-url", server.URL, "--token", "user-token", "--dir", dir, "--wait=false", "--json"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, leaked := range []string{
@@ -412,16 +362,13 @@ func TestValidateLocalDeployPreflightRejectsIgnoredDockerfile(t *testing.T) {
 	err := validateLocalDeployPreflight(dir, deployCommonOptions{BuildStrategy: "dockerfile"})
 	testkit.Requiref(t, err != nil, "expected preflight error")
 	for _, want := range []string{"deploy preflight failed", "dockerfile_path", "excluded from the upload archive"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Fatalf("expected error %q to contain %q", err.Error(), want)
-		}
+		testkit.Requiref(t, strings.Contains(err.Error(), want), "expected error %q to contain %q", err.Error(), want)
 	}
 }
 
 func mustMarshalJSON(t *testing.T, value any) []byte {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	return raw
 }
 
@@ -429,12 +376,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Join([]string{
-		"# local deployment env",
-		"OPENAI_API_KEY=sk-demo",
-		"APP_ENV=production # inline comment",
-		`GREETING="hello world"`,
-	}, "\n")), 0o600), "write env file")
+	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, ".env"), []byte(strings.Join([]string{"# local deployment env", "OPENAI_API_KEY=sk-demo", "APP_ENV=production # inline comment", `GREETING="hello world"`}, "\n")), 0o600), "write env file")
 
 	var gotRequest importGitHubRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -458,7 +400,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
+	testkit.NoErr(t, runDeployWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--dir", dir,
@@ -467,25 +409,16 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 		"--build-strategy", "dockerfile",
 		"--dockerfile-path", "Dockerfile",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, gotRequest.RepoURL == "https://github.com/example/demo", "expected repo_url to be forwarded, got %q", gotRequest.RepoURL)
 	testkit.Requiref(t, gotRequest.Branch == "main", "expected branch main, got %q", gotRequest.Branch)
 	testkit.Requiref(t, gotRequest.Name == "demo", "expected default app name demo, got %q", gotRequest.Name)
 	testkit.Requiref(t, gotRequest.DockerfilePath == "Dockerfile", "expected dockerfile path to be forwarded, got %q", gotRequest.DockerfilePath)
-	if gotRequest.Env["OPENAI_API_KEY"] != "sk-demo" {
-		t.Fatalf("expected OPENAI_API_KEY to be loaded, got %q", gotRequest.Env["OPENAI_API_KEY"])
-	}
-	if gotRequest.Env["APP_ENV"] != "production" {
-		t.Fatalf("expected APP_ENV without inline comment, got %q", gotRequest.Env["APP_ENV"])
-	}
-	if gotRequest.Env["GREETING"] != "hello world" {
-		t.Fatalf("expected quoted GREETING, got %q", gotRequest.Env["GREETING"])
-	}
-	if got := stdout.String(); got != "outcome=accepted\napp_id=app_123\noperation_id=op_123\n" {
-		t.Fatalf("unexpected stdout %q", got)
-	}
+	testkit.Requiref(t, gotRequest.Env["OPENAI_API_KEY"] == "sk-demo", "expected OPENAI_API_KEY to be loaded, got %q", gotRequest.Env["OPENAI_API_KEY"])
+	testkit.Requiref(t, gotRequest.Env["APP_ENV"] == "production", "expected APP_ENV without inline comment, got %q", gotRequest.Env["APP_ENV"])
+	testkit.Requiref(t, gotRequest.Env["GREETING"] == "hello world", "expected quoted GREETING, got %q", gotRequest.Env["GREETING"])
+	testkit.Equal(t, stdout.String(), "outcome=accepted\napp_id=app_123\noperation_id=op_123\n", "unexpected stdout")
 	testkit.Requiref(t, strings.Contains(stderr.String(), "Loaded 3 env vars"), "expected stderr to mention loaded env vars, got %q", stderr.String())
 }
 
@@ -516,22 +449,17 @@ func TestRunDeployWithRepoURLUsesFugueManifestEnvFile(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
+	testkit.NoErr(t, runDeployWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--dir", dir,
 		"--repo-url", "https://github.com/example/demo",
 		"--branch", "main",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
-	if gotRequest.Env["APP_ENV"] != "fugue" {
-		t.Fatalf("expected APP_ENV from .env.fugue, got %q", gotRequest.Env["APP_ENV"])
-	}
-	if gotRequest.Env["FUGUE_ONLY"] != "true" {
-		t.Fatalf("expected FUGUE_ONLY from .env.fugue, got %q", gotRequest.Env["FUGUE_ONLY"])
-	}
+	testkit.Requiref(t, gotRequest.Env["APP_ENV"] == "fugue", "expected APP_ENV from .env.fugue, got %q", gotRequest.Env["APP_ENV"])
+	testkit.Requiref(t, gotRequest.Env["FUGUE_ONLY"] == "true", "expected FUGUE_ONLY from .env.fugue, got %q", gotRequest.Env["FUGUE_ONLY"])
 	testkit.Requiref(t, !strings.Contains(stderr.String(), string(filepath.Separator)+".env\n"), "expected fugue manifest env file to override .env, got stderr %q", stderr.String())
 	testkit.Requiref(t, strings.Contains(stderr.String(), ".env.fugue"), "expected stderr to mention .env.fugue, got %q", stderr.String())
 }
@@ -560,15 +488,14 @@ func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"deploy", dir,
 		"--app", "demo",
 		"--clear-files",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, gotRequest.AppID == "app_123", "expected app_id app_123, got %+v", gotRequest)
 	testkit.Requiref(t, gotRequest.ClearFiles, "expected clear_files to be forwarded, got %+v", gotRequest)
@@ -596,14 +523,13 @@ func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"deploy", "image", "ghcr.io/example/demo:new",
 		"--app", "demo",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "image_ref=ghcr.io/example/demo:new"} {
@@ -651,13 +577,12 @@ func TestRunDeployImageExistingAppWaitsForDerivedDeploy(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"deploy", "image", "ghcr.io/example/demo:new",
 		"--app", "demo",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, gotBody.ImageRef == "ghcr.io/example/demo:new", "expected image override to be forwarded, got %+v", gotBody)
 	for _, want := range []string{"app_id=app_123", "operation_id=op_deploy", "image_ref=ghcr.io/example/demo:new"} {
@@ -699,9 +624,7 @@ services:
 			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			var inspectRequest importUploadRequest
 			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &inspectRequest))
-			if strings.TrimSpace(inspectRequest.AppID) != "" {
-				t.Fatalf("inspect request unexpectedly pinned app_id=%q", inspectRequest.AppID)
-			}
+			testkit.Requiref(t, strings.TrimSpace(inspectRequest.AppID) == "", "inspect request unexpectedly pinned app_id=%q", inspectRequest.AppID)
 			_, _ = w.Write([]byte(`{"upload":{"default_app_name":"argus","source_kind":"fugue","source_path":"fugue.yaml"},"fugue_manifest":{"manifest_path":"fugue.yaml","primary_service":"web","services":[]}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
 			mustNoErr(t, r.ParseMultipartForm(32<<20))
@@ -716,7 +639,7 @@ services:
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runDeployWithStreams([]string{
+	testkit.NoErr(t, runDeployWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--project", "default",
@@ -724,8 +647,7 @@ services:
 		"--update-existing",
 		"--dry-run",
 		"--json",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, strings.TrimSpace(importRequest.AppID) == "", "expected topology dry-run to avoid app_id pinning, got %q", importRequest.AppID)
 	testkit.Requiref(t, importRequest.UpdateExisting, "expected update_existing to be preserved")
@@ -733,12 +655,8 @@ services:
 
 	var payload importBundleJSON
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
-	if payload.Plan == nil || !payload.Plan.DryRun {
-		t.Fatalf("expected dry-run plan in stdout, got %s", stdout.String())
-	}
-	if payload.FugueManifest == nil {
-		t.Fatalf("expected fugue_manifest in stdout, got %s", stdout.String())
-	}
+	testkit.Requiref(t, !(payload.Plan == nil || !payload.Plan.DryRun), "expected dry-run plan in stdout, got %s", stdout.String())
+	testkit.Requiref(t, payload.FugueManifest != nil, "expected fugue_manifest in stdout, got %s", stdout.String())
 }
 
 func TestRunDeployExistingAppResumableUsesResolvedTenant(t *testing.T) {

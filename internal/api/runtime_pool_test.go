@@ -23,22 +23,12 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 	owner := mustCreateTenant(t, s, "Shared Pool Owner")
 	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "owner-runtime-writer", []string{"runtime.write"})
 	_, adminKey := mustCreateAPIKey(t, s, owner.ID, "platform-admin", []string{"platform.admin"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", ""))(t)
 
 	var mu sync.Mutex
-	nodeLabels := map[string]string{
-		runtime.RuntimeIDLabelKey: runtimeObj.ID,
-		runtime.TenantIDLabelKey:  owner.ID,
-		runtime.NodeModeLabelKey:  model.RuntimeTypeManagedOwned,
-	}
-	nodeTaints := []kubeNodeTaint{{
-		Key:    runtime.TenantTaintKey,
-		Value:  owner.ID,
-		Effect: "NoSchedule",
-	}}
+	nodeLabels := map[string]string{runtime.RuntimeIDLabelKey: runtimeObj.ID, runtime.TenantIDLabelKey: owner.ID, runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned}
+	nodeTaints := []kubeNodeTaint{{Key: runtime.TenantTaintKey, Value: owner.ID, Effect: "NoSchedule"}}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -50,19 +40,9 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 				switch {
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/nodes/"+runtimeObj.ClusterNodeName:
 					return jsonHTTPResponse(http.StatusOK, map[string]any{
-						"metadata": map[string]any{
-							"name":   runtimeObj.ClusterNodeName,
-							"labels": nodeLabels,
-						},
-						"spec": map[string]any{
-							"taints": nodeTaints,
-						},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-								{"type": "DiskPressure", "status": "False"},
-							},
-						},
+						"metadata": map[string]any{"name": runtimeObj.ClusterNodeName, "labels": nodeLabels},
+						"spec":     map[string]any{"taints": nodeTaints},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
 					}), nil
 				case req.Method == http.MethodPatch && req.URL.Path == "/api/v1/nodes/"+runtimeObj.ClusterNodeName:
 					var patch struct {
@@ -96,14 +76,10 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", ownerKey, map[string]any{
-		"pool_mode": model.RuntimePoolModeInternalShared,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", ownerKey, map[string]any{"pool_mode": model.RuntimePoolModeInternalShared})
 	mustStatus(t, recorder, http.StatusForbidden)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", adminKey, map[string]any{
-		"pool_mode": model.RuntimePoolModeInternalShared,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", adminKey, map[string]any{"pool_mode": model.RuntimePoolModeInternalShared})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -120,8 +96,7 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 		t.Fatalf("expected node shared-pool label %q, got %q", runtime.SharedPoolLabelValue, got)
 	}
 	testkit.Requiref(t, len(nodeTaints) == 0, "expected tenant taint to be removed from shared-pool node, got %#v", nodeTaints)
-	machine, err := s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
-	mustNoErr(t, err)
+	machine := testkit.Must(s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName))(t)
 	testkit.Requiref(t, !machine.Policy.AllowBuilds, "pool membership must not overwrite saved build permission, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected shared-pool machine workloads enabled, got %#v", machine.Policy)
 }
@@ -135,21 +110,11 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 	viewer := mustCreateTenant(t, s, "Pool Viewer")
 	project := mustCreateProject(t, s, viewer.ID, "apps", "")
 	_, viewerKey := mustCreateAPIKey(t, s, viewer.ID, "viewer", []string{"project.write"})
-	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	mustNoErr(t, err)
-	_, ownerRuntime, err := s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", "")
-	mustNoErr(t, err)
-	if _, err := s.SetRuntimePoolMode(ownerRuntime.ID, model.RuntimePoolModeInternalShared); err != nil {
-		t.Fatalf("set runtime pool mode: %v", err)
-	}
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
+	_, ownerRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", ""))(t)
+	testkit.NoErr(t, testkit.Err(s.SetRuntimePoolMode(ownerRuntime.ID, model.RuntimePoolModeInternalShared)), "set runtime pool mode")
 
-	app, err := s.CreateApp(viewer.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: tenantSharedRuntimeID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(viewer.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -172,18 +137,9 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 										clusterNodeLabelRegion:       "ap-northeast-1",
 										clusterNodeLabelLegacyRegion: "ap-northeast-1",
 									},
-									"annotations": map[string]string{
-										clusterNodeAnnotationCountry: "Japan",
-									},
+									"annotations": map[string]string{clusterNodeAnnotationCountry: "Japan"},
 								},
-								"status": map[string]any{
-									"conditions": []map[string]string{
-										{
-											"type":   "Ready",
-											"status": "True",
-										},
-									},
-								},
+								"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 							},
 						},
 					}), nil
@@ -194,17 +150,10 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 								"metadata": map[string]any{
 									"name":      "demo-6d9f9b9d7c-2plqm",
 									"namespace": runtime.NamespaceForTenant(viewer.ID),
-									"labels": map[string]string{
-										"app.kubernetes.io/name":       app.Name,
-										"app.kubernetes.io/managed-by": "fugue",
-									},
+									"labels":    map[string]string{"app.kubernetes.io/name": app.Name, "app.kubernetes.io/managed-by": "fugue"},
 								},
-								"spec": map[string]any{
-									"nodeName": ownerRuntime.ClusterNodeName,
-								},
-								"status": map[string]any{
-									"phase": "Running",
-								},
+								"spec":   map[string]any{"nodeName": ownerRuntime.ClusterNodeName},
+								"status": map[string]any{"phase": "Running"},
 							},
 						},
 					}), nil
@@ -243,9 +192,7 @@ func jsonHTTPResponse(status int, body any) *http.Response {
 	raw, _ := json.Marshal(body)
 	return &http.Response{
 		StatusCode: status,
-		Header: http.Header{
-			"Content-Type": []string{"application/json"},
-		},
-		Body: io.NopCloser(bytes.NewReader(raw)),
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(raw)),
 	}
 }

@@ -10,18 +10,12 @@ import (
 
 func TestHotObligationTargetsRejectAmbiguityAndTrailingData(t *testing.T) {
 	for _, raw := range []string{`[{"kind":"artifact","id":"a","id":"b"}]`, `[{"kind":"artifact","id":"a","expected_hash":null}]`} {
-		if _, err := DecodeHotObligationTargets(raw); err == nil {
-			t.Fatal("ambiguous string identity accepted", raw)
-		}
+		testkit.WantErr(t, testkit.Err(DecodeHotObligationTargets(raw)), "ambiguous string identity accepted", raw)
 	}
 	for _, raw := range []string{`null`, `[]`, `[{"kind":"generation","id":"g"}]`, `[{"kind":"artifact","id":"a","extra":true}]`, `[{"kind":"artifact","id":"a"}] {}`, `[{"kind":"artifact","id":"a"},{"kind":"artifact","id":"a"}]`} {
-		if _, err := DecodeHotObligationTargets(raw); err == nil {
-			t.Fatal("unsafe target accepted", raw)
-		}
+		testkit.WantErr(t, testkit.Err(DecodeHotObligationTargets(raw)), "unsafe target accepted", raw)
 	}
-	if _, err := DecodeHotObligationTargets(`[{"kind":"generation","id":"g","artifact_kind":"edge_route_bundle","scope_key":"neutral"}]`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(DecodeHotObligationTargets(`[{"kind":"generation","id":"g","artifact_kind":"edge_route_bundle","scope_key":"neutral"}]`)))
 }
 
 func TestHotObligationPathsKeepSharedCyclicAndUnresolvedParents(t *testing.T) {

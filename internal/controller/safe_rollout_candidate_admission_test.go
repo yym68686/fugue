@@ -125,9 +125,7 @@ func TestCandidateAdmissionRejectsBeforeCreatingReleaseOrChangingTraffic(t *test
 			candidate := app
 			candidate.Spec.Image = "ghcr.io/example/api:v3"
 			op := model.Operation{ID: "next-deploy", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy}
-			if _, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, app, candidate); err == nil {
-				t.Fatal("another candidate was admitted")
-			}
+			testkit.WantErr(t, testkit.Err(s.prepareSafeZeroDowntimeRollout(context.Background(), op, app, candidate)), "another candidate was admitted")
 			after, _ := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
 			now, _ := s.Store.ListAppReleaseMetadata(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, IncludeRetired: true})
 			testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(releases, now) || f.deleteCalls != 0), "admission changed traffic, releases or workloads")

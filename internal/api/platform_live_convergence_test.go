@@ -25,9 +25,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	state := newStoreTestDatabase(t, fixture)
 	s := NewServer(state, auth.New(state, "backend-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-convergence", BundleSigningKeyID: "key"})
 	f := newDNSBackendFixture(t)
-	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"})))
 	seedVerifiedDNSDelegationFixture(t, s, "example.test", platformconfig.RouteIntent{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true})
 	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{
@@ -56,9 +54,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	h.LKGGeneration = child.Generation
 	h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 	h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-	if _, err = state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 	f.install(t, s)
 	consumers, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 	mustNoErr(t, err)
@@ -98,14 +94,10 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 			testkit.Require(t, reflect.DeepEqual(got.Assessments[0].Observed, &consumers[0]), "live assessment rewrote original evidence")
 			if scenario != "canceled" {
 				response := performJSONRequest(t, s, "GET", "/v1/admin/platform-state/convergence?release_set_id="+parent.ID+"&artifact_kind=dns_answer_bundle", "backend-admin", nil)
-				if response.Code != 200 || !strings.Contains(response.Body.String(), reason) {
-					t.Fatal(response.Code, response.Body.String())
-				}
+				testkit.Require(t, !(response.Code != 200 || !strings.Contains(response.Body.String(), reason)), response.Code, response.Body.String())
 				_, healthy, err := s.publishedRouteDiagnostics(ctx, "edge-group-a")
 				testkit.Require(t, !(err != nil || healthy["edge-group-a"]), "route diagnostics accepted historical backend", healthy, err)
-				if _, err := s.inspectPublishedTrafficArtifacts(ctx, "example.test", map[string]string{f.claims.NodeID: "edge-group-a"}); err == nil {
-					t.Fatal("traffic diagnostics accepted historical backend")
-				}
+				testkit.WantErr(t, testkit.Err(s.inspectPublishedTrafficArtifacts(ctx, "example.test", map[string]string{f.claims.NodeID: "edge-group-a"})), "traffic diagnostics accepted historical backend")
 				mustJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+parent.ID+"/release", "backend-admin", model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "must retain baseline"}, http.StatusConflict)
 				mustJSONRequest(t, s, "POST", "/v1/admin/artifact-releases/"+release.ID+"/verify-lkg", "backend-admin", platformArtifactVerifyLKGHTTPRequest{FencingToken: release.FencingToken, Reason: "must retain LKG", AllowInitialLKG: true, Evidence: passingPlatformVerificationEvidenceHTTPRequest()}, http.StatusConflict)
 			}
@@ -123,8 +115,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	var promoted model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, full, &promoted)
 	reportServingProducerAPI(t, s, parent, promoted.Release)
-	currentSets, err := s.currentReleaseSetExpectations(parent)
-	mustNoErr(t, err)
+	currentSets := testkit.Must(s.currentReleaseSetExpectations(parent))(t)
 	for _, current := range currentSets {
 		if current.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle {
 			continue
@@ -134,9 +125,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 		h.LKGGeneration = child.Generation
 		h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 		h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-		if _, err := state.AcceptTrustedPlatformConsumerHeartbeat(claims, current.ID, h, at, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, current.ID, h, at, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 	}
 	verifyPlatformArtifactReleaseAPI(t, s, "backend-admin", promoted.Release, false)
 	// A matching backend cannot renew an old heartbeat while metadata is read.
@@ -170,8 +159,7 @@ func convergenceStoreFacts(t *testing.T, db *sql.DB) map[string]string {
 func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture string, policyAuthority model.PlatformArtifactRelease) {
 	t.Helper()
 	db := openStoreTestSQL(t, fixture)
-	rows, err := db.Query(`SELECT id, credential_id FROM fugue_platform_consumer_instances WHERE component=$1`, model.PlatformConsumerComponentDNSServer)
-	mustNoErr(t, err)
+	rows := testkit.Must(db.Query(`SELECT id, credential_id FROM fugue_platform_consumer_instances WHERE component=$1`, model.PlatformConsumerComponentDNSServer))(t)
 	defer rows.Close()
 	credentials := make(map[string]string)
 	for rows.Next() {
@@ -197,14 +185,10 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 			}
 		}
 	}()
-	if _, err := db.Exec(`UPDATE fugue_platform_consumer_instances SET credential_id=$2 WHERE component=$1`, model.PlatformConsumerComponentDNSServer, f.claims.CredentialID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_consumer_instances SET credential_id=$2 WHERE component=$1`, model.PlatformConsumerComponentDNSServer, f.claims.CredentialID)))
 	before := convergenceStoreFacts(t, db)
-	policyArtifact, err := s.store.GetPlatformArtifact(policyAuthority.ArtifactID)
-	mustNoErr(t, err)
-	policy, err := platformproducer.Decode(policyArtifact)
-	mustNoErr(t, err)
+	policyArtifact := testkit.Must(s.store.GetPlatformArtifact(policyAuthority.ArtifactID))(t)
+	policy := testkit.Must(platformproducer.Decode(policyArtifact))(t)
 	if handled, err := s.reconcilePendingProducedTraffic(context.Background(), policy, policyAuthority); err != nil || !handled {
 		t.Fatal(handled, err)
 	}

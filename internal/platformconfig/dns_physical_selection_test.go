@@ -32,8 +32,7 @@ func physicalQueryFixture() CompileRequest {
 func TestPhysicalQueryCompilesImmutableOrderWithoutReadiness(t *testing.T) {
 	request := physicalQueryFixture()
 	before, _ := json.Marshal(request)
-	compiled, err := Compile(request)
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(request))(t)
 	views := compiledQueryViews(t, compiled)
 	record := views[0].Records[0]
 	testkit.Require(t, !(record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || len(record.ScopedCandidates) != 0 || record.AnswerPolicy.SelectedEdgeGroupID != ""), "compiled legacy selection authority", record)
@@ -75,9 +74,7 @@ func TestPhysicalQueryRejectsConflictingAuthority(t *testing.T) {
 			request := physicalQueryFixture()
 			test.edit(&request)
 			rebindPlacement(&request)
-			if _, err := Compile(request); err == nil {
-				t.Fatal("compiled conflicting physical selection")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(request)), "compiled conflicting physical selection")
 		})
 	}
 }

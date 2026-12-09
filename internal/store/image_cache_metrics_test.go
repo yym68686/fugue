@@ -25,8 +25,7 @@ func metricsProjectionTestDB(tb testing.TB) *Store {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(tb, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
-	db, err := sql.Open("pgx", address)
-	testkit.NoErr(tb, err)
+	db := testkit.Must(sql.Open("pgx", address))(tb)
 	db.SetMaxOpenConns(1)
 	tb.Cleanup(func() { db.Close() })
 	for _, ddl := range []string{
@@ -75,9 +74,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 	testkit.Require(t, fullPlanHash != "", "full plan hash was not sealed")
 	// Older writers omit the additive fields. Their complete stored arrays
 	// must remain readable and retain the same derived policy/hash.
-	if _, err := s.db.Exec(`UPDATE fugue_image_cache_prune_plans SET plan_hash='',policy_version='' WHERE id=$1`, plan.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_image_cache_prune_plans SET plan_hash='',policy_version='' WHERE id=$1`, plan.ID)))
 	summary, err := s.UpsertImageCachePrunePlanSummary(plan)
 	mustNoErr(t, err)
 	duplicate := plan
@@ -85,8 +82,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 	duplicate.CreatedAt = duplicate.CreatedAt.Add(time.Minute)
 	repeated, err := s.UpsertImageCachePrunePlanSummary(duplicate)
 	testkit.Requiref(t, !(err != nil || repeated.ID != summary.ID), "unchanged automatic projection did not reuse identity: %s %s %v", summary.ID, repeated.ID, err)
-	got, err := s.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun, Limit: 10})
-	mustNoErr(t, err)
+	got := testkit.Must(s.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun, Limit: 10}))(t)
 	testkit.Requiref(t, len(got) == 2, "manual preview plus deduplicated summary should be two rows, got %d", len(got))
 	var foundSummary, foundManual bool
 	for _, item := range got {
@@ -208,8 +204,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 				testkit.NoErr(t, tx.Commit())
 			}
 
-			got, err := s.ListImageCachePruneTaskMetrics(context.Background())
-			mustNoErr(t, err)
+			got := testkit.Must(s.ListImageCachePruneTaskMetrics(context.Background()))(t)
 			ids := make([]string, 0, len(got))
 			for _, task := range got {
 				ids = append(ids, task.ID)
@@ -239,9 +234,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 				}
 				return out
 			}
-			if !reflect.DeepEqual(selected(got), selected(history)) {
-				t.Fatalf("metric values changed: got %v want %v", selected(got), selected(history))
-			}
+			testkit.Requiref(t, reflect.DeepEqual(selected(got), selected(history)), "metric values changed: got %v want %v", selected(got), selected(history))
 
 		})
 	}

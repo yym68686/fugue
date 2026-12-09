@@ -42,9 +42,7 @@ func TestDNSSoleChoiceIsBoundToSignedLocalFamilyAndPhysicalTarget(t *testing.T) 
 			n := 0
 			for _, probe := range plan.Probes {
 				want := (kind == "order" || kind == "quality") && probe.EdgeID == "edge-b"
-				if pr.sole[dnsroutesource.ProbeKey(probe)] != want {
-					t.Fatal("changed exact sole-choice membership", kind, probe.ID)
-				}
+				testkit.Require(t, pr.sole[dnsroutesource.ProbeKey(probe)] == want, "changed exact sole-choice membership", kind, probe.ID)
 				if want {
 					n++
 				}
@@ -427,10 +425,7 @@ func TestDNSReadinessPublicationBlockerIsBoundedAndAssignmentScoped(t *testing.T
 	add("blocked-extra", "blocked", "/extra", true, false, false)
 	plan.Records = []platformconfig.DNSReadinessRecord{{
 		Hostname: "alias.example.test", RequireDualStack: true,
-		Targets: []platformconfig.DNSReadinessTarget{
-			{Family: "A", ProbeIDs: []string{"blocked-primary", "blocked-extra"}},
-			{Family: "AAAA", ProbeIDs: []string{"blocked-fallback"}},
-		},
+		Targets: []platformconfig.DNSReadinessTarget{{Family: "A", ProbeIDs: []string{"blocked-primary", "blocked-extra"}}, {Family: "AAAA", ProbeIDs: []string{"blocked-fallback"}}},
 	}}
 	for _, scenario := range []string{"exact", "changed-fence", "expired", "cleared"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -493,10 +488,7 @@ func TestDNSReadinessAliasBlockerPrioritizesOnlyItsDeclaredTargets(t *testing.T)
 		},
 		Records: []platformconfig.DNSReadinessRecord{{
 			Hostname: "alias.example.test", RequireDualStack: true,
-			Targets: []platformconfig.DNSReadinessTarget{
-				{Family: "A", Address: "192.0.2.1", ProbeIDs: []string{"v4"}},
-				{Family: "AAAA", Address: "2001:db8::1", ProbeIDs: []string{"v6"}},
-			},
+			Targets: []platformconfig.DNSReadinessTarget{{Family: "A", Address: "192.0.2.1", ProbeIDs: []string{"v4"}}, {Family: "AAAA", Address: "2001:db8::1", ProbeIDs: []string{"v6"}}},
 		}},
 	}
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ArtifactID: "dns", FencingToken: 4}

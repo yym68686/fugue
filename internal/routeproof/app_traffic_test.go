@@ -17,8 +17,7 @@ func appTrafficRoute() model.EdgeRouteBinding {
 
 func TestAppTrafficDigestBindsActualReleasePartition(t *testing.T) {
 	route := appTrafficRoute()
-	want, err := AppTrafficDigest(route)
-	testkit.NoErr(t, err)
+	want := testkit.Must(AppTrafficDigest(route))(t)
 	for name, change := range map[string]func(*model.EdgeRouteBinding){
 		"owner":      func(r *model.EdgeRouteBinding) { r.TenantID = "other" },
 		"app":        func(r *model.EdgeRouteBinding) { r.AppID = "other" },
@@ -69,9 +68,7 @@ func TestAppTrafficDigestRejectsAmbiguousOrIncompleteWeights(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := appTrafficRoute()
 			change(&r)
-			if _, err := AppTrafficDigest(r); err == nil {
-				t.Fatal("invalid traffic accepted")
-			}
+			testkit.WantErr(t, testkit.Err(AppTrafficDigest(r)), "invalid traffic accepted")
 		})
 	}
 }

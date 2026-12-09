@@ -26,13 +26,9 @@ func publicationTestContract() store.PublicationInputPreparationContract {
 func TestPublicationPreparationContractStrictIdentityAndEnvelope(t *testing.T) {
 	c := publicationTestContract()
 	raw, _ := json.Marshal(c)
-	if _, err := decodePublicationPreparationContract(bytes.NewReader(raw)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(decodePublicationPreparationContract(bytes.NewReader(raw))))
 	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"guard":{}}`, strings.Repeat(" ", (128<<10)+1) + string(raw)} {
-		if _, err := decodePublicationPreparationContract(strings.NewReader(bad)); err == nil {
-			t.Fatal("unknown authority field or oversized input accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodePublicationPreparationContract(strings.NewReader(bad))), "unknown authority field or oversized input accepted")
 	}
 	for _, change := range []func(*store.PublicationInputPreparationContract){
 		func(c *store.PublicationInputPreparationContract) { c.Mode = "retire" },
@@ -47,9 +43,7 @@ func TestPublicationPreparationContractStrictIdentityAndEnvelope(t *testing.T) {
 		bad := c
 		change(&bad)
 		raw, _ := json.Marshal(bad)
-		if _, err := decodePublicationPreparationContract(bytes.NewReader(raw)); err == nil {
-			t.Fatal("invalid preparation intent accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodePublicationPreparationContract(bytes.NewReader(raw))), "invalid preparation intent accepted")
 	}
 	for _, mode := range []string{"rollback", "lkg"} {
 		c := publicationTestContract()
@@ -87,9 +81,7 @@ func TestPublicationPreparationProducerOriginalArgumentsStrictDecoder(t *testing
 				p.Verification = &model.PlatformArtifactVerifyLKGRequest{FencingToken: 7, Reason: "neutral verification"}
 			}
 			raw, _ := json.Marshal(c)
-			if _, err := decodePublicationPreparationContract(bytes.NewReader(raw)); err != nil {
-				t.Fatal("original producer intent rejected", err)
-			}
+			testkit.NoErr(t, testkit.Err(decodePublicationPreparationContract(bytes.NewReader(raw))), "original producer intent rejected")
 			for _, mutation := range []string{"guard", "business-authority", "wrong-purpose"} {
 				var bad map[string]any
 				testkit.NoErr(t, json.Unmarshal(raw, &bad))
@@ -109,9 +101,7 @@ func TestPublicationPreparationProducerOriginalArgumentsStrictDecoder(t *testing
 					args["action"] = "retire"
 				}
 				encoded, _ := json.Marshal(bad)
-				if _, err := decodePublicationPreparationContract(bytes.NewReader(encoded)); err == nil {
-					t.Fatal("raw authority or changed original workflow accepted", mutation)
-				}
+				testkit.WantErr(t, testkit.Err(decodePublicationPreparationContract(bytes.NewReader(encoded))), "raw authority or changed original workflow accepted", mutation)
 			}
 		})
 	}
@@ -132,17 +122,11 @@ func TestPublicationPreparationPublicPlanStrictDecoderAndPinnedKey(t *testing.T)
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
 	plan := store.PublicationInputPreparationPlan{Ticket: ticket, VerificationKey: key}
 	raw, _ = json.Marshal(plan)
-	if _, err := decodePublicationPreparationPlan(bytes.NewReader(raw), now); err != nil {
-		t.Fatal("valid public plan", err)
-	}
+	testkit.NoErr(t, testkit.Err(decodePublicationPreparationPlan(bytes.NewReader(raw), now)), "valid public plan")
 	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"guard":{}}`, strings.Replace(string(raw), `"epoch":0`, `"epoch":1`, 1), strings.Repeat(" ", (513<<10)+1) + string(raw)} {
-		if _, err := decodePublicationPreparationPlan(strings.NewReader(bad), now); err == nil {
-			t.Fatal("non-strict public plan accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodePublicationPreparationPlan(strings.NewReader(bad), now)), "non-strict public plan accepted")
 	}
-	if _, err := decodePublicationPreparationPlan(bytes.NewReader(raw), now.Add(10*time.Minute)); err == nil {
-		t.Fatal("expired ticket accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodePublicationPreparationPlan(bytes.NewReader(raw), now.Add(10*time.Minute))), "expired ticket accepted")
 	// A caller-provided verification key is not accepted as the worker trust
 	// anchor. This path must refuse before opening a DB or an object reader.
 	t.Setenv("FUGUE_PUBLICATION_INPUT_PREPARATION_VERIFICATION_KEY", "")

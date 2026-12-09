@@ -36,9 +36,8 @@ func decisionTestState(t *testing.T) (*dnsServingState, time.Time) {
 	payload := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy,
 		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}},
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
-	state, err := buildDNSServingState(dnsServingCheckpoint{Positive: true, NodeID: "dns-a", GroupID: "edge-group-a", AppliedAt: now,
-		Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact-a", ContentHash: "sha256:loaded", GenerationSequence: 12}}}, payload, "route", "dns-a", "edge-group-a", facts, now)
-	mustNoErr(t, err)
+	state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Positive: true, NodeID: "dns-a", GroupID: "edge-group-a", AppliedAt: now,
+		Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact-a", ContentHash: "sha256:loaded", GenerationSequence: 12}}}, payload, "route", "dns-a", "edge-group-a", facts, now))(t)
 	return state, now
 }
 
@@ -193,13 +192,9 @@ func TestDNSDecisionJournalRecoveryAndTampering(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt.RCode = dns.RcodeRefused
-	if _, err := ReplayDNSDecision(receipt); err == nil {
-		t.Fatal("tampered receipt accepted")
-	}
+	testkit.WantErr(t, testkit.Err(ReplayDNSDecision(receipt)), "tampered receipt accepted")
 	receipt.EvidenceDigest = dnsDecisionDigest(receipt)
-	if _, err := ReplayDNSDecision(receipt); err == nil {
-		t.Fatal("contradictory expected result accepted")
-	}
+	testkit.WantErr(t, testkit.Err(ReplayDNSDecision(receipt)), "contradictory expected result accepted")
 }
 
 func TestDNSDecisionPublicationSeparatesDesiredLoadedAndLKG(t *testing.T) {

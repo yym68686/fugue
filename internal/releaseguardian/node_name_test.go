@@ -1,6 +1,7 @@
 package releaseguardian
 
 import (
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -110,8 +111,6 @@ func TestCandidateCohortStillBindsUniqueNodeAndPodIdentity(t *testing.T) {
 	} {
 		cohort := candidateWorkerCohortFixture(t, candidate)
 		cohort.Instances = append(cohort.Instances, member)
-		if _, err := cohort.Seal(); err == nil {
-			t.Fatalf("accepted duplicate or invalid identity: %+v", member)
-		}
+		testkit.WantErrf(t, testkit.Err(cohort.Seal()), "accepted duplicate or invalid identity: %+v", member)
 	}
 }

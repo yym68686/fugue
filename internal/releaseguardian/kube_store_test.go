@@ -34,10 +34,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 		ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-" + key.Component, Namespace: "fugue-system"},
 		Data:       map[string]string{"recordName": recordName},
 	}
-	recordMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system"},
-		Immutable:  &immutable, Data: data,
-	}
+	recordMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system"}, Immutable: &immutable, Data: data}
 	client := fake.NewSimpleClientset(state, recordMap,
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": "broken candidate"}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": "broken status"}},
@@ -85,13 +82,9 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	wrongName := monitorRecordNameFromDigest(key.Component, otherDigest)
 	recordMap = recordMap.DeepCopy()
 	recordMap.Name = wrongName
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Create(context.Background(), recordMap, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Create(context.Background(), recordMap, metav1.CreateOptions{})))
 	state.Data["recordName"] = wrongName
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), state, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), state, metav1.UpdateOptions{})))
 	if _, err := store.LoadStableLKG(context.Background(), key, release); err == nil || !strings.Contains(err.Error(), "pointer does not match") {
 		t.Fatalf("mismatched stable record pointer was accepted: %v", err)
 	}
@@ -107,11 +100,9 @@ func TestStableLKGReadTransportClassification(t *testing.T) {
 
 func TestCanaryResultIsImmutableRecordBoundAndFresh(t *testing.T) {
 	key := Key{Component: "edge-control-de", Group: "de"}
-	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	mustNoErr(t, err)
+	record := testkit.Must(NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest))(t)
 	now := time.Unix(100, 0).UTC()
-	result, err := NewCanaryResult(record, HealthHealthy, testDigest, now, now.Add(30*time.Second))
-	mustNoErr(t, err)
+	result := testkit.Must(NewCanaryResult(record, HealthHealthy, testDigest, now, now.Add(30*time.Second)))(t)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
 	testkit.Require(t, result.Validate(now.Add(31*time.Second)) != nil, "expired canary result was accepted")
 	result.RecordDigest = otherDigest
@@ -125,10 +116,8 @@ func TestObjectNamesRemainComponentAndGroupScoped(t *testing.T) {
 }
 
 func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/guardian/resources.json")
-	mustNoErr(t, err)
-	set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/guardian/resources.json"))(t)
+	set := testkit.Must(declarativerelease.DecodeResourceSet(bytes.NewReader(raw)))(t)
 	testkit.Requiref(t, len(set.Items) == 14, "resource count=%d", len(set.Items))
 	encoded, _ := json.Marshal(set)
 	source := string(encoded)
@@ -287,12 +276,9 @@ func TestLocalHealthCoversEveryDeclaredDaemonSetArtifact(t *testing.T) {
 	if health := store.localHealth(context.Background(), release, target, nil, now); health.State != HealthHealthy {
 		t.Fatalf("healthy component classified as %+v", health)
 	}
-	worker, err := client.AppsV1().DaemonSets("fugue-system").Get(context.Background(), "worker-b", metav1.GetOptions{})
-	mustNoErr(t, err)
+	worker := testkit.Must(client.AppsV1().DaemonSets("fugue-system").Get(context.Background(), "worker-b", metav1.GetOptions{}))(t)
 	worker.Status.NumberReady = 0
-	if _, err := client.AppsV1().DaemonSets("fugue-system").UpdateStatus(context.Background(), worker, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.AppsV1().DaemonSets("fugue-system").UpdateStatus(context.Background(), worker, metav1.UpdateOptions{})))
 	health := store.localHealth(context.Background(), release, target, nil, now)
 	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "worker-b")), "unhealthy auxiliary worker was not attributed: %+v", health)
 }
@@ -303,10 +289,8 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 	target := declarativerelease.TargetIdentity{ConfigSHA: testSHA, ManifestSHA: testSHA, OCIRevision: testSHA, ImageRef: image}
 	release := declarativerelease.PlanRelease{
 		ComponentID: "api",
-		Workload: declarativerelease.Workload{
-			Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api",
-		},
-		Health: []declarativerelease.HealthProbe{{Type: "deployment", Name: "fugue-fugue-api"}},
+		Workload:    declarativerelease.Workload{Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api"},
+		Health:      []declarativerelease.HealthProbe{{Type: "deployment", Name: "fugue-fugue-api"}},
 	}
 	broad := map[string]string{"app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue"}
 	apiLabels := map[string]string{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue"}
@@ -345,9 +329,7 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 		terminal.Status.Phase = phase
 		terminal.Status.Conditions = nil
 		terminal.Status.ContainerStatuses = nil
-		if _, err := client.CoreV1().Pods("fugue-system").Create(context.Background(), terminal, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), terminal, metav1.CreateOptions{})))
 	}
 	if health := store.localHealth(context.Background(), release, target, nil, now); health.State != HealthHealthy {
 		t.Fatalf("terminal historical pods blocked healthy replacement: %+v", health)
@@ -355,32 +337,21 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 	for _, phase := range []corev1.PodPhase{corev1.PodPending, corev1.PodUnknown} {
 		active := readyPod("extra", apiLabels, "api")
 		active.Status.Phase = phase
-		if _, err := client.CoreV1().Pods("fugue-system").Create(context.Background(), active, metav1.CreateOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), active, metav1.CreateOptions{})))
 		if health := store.localHealth(context.Background(), release, target, nil, now); health.State != HealthDegraded {
 			t.Fatalf("non-terminal %s pod was incorrectly ignored", phase)
 		}
-		if _, err := store.oneWorkloadHealth(context.Background(), release, target, "deployment", release.Workload.Name); err == nil {
-			t.Fatal("component health ignored non-terminal pod")
-		}
+		testkit.WantErr(t, testkit.Err(store.oneWorkloadHealth(context.Background(), release, target, "deployment", release.Workload.Name)), "component health ignored non-terminal pod")
 		mustNoErr(t, client.CoreV1().Pods("fugue-system").Delete(context.Background(), "extra", metav1.DeleteOptions{}))
 	}
-	pod, err := client.CoreV1().Pods("fugue-system").Get(context.Background(), "api-1", metav1.GetOptions{})
-	mustNoErr(t, err)
+	pod := testkit.Must(client.CoreV1().Pods("fugue-system").Get(context.Background(), "api-1", metav1.GetOptions{}))(t)
 	pod.Status.ContainerStatuses[0].ImageID = ""
-	if _, err := client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{})))
 	health := store.localHealth(context.Background(), release, target, nil, now)
 	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "lacks immutable image identity")), "missing runtime image identity was accepted: %+v", health)
 	pod.Status.ContainerStatuses[0].ImageID = image
-	if _, err := client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := client.CoreV1().Pods("fugue-system").Create(context.Background(), readyPod("api-collision", apiLabels, "api"), metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{})))
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), readyPod("api-collision", apiLabels, "api"), metav1.CreateOptions{})))
 	health = store.localHealth(context.Background(), release, target, nil, now)
 	testkit.Requiref(t, !(health.State != HealthDegraded || !strings.Contains(health.Reason, "inventory")), "same-template label collision was not rejected: %+v", health)
 }

@@ -120,12 +120,9 @@ func TestHostedDNSStaticEdgeBackendRejectsUnreadyZone(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"zone": model.HostedZone{ID: "z", ZoneName: "example.test", Status: model.HostedZoneStatusPendingDelegation, DelegationStatus: model.HostedZoneDelegationStatusPending}})
 	}))
 	defer server.Close()
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true}))(t)
 	backend := &fugueHostedDNSClient{client: client}
-	if _, err := backend.ensureZoneID(nil, "example.test"); err != nil {
-		t.Fatalf("zone lookup should remain readable: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(backend.ensureZoneID(nil, "example.test")), "zone lookup should remain readable")
 	if err := backend.requirePublicCutoverReady(); err == nil || !strings.Contains(err.Error(), "not ready for public cutover") {
 		t.Fatalf("expected readiness error, got %v", err)
 	}
@@ -163,13 +160,9 @@ func TestStaticEdgeCutoverCloudflareProviderKeepsLegacyOperationIdentity(t *test
 	base := staticEdgeCutoverOptions{Zone: "example.test", Hostnames: []string{"example.test"}, FromIP: "192.0.2.10", ToIP: "192.0.2.20", Candidate: "candidate", ProbePath: "/health", Observe: 5 * time.Second, Timeout: time.Second}
 	explicit := base
 	explicit.DNSProvider = staticEdgeDNSProviderCloudflare
-	normalBase, err := normalizeStaticEdgeCutover(base)
-	mustNoErr(t, err)
-	normalExplicit, err := normalizeStaticEdgeCutover(explicit)
-	mustNoErr(t, err)
-	if normalExplicit.DNSProvider != "" || staticEdgeCutoverID(normalBase) != staticEdgeCutoverID(normalExplicit) {
-		t.Fatalf("explicit Cloudflare changed legacy operation identity: base=%q explicit=%q", staticEdgeCutoverID(normalBase), staticEdgeCutoverID(normalExplicit))
-	}
+	normalBase := testkit.Must(normalizeStaticEdgeCutover(base))(t)
+	normalExplicit := testkit.Must(normalizeStaticEdgeCutover(explicit))(t)
+	testkit.Requiref(t, !(normalExplicit.DNSProvider != "" || staticEdgeCutoverID(normalBase) != staticEdgeCutoverID(normalExplicit)), "explicit Cloudflare changed legacy operation identity: base=%q explicit=%q", staticEdgeCutoverID(normalBase), staticEdgeCutoverID(normalExplicit))
 }
 
 func TestHostedDNSStaticEdgeRequiresAuthorityMetadata(t *testing.T) {

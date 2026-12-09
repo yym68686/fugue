@@ -38,18 +38,14 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 	current, err := s.GetOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || current.Status != model.OperationStatusPending), "unauthorized call changed the operation: %v %+v", err, current)
 	owner := model.Principal{TenantID: tenant.ID, ProjectID: project.ID, Scopes: map[string]struct{}{"project.write": {}}}
-	canceled, err := s.OperationCancellation(owner).Cancel(op.ID, "operator canceled before execution")
-	mustNoErr(t, err)
+	canceled := testkit.Must(s.OperationCancellation(owner).Cancel(op.ID, "operator canceled before execution"))(t)
 	testkit.Requiref(t, !(canceled.Status != model.OperationStatusCanceled || canceled.CompletedAt == nil), "unexpected canceled operation: %+v", canceled)
 	if _, err := cancelOperationForTest(s, op, "retry"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected terminal cancel retry conflict, got %v", err)
 	}
 
-	running, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &app.Spec})
-	mustNoErr(t, err)
-	if _, _, err := s.TryClaimPendingOperation(running.ID); err != nil {
-		t.Fatalf("claim second operation: %v", err)
-	}
+	running := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &app.Spec}))(t)
+	testkit.NoErr(t, testkit.Err2(s.TryClaimPendingOperation(running.ID)), "claim second operation")
 	if canceledRunning, err := cancelOperationForTest(s, running, "deploy superseded"); err != nil || canceledRunning.Status != model.OperationStatusCanceled {
 		t.Fatalf("expected running deploy cancellation, got op=%+v err=%v", canceledRunning, err)
 	}

@@ -38,13 +38,9 @@ func TestParseWorkerFrontBindings(t *testing.T) {
 		`null`,
 		withMode(`null`), withMode(`""`), withMode(`"ACTIVE"`), withMode(`true`),
 	} {
-		if _, err := ParseWorkerFrontBindings(raw); err == nil {
-			t.Fatalf("accepted invalid binding: %s", raw)
-		}
+		testkit.WantErrf(t, testkit.Err(ParseWorkerFrontBindings(raw)), "accepted invalid binding: %s", raw)
 	}
-	if _, err := ParseWorkerFrontBindings(""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ParseWorkerFrontBindings("")))
 }
 
 func workerFrontFixture() (workerFrontHealth, corev1.Pod, corev1.Pod, platformcontrol.PlatformComponentIdentityClaims) {
@@ -143,9 +139,7 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 			}
 			reply = corev1.ServiceList{Items: []corev1.Service{*s}}
 		case "/api/v1/namespaces/system/pods":
-			if r.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID {
-				t.Error("inventory not node-bound")
-			}
+			testkit.Check(t, r.URL.Query().Get("fieldSelector") == "spec.nodeName="+node.ID, "inventory not node-bound")
 			list := corev1.PodList{Items: []corev1.Pod{front}}
 			if r.URL.Query().Get("labelSelector") == "" {
 				list.Items = append(list.Items, owner)
@@ -207,9 +201,7 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 		}
 		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), dsn))
 		mustNoErr(t, s.store.Init())
-		if _, _, err := s.store.CreateEdgeNodeToken(node); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(s.store.CreateEdgeNodeToken(node)))
 		testWorkerFrontStages(t, s, claims, pin, dsn, &healthReads)
 		return
 	}
@@ -217,12 +209,8 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 		pin = "different"
 	}
 	_, _, status := s.inspectPhysicalWorker(t.Context(), node, claims, pin, true)
-	if (status == http.StatusOK) != (scenario == "stable") {
-		t.Fatalf("status %d, health reads %d", status, healthReads.Load())
-	}
-	if scenario == "stable" && healthReads.Load() != 2 {
-		t.Fatalf("expected activation recheck; got %d reads", healthReads.Load())
-	}
+	testkit.Requiref(t, (status == http.StatusOK) == (scenario == "stable"), "status %d, health reads %d", status, healthReads.Load())
+	testkit.Requiref(t, !(scenario == "stable" && healthReads.Load() != 2), "expected activation recheck; got %d reads", healthReads.Load())
 }
 
 func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.PlatformComponentIdentityClaims, uid, dsn string, healthReads *atomic.Int32) {
@@ -233,10 +221,8 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 		r := httptest.NewRequest(http.MethodPost, "/", nil)
 		w := httptest.NewRecorder()
 		ctx, accepted := s.admitPhysicalWorker(w, r, who, true)
-		if w.Code != wantStatus || accepted != (wantStatus == http.StatusOK) ||
-			(accepted && (ctx != r.Context()) != bound) || healthReads.Load()-before != wantReads {
-			t.Fatalf("staged=%v got status=%d accepted=%v bound=%v reads=%d error=%s", staged, w.Code, accepted, ctx != r.Context(), healthReads.Load()-before, w.Body)
-		}
+		testkit.Requiref(t, !(w.Code != wantStatus || accepted != (wantStatus == http.StatusOK) ||
+			(accepted && (ctx != r.Context()) != bound) || healthReads.Load()-before != wantReads), "staged=%v got status=%d accepted=%v bound=%v reads=%d error=%s", staged, w.Code, accepted, ctx != r.Context(), healthReads.Load()-before, w.Body)
 	}
 	report(true, who, http.StatusOK, 0, false)
 	independent := who
@@ -246,13 +232,10 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 
 	// Simulate the atomic receipt/fence commit by the active API. Both
 	// transactions' ordering is tested with real PostgreSQL in store.
-	db, err := sql.Open("pgx", dsn)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO fugue_worker_reporter_heads (node_id,revision,binding) VALUES ($1,1,$2)`,
-		who.NodeID, "sha256:"+strings.Repeat("a", 64)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), `INSERT INTO fugue_worker_reporter_heads (node_id,revision,binding) VALUES ($1,1,$2)`,
+		who.NodeID, "sha256:"+strings.Repeat("a", 64))))
 	report(true, who, http.StatusOK, 2, true)
 	report(true, independent, http.StatusOK, 2, true)
 	standby := who

@@ -62,9 +62,7 @@ func TestAppServiceWorkloadMigrationOrdersAndRecoversWrites(t *testing.T) {
 								http.NotFound(w, req)
 								return
 							}
-							if objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelAppWorkload] != "workload" {
-								t.Error("Service applied before existing Pod was labeled")
-							}
+							testkit.Check(t, objectStringMapValue(objectMapField(pod, "metadata")["labels"])[runtime.FugueLabelAppWorkload] == "workload", "Service applied before existing Pod was labeled")
 							serviceApplied = true
 							_, _ = w.Write([]byte(`{}`))
 							return

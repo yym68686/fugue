@@ -82,25 +82,15 @@ func TestServingAssignmentSelectionRereadsOnlyAnEmptyServingIntersection(t *test
 			})
 			switch mode {
 			case "advanced":
-				if err != nil || reads != 1 || selections != 2 || len(got) != 1 || got[0].Release.ID != next.Release.ID {
-					t.Fatal("new assignment lost", got, err, reads, selections)
-				}
+				testkit.Require(t, !(err != nil || reads != 1 || selections != 2 || len(got) != 1 || got[0].Release.ID != next.Release.ID), "new assignment lost", got, err, reads, selections)
 			case "removed":
-				if err != nil || reads != 1 || len(got) != 0 {
-					t.Fatal("removed assignment resurrected", got, err, reads)
-				}
+				testkit.Require(t, !(err != nil || reads != 1 || len(got) != 0), "removed assignment resurrected", got, err, reads)
 			case "persistent":
-				if err != nil || reads != 2 || selections != 3 || len(got) != 0 {
-					t.Fatal("selection retry unbounded", got, err, reads, selections)
-				}
+				testkit.Require(t, !(err != nil || reads != 2 || selections != 3 || len(got) != 0), "selection retry unbounded", got, err, reads, selections)
 			case "error":
-				if !errors.Is(err, store.ErrConflict) || reads != 0 || len(got) != 0 {
-					t.Fatal("stable error retried or accepted", got, err, reads)
-				}
+				testkit.Require(t, !(!errors.Is(err, store.ErrConflict) || reads != 0 || len(got) != 0), "stable error retried or accepted", got, err, reads)
 			case "shadow":
-				if err != nil || reads != 0 || selections != 0 || len(got) != 0 {
-					t.Fatal("shadow became serving", got, err, reads)
-				}
+				testkit.Require(t, !(err != nil || reads != 0 || selections != 0 || len(got) != 0), "shadow became serving", got, err, reads)
 			}
 		})
 	}
@@ -125,9 +115,7 @@ func BenchmarkConsumerArtifactRepeatedReads(b *testing.B) {
 					read = newConsumerArtifactReader(load)
 				}
 				for range 3 {
-					if _, err := read("child"); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(read("child")))
 				}
 			}
 		})

@@ -23,13 +23,11 @@ func TestSweepOnlyBacksOffAttemptsWithoutProgress(t *testing.T) {
 	unavailable.ID = "unavailable"
 	sweep, ok := s.Begin(app)
 	testkit.Require(t, ok, "could not acquire scan")
-	if _, err := sweep.Run(t.Context(), intent, []model.AppRelease{progressed, unavailable}, nil, func() time.Time { return at }, func(ctx context.Context, release model.AppRelease) {
+	testkit.NoErr(t, testkit.Err(sweep.Run(t.Context(), intent, []model.AppRelease{progressed, unavailable}, nil, func() time.Time { return at }, func(ctx context.Context, release model.AppRelease) {
 		if release.ID == progressed.ID {
 			NoteProgress(ctx)
 		}
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})))
 	sweep.Close()
 	sweep, ok = s.Begin(app)
 	testkit.Require(t, ok, "could not reacquire scan")
@@ -134,9 +132,7 @@ func TestRetirementPriorityKeepsIndependentFairResumePositions(t *testing.T) {
 	queue := prioritize(releases, [3]position{}, scheduled)
 	testkit.Require(t, len(queue) == 12, "lost retirement candidates")
 	for i, want := range []string{"0", "1", "2", "3", "8", "4", "5", "6", "7", "9", "10", "11"} {
-		if queue[i].release.ID != want {
-			t.Fatalf("position %d: %s want %s", i, queue[i].release.ID, want)
-		}
+		testkit.Requiref(t, queue[i].release.ID == want, "position %d: %s want %s", i, queue[i].release.ID, want)
 	}
 	var progress [3]position
 	progress[0], progress[1] = positionOf(releases[3]), positionOf(releases[8])
@@ -181,9 +177,7 @@ func TestRetirementQueueRunsOneHundredAttemptsAndJoinsOnCancellation(t *testing.
 					t.Fatal("did not launch requested 100 concurrent attempts")
 				}
 			}
-			if active.Load() != 100 || peak.Load() != 100 {
-				t.Fatal("incorrect concurrency", active.Load(), peak.Load())
-			}
+			testkit.Require(t, !(active.Load() != 100 || peak.Load() != 100), "incorrect concurrency", active.Load(), peak.Load())
 			if cancelEarly {
 				cancel()
 			} else {
@@ -191,9 +185,7 @@ func TestRetirementQueueRunsOneHundredAttemptsAndJoinsOnCancellation(t *testing.
 			}
 			select {
 			case err := <-done:
-				if !cancelEarly && err != nil {
-					t.Fatal(err)
-				}
+				testkit.Require(t, !(!cancelEarly && err != nil), err)
 			case <-time.After(3 * time.Second):
 				t.Fatal("worker did not join outstanding attempts")
 			}

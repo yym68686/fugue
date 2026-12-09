@@ -194,8 +194,7 @@ func retryExecutionFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManifes
 	plan.PlanDigest = ""
 	plan.Releases[0].IntentGeneration = 2
 	plan.Releases[0].RetrySameLKG = true
-	unsigned, err := CanonicalJSON(plan)
-	mustNoErr(t, err)
+	unsigned := testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(unsigned)
 	return executionFixtureForPlan(t, plan)
 }
@@ -210,11 +209,9 @@ func executionFixtureForPlan(t *testing.T, plan Plan) (Plan, ArtifactReceipt, Re
 		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100,
 	}
-	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
-	mustNoErr(t, err)
+	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api:old","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
-	rendered, err := RenderManifests(plan, "api", receipt, bytesReader(base), bytesReader(base))
-	mustNoErr(t, err)
+	rendered := testkit.Must(RenderManifests(plan, "api", receipt, bytesReader(base), bytesReader(base)))(t)
 	lkg := stableObservation("1", "10", "ghcr.io/example/fugue-api@"+testDigest, testSHA1)
 	forward := stableObservation("1", "11", receipt.ImmutableRef, testSHA2)
 	return plan, receipt, rendered, lkg, forward
@@ -263,8 +260,7 @@ func TestExecuteVerifiesForwardAndReconcilesCommitUnknown(t *testing.T) {
 func TestExecuteRetainsApplyFailureWhenNoProductionWriteOccurred(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observations = []Observation{lkg, lkg}
 	fake.applyErrors = []error{errors.New("stage edge Worker candidate: HTTP 409 (sequence_conflict)")}
 	fake.health = []Observation{lkg}
@@ -279,23 +275,16 @@ func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
 	applyErr := errors.New("wait Guardian authority switch: transition timed out")
 	partial := stableObservation("1", "11", "ghcr.io/example/fugue-edge@"+testDigest, testSHA1)
 	release := PlanRelease{Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}}}
-	fake := &fakeCluster{
-		cas:          []Observation{partial},
-		healthErrors: []error{errors.New("false live image provenance mismatch")},
-	}
+	fake := &fakeCluster{cas: []Observation{partial}, healthErrors: []error{errors.New("false live image provenance mismatch")}}
 
-	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, TargetIdentity{
-		Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2,
-	}, []byte(`{"kind":"ComponentResourceSet"}`), applyErr)
+	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2}, []byte(`{"kind":"ComponentResourceSet"}`), applyErr)
 
 	testkit.Requiref(t, !(!errors.Is(healthErr, applyErr) || convergedErr != nil || observed.ResourceVersion != partial.ResourceVersion), "transition failure was not preserved: observed=%+v health=%v converged=%v", observed, healthErr, convergedErr)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 0), "mixed edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
 	if detail := forwardFailureDetail(applyErr, errors.New("secondary health error"), errors.New("secondary convergence error")); detail != applyErr.Error() {
 		t.Fatalf("apply failure was masked in terminal detail: %q", detail)
 	}
-	if class := forwardFailureClass(applyErr, healthErr, convergedErr, observed, TargetIdentity{}, release); class != "forward_apply" {
-		t.Fatalf("transition apply failure was misclassified: %q", class)
-	}
+	testkit.Equal(t, forwardFailureClass(applyErr, healthErr, convergedErr, observed, TargetIdentity{}, release), "forward_apply", "transition apply failure was misclassified")
 }
 
 func TestSuccessfulEdgeGroupTransitionUsesCommittedAuthorityReconciler(t *testing.T) {
@@ -306,14 +295,12 @@ func TestSuccessfulEdgeGroupTransitionUsesCommittedAuthorityReconciler(t *testin
 	fake := &committedFakeCluster{fakeCluster: &fakeCluster{}, committed: committed}
 	release := PlanRelease{Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}}}
 
-	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, target,
-		[]byte(`{"kind":"ComponentResourceSet"}`), nil)
+	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, target, []byte(`{"kind":"ComponentResourceSet"}`), nil)
 	testkit.Requiref(t, !(healthErr != nil || convergedErr != nil || fake.committedCalls != 1 || !observed.SameSpecIdentity(committed)), "committed edge result=%+v health=%v converged=%v calls=%d", observed, healthErr, convergedErr, fake.committedCalls)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 0), "successful edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
 
 	fake.committedError = errors.New("authority drift")
-	_, healthErr, convergedErr = observeForwardResult(context.Background(), fake, release, target,
-		[]byte(`{"kind":"ComponentResourceSet"}`), nil)
+	_, healthErr, convergedErr = observeForwardResult(context.Background(), fake, release, target, []byte(`{"kind":"ComponentResourceSet"}`), nil)
 	testkit.Requiref(t, !(!errors.Is(healthErr, fake.committedError) || convergedErr != nil), "unproven committed edge transition was accepted: health=%v converged=%v", healthErr, convergedErr)
 }
 
@@ -380,18 +367,14 @@ func TestControlledEdgeRecoveryBindsCASWithoutGenericManifestConvergence(t *test
 		Transition:                &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}},
 	}
 	fake := &fakeCluster{cas: []Observation{degraded, degraded}}
-	prepared, err := prepareControlledEdgeRecoveryPredecessor(context.Background(), fake, release, TargetIdentity{
-		Present: true, ImageRef: lkg.ImageRef, ConfigSHA: testSHA1, ManifestSHA: testSHA1, OCIRevision: testSHA1,
-	}, []byte(`{"kind":"ComponentResourceSet"}`))
+	prepared, err := prepareControlledEdgeRecoveryPredecessor(context.Background(), fake, release, TargetIdentity{Present: true, ImageRef: lkg.ImageRef, ConfigSHA: testSHA1, ManifestSHA: testSHA1, OCIRevision: testSHA1}, []byte(`{"kind":"ComponentResourceSet"}`))
 	testkit.Requiref(t, !(err != nil || !prepared.SameSpecIdentity(degraded) || len(fake.verifiedTargets) != 1 || len(fake.casManifests) != 2 || len(fake.converged) != 0), "controlled edge recovery used invalid predecessor evidence: prepared=%+v verified=%d cas=%d converged=%d err=%v", prepared, len(fake.verifiedTargets), len(fake.casManifests), len(fake.converged), err)
 }
 
 func TestPrepareObservesTheLivePredecessorAgainstTheLKGManifest(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))))
 	testkit.Requiref(t, len(fake.observedManifests) == 2, "observations=%d want=2", len(fake.observedManifests))
 	for index, manifest := range fake.observedManifests {
 		testkit.Requiref(t, bytes.Equal(manifest, rendered.LKG), "observation %d used the forward manifest to validate the live predecessor", index)
@@ -413,9 +396,7 @@ func TestPrepareBindsAbsentForwardOnlyResourceWithoutWeakeningPredecessorCAS(t *
 	forwardCAS := casOnlyObservation(lkg)
 	forwardCAS.ResourceVersion = "11"
 	forwardCAS.Resources[0].ResourceVersion = "11"
-	forwardCAS.Resources = append(forwardCAS.Resources, ResourceObservation{
-		Identity: ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-extra"},
-	})
+	forwardCAS.Resources = append(forwardCAS.Resources, ResourceObservation{Identity: ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-extra"}})
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}, cas: []Observation{forwardCAS}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
 	testkit.Requiref(t, !(err != nil || fake.dryRuns != 2 || prepared.Prewrite.ResourceVersion != "11" || len(prepared.Prewrite.Resources) != 2 || prepared.Prewrite.Resources[1].Present), "forward-only absent CAS was not bound: plan=%+v dryRuns=%d err=%v", prepared, fake.dryRuns, err)
@@ -468,9 +449,7 @@ func TestPrepareComparesPodHealthUsingTheSameObservationSemantics(t *testing.T) 
 	probeAugmented := lkg
 	probeAugmented.HealthDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{probeAugmented}}
-	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err != nil {
-		t.Fatalf("probe-augmented health witness was compared with the pod-only witness: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))), "probe-augmented health witness was compared with the pod-only witness")
 }
 
 func TestPrepareRecoversTheDeclaredLKGAfterATransientUnreadyObservation(t *testing.T) {
@@ -493,24 +472,18 @@ func TestPrepareFailedAtomSuccessorAdvancesFromTypedReadyCountMismatch(t *testin
 	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
-	if plan.Releases[0].RetrySameLKG || plan.Releases[0].SupersedesFailedConfigSHA == "" {
-		t.Fatalf("fixture is not a failed-atom successor: %+v", plan.Releases[0])
-	}
+	testkit.Requiref(t, !(plan.Releases[0].RetrySameLKG || plan.Releases[0].SupersedesFailedConfigSHA == ""), "fixture is not a failed-atom successor: %+v", plan.Releases[0])
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{
 		observations: []Observation{lkg},
-		healthErrors: []error{
-			fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth),
-		},
-		cas: []Observation{degraded, degraded},
+		healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)},
+		cas:          []Observation{degraded, degraded},
 	}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || prepared.AlreadyConverged || len(fake.verifiedTargets) != 1 || len(fake.healthTargets) != 1), "independent degraded predecessor: plan=%+v verified=%d health_waits=%d err=%v", prepared, len(fake.verifiedTargets), len(fake.healthTargets), err)
 	testkit.Requiref(t, !(fake.healthTargets[0] != prepared.LKG || !fake.healthPrewrite[0] || fake.verifiedTargets[0] != prepared.LKG || len(fake.casManifests) != 2 || len(fake.converged) != 1 || fake.dryRuns != 2), "independent degraded predecessor was not exact-CAS verified: health=%+v marked=%+v verified=%+v cas=%d converged=%d dryRuns=%d", fake.healthTargets, fake.healthPrewrite, fake.verifiedTargets, len(fake.casManifests), len(fake.converged), fake.dryRuns)
-	encoded, err := CanonicalJSON(prepared)
-	mustNoErr(t, err)
-	prepared, err = DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG)
-	mustNoErr(t, err)
+	encoded := testkit.Must(CanonicalJSON(prepared))(t)
+	prepared = testkit.Must(DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG))(t)
 	current := casOnlyObservation(lkg)
 	current.ResourceVersion = "11"
 	current.Resources[0].ResourceVersion = "11"
@@ -524,10 +497,7 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 	plan := boundAPIPlan(t)
 	plan.PlanDigest = ""
 	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
-	plan.Releases[0].Health = append(plan.Releases[0].Health, HealthProbe{
-		Type: "public-route-http", Name: "edge-group-country-de", Address: "192.0.2.10:443",
-		Host: "fugue.pro", Path: "/healthz", Expected: "ok",
-	})
+	plan.Releases[0].Health = append(plan.Releases[0].Health, HealthProbe{Type: "public-route-http", Name: "edge-group-country-de", Address: "192.0.2.10:443", Host: "fugue.pro", Path: "/healthz", Expected: "ok"})
 	unsigned, err := CanonicalJSON(plan)
 	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
@@ -535,17 +505,13 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{
 		observations: []Observation{lkg},
-		healthErrors: []error{
-			fmt.Errorf("%w: %w: public route canary response is invalid", ErrDegradedPredecessorHealth, ErrPublicRouteHealth),
-		},
-		cas: []Observation{degraded, degraded},
+		healthErrors: []error{fmt.Errorf("%w: %w: public route canary response is invalid", ErrDegradedPredecessorHealth, ErrPublicRouteHealth)},
+		cas:          []Observation{degraded, degraded},
 	}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || !prepared.DegradedRoute), "prepare route-degraded predecessor: plan=%+v err=%v", prepared, err)
-	encoded, err := CanonicalJSON(prepared)
-	mustNoErr(t, err)
-	prepared, err = DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG)
-	mustNoErr(t, err)
+	encoded := testkit.Must(CanonicalJSON(prepared))(t)
+	prepared = testkit.Must(DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG))(t)
 	current := casOnlyObservation(lkg)
 	current.ResourceVersion = "11"
 	current.Resources[0].ResourceVersion = "11"
@@ -566,8 +532,7 @@ func TestExecutionPlanRejectsUnprovenDegradedRoute(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor), "prepare degraded predecessor: plan=%+v err=%v", prepared, err)
 	prepared.DegradedRoute = true
 	prepared.PlanDigest = ""
-	unsigned, err := CanonicalJSON(prepared)
-	mustNoErr(t, err)
+	unsigned := testkit.Must(CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digestOf(unsigned)
 	if err := prepared.Validate(plan, rendered.Forward, rendered.LKG); err == nil || !strings.Contains(err.Error(), "degraded route recovery is not authorized") {
 		t.Fatalf("execution plan accepted route recovery without a public route probe: %v", err)
@@ -585,10 +550,8 @@ func TestPrepareFailedAtomSuccessorUsesTypedPredecessorWaitAfterObservationError
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{
 		observationErrors: []error{errors.New("transient predecessor observation error")},
-		healthErrors: []error{
-			fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth),
-		},
-		cas: []Observation{degraded, degraded},
+		healthErrors:      []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)},
+		cas:               []Observation{degraded, degraded},
 	}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || len(fake.healthTargets) != 1 || !fake.healthPrewrite[0] || len(fake.verifiedTargets) != 1 || fake.dryRuns != 2), "typed predecessor wait did not enter degraded selector: prepared=%+v health=%+v marked=%+v verified=%d dryRuns=%d err=%v", prepared, fake.healthTargets, fake.healthPrewrite, len(fake.verifiedTargets), fake.dryRuns, err)
@@ -642,11 +605,7 @@ func TestPrepareFailedAtomSuccessorRecoversMixedLegacyConfigBeforeLKGObservation
 	owned.OCIRevision = failedSHA
 	owned.TemplateDigest = failed.TemplateDigest
 	owned.FieldManagers = append([]string(nil), failed.FieldManagers...)
-	fake := &fakeCluster{
-		observations:    []Observation{failed},
-		degraded:        []Observation{owned, owned},
-		convergedErrors: []error{nil},
-	}
+	fake := &fakeCluster{observations: []Observation{failed}, degraded: []Observation{owned, owned}, convergedErrors: []error{nil}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || prepared.AlreadyConverged || prepared.Prewrite.OCIRevision != failedSHA || fake.dryRuns != 2), "exact failed workload was not recovered: prepared=%+v dry_runs=%d err=%v", prepared, fake.dryRuns, err)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 1 || len(fake.degraded) != 0), "failed workload recovery used unexpected evidence: health=%+v converged=%d degraded_remaining=%d", fake.healthTargets, len(fake.converged), len(fake.degraded))
@@ -654,10 +613,7 @@ func TestPrepareFailedAtomSuccessorRecoversMixedLegacyConfigBeforeLKGObservation
 
 func TestMatchesSupersededFailedAtomAcceptsCASBoundLegacyConfigAnnotation(t *testing.T) {
 	failedSHA := strings.Repeat("f", 40)
-	release := PlanRelease{
-		SupersedesFailedConfigSHA: failedSHA,
-		Artifact:                  Artifact{Repository: "ghcr.io/example/fugue-api"},
-	}
+	release := PlanRelease{SupersedesFailedConfigSHA: failedSHA, Artifact: Artifact{Repository: "ghcr.io/example/fugue-api"}}
 	exact := Observation{
 		Present: true, ConfigSHA: failedSHA, ManifestSHA: failedSHA, OCIRevision: failedSHA,
 		ImageRef: release.Artifact.Repository + "@" + testDigest,
@@ -704,12 +660,7 @@ func TestPrepareOrdinarySuccessorRejectsOwnedManifestDriftFromHealthyLKG(t *test
 
 func TestPrepareFailedAtomSuccessorRejectsUntypedReadyCountMismatch(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
-	fake := &fakeCluster{
-		observations: []Observation{lkg},
-		healthErrors: []error{
-			errors.New("ready workload pod count mismatch: got=0 want=1"),
-		},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, healthErrors: []error{errors.New("ready workload pod count mismatch: got=0 want=1")}}
 	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "ready workload pod count mismatch") {
 		t.Fatalf("untyped predecessor error was accepted: %v", err)
 	}
@@ -825,8 +776,7 @@ func TestExecuteDegradedPredecessorRejectsSpecDriftBeforeApply(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := retryExecutionFixture(t)
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{cas: []Observation{degraded, degraded}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	drift := casOnlyObservation(lkg)
 	drift.Resources[0].ObjectDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	fake.cas = []Observation{drift}
@@ -848,8 +798,7 @@ func TestPrepareAndExecuteReconcileAForwardThatAlreadyConverged(t *testing.T) {
 func TestReadOnlyExecutionReconcileVerifiesForwardWithoutMutation(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observations = []Observation{forward}
 	fake.health = []Observation{forward}
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
@@ -859,8 +808,7 @@ func TestReadOnlyExecutionReconcileVerifiesForwardWithoutMutation(t *testing.T) 
 func TestReadOnlyExecutionReconcileReportsLKGWithoutRetryingForward(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observations = []Observation{lkg}
 	fake.cas = []Observation{lkg}
 	fake.health = []Observation{lkg}
@@ -908,9 +856,7 @@ func TestRefreshRollbackCASRefusesSpecOwnershipOrWorkloadDrift(t *testing.T) {
 			fresh := casOnlyObservation(forward)
 			modify(&fresh)
 			cluster := &fakeCluster{cas: []Observation{fresh}}
-			if _, err := refreshRollbackCAS(context.Background(), cluster, plan.Releases[0], rendered.Forward, forward); err == nil {
-				t.Fatal("drift was accepted as a status-only update")
-			}
+			testkit.WantErr(t, testkit.Err(refreshRollbackCAS(context.Background(), cluster, plan.Releases[0], rendered.Forward, forward)), "drift was accepted as a status-only update")
 		})
 	}
 }
@@ -918,8 +864,7 @@ func TestRefreshRollbackCASRefusesSpecOwnershipOrWorkloadDrift(t *testing.T) {
 func TestExecuteUsesCASOnlyObservationToCompensateAnUnhealthyObject(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observations = []Observation{lkg}
 	fake.health = []Observation{{}, lkg}
 	fake.healthErrors = []error{errors.New("failed workload has no healthy pod"), nil}
@@ -931,8 +876,7 @@ func TestExecuteUsesCASOnlyObservationToCompensateAnUnhealthyObject(t *testing.T
 func TestExecuteFailsClosedOnPrewriteDriftWithoutApply(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	drift := lkg
 	drift.ResourceVersion = "12"
 	fake.observations = []Observation{drift}
@@ -943,8 +887,7 @@ func TestExecuteFailsClosedOnPrewriteDriftWithoutApply(t *testing.T) {
 func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.observationErrors = []error{errors.New("transient observation failure")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
 	testkit.Requiref(t, !(result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" ||
@@ -954,8 +897,7 @@ func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
 func TestExecuteRecapturesOnlyResourceCASBeforeFirstWrite(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	fake.cas = []Observation{casOnlyObservation(lkg)}
 	fake.observationErrors = []error{errors.New("full observation must not be repeated")}
 	fake.health = []Observation{forward}
@@ -966,8 +908,7 @@ func TestExecuteRecapturesOnlyResourceCASBeforeFirstWrite(t *testing.T) {
 func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 	unhealthy := forward
 	unhealthy.Ready = 0
 	fake.cas = []Observation{casOnlyObservation(lkg), casOnlyObservation(forward)}
@@ -983,8 +924,7 @@ func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
 
 	unhealthy := forward
 	unhealthy.Ready = 0
@@ -1054,9 +994,7 @@ func TestBindManifestCASPreservesDesiredSpec(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !bytes.Contains(bound, []byte(`"resourceVersion":"42"`)) || !bytes.Contains(bound, []byte(`"uid":"uid-1"`))), "resource-set CAS binding failed: %v %s", err, bound)
 	observation.ResourceVersion = "0"
 	observation.Resources[0].ResourceVersion = "0"
-	if _, err := BindManifestCAS(manifest, observation); err == nil {
-		t.Fatal("invalid resourceVersion was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BindManifestCAS(manifest, observation)), "invalid resourceVersion was accepted")
 }
 
 func TestAbsentLKGAllowsOnlyExplicitRetainedPVC(t *testing.T) {

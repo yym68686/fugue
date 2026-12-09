@@ -39,7 +39,5 @@ func TestStaticEdgeRegistryObservationRequiresReadyManager(t *testing.T) {
 	observed, digest, err := observeStaticEdgeForRegistry(context.Background(), cfg.Name)
 	testkit.Requiref(t, !(err != nil || observed.EdgeID != cfg.EdgeID || observed.Transport != "mtls" || observed.ManagerURL != server.URL || !strings.HasPrefix(digest, "sha256:")), "direct possession observation failed: observed=%+v digest=%s err=%v", observed, digest, err)
 	ready = false
-	if _, _, err := observeStaticEdgeForRegistry(context.Background(), cfg.Name); err == nil {
-		t.Fatal("unready manager accepted as possession observation")
-	}
+	testkit.WantErr(t, testkit.Err2(observeStaticEdgeForRegistry(context.Background(), cfg.Name)), "unready manager accepted as possession observation")
 }

@@ -54,10 +54,8 @@ func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
 func TestServingObservationAuthenticatesCheckpointAndEveryPositiveProof(t *testing.T) {
 	service, state, now := runtimeFactsFixture(t)
 	mustNoErr(t, service.signDNSCheckpoint(&state.record))
-	checkpoint, err := json.Marshal(state.record)
-	mustNoErr(t, err)
-	snapshot, err := dnsRuntimeFacts(state, now)
-	mustNoErr(t, err)
+	checkpoint := testkit.Must(json.Marshal(state.record))(t)
+	snapshot := testkit.Must(dnsRuntimeFacts(state, now))(t)
 	mustNoErr(t, VerifyServingObservation(service.Config, checkpoint, snapshot, now))
 	for _, scenario := range []string{"signature", "assignment", "quorum", "omitted", "duplicate", "expiry", "future", "binding", "route", "checkpoint lease", "proof lease", "revoked", "not ready", "expired observation", "future observation", "foreign unready observation"} {
 		t.Run(scenario, func(t *testing.T) {

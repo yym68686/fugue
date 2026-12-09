@@ -62,8 +62,7 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "Snapshot recovery tenant")
 	project := mustCreateProject(t, state, tenant.ID, "apps", "")
-	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "snapshot-recovery", "", managedAppLiveGuardTestApp(nil).Spec, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"})
-	mustNoErr(t, err)
+	app := testkit.Must(state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "snapshot-recovery", "", managedAppLiveGuardTestApp(nil).Spec, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"}))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected live deployment")
@@ -76,8 +75,7 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	desired := app
 	desired.Spec.Image = "registry.example/live-guard:repaired"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
-	mustNoErr(t, err)
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling))(t)
 	testkit.Require(t, prepared.Spec.Image == desired.Spec.Image, "desired repair was not retained")
 	// A durable spec that cannot reproduce the serving key is not proof.
 	live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unknown"

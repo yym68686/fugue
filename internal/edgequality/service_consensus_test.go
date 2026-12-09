@@ -23,33 +23,26 @@ func consensusFixture(t *testing.T, secondWinner bool) Snapshot {
 				observation.DownloadBPS = number(1 << 20)
 			}
 		}
-		receipt, err := Capture(snapshot)
-		testkit.NoErr(t, err)
+		receipt := testkit.Must(Capture(snapshot))(t)
 		receipts = append(receipts, receipt)
 	}
-	root, err := ServiceConsensusSnapshot("alias.example.test", receipts)
-	testkit.NoErr(t, err)
+	root := testkit.Must(ServiceConsensusSnapshot("alias.example.test", receipts))(t)
 	return root
 }
 
 func TestSharedServiceAliasRequiresUnanimousSustainedWinner(t *testing.T) {
 	for _, unanimous := range []bool{false, true} {
 		snapshot := consensusFixture(t, unanimous)
-		receipt, err := Capture(snapshot)
-		testkit.NoErr(t, err)
+		receipt := testkit.Must(Capture(snapshot))(t)
 		testkit.Require(t, !(unanimous && (receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b") || !unanimous && receipt.Result.Hypothesis != "hold"), "shared alias changed before all owners approved", receipt.Result)
-		if _, err := Replay(receipt); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(receipt)))
 		raw, _ := json.Marshal(receipt)
 		var reordered any
 		_ = json.Unmarshal(raw, &reordered)
 		raw, _ = json.Marshal(reordered)
 		var exported Receipt
 		_ = json.Unmarshal(raw, &exported)
-		if _, err := Replay(exported); err != nil {
-			t.Fatal("canonical nested export broke offline replay", err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(exported)), "canonical nested export broke offline replay")
 	}
 }
 
@@ -72,9 +65,7 @@ func TestSharedServiceAliasRejectsRebindingAndNestedOrOmittedEvidence(t *testing
 		var changed Snapshot
 		_ = json.Unmarshal(raw, &changed)
 		edit(&changed)
-		if _, err := Capture(changed); err == nil {
-			t.Fatal("shared-service binding was bypassed")
-		}
+		testkit.WantErr(t, testkit.Err(Capture(changed)), "shared-service binding was bypassed")
 	}
 }
 
@@ -91,16 +82,13 @@ func TestSharedServiceConsensusKeepsDistinctPathsAndTrafficClasses(t *testing.T)
 		for position := range snapshot.Observations {
 			snapshot.Observations[position].Hostname, snapshot.Observations[position].TrafficClass = snapshot.Hostname, snapshot.TrafficClass
 		}
-		receipt, err := Capture(snapshot)
-		testkit.NoErr(t, err)
+		receipt := testkit.Must(Capture(snapshot))(t)
 		receipts = append(receipts, receipt)
 	}
 	root, err := ServiceConsensusSnapshot("app.example.test", receipts)
 	testkit.NoErr(t, err)
 	receipt, err := Capture(root)
 	testkit.Require(t, !(err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b"), "complete route consensus did not preserve independent classes", receipt.Result, err)
-	if _, err := Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(receipt)))
 	testkit.Require(t, len(receipt.Result.Candidates[0].Metrics) == len(receipts[0].Result.Candidates[0].Metrics)+len(receipts[1].Result.Candidates[0].Metrics), "same-host path metrics overwrote each other")
 }

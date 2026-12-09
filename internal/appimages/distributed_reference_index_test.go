@@ -2,6 +2,7 @@ package appimages
 
 import (
 	"fmt"
+	"fugue/internal/testkit"
 	"reflect"
 	"testing"
 	"time"
@@ -50,9 +51,7 @@ func TestDistributedImageReferenceIndexPreservesMeasurements(t *testing.T) {
 			app := model.App{ID: appID}
 			want := distributedImageCandidateMeasurementFor(app, candidate, e)
 			got := distributedImageCandidateMeasurementFor(app, candidate, indexed)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("measurement changed for %s %s: got=%+v want=%+v", appID, candidate.ImageRef, got, want)
-			}
+			testkit.Requiref(t, reflect.DeepEqual(got, want), "measurement changed for %s %s: got=%+v want=%+v", appID, candidate.ImageRef, got, want)
 		}
 	}
 }

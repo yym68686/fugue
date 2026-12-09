@@ -112,8 +112,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		req.Header.Set("X-Forwarded-For", "192.0.2.1")
 		req.Header.Set("X-Forwarded-Host", "spoofed.example.test")
 		req.Header.Set("X-Forwarded-Proto", "https")
-		resp, err := client.Do(req)
-		mustNoErr(t, err)
+		resp := testkit.Must(client.Do(req))(t)
 		var got observation
 		decodeErr := json.NewDecoder(resp.Body).Decode(&got)
 		io.Copy(io.Discard, resp.Body)

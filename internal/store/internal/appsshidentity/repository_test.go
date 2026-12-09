@@ -14,8 +14,7 @@ import (
 
 func testKeyring(t *testing.T) sshidentity.Keyring {
 	t.Helper()
-	keys, err := sshidentity.NewKeyring("fixture", map[string][]byte{"fixture": bytes.Repeat([]byte{21}, 32)})
-	testkit.NoErr(t, err)
+	keys := testkit.Must(sshidentity.NewKeyring("fixture", map[string][]byte{"fixture": bytes.Repeat([]byte{21}, 32)}))(t)
 	return keys
 }
 
@@ -38,17 +37,13 @@ func TestIdentityKeyFileOverridesMemoryWithoutFallback(t *testing.T) {
 
 func TestAnchoredIdentityRejectsAnotherTenantOrMismatchedPublicRecord(t *testing.T) {
 	keys := testKeyring(t)
-	record, err := keys.Create("tenant-a", "app-a", time.Now())
-	testkit.NoErr(t, err)
+	record := testkit.Must(keys.Create("tenant-a", "app-a", time.Now()))(t)
 	encode := func(value any) []byte {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		return raw
 	}
-	if _, err := decodeAnchoredSSHIdentity(encode(record), encode(record.Identity), "tenant-a", "app-a"); err != nil {
-		t.Fatalf("matching anchor rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(decodeAnchoredSSHIdentity(encode(record), encode(record.Identity), "tenant-a", "app-a")), "matching anchor rejected")
 	if _, err := decodeAnchoredSSHIdentity(encode(record), encode(record.Identity), "tenant-b", "app-a"); !errors.Is(err, sshidentity.ErrIntegrity) {
 		t.Fatalf("wrong tenant returned %v", err)
 	}

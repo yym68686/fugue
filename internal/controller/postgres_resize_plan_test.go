@@ -10,17 +10,10 @@ import (
 )
 
 func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
-	current := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"},
-		Limits:   map[string]string{"cpu": "200m", "memory": "1536Mi"},
-	}
-	target := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "300m", "memory": "768Mi"},
-		Limits:   map[string]string{"cpu": "500m", "memory": "1024Mi"},
-	}
+	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m", "memory": "1536Mi"}}
+	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}, Limits: map[string]string{"cpu": "500m", "memory": "1024Mi"}}
 
-	stages, err := planManagedPostgresResizeStages(current, target)
-	mustNoErr(t, err)
+	stages := testkit.Must(planManagedPostgresResizeStages(current, target))(t)
 	wantNames := []string{
 		managedPostgresResizeStageLimitUpscale,
 		managedPostgresResizeStageRequestUpscale,
@@ -30,9 +23,7 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 	testkit.Requiref(t, len(stages) == len(wantNames), "expected %d stages, got %+v", len(wantNames), stages)
 	wantChanges := []string{"limits.cpu", "requests.cpu", "requests.memory", "limits.memory"}
 	for index, wantName := range wantNames {
-		if stages[index].Name != wantName {
-			t.Fatalf("stage %d name: got %q want %q", index, stages[index].Name, wantName)
-		}
+		testkit.Requiref(t, stages[index].Name == wantName, "stage %d name: got %q want %q", index, stages[index].Name, wantName)
 		if len(stages[index].ChangedResources) != 1 || stages[index].ChangedResources[0] != wantChanges[index] {
 			t.Fatalf("stage %d changes: got %+v want %q", index, stages[index].ChangedResources, wantChanges[index])
 		}
@@ -44,14 +35,8 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 }
 
 func TestPlanManagedPostgresResizeStagesRejectsMissingMemoryLimit(t *testing.T) {
-	current := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"},
-		Limits:   map[string]string{"cpu": "200m"},
-	}
-	target := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "200m", "memory": "1024Mi"},
-		Limits:   map[string]string{"cpu": "300m", "memory": "1536Mi"},
-	}
+	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m"}}
+	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "200m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "300m", "memory": "1536Mi"}}
 	if _, err := planManagedPostgresResizeStages(current, target); err == nil || !strings.Contains(err.Error(), "limits.memory") {
 		t.Fatalf("expected missing memory limit to fail closed, got %v", err)
 	}
@@ -86,8 +71,7 @@ func TestManagedPostgresResizeDirectionGatesAreIndependent(t *testing.T) {
 
 func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
-	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	mustNoErr(t, err)
+	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
 	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, observation))
 
 	tests := []struct {
@@ -125,8 +109,7 @@ func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T
 
 func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGeneration(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
-	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	mustNoErr(t, err)
+	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
 
 	accepted := observation
 	accepted.Generation++
@@ -152,8 +135,7 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 
 func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
-	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	mustNoErr(t, err)
+	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
 
 	jumped := observation
 	jumped.Generation += 2
@@ -192,11 +174,7 @@ func managedPostgresResizeInvariantFixture(t *testing.T) (kubeCloudNativePGClust
 		ResourceVersion:    "200",
 		Generation:         3,
 		ObservedGeneration: 3,
-		Labels: map[string]string{
-			cloudNativePGClusterLabel:      "demo-postgres",
-			cloudNativePGLegacyRoleLabel:   "primary",
-			cloudNativePGInstanceRoleLabel: "primary",
-		},
+		Labels:             map[string]string{cloudNativePGClusterLabel: "demo-postgres", cloudNativePGLegacyRoleLabel: "primary", cloudNativePGInstanceRoleLabel: "primary"},
 		OwnerReferences: []kubeResizeOwnerReference{{
 			APIVersion: "postgresql.cnpg.io/v1",
 			Kind:       "Cluster",
@@ -211,10 +189,7 @@ func managedPostgresResizeInvariantFixture(t *testing.T) (kubeCloudNativePGClust
 		ContainerReady:     true,
 		RestartCount:       4,
 		ContainerStartedAt: "2026-07-28T00:00:00Z",
-		DesiredResources: kubeResourceRequirements{
-			Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"},
-			Limits:   map[string]string{"cpu": "200m", "memory": "1536Mi"},
-		},
+		DesiredResources:   kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m", "memory": "1536Mi"}},
 	}
 	actual := cloneKubeResourceRequirements(observation.DesiredResources)
 	observation.ActualResources = &actual

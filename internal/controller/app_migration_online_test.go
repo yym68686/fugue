@@ -13,29 +13,18 @@ func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {
 		runtime model.Runtime
 		want    bool
 	}{
+		{name: "managed shared", runtime: model.Runtime{Type: model.RuntimeTypeManagedShared}, want: true},
 		{
-			name:    "managed shared",
-			runtime: model.Runtime{Type: model.RuntimeTypeManagedShared},
+			name:    "managed owned cluster",
+			runtime: model.Runtime{Type: model.RuntimeTypeManagedOwned, ConnectionMode: model.MachineConnectionModeCluster},
 			want:    true,
-		},
-		{
-			name: "managed owned cluster",
-			runtime: model.Runtime{
-				Type:           model.RuntimeTypeManagedOwned,
-				ConnectionMode: model.MachineConnectionModeCluster,
-			},
-			want: true,
 		},
 		{
 			name:    "managed owned agent",
 			runtime: model.Runtime{Type: model.RuntimeTypeManagedOwned, ConnectionMode: model.MachineConnectionModeAgent},
 			want:    false,
 		},
-		{
-			name:    "external owned",
-			runtime: model.Runtime{Type: model.RuntimeTypeExternalOwned},
-			want:    false,
-		},
+		{name: "external owned", runtime: model.Runtime{Type: model.RuntimeTypeExternalOwned}, want: false},
 	}
 
 	for _, test := range tests {
@@ -49,13 +38,9 @@ func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {
 
 func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	source, _, err := stateStore.CreateRuntime("", "source", model.RuntimeTypeManagedShared, "", nil)
-	mustNoErr(t, err)
-	target, _, err := stateStore.CreateRuntime("", "target", model.RuntimeTypeManagedShared, "", nil)
-	mustNoErr(t, err)
-	current := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{
-		Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID,
-	}}
+	source, _ := testkit.Must2(stateStore.CreateRuntime("", "source", model.RuntimeTypeManagedShared, "", nil))(t)
+	target, _ := testkit.Must2(stateStore.CreateRuntime("", "target", model.RuntimeTypeManagedShared, "", nil))(t)
+	current := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID}}
 	desired := current
 	desired.Spec.RuntimeID = target.ID
 	op := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired.Spec}
@@ -63,8 +48,7 @@ func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *test
 	mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(op, current, &desired))
 	testkit.Requiref(t, desired.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected managed stateless migration intent, got %q", desired.Spec.RolloutIntent)
 
-	external, _, err := stateStore.CreateRuntime("", "external", model.RuntimeTypeExternalOwned, "", nil)
-	mustNoErr(t, err)
+	external, _ := testkit.Must2(stateStore.CreateRuntime("", "external", model.RuntimeTypeExternalOwned, "", nil))(t)
 	externalDesired := current
 	externalDesired.Spec.RuntimeID = external.ID
 	externalOp := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: external.ID, DesiredSpec: &externalDesired.Spec}

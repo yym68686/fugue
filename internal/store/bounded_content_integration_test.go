@@ -25,12 +25,9 @@ func boundedContentTestStore(t testing.TB) *Store {
 	}
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
-	db, err := openPostgresDatabase(dsn)
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(dsn))(t)
 	t.Cleanup(func() { db.Close() })
-	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL);CREATE TABLE IF NOT EXISTS fugue_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE TABLE IF NOT EXISTS fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL);CREATE TABLE IF NOT EXISTS fugue_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`)))
 	testkit.NoErr(t, schemamigrate.MigrateBoundedContent(t.Context(), dsn))
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated, schemamigrate.MigrateCompilerInputArchive} {
 		mustNoErr(t, migrate(t.Context(), dsn))
@@ -47,8 +44,7 @@ func chunkedInputFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) 
 	for i := 0; i < 12; i++ {
 		s.Origins = append(s.Origins, platformconfig.OriginObservation{Ref: fmt.Sprintf("origin-%d", i), RuntimeID: strings.Repeat("nested-evidence-", 22000)})
 	}
-	d, err := platformconfig.RuntimeSnapshotDigest(s)
-	mustNoErr(t, err)
+	d := testkit.Must(platformconfig.RuntimeSnapshotDigest(s))(t)
 	return s, d
 }
 func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testing.T) {
@@ -60,9 +56,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)
 	testkit.Require(t, actual == digest, "digest changed")
 	legacyReader := &Store{databaseURL: s.databaseURL, db: s.db, dbReady: true}
-	if _, err = legacyReader.GetPlatformCompilerInput(digest); err != nil {
-		t.Fatal("reader with writers disabled cannot read new format", err)
-	}
+	testkit.NoErr(t, testkit.Err(legacyReader.GetPlatformCompilerInput(digest)), "reader with writers disabled cannot read new format")
 	content, err := legacyReader.GetPlatformArtifactContent(digest)
 	mustNoErr(t, err)
 	actual, err = platformconfig.RuntimeSnapshotContentDigest(content.Content)
@@ -86,12 +80,8 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	var after time.Time
 	s.db.QueryRow(`SELECT created_at FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&after)
 	testkit.Require(t, after.Equal(created), "retry changed manifest")
-	if _, err = s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`, digest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.GetPlatformCompilerInput(digest); err == nil {
-		t.Fatal("corrupt chunk accepted")
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`, digest)))
+	testkit.WantErr(t, testkit.Err(s.GetPlatformCompilerInput(digest)), "corrupt chunk accepted")
 	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "corrupt existing content silently replaced")
 	other, otherDigest := chunkedInputFixture(t)
 	wrong := "sha256:" + strings.Repeat("b", 64)
@@ -102,23 +92,13 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 	s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, wrong).Scan(&leaked)
 	testkit.Require(t, leaked == 0, "failed write leaked chunks")
 	testkit.NoErr(t, s.EnsurePlatformCompilerInput(other, otherDigest))
-	if _, err = s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=1`, otherDigest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.GetPlatformCompilerInput(otherDigest); err == nil {
-		t.Fatal("missing chunk accepted")
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=1`, otherDigest)))
+	testkit.WantErr(t, testkit.Err(s.GetPlatformCompilerInput(otherDigest)), "missing chunk accepted")
 	old, oldDigest := chunkedInputFixture(t)
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(old)
-	if _, err = s.db.Exec(`INSERT INTO fugue_platform_artifact_contents(content_hash,content_json,size_bytes,created_at,updated_at) VALUES($1,$2::jsonb,$3,NOW(),NOW())`, oldDigest, raw, len(raw)); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.EnsurePlatformCompilerInput(old, oldDigest); err != nil {
-		t.Fatal("legacy content no longer readable", err)
-	}
-	if _, err = s.GetPlatformCompilerInput(oldDigest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_artifact_contents(content_hash,content_json,size_bytes,created_at,updated_at) VALUES($1,$2::jsonb,$3,NOW(),NOW())`, oldDigest, raw, len(raw))))
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(old, oldDigest), "legacy content no longer readable")
+	testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInput(oldDigest)))
 	var migrated bool
 	s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_manifests WHERE content_hash=$1)`, oldDigest).Scan(&migrated)
 	testkit.Require(t, !migrated, "legacy content rewritten")
@@ -130,9 +110,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 	checkpoint := s.BackupInventoryCheckpointWriter()
 	key := fmt.Sprintf("backup-inventory/v3/%x", digest)
 	raw := []byte(`{"cursor":"legacy"}`)
-	if _, err := s.db.Exec(`INSERT INTO fugue_meta(key,value) VALUES($1,$2)`, observationCheckpointKey(key), string(raw)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_meta(key,value) VALUES($1,$2)`, observationCheckpointKey(key), string(raw))))
 	s.db.SetMaxOpenConns(1)
 	readCtx, cancelRead := context.WithTimeout(t.Context(), time.Second)
 	_, legacyBefore, err := checkpoint.Read(readCtx, digest)
@@ -210,8 +188,6 @@ func TestChunkedCompilerInputDistinctConcurrentWriters(t *testing.T) {
 		mustNoErr(t, <-results)
 	}
 	for _, digest := range []string{ad, bd} {
-		if _, err := s.GetPlatformCompilerInput(digest); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInput(digest)))
 	}
 }

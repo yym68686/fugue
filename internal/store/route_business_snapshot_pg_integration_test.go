@@ -19,19 +19,11 @@ func TestRouteBusinessSnapshotPostgresIsRepeatableAcrossBusinessWrites(t *testin
 	mustNoErr(t, err)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, UpstreamURL: "http://old"})
 	mustNoErr(t, err)
-	if _, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
 	opID := model.NewID("snapshot_deploy")
-	if _, err := s.db.Exec(`INSERT INTO fugue_operations (id,tenant_id,app_id,type,status,execution_mode,requested_by_type,requested_by_id,created_at,updated_at)
-VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now())`, opID, tenant.ID, app.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET status_json=status_json || jsonb_build_object('phase','deployed','last_operation_id',$2::text) WHERE id=$1`, app.ID, opID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_operations (id,tenant_id,app_id,type,status,execution_mode,requested_by_type,requested_by_id,created_at,updated_at)
+VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now())`, opID, tenant.ID, app.ID)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET status_json=status_json || jsonb_build_object('phase','deployed','last_operation_id',$2::text) WHERE id=$1`, app.ID, opID)))
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	mustNoErr(t, err)
@@ -41,20 +33,12 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	writer, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_apps SET name='snapshot-new' WHERE id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_app_releases SET upstream_url='http://new' WHERE id=$1`, release.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_apps SET name='snapshot-new' WHERE id=$1`, app.ID)))
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_app_releases SET upstream_url='http://new' WHERE id=$1`, release.ID)))
 	completed := time.Now().UTC()
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_operations SET status='completed', completed_at=$2 WHERE id=$1`, opID, completed); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_operations SET status='completed', completed_at=$2 WHERE id=$1`, opID, completed)))
 	app.Spec.Image = "registry.example/image:v2"
-	testkit.NoErr(t, s.pgSyncStableReleaseForCompletedDeployTx(ctx, writer, app, model.Operation{
-		Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec,
-	}, completed))
+	testkit.NoErr(t, s.pgSyncStableReleaseForCompletedDeployTx(ctx, writer, app, model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}, completed))
 	mustNoErr(t, writer.Commit())
 	old, err := readRouteBusinessSnapshotTx(ctx, tx)
 	mustNoErr(t, err)
@@ -93,14 +77,10 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	}
 	testkit.Requiref(t, !(len(current.Operations) != 1 || current.Operations[0].ID != opID || current.Operations[0].ActiveDeploy() ||
 		len(current.TrafficPolicies) != 1 || promoted.ID == release.ID || !current.Operations[0].SyncedStableRelease(current.TrafficPolicies[0], promoted)), "missing completed deploy and its automatic policy sync: ops=%+v policies=%+v", current.Operations, current.TrafficPolicies)
-	if _, err := s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_at=updated_at+interval '30 milliseconds' WHERE id=$1`, current.TrafficPolicies[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_at=updated_at+interval '30 milliseconds' WHERE id=$1`, current.TrafficPolicies[0].ID)))
 	legacy, err := s.CaptureRouteBusinessSnapshot(ctx)
 	testkit.Requiref(t, !(err != nil || len(legacy.Operations) != 1), "legacy writer lost exact promotion evidence: %+v, %v", legacy.Operations, err)
-	if _, err := s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_by_type='api-key', updated_by_id='operator' WHERE id=$1`, current.TrafficPolicies[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_app_traffic_policies SET updated_by_type='api-key', updated_by_id='operator' WHERE id=$1`, current.TrafficPolicies[0].ID)))
 	edited, err := s.CaptureRouteBusinessSnapshot(ctx)
 	testkit.Requiref(t, !(err != nil || len(edited.Operations) != 0), "stale completion remained eligible after unrelated policy write: %+v, %v", edited.Operations, err)
 }

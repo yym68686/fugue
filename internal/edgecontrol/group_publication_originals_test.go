@@ -19,9 +19,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	testkit.Require(t, !(err != nil || state.PublicationOriginalsFromSequence != 1 || len(state.PublicationOriginals) != 1), "native publication did not retain its original issuance", err)
 	original := cloneGroupPublishedBundle(*state.Published)
 	publisher := GroupAuthorityPublisher{Store: s, Signer: signer}
-	if _, err := publisher.RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(publisher.RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour))))
 	state, err = s.readGroupState(path, group)
 	testkit.Require(t, !(err != nil || len(state.PublicationOriginals) != 2 || !sameGroupCompileValue(state.PublicationOriginals[0], original)), "refresh overwrote original signature", err)
 	// Supersede both the generation and current pointer; compaction is free to
@@ -36,9 +34,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	intent.TrafficRelease = nil
 	batch := compileInputRun(t, s, group, inventory.ObservedAt, intent)
 	testkit.Require(t, batch.Succeeded == 1, "superseding compile", batch)
-	if _, err := s.readGroupState(path, group); err != nil {
-		t.Fatal("read after superseding compile", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.readGroupState(path, group)), "read after superseding compile")
 	publisher.Now = func() time.Time { return inventory.ObservedAt }
 	if out, err := publisher.Publish(t.Context(), batch); err != nil || out.Published != 1 {
 		t.Fatal("superseding publication", out, err)
@@ -87,11 +83,8 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 
 func TestGroupPublicationOriginalRefusesChecksummedGapsAndRebinding(t *testing.T) {
 	s, signer, group, _, now := publicationInputFixture(t, true)
-	if _, err := (GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	state, err := s.readGroupState(s.groupStatePath(group), group)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err((GroupAuthorityPublisher{Store: s, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour))))
+	state := testkit.Must(s.readGroupState(s.groupStatePath(group), group))(t)
 	for _, mode := range []string{"missing", "flag", "duplicate", "leading-gap", "gap", "body", "sequence", "candidate", "recovery", "time", "latest", "shared-bytes"} {
 		t.Run(mode, func(t *testing.T) {
 			bad := clonePersistentGroupState(state)
@@ -156,9 +149,7 @@ func TestGroupPublicationOriginalDoesNotBackfillLegacyIssuance(t *testing.T) {
 	upgraded, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: compileInputTestKeys(t, group)})
 	mustNoErr(t, err)
 	// Merely reopening and refreshing legacy state never invents an original.
-	if _, err := (GroupAuthorityPublisher{Store: upgraded, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err((GroupAuthorityPublisher{Store: upgraded, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour))))
 	state, err := upgraded.readGroupState(s.groupStatePath(group), group)
 	testkit.Require(t, !(err != nil || state.PublicationOriginalsFromSequence != 0 || len(state.PublicationOriginals) != 0), "legacy issuance was backfilled", err)
 }

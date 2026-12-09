@@ -29,11 +29,9 @@ func TestUpdaterTokenRotationPreservesServingStateAndFencesConcurrentWriters(t *
 		t.Fatalf("rejected registration committed a group: %v", err)
 	}
 	heartbeatAt := time.Now().UTC().Truncate(time.Second)
-	if _, err := db.ExecContext(ctx, `UPDATE fugue_edge_nodes
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_edge_nodes
 SET healthy=true, status='healthy', last_heartbeat_at=$2, route_bundle_version='active-route', canary_weight=47
-WHERE id=$1`, request.EdgeID, heartbeatAt); err != nil {
-		t.Fatal(err)
-	}
+WHERE id=$1`, request.EdgeID, heartbeatAt)))
 	request.Existing = true
 	request.ObservedTokenPrefix = firstPrefix
 	request.Region = "other-region"
@@ -55,9 +53,7 @@ WHERE id=$1`, request.EdgeID, heartbeatAt); err != nil {
 	err = db.QueryRowContext(ctx, `SELECT healthy, route_bundle_version, region, canary_weight, last_heartbeat_at
 FROM fugue_edge_nodes WHERE id=$1`, request.EdgeID).Scan(&healthy, &route, &region, &weight, &lastHeartbeat)
 	testkit.Requiref(t, !(err != nil || !healthy || route != "active-route" || region != "original-region" || weight != 47 || !lastHeartbeat.Equal(heartbeatAt)), "rotation changed serving state: healthy=%v route=%s region=%s weight=%d heartbeat=%s error=%v", healthy, route, region, weight, lastHeartbeat, err)
-	if _, err := db.ExecContext(ctx, `UPDATE fugue_edge_nodes SET workload_mode='static' WHERE id=$1`, request.EdgeID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `UPDATE fugue_edge_nodes SET workload_mode='static' WHERE id=$1`, request.EdgeID)))
 	request.ObservedTokenPrefix = secondPrefix
 	if _, _, err := IssueForUpdater(ctx, db, request); !errors.Is(err, contract.ErrConflict) {
 		t.Fatalf("established static node was reassigned by the credential writer: %v", err)

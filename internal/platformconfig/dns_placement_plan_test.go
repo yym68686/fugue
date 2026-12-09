@@ -63,9 +63,7 @@ func TestDNSConsumerPlacementRequiresCompleteExecutionBindings(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := consumerPlacementFixture()
 			mutate(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("unbound candidate compiled")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "unbound candidate compiled")
 		})
 	}
 }

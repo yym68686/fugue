@@ -62,8 +62,7 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 	}
 	encode := func(v any) string {
 		t.Helper()
-		b, err := json.Marshal(v)
-		mustNoErr(t, err)
+		b := testkit.Must(json.Marshal(v))(t)
 		return string(b)
 	}
 	metadata := map[string]string{

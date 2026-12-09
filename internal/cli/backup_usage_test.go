@@ -25,10 +25,8 @@ func TestGetBackupUsageDecodesWireContract(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewClient(server.URL, "fixture-token")
-	mustNoErr(t, err)
-	usage, err := client.GetBackupUsage()
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "fixture-token"))(t)
+	usage := testkit.Must(client.GetBackupUsage())(t)
 	testkit.Requiref(t, !(usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 ||
 		usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 0 ||
 		usage.Reconciliation == nil || usage.Reconciliation.Status != backupusagecontract.ReconciliationStatusComplete ||
@@ -71,9 +69,7 @@ func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
 		"size_mismatches: 2",
 		"reconciled_at: 2026-07-30T12:00:00Z",
 	} {
-		if !strings.Contains(output.String(), want) {
-			t.Fatalf("backup usage output missing %q:\n%s", want, output.String())
-		}
+		testkit.Requiref(t, strings.Contains(output.String(), want), "backup usage output missing %q:\n%s", want, output.String())
 	}
 }
 
@@ -91,7 +87,5 @@ func TestRenderBackupUsageDoesNotRenderUnavailablePhysicalBytesAsZero(t *testing
 	}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))
-	if !strings.Contains(output.String(), "physical_bytes: unavailable") || !strings.Contains(output.String(), "physical_object_count: unavailable") {
-		t.Fatalf("unavailable physical measurement was not explicit:\n%s", output.String())
-	}
+	testkit.Requiref(t, !(!strings.Contains(output.String(), "physical_bytes: unavailable") || !strings.Contains(output.String(), "physical_object_count: unavailable")), "unavailable physical measurement was not explicit:\n%s", output.String())
 }

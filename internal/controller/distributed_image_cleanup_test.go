@@ -14,33 +14,19 @@ func TestScheduleDistributedImagePruneUsesDiskLimitDeletePayloadWhenEnabled(t *t
 	t.Parallel()
 
 	payload := scheduleDistributedImagePruneTestPayload(t, true)
-	if payload["dry_run"] != "false" {
-		t.Fatalf("dry_run = %q, want false", payload["dry_run"])
-	}
-	if payload["allow_delete"] != "true" {
-		t.Fatalf("allow_delete = %q, want true", payload["allow_delete"])
-	}
-	if payload["image_ref"] != "registry.fugue.internal:5000/fugue-apps/demo:git-abc" {
-		t.Fatalf("image_ref = %q", payload["image_ref"])
-	}
-	if payload["digest"] != "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" {
-		t.Fatalf("digest = %q", payload["digest"])
-	}
-	if payload["max_delete_bytes"] != "10Gi" {
-		t.Fatalf("max_delete_bytes = %q, want 10Gi", payload["max_delete_bytes"])
-	}
+	testkit.Requiref(t, payload["dry_run"] == "false", "dry_run = %q, want false", payload["dry_run"])
+	testkit.Requiref(t, payload["allow_delete"] == "true", "allow_delete = %q, want true", payload["allow_delete"])
+	testkit.Requiref(t, payload["image_ref"] == "registry.fugue.internal:5000/fugue-apps/demo:git-abc", "image_ref = %q", payload["image_ref"])
+	testkit.Requiref(t, payload["digest"] == "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "digest = %q", payload["digest"])
+	testkit.Requiref(t, payload["max_delete_bytes"] == "10Gi", "max_delete_bytes = %q, want 10Gi", payload["max_delete_bytes"])
 }
 
 func TestScheduleDistributedImagePruneKeepsDryRunWhenDisabled(t *testing.T) {
 	t.Parallel()
 
 	payload := scheduleDistributedImagePruneTestPayload(t, false)
-	if payload["dry_run"] != "true" {
-		t.Fatalf("dry_run = %q, want true", payload["dry_run"])
-	}
-	if payload["allow_delete"] != "false" {
-		t.Fatalf("allow_delete = %q, want false", payload["allow_delete"])
-	}
+	testkit.Requiref(t, payload["dry_run"] == "true", "dry_run = %q, want true", payload["dry_run"])
+	testkit.Requiref(t, payload["allow_delete"] == "false", "allow_delete = %q, want false", payload["allow_delete"])
 }
 
 func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTransition(t *testing.T) {
@@ -48,9 +34,8 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Retention Transition Tenant")
-	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	mustNoErr(t, err)
-	updater, _, err := stateStore.EnrollNodeUpdater(
+	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
 		"https://worker-1.example.com",
@@ -60,18 +45,16 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 		"v1",
 		"join-v1",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache},
-	)
-	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{
+	))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
 		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
 		CanonicalDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		LifecycleState:  model.ImageLifecycleAvailable,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	now := time.Now().UTC()
-	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
 		AppID:           image.AppID,
@@ -82,9 +65,7 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 		CacheEndpoint:   "http://worker-1:5000",
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  &now,
-	}); err != nil {
-		t.Fatalf("upsert image replica: %v", err)
-	}
+	})), "upsert image replica")
 
 	svc := &Service{
 		Store: stateStore,
@@ -99,14 +80,11 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 	plan := model.DistributedImageRetentionPlan{DropImageIDs: []string{image.ID}}
 	mustNoErr(t, svc.applyDistributedImageRetentionPlan(context.Background(), model.App{ID: image.AppID}, []model.Image{image}, plan, now))
 
-	tasks, err := stateStore.ListNodeUpdateTasks(image.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(image.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "unpinned-excess-replica" || tasks[0].Payload["image_id"] != image.ID), "expected one targeted retention prune task, got %+v", tasks)
-	images, err := stateStore.ListImages(model.ImageFilter{TenantID: image.TenantID, AppID: image.AppID})
-	mustNoErr(t, err)
+	images := testkit.Must(stateStore.ListImages(model.ImageFilter{TenantID: image.TenantID, AppID: image.AppID}))(t)
 	testkit.Requiref(t, !(len(images) != 1 || images[0].LifecycleState != model.ImageLifecycleDeleting), "expected deleting image after retention, got %+v", images)
-	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	replicas := testkit.Must(stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale), "expected stale replica after retention, got %+v", replicas)
 }
 
@@ -127,7 +105,7 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 	mustNoErr(t, err)
 	now := time.Now().UTC()
 	for idx, name := range []string{"worker-1", "worker-2", "worker-3"} {
-		updater, _, err := stateStore.EnrollNodeUpdater(
+		updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(
 			nodeSecret,
 			name,
 			"https://"+name+".example.com",
@@ -137,8 +115,7 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 			"v1",
 			"join-v1",
 			[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache},
-		)
-		mustNoErr(t, err)
+		))(t)
 		if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 			ImageID:         image.ID,
 			TenantID:        image.TenantID,
@@ -166,12 +143,9 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 		},
 	}
 	mustNoErr(t, svc.scheduleDistributedImagePrune(context.Background(), image))
-	tasks, err := stateStore.ListNodeUpdateTasks(image.TenantID, false, "", model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(image.TenantID, false, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, len(tasks) == 1, "tasks = %d, want 1: %+v", len(tasks), tasks)
-	if tasks[0].Type != model.NodeUpdateTaskTypePruneImageCache {
-		t.Fatalf("task type = %q", tasks[0].Type)
-	}
+	testkit.Requiref(t, tasks[0].Type == model.NodeUpdateTaskTypePruneImageCache, "task type = %q", tasks[0].Type)
 	return tasks[0].Payload
 }
 
@@ -182,7 +156,7 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_deleted_app")
 	mustNoErr(t, stateStore.Init())
-	image, err := stateStore.UpsertImage(model.Image{
+	image := testkit.Must(stateStore.UpsertImage(model.Image{
 		ID:                       "img_deleted_app",
 		TenantID:                 "tenant_deleted_app",
 		AppID:                    "app_deleted",
@@ -191,34 +165,23 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 		LifecycleState:           model.ImageLifecycleAvailable,
 		RequiredReplicaCount:     1,
 		MinAvailableReplicaCount: 1,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.UpsertImagePin(model.ImagePin{
-		ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID,
-		Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1,
-	}); err != nil {
-		t.Fatalf("upsert image pin: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1})), "upsert image pin")
 	now := time.Now().UTC()
 	lease := now.Add(time.Hour)
-	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID,
 		Digest: image.CanonicalDigest, ClusterNodeName: "worker-1",
 		Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease,
-	}); err != nil {
-		t.Fatalf("upsert image replica: %v", err)
-	}
+	})), "upsert image replica")
 
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: image.AppID, TenantID: image.TenantID}))
-	got, err := stateStore.GetImage(image.ID, image.TenantID, false)
-	mustNoErr(t, err)
+	got := testkit.Must(stateStore.GetImage(image.ID, image.TenantID, false))(t)
 	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleDeleting, "deleted app image lifecycle = %q, want deleting", got.LifecycleState)
-	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	pins := testkit.Must(stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(pins) == 0, "deleted app pins should be removed: %+v", pins)
-	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	replicas := testkit.Must(stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].Status != model.ImageReplicaStatusStale || replicas[0].LastError != "retention_excess"), "retired image replica should be stale: %+v", replicas)
 }
 
@@ -229,31 +192,25 @@ func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_shared_app")
 	mustNoErr(t, stateStore.Init())
-	image, err := stateStore.UpsertImage(model.Image{
+	image := testkit.Must(stateStore.UpsertImage(model.Image{
 		ID:              "img_shared_app",
 		TenantID:        "tenant_shared_app",
 		AppID:           "app_deleted",
 		ImageRef:        "registry.example/fugue-apps/shared:current",
 		CanonicalDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 		LifecycleState:  model.ImageLifecycleAvailable,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	for _, appID := range []string{"app_deleted", "app_active"} {
-		if _, err := stateStore.UpsertImagePin(model.ImagePin{
-			ImageID: image.ID, TenantID: image.TenantID, AppID: appID,
-			Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1,
-		}); err != nil {
+		if _, err := stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: image.TenantID, AppID: appID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1}); err != nil {
 			t.Fatalf("upsert image pin for %s: %v", appID, err)
 		}
 	}
 
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: "app_deleted", TenantID: image.TenantID}))
-	got, err := stateStore.GetImage(image.ID, image.TenantID, false)
-	mustNoErr(t, err)
+	got := testkit.Must(stateStore.GetImage(image.ID, image.TenantID, false))(t)
 	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleAvailable, "shared pinned image lifecycle = %q, want available", got.LifecycleState)
-	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	pins := testkit.Must(stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(pins) != 1 || pins[0].AppID != "app_active"), "active app pin must remain: %+v", pins)
 }
 
@@ -263,39 +220,25 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Deleted App Replay Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "deleted-app-replay", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "old-app", "", model.AppSpec{
-		Image: "registry.example/fugue-apps/old-app:current", Replicas: 1, RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "old-app", "", model.AppSpec{Image: "registry.example/fugue-apps/old-app:current", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{
 		ID: "img_deleted_replay", TenantID: tenant.ID, AppID: app.ID,
 		ImageRef: app.Spec.Image, CanonicalDigest: "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
 		LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 1, MinAvailableReplicaCount: 1,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.UpsertImagePin(model.ImagePin{
-		ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1,
-	}); err != nil {
-		t.Fatalf("upsert current pin: %v", err)
-	}
-	deleteOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID})
-	mustNoErr(t, err)
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: tenant.ID, AppID: app.ID, Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 1})), "upsert current pin")
+	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim delete operation: found=%v err=%v", found, err)
 	}
-	if _, err := stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/deleted-app.yaml", "deleted"); err != nil {
-		t.Fatalf("complete delete operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/deleted-app.yaml", "deleted")), "complete delete operation")
 
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.sweepDistributedImageRetention(context.Background()))
-	got, err := stateStore.GetImage(image.ID, tenant.ID, false)
-	mustNoErr(t, err)
+	got := testkit.Must(stateStore.GetImage(image.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, got.LifecycleState == model.ImageLifecycleDeleting, "replayed deleted-app image lifecycle = %q, want deleting", got.LifecycleState)
-	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true})
-	mustNoErr(t, err)
+	pins := testkit.Must(stateStore.ListImagePins(model.ImagePinFilter{ImageID: image.ID, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(pins) == 0, "deleted-app replay must remove obsolete pins: %+v", pins)
-	deletedApps, err := stateStore.ListDeletedAppsMetadata("", true)
-	mustNoErr(t, err)
+	deletedApps := testkit.Must(stateStore.ListDeletedAppsMetadata("", true))(t)
 	testkit.Requiref(t, !(len(deletedApps) != 1 || deletedApps[0].ID != app.ID), "deleted app metadata = %+v, want only %s", deletedApps, app.ID)
 }

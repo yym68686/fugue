@@ -1,6 +1,7 @@
 package sshcontrol
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/store"
@@ -12,8 +13,6 @@ func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {
 	s := store.New(testpostgres.Database(t, fixture))
 	t.Cleanup(func() { _ = s.Close() })
 	s.ConfigureDataBlobDir(t.TempDir())
-	if err := s.Init(); err != nil {
-		t.Fatal("init isolated PostgreSQL store: ", err)
-	}
+	testkit.NoErr(t, s.Init(), "init isolated PostgreSQL store")
 	return s
 }

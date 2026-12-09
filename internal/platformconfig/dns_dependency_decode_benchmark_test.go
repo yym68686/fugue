@@ -20,18 +20,13 @@ func BenchmarkDNSRouteDependencyTypedDecode(b *testing.B) {
 				req, _, _ := celldns.SourceAuthorizedRequest(b, transition)
 				a := celldns.Compile(b, req).DNSArtifact
 				a.Content["policy"].(map[string]any)["unknown_padding"] = strings.Repeat("x", padding)
-				raw, err := json.Marshal(a.Content)
-				testkit.NoErr(b, err)
-				if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
-					b.Fatal(err)
-				}
+				raw := testkit.Must(json.Marshal(a.Content))(b)
+				testkit.NoErr(b, testkit.Err(platformconfig.DecodeDNSRouteDependencyEvidence(a)))
 				b.SetBytes(int64(len(raw)))
 				b.ReportAllocs()
 				b.ResetTimer()
 				for i := 0; i < b.N; i++ {
-					if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(platformconfig.DecodeDNSRouteDependencyEvidence(a)))
 				}
 			})
 		}
@@ -51,9 +46,7 @@ func BenchmarkDNSDependencyStageObservation(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := platformconfig.DecodeDNSRouteDependencyEvidenceObserved(a, cost); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(platformconfig.DecodeDNSRouteDependencyEvidenceObserved(a, cost)))
 			}
 		})
 	}
@@ -72,18 +65,13 @@ func BenchmarkDNSDependencyRetainedContent(b *testing.B) {
 			previous.Reference.DNSArtifactDigest = previous.DNS.ContentHash
 			req.Intent.RouteAuthorityTransition.PreviousPublication = previous.Reference
 			a := celldns.Compile(b, req).DNSArtifact
-			raw, err := json.Marshal(a.Content)
-			testkit.NoErr(b, err)
-			if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
-				b.Fatal(err)
-			}
+			raw := testkit.Must(json.Marshal(a.Content))(b)
+			testkit.NoErr(b, testkit.Err(platformconfig.DecodeDNSRouteDependencyEvidence(a)))
 			b.SetBytes(int64(len(raw)))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := platformconfig.DecodeDNSRouteDependencyEvidence(a); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(platformconfig.DecodeDNSRouteDependencyEvidence(a)))
 			}
 		})
 	}

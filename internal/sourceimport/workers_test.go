@@ -69,8 +69,7 @@ const example = 'addEventListener("fetch", callback)';`}, "nixpacks", "", ""},
 func TestWorkersOverlayAndSourceBoundary(t *testing.T) {
 	root := workersFixture(t, map[string]string{"src/worker.js": `export default { fetch(req) { return new Response(req.url) } };`, "src/wrangler.toml": "main = 'worker.js'"})
 	before, _ := os.ReadFile(filepath.Join(root, "src/worker.js"))
-	p, files, err := workersBuildOverlay(root, "src")
-	mustNoErr(t, err)
+	p, files := testkit.Must2(workersBuildOverlay(root, "src"))(t)
 	testkit.Requiref(t, !(p.Main != "worker.js" || len(files) < 5), "incomplete overlay: %+v", p)
 	after, _ := os.ReadFile(filepath.Join(root, "src/worker.js"))
 	testkit.Require(t, string(before) == string(after), "source mutated")
@@ -82,9 +81,7 @@ func TestWorkersOverlayAndSourceBoundary(t *testing.T) {
 	}
 	outside := workersFixture(t, map[string]string{"outside.js": "export default {}"})
 	mustNoErr(t, os.Symlink(filepath.Join(outside, "outside.js"), filepath.Join(root, "src/link.js")))
-	if _, err := workersSafePath(filepath.Join(root, "src"), "link.js"); err == nil {
-		t.Fatal("accepted escaping symlink")
-	}
+	testkit.WantErr(t, testkit.Err(workersSafePath(filepath.Join(root, "src"), "link.js")), "accepted escaping symlink")
 }
 
 // Run against the real pinned runtime, not an API mock. The CI verification
@@ -157,8 +154,7 @@ func TestWorkersRuntime(t *testing.T) {
 					req.Header.Set("X-Forwarded-Host", authority)
 					req.Header.Set("X-Forwarded-Proto", "https")
 					req.Header.Set("Origin", "https://app.example.test")
-					resp, err := client.Do(req)
-					mustNoErr(t, err)
+					resp := testkit.Must(client.Do(req))(t)
 					data, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
 					var body map[string]any

@@ -16,10 +16,7 @@ func target(tenant, id string) contract.BillingPauseTarget {
 }
 
 func TestBillingPauseSettlementEnrollment(t *testing.T) {
-	targets := []contract.BillingPauseTarget{
-		target("canary", "app-1"), target("canary", "app-2"),
-		target("future-tenant", "app-3"), target("already-held", "app-4"),
-	}
+	targets := []contract.BillingPauseTarget{target("canary", "app-1"), target("canary", "app-2"), target("future-tenant", "app-3"), target("already-held", "app-4")}
 	existing := map[string]bool{"app-4": true}
 	for _, tc := range []struct {
 		name       string

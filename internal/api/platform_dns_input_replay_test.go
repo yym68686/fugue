@@ -72,17 +72,11 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	// An explicit reference cannot silently run legacy capture with missing data.
 	bad := control
 	bad.DNSPolicyArtifactID = "missing"
-	if _, err = s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), bad); err == nil {
-		t.Fatal("missing DNS reference fell back")
-	}
+	testkit.WantErr(t, testkit.Err(s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), bad)), "missing DNS reference fell back")
 	missingDefaults := control
 	missingDefaults.DNSPolicyArtifactID = ""
 	missingDefaults.DNSPolicyDigest = ""
-	if _, err = s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), missingDefaults); err == nil {
-		t.Fatal("required defaults missing but capture allowed")
-	}
+	testkit.WantErr(t, testkit.Err(s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), missingDefaults)), "required defaults missing but capture allowed")
 	s.bundleRevokedKeyIDs = append(s.bundleRevokedKeyIDs, a.Provenance.KeyID)
-	if _, err = s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), control); err == nil {
-		t.Fatal("revoked DNS source accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), control)), "revoked DNS source accepted")
 }

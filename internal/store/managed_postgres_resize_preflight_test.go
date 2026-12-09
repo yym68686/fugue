@@ -34,9 +34,7 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 	expire := func() {
 		t.Helper()
 		// Simulate passage beyond the independent six-hour actor cooldowns.
-		if _, err := peer.db.ExecContext(ctx, `UPDATE fugue_postgres_resize_preflight SET retry_at=clock_timestamp()-interval '7 hours' WHERE service_id=$1`, f.service.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(peer.db.ExecContext(ctx, `UPDATE fugue_postgres_resize_preflight SET retry_at=clock_timestamp()-interval '7 hours' WHERE service_id=$1`, f.service.ID)))
 	}
 	submit(f.store, cpu)
 	mustNoErr(t, f.store.Close())

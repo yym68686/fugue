@@ -26,8 +26,7 @@ func BenchmarkTrafficCohortProjection(b *testing.B) {
 	r := dnsQueryFixture()
 	r.Policy.TrafficRolloutCohorts = []TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{"edge-group-a"}}}
 	rebindPlacement(&r)
-	out, err := Compile(r)
-	testkit.NoErr(b, err)
+	out := testkit.Must(Compile(r))(b)
 	for _, size := range []int{1024, 1 << 20, 4 << 20} {
 		b.Run(fmt.Sprintf("payload=%d", size), func(b *testing.B) {
 			child := out.RouteArtifact

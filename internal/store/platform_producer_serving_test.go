@@ -45,30 +45,23 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 		testkit.NoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, coldDigest))
 		coldObjects = &archiveTestObjects{}
 		backend := "sha256:" + strings.Repeat("b", 64)
-		if _, err = copyCompilerInputArchive(t.Context(), s.db, coldObjects, backend, CompilerInputArchiveMigrationOptions{Digest: coldDigest, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err = copyCompilerInputArchiveHot(t.Context(), s.db, coldObjects, backend, CompilerInputArchiveHotOptions{Digest: coldDigest, Apply: true, MaxStoredBytes: 1 << 20}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(copyCompilerInputArchive(t.Context(), s.db, coldObjects, backend, CompilerInputArchiveMigrationOptions{Digest: coldDigest, Apply: true})))
+		testkit.NoErr(t, testkit.Err(copyCompilerInputArchiveHot(t.Context(), s.db, coldObjects, backend, CompilerInputArchiveHotOptions{Digest: coldDigest, Apply: true, MaxStoredBytes: 1 << 20})))
 		if pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "fixture/producer/source", Digest: coldDigest, MaxRawBytes: 1 << 20, Apply: true}); err != nil || !pin.Verified {
 			t.Fatal(pin, err)
 		}
 	}
 	save := func(kind, scope, generation string, content any) model.PlatformArtifact {
 		t.Helper()
-		raw, err := json.Marshal(content)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(content))(t)
 		var value map[string]any
 		json.Unmarshal(raw, &value)
 		metadata := map[string]string{}
 		if coldDigest != "" && kind == model.PlatformArtifactKindPolicySnapshot && platformproducer.IsPolicyScope(scope) {
 			metadata["input_snapshot_digest"] = coldDigest
 		}
-		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: value, Metadata: metadata})
-		mustNoErr(t, err)
-		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		mustNoErr(t, err)
+		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: value, Metadata: metadata}))(t)
+		a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 		return a
 	}
 	generation := model.NewID("base-input")
@@ -98,10 +91,8 @@ func (f servingFixture) candidate(t *testing.T) model.PlatformArtifact {
 	prepareCompiledInputPin(t, f.s, compiled)
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
-		a, err := f.s.CreatePlatformArtifact(a)
-		mustNoErr(t, err)
-		a, err = f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		mustNoErr(t, err)
+		a = testkit.Must(f.s.CreatePlatformArtifact(a))(t)
+		a = testkit.Must(f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 		return a
 	}
 	save(compiled.PolicyArtifact)
@@ -169,9 +160,7 @@ func prepareProducedPublication(t *testing.T, s *Store, parent model.PlatformArt
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			mustNoErr(t, err)
-			if _, err = s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
 }
@@ -179,9 +168,7 @@ func prepareProducedPublication(t *testing.T, s *Store, parent model.PlatformArt
 func ageProducerPublication(t *testing.T, s *Store, id string, age time.Duration) {
 	t.Helper()
 	when := time.Now().Add(-age)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifact_releases SET released_at=$2 WHERE id=$1`, id, when); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifact_releases SET released_at=$2 WHERE id=$1`, id, when)))
 	return
 }
 
@@ -195,8 +182,7 @@ func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.Pl
 	for _, set := range sets {
 		testkit.Require(t, !(seen[set.ArtifactKind] || set.ScopeKey != parent.ScopeKey || set.CreatedAt.Before(release.ReleasedAt.Add(-time.Millisecond)) || !set.ConvergenceDeadline.After(release.ReleasedAt) || platformcontrol.ValidateDeclaredTrafficConsumerSet(parent, set) != nil), "publication expectation identity or observation window differs", set)
 		seen[set.ArtifactKind] = true
-		observed, err := s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-		mustNoErr(t, err)
+		observed := testkit.Must(s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey))(t)
 		for _, fact := range observed {
 			testkit.Require(t, fact.ExpectedConsumerSetID != set.ID, "promotion fabricated evidence for its new expectation")
 		}
@@ -237,16 +223,10 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 
 	// Failure to persist even one expectation must roll back the release,
 	// its supersession and lane pointer in the same PostgreSQL transaction.
-	if _, err := s.db.Exec(`CREATE FUNCTION fugue_test_reject_expectation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected expectation failure'; END $$`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`CREATE TRIGGER fugue_test_reject_expectation BEFORE INSERT ON fugue_platform_expected_consumer_sets FOR EACH ROW EXECUTE FUNCTION fugue_test_reject_expectation()`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE FUNCTION fugue_test_reject_expectation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected expectation failure'; END $$`)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE TRIGGER fugue_test_reject_expectation BEFORE INSERT ON fugue_platform_expected_consumer_sets FOR EACH ROW EXECUTE FUNCTION fugue_test_reject_expectation()`)))
 	_, _, _, _, failed := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", baseline.release.ID, full.ID, lkg.ArtifactID, "cohort=test", p)
-	if _, err := s.db.Exec(`DROP TRIGGER fugue_test_reject_expectation ON fugue_platform_expected_consumer_sets; DROP FUNCTION fugue_test_reject_expectation()`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TRIGGER fugue_test_reject_expectation ON fugue_platform_expected_consumer_sets; DROP FUNCTION fugue_test_reject_expectation()`)))
 	_, unchanged, found, err := s.GetActivePlatformArtifact(candidate.ArtifactKind, candidate.ScopeKey, "gray")
 	testkit.Require(t, !(failed == nil || err != nil || !found || unchanged.ID != baseline.release.ID), "failed expectation insert exposed a new release", failed, unchanged, err)
 
@@ -293,21 +273,15 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 		testkit.Require(t, !time.Now().After(deadline), "verification did not acquire policy scope before mutable reads")
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err = tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformproducer.Scope); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformproducer.Scope)))
 	testkit.NoErr(t, tx.Commit())
 	select {
 	case err := <-done:
-		if !errors.Is(err, ErrConflict) {
-			t.Fatal("queued verification ignored revocation", err)
-		}
+		testkit.Require(t, errors.Is(err, ErrConflict), "queued verification ignored revocation", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("verification deadlocked")
 	}
-	if _, err = s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE scope_key=$1`, platformproducer.Scope); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE scope_key=$1`, platformproducer.Scope)))
 
 	_, next, _, positive, err := s.VerifyProducedTrafficLKG(next.ID, f.authority.ID, lkg.ArtifactID, request, p)
 	mustNoErr(t, err)
@@ -315,9 +289,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	// Both gray and full failures recover without revalidating their revoked
 	// inputs, while preserving all five positive recovery pointers.
 	for _, phase := range []string{"gray", "full", "policy revision"} {
-		if _, err = s.ValidatePlatformArtifact(f.policy.DNSPolicyArtifactID, []model.PlatformArtifactValidationResult{{Name: "restored input", Pass: true}}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(f.policy.DNSPolicyArtifactID, []model.PlatformArtifactValidationResult{{Name: "restored input", Pass: true}})))
 		failed := f.candidate(t)
 		_, freshShadow, _, _, err := s.ReleaseProducedPlatformArtifact(failed.ID, f.authority.ID, shadow.ID, p)
 		mustNoErr(t, err)
@@ -378,14 +350,10 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			}
 			ageProducerPublication(t, s, badRelease.ID, 61*time.Second)
 		}
-		if _, err = s.ValidatePlatformArtifact(f.policy.DNSPolicyArtifactID, []model.PlatformArtifactValidationResult{{Name: "revoked input", Pass: false}}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(f.policy.DNSPolicyArtifactID, []model.PlatformArtifactValidationResult{{Name: "revoked input", Pass: false}})))
 		before := trafficLKGState(t, s, "global")
 		if address := os.Getenv("FUGUE_TEST_DATABASE_URL"); dsn != "" && address == dsn {
-			if _, err := s.db.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '1 hour' WHERE scope_key='global'`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '1 hour' WHERE scope_key='global'`)))
 		}
 		restored, err := rollback(f.authority.ID)
 		mustNoErr(t, err)

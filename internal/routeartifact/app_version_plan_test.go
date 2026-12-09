@@ -41,9 +41,7 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		Intent: pc.PlatformIntent{Generation: "intent", Routes: []pc.RouteIntent{routeIntent},
 			DNS: []pc.DNSIntent{
 				{Hostname: host, AppID: app, TenantID: tenant, Type: "FUGUE_APP", Values: []string{app}, TTL: 60, Application: &options},
-				{Hostname: alias, AppID: app, TenantID: tenant, Type: "FUGUE_ROUTE", TTL: 60, Route: &pc.DNSRouteIntent{
-					DNSApplicationIntent: options, Hostnames: []string{host}, Bindings: []pc.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: app}},
-				}},
+				{Hostname: alias, AppID: app, TenantID: tenant, Type: "FUGUE_ROUTE", TTL: 60, Route: &pc.DNSRouteIntent{DNSApplicationIntent: options, Hostnames: []string{host}, Bindings: []pc.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: app}}}},
 			},
 			DNSConsumers: []pc.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: group, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}},
 		},
@@ -113,8 +111,7 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 	after := routes(next.RouteArtifact)
 	proof, err := pc.PlanAppVersionProofs(base.Intent, base.Route, dns, desired, cluster, "new-image", routes(base.Route), after)
 	testkit.Require(t, !(err != nil || proof.DNSDelta == nil), "missing app delta", err)
-	edgeDigest, err := pc.AppVersionEdgeSelectionDigest(proof.Edge, after)
-	testkit.NoErr(t, err)
+	edgeDigest := testkit.Must(pc.AppVersionEdgeSelectionDigest(proof.Edge, after))(t)
 	return base, AppVersionPlan{
 		Parent: appVersionParent(base), LKGID: lkg.ID, LKGEvidence: lkg.VerificationEvidenceHash, RouteDigest: base.Route.ContentHash, DNSDigest: base.DNS.ContentHash,
 		Revision: 1<<53 + 1, Runtime: cluster, Epoch: "new-image", Policy: desired, Routes: after, DNS: *proof.DNSDelta, EdgeDigest: edgeDigest,
@@ -163,13 +160,9 @@ func TestAppVersionPlanSignatureReplaysAliasAndDualStack(t *testing.T) {
 			a, v, tenant, revision, at := wire, base, plan.Policy.TenantID, plan.Revision, now
 			a.Content = maps.Clone(wire.Content)
 			test.edit(&a, &v, &tenant, &revision, &at)
-			if _, _, err := VerifyAppVersionPlan(a, v, tenant, plan.Policy.AppID, revision, keys, at); err == nil {
-				t.Fatal("accepted unbound plan")
-			}
+			testkit.WantErr(t, testkit.Err2(VerifyAppVersionPlan(a, v, tenant, plan.Policy.AppID, revision, keys, at)), "accepted unbound plan")
 		})
 	}
 	plan.ExpiresAt = base.LKG.ExpiresAt.Add(time.Second)
-	if _, err := SignAppVersionPlan(plan, base, keys, now); err == nil {
-		t.Fatal("signing renewed the LKG")
-	}
+	testkit.WantErr(t, testkit.Err(SignAppVersionPlan(plan, base, keys, now)), "signing renewed the LKG")
 }

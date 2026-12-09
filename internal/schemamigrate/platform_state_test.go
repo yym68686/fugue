@@ -39,13 +39,10 @@ func TestPlatformStateMigrationLive(t *testing.T) {
 		(u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Query().Has("host")), "disposable loopback PostgreSQL database required")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	root, err := sql.Open("pgx", u.String())
-	testkit.NoErr(t, err)
+	root := testkit.Must(sql.Open("pgx", u.String()))(t)
 	defer root.Close()
 	schema := fmt.Sprintf("platform_state_migration_%d", time.Now().UnixNano())
-	if _, err := root.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(root.ExecContext(ctx, "CREATE SCHEMA "+schema)))
 	defer func() {
 		cleanupCtx, cancelCleanup := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelCleanup()
@@ -58,16 +55,13 @@ func TestPlatformStateMigrationLive(t *testing.T) {
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	scoped := u.String()
-	db, err := sql.Open("pgx", scoped)
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", scoped))(t)
 	defer db.Close()
 	for _, query := range []string{
 		"CREATE TABLE fugue_platform_consumer_instances (consumer_id text PRIMARY KEY)",
 		"INSERT INTO fugue_platform_consumer_instances (consumer_id) VALUES ('legacy-consumer')",
 	} {
-		if _, err := db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 	testkit.NoErr(t, MigratePlatformState(ctx, "  "+scoped+"  "), "first schema migration")
 	testkit.NoErr(t, MigratePlatformState(ctx, scoped), "idempotent schema migration")
@@ -89,15 +83,12 @@ func TestNormalizeDatabaseURLMatchesStoreDSNCompatibility(t *testing.T) {
 		testkit.Requiref(t, got == strings.TrimSpace(input), "normalized DSN = %q, want trimmed input", got)
 	}
 	for _, input := range []string{"", "   ", "://invalid"} {
-		if _, err := normalizeDatabaseURL(input); err == nil {
-			t.Fatalf("invalid database URL %q was accepted", input)
-		}
+		testkit.WantErrf(t, testkit.Err(normalizeDatabaseURL(input)), "invalid database URL %q was accepted", input)
 	}
 }
 
 func TestWaitForPlatformStateTable(t *testing.T) {
-	database, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	database, mock := testkit.Must2(sqlmock.New())(t)
 	defer database.Close()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT to_regclass('fugue_platform_consumer_instances')::oid`)).
 		WillReturnRows(sqlmock.NewRows([]string{"oid"}).AddRow(int64(42)))
@@ -115,8 +106,7 @@ func TestApplyPlatformStateIsLockedTransactionalAndIdempotent(t *testing.T) {
 		{name: "exact", existing: exactPlatformStateRows()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database, mock, err := sqlmock.New()
-			testkit.NoErr(t, err)
+			database, mock := testkit.Must2(sqlmock.New())(t)
 			defer database.Close()
 			mock.ExpectBegin()
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).
@@ -147,8 +137,7 @@ func TestVerifyPlatformStateReportsMissingMigrationWithoutDDL(t *testing.T) {
 }
 
 func TestApplyPlatformStateRejectsWrongExistingShape(t *testing.T) {
-	database, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	database, mock := testkit.Must2(sqlmock.New())(t)
 	defer database.Close()
 	mock.ExpectBegin()
 	mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).

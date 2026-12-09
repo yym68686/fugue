@@ -19,11 +19,8 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 
 	tenant := mustCreateTenant(t, s, "Delete Runtime Owner")
 	_, ownerKey := mustCreateAPIKey(t, s, tenant.ID, "runtime-owner", []string{"runtime.write"})
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "offline-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
-		t.Fatalf("detach runtime ownership: %v", err)
-	}
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
@@ -40,15 +37,10 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 		t.Fatalf("expected runtime to be deleted, got %v", err)
 	}
 
-	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	mustNoErr(t, err)
+	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
-	if events[0].Action != "runtime.delete" {
-		t.Fatalf("expected runtime.delete audit event, got %q", events[0].Action)
-	}
-	if events[0].TargetID != runtimeObj.ID {
-		t.Fatalf("expected delete audit target %q, got %q", runtimeObj.ID, events[0].TargetID)
-	}
+	testkit.Requiref(t, events[0].Action == "runtime.delete", "expected runtime.delete audit event, got %q", events[0].Action)
+	testkit.Requiref(t, events[0].TargetID == runtimeObj.ID, "expected delete audit target %q, got %q", runtimeObj.ID, events[0].TargetID)
 }
 
 func TestDeleteRuntimeRequiresOwner(t *testing.T) {
@@ -59,11 +51,8 @@ func TestDeleteRuntimeRequiresOwner(t *testing.T) {
 	owner := mustCreateTenant(t, s, "Delete Owner")
 	other := mustCreateTenant(t, s, "Delete Other")
 	_, otherKey := mustCreateAPIKey(t, s, other.ID, "other-runtime-writer", []string{"runtime.write"})
-	runtimeObj, _, err := s.CreateRuntime(owner.ID, "owner-offline-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
-		t.Fatalf("detach runtime ownership: %v", err)
-	}
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(owner.ID, "owner-offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
@@ -78,26 +67,11 @@ func TestDeleteRuntimeReturnsConflictDetailsForReferencedOfflineRuntime(t *testi
 
 	tenant := mustCreateTenant(t, s, "Delete Runtime Blocked Owner")
 	project := mustCreateProject(t, s, tenant.ID, "blocked-runtime", "blocked runtime project")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores:   500,
-		MemoryMebibytes: 1024,
-	}); err != nil {
-		t.Fatalf("raise billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024})), "raise billing cap")
 	_, ownerKey := mustCreateAPIKey(t, s, tenant.ID, "runtime-owner", []string{"runtime.write"})
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "blocked-offline-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	if _, err := s.CreateApp(tenant.ID, project.ID, "blocked-app", "", model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: runtimeObj.ID,
-	}); err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
-		t.Fatalf("detach runtime ownership: %v", err)
-	}
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "blocked-offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "blocked-app", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: runtimeObj.ID})), "create app")
+	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 

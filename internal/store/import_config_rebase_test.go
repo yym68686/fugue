@@ -33,22 +33,15 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	changed.Replicas = 2
 	configOp, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &changed})
 	mustNoErr(t, err)
-	if _, err := s.CompleteManagedOperation(configOp.ID, "", "configuration recovered"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(configOp.ID, "", "configuration recovered")))
 	built := *cloneAppSpec(parent.DesiredSpec)
 	built.Image = "registry.example/site@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	built.RestartToken = "restart_new"
-	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{
-		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built,
-		DesiredSource: parent.DesiredSource,
-	})
+	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built, DesiredSource: parent.DesiredSource})
 	mustNoErr(t, err)
 	wantEnv := map[string]string{"EDIT": "after", "NEW": "after", "KEEP": "before", "BUILD_SETTING": "requested"}
 	testkit.Requiref(t, !(!reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 || deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new"), "build reverted current configuration: %+v", deploy.DesiredSpec)
-	if _, err := s.CompleteManagedOperation(deploy.ID, "", "built artifact activated"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "built artifact activated")))
 	current, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec.Env, wantEnv)), "wrong persisted configuration: %+v %v", current.Spec.Env, err)
 	storedParent, err := s.GetOperation(parent.ID)
@@ -85,9 +78,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	changed := *cloneAppSpec(&app.Spec)
 	changed.Env["CONFIG"] = "recovered"
 	raw, _ := json.Marshal(changed)
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw)))
 	built := *cloneAppSpec(parent.DesiredSpec)
 	built.Image = "registry.example/config:new"
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built})
@@ -96,9 +87,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || deploy.DesiredSpec.Env["CONFIG"] != "recovered" || deploy.DesiredSpec.Image != built.Image), "stale persisted deployment: %+v %v", deploy.DesiredSpec, err)
 	// Legacy persisted operations use both SQL NULL and JSON null. Removing a
 	// private envelope field must never apply jsonb deletion to a scalar.
-	if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json='null'::jsonb WHERE id=$1`, deploy.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_operations SET desired_source_json='null'::jsonb WHERE id=$1`, deploy.ID)))
 	images, err := s.ListImageOperationsByApps(tenant.ID, false, []string{app.ID})
 	if err != nil || len(images[app.ID]) != 2 {
 		t.Fatalf("image history failed with JSON-null source: %d %v", len(images[app.ID]), err)
@@ -133,9 +122,7 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	replicas := 2
 	scale, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})
 	mustNoErr(t, err)
-	if _, err = s.CompleteManagedOperation(scale.ID, "", "scaled"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scale.ID, "", "scaled")))
 	live, err := s.GetApp(app.ID)
 	mustNoErr(t, err)
 	edited := cloneAppSpec(&live.Spec)
@@ -143,17 +130,13 @@ func testQueuedBuildRebase(t *testing.T, s *Store) {
 	delete(edited.Env, "REMOVE")
 	edit, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: edited})
 	mustNoErr(t, err)
-	if _, err = s.CompleteManagedOperation(edit.ID, "", "edited"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(edit.ID, "", "edited")))
 	merged, err := s.RebaseDeployOperationForExecution(deploy.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(merged.DesiredSpec.Replicas != 2 || merged.DesiredSpec.Env["EDIT"] != "new" || merged.DesiredSpec.Env["REMOVE"] != "" || merged.DesiredSpec.Image != built.Image), "queued artifact reverted config: %+v", merged.DesiredSpec)
 	again, err := s.RebaseDeployOperationForExecution(deploy.ID)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(again.DesiredSpec, merged.DesiredSpec)), "rebase is not idempotent", err)
-	if _, err = s.CompleteManagedOperation(deploy.ID, "", "activated"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "activated")))
 	final, err := s.GetApp(app.ID)
 	testkit.Require(t, !(err != nil || final.Spec.Replicas != 2 || final.Spec.Env["EDIT"] != "new" || final.Spec.Image != built.Image), "completion lost merged intent", err)
 	if _, err = s.RebaseDeployOperationForExecution(deploy.ID); err != ErrConflict {

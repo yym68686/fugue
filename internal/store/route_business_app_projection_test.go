@@ -34,18 +34,12 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "route-projection", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "route-projection", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "route-projection", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1}))(t)
 	spec := routeBusinessExecutionFixture().Spec
-	raw, err := json.Marshal(spec)
-	mustNoErr(t, err)
-	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw); err != nil {
-		t.Fatal(err)
-	}
-	full, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
-	snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(spec))(t)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw)))
+	full := testkit.Must(s.GetApp(app.ID))(t)
+	snapshot := testkit.Must(s.CaptureRouteBusinessSnapshot(context.Background()))(t)
 	var got *model.App
 	for i := range snapshot.Apps {
 		if snapshot.Apps[i].ID == app.ID {
@@ -81,9 +75,7 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 		{"invalid ports", `{"ports":"invalid"}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, tc.spec); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, tc.spec)))
 			full, fullErr := s.GetApp(app.ID)
 			snapshot, snapshotErr := s.CaptureRouteBusinessSnapshot(context.Background())
 			testkit.Requiref(t, !((fullErr == nil) != tc.valid || (snapshotErr == nil) != tc.valid), "decoder behavior changed: full=%v snapshot=%v", fullErr, snapshotErr)

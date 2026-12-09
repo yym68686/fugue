@@ -31,13 +31,11 @@ func TestTUIResourceHistoryUsesCorrectPerReplicaSeries(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	cpu := int64(150)
 	oldCPU := int64(999)
-	err := state.RecordResourceUsageSamples([]model.ResourceUsageSample{
+	testkit.NoErr(t, state.RecordResourceUsageSamples([]model.ResourceUsageSample{
 		{TenantID: app.TenantID, TargetKind: rightSizingSampleTargetKind(model.ClusterNodeWorkloadKindApp), TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &cpu},
 		{TenantID: app.TenantID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &oldCPU},
-	}, time.Time{})
-	mustNoErr(t, err)
-	series, err := server.appResourceTimeseries(app, appObservabilityWindow{Since: now.Add(-15 * time.Minute).Format(time.RFC3339), Until: now.Format(time.RFC3339)})
-	mustNoErr(t, err)
+	}, time.Time{}))
+	series := testkit.Must(server.appResourceTimeseries(app, appObservabilityWindow{Since: now.Add(-15 * time.Minute).Format(time.RFC3339), Until: now.Format(time.RFC3339)}))(t)
 	points := series[0]["points"].([]map[string]any)
 	if len(points) != 1 || points[0]["value"] != cpu || series[0]["interval_seconds"] != int(resourceUsageSampleInterval.Seconds()) {
 		t.Fatalf("wrong measurement series %+v", series[0])

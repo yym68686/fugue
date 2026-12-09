@@ -1,6 +1,8 @@
 package testkit
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -23,12 +25,62 @@ func NoErrf(t testing.TB, err error, format string, args ...any) {
 	}
 }
 
-func Must[T any](t testing.TB, v T, err error) T {
+func WantErr(t testing.TB, err error, msg ...any) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
+	if err == nil {
+		if len(msg) == 0 {
+			t.Fatal("expected error, got nil")
+		}
+		t.Fatal(msg...)
 	}
-	return v
+}
+
+func WantErrf(t testing.TB, err error, format string, args ...any) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf(format, args...)
+	}
+}
+
+func ErrIs(t testing.TB, err, target error, msg ...any) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		if len(msg) == 0 {
+			t.Fatalf("expected error %v, got %v", target, err)
+		}
+		t.Fatalf("%s: expected error %v, got %v", fmt.Sprint(msg...), target, err)
+	}
+}
+
+func Err[T any](_ T, err error) error          { return err }
+func Err2[A, B any](_ A, _ B, err error) error { return err }
+
+func Must[T any](v T, err error) func(testing.TB, ...any) T {
+	return func(t testing.TB, msg ...any) T {
+		t.Helper()
+		NoErr(t, err, msg...)
+		return v
+	}
+}
+
+func Must2[A, B any](a A, b B, err error) func(testing.TB, ...any) (A, B) {
+	return func(t testing.TB, msg ...any) (A, B) {
+		t.Helper()
+		NoErr(t, err, msg...)
+		return a, b
+	}
+}
+
+func MustJSON(t testing.TB, v any) []byte {
+	t.Helper()
+	data, err := json.Marshal(v)
+	NoErr(t, err, "json.Marshal")
+	return data
+}
+
+func UnmarshalJSON(t testing.TB, data []byte, dst any) {
+	t.Helper()
+	NoErr(t, json.Unmarshal(data, dst), "json.Unmarshal")
 }
 
 func Require(t testing.TB, cond bool, args ...any) {

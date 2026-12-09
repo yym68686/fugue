@@ -38,18 +38,14 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			domain.TLSStatus = "ready"
 			domain.TLSReadyAt = &original
 			domain.TLSLastCheckedAt = &original
-			if _, err = state.PutAppDomain(domain); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.PutAppDomain(domain)))
 			// Forged future metadata cannot make an expired actual leaf usable.
 			metadataExpiry := now.Add(24 * time.Hour)
 			stored := model.EdgeTLSCertificate{Hostname: host, AppID: domain.AppID, TenantID: domain.TenantID, CertificatePEM: cert, PrivateKeyPEM: private, MetadataJSON: metadata, IssuerStorage: "issuer", NotAfter: &metadataExpiry}
 			if mode == "wrong owner" {
 				stored.TenantID = "foreign"
 			}
-			if _, err := state.PutEdgeTLSCertificate(stored); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.PutEdgeTLSCertificate(stored)))
 			diag := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname="+host, key, nil)
 			if diag.Code != 200 {
 				t.Fatal(diag.Body.String())

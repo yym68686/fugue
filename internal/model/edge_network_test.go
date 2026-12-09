@@ -49,7 +49,5 @@ func TestServiceProbeOutcomeCannotFabricatePassiveOrFailedRTT(t *testing.T) {
 	}
 	failed = true
 	base.ServiceRTTMS = nil
-	if err := ValidateEdgeNetworkSample(base); err != nil {
-		t.Fatal("failed connection lost instead of retaining unknown RTT", err)
-	}
+	testkit.NoErr(t, ValidateEdgeNetworkSample(base), "failed connection lost instead of retaining unknown RTT")
 }

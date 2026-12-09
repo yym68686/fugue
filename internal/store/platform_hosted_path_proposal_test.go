@@ -22,17 +22,13 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	p.Before, p.Prepared, p.After = rows, rows, rows
 	draft, err := hostedProposalDraft(p, now.Add(-time.Minute), now)
 	mustNoErr(t, err)
-	if _, err = s.CreatePlatformArtifact(draft); err == nil {
-		t.Fatal("public create accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.CreatePlatformArtifact(draft)), "public create accepted")
 	testkit.Require(t, draft.Content["schema"] == pc.HostedProposalSchema, "mixed rollout rewrote a legacy draft")
 	v2 := p
 	v2.Schema = pc.HostedMembershipProposalSchema
 	next, err := hostedProposalDraft(v2, now.Add(-time.Minute), now)
 	testkit.Require(t, !(err != nil || next.Content["schema"] != pc.HostedMembershipProposalSchema || next.Generation == draft.Generation), "membership draft is not a distinct signed generation", err)
-	if _, _, err = s.EnsurePlatformArtifact(draft); err == nil {
-		t.Fatal("generic ensure accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(s.EnsurePlatformArtifact(draft)), "generic ensure accepted")
 	a, created, err := s.ensurePlatformArtifact(t.Context(), draft)
 	testkit.Require(t, !(err != nil || !created || s.VerifyPlatformArtifactIntegrity(a) != nil), "signed draft", err)
 	retried, err := hostedProposalDraft(p, now, now)
@@ -40,9 +36,7 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	b, created, err := s.ensurePlatformArtifact(t.Context(), retried)
 	testkit.Require(t, !(err != nil || created || a.ID != b.ID || !a.CreatedAt.Equal(b.CreatedAt)), "refreshed evidence on retry", err)
 	for _, id := range []string{a.ID, a.Generation} {
-		if _, err = s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}); err == nil {
-			t.Fatal("generic validation accepted")
-		}
+		testkit.WantErr(t, testkit.Err(s.ValidatePlatformArtifact(id, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}})), "generic validation accepted")
 		for _, channel := range []string{"shadow", "gray", "full"} {
 			if _, _, _, _, err = s.ReleasePlatformArtifact(id, model.PlatformArtifactReleaseRequest{ReleaseChannel: channel, SoftOverride: true, Reason: "test"}, model.Principal{}); err == nil {
 				t.Fatal("generic release accepted")
@@ -52,7 +46,5 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 			}
 		}
 	}
-	if _, err = hostedProposalDraft(p, now, p.Authority.ExpiresAt); err == nil {
-		t.Fatal("expired authority accepted")
-	}
+	testkit.WantErr(t, testkit.Err(hostedProposalDraft(p, now, p.Authority.ExpiresAt)), "expired authority accepted")
 }

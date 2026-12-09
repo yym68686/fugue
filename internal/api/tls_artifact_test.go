@@ -15,10 +15,8 @@ func TestEdgeTLSAskUsesVerifiedTLSArtifact(t *testing.T) {
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
 		Generation:   "tls-artifact-lkg-1",
 		Content: map[string]any{
-			"routes": []any{map[string]any{"hostname": "artifact.fugue.pro", "upstream_url": "http://artifact:8080"}},
-			"certificates": []any{map[string]any{
-				"hostname": "artifact.fugue.pro", "policy": "managed",
-			}},
+			"routes":       []any{map[string]any{"hostname": "artifact.fugue.pro", "upstream_url": "http://artifact:8080"}},
+			"certificates": []any{map[string]any{"hostname": "artifact.fugue.pro", "policy": "managed"}},
 		},
 	})
 	mustStatus(t, create, http.StatusCreated)

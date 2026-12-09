@@ -47,10 +47,7 @@ func TestProjectHostRouteCLIPlanAndApplyWait(t *testing.T) {
 		case "/v1/projects/project_123/routes/host-status":
 			if r.URL.Query().Get("preflight") == "true" {
 				operations = append(operations, "preflight")
-				_ = json.NewEncoder(w).Encode(model.ProjectHostRoutePublicationStatus{
-					State: "pending", Reason: "not applied",
-					ApplyPreflight: &model.ProjectHostRoutePreflight{State: "blocked", Reason: "DNS not converged"},
-				})
+				_ = json.NewEncoder(w).Encode(model.ProjectHostRoutePublicationStatus{State: "pending", Reason: "not applied", ApplyPreflight: &model.ProjectHostRoutePreflight{State: "blocked", Reason: "DNS not converged"}})
 				return
 			}
 			operations = append(operations, "status")

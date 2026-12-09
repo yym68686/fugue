@@ -51,8 +51,7 @@ func TestUnifiedObserveAndMigrationRetainComparisons(t *testing.T) {
 			if mode == "adaptive" {
 				input.InitialDNSBasisPoints = map[string]map[string]int{"dns-a": {"edge-a": 100, "edge-b": 9900}}
 			}
-			decision, err := EvaluateBusinessExploration(input)
-			testkit.NoErr(t, err)
+			decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 			testkit.Require(t, !(len(decision.Comparisons) != 1 || decision.Comparisons[0].Verdict != "better"), "comparison evidence missing during observation or migration", decision.Comparisons)
 			testkit.Require(t, !(decision.State.Unified.PrimaryEdgeID != "edge-a" || decision.State.Unified.QualityBasisPoints["edge-b"] != 0), "comparison changed quality allocation before adaptation", decision.State)
 			testkit.Require(t, !(mode == "adaptive" && !reflect.DeepEqual(decision.State.Unified.MigrationBasisPoints, input.InitialDNSBasisPoints)), "migration initialization changed executing weights")
@@ -67,12 +66,10 @@ func TestUnifiedMigrationCannotOverrideQualifiedQualityWinner(t *testing.T) {
 		if !qualifies {
 			input.Policy.Unified.PromotionMinimumConnections = 100
 		}
-		initial, err := EvaluateBusinessExploration(input)
-		testkit.NoErr(t, err)
+		initial := testkit.Must(EvaluateBusinessExploration(input))(t)
 		input.Previous, input.InitialDNSBasisPoints = &initial.State, nil
 		advanceUnifiedFixture(&input, time.Duration(input.Policy.CooldownSeconds)*time.Second)
-		next, err := EvaluateBusinessExploration(input)
-		testkit.NoErr(t, err)
+		next := testkit.Must(EvaluateBusinessExploration(input))(t)
 		testkit.Require(t, reflect.DeepEqual(next.State.Unified.MigrationBasisPoints, initial.State.Unified.MigrationBasisPoints), "migration moved traffic toward an outperformed historical target")
 		testkit.Require(t, !(qualifies && (next.Action != "promote" || next.State.Unified.PrimaryEdgeID != "edge-b")), "migration blocked replayable quality promotion", next.Action)
 		testkit.Require(t, !(!qualifies && next.State.Unified.PrimaryEdgeID != "edge-a"), "migration promoted without the additional evidence")
@@ -129,8 +126,7 @@ func TestUnifiedUnknownMetricsAndIndependentStops(t *testing.T) {
 					sample.ClientNetwork.Delivery = &model.EdgeClientDeliveryCounters{ObservedAt: sample.ObservedAt, DataSegmentsOut: 110, RetransmittedSegments: 40, ApplicationLimited: true}
 				}
 			}
-			decision, err := EvaluateBusinessExploration(input)
-			testkit.NoErr(t, err)
+			decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 			if scenario == "missing_delivery" {
 				testkit.Require(t, !(len(decision.Comparisons) != 1 || decision.Comparisons[0].Verdict != "better"), "valid RTT was vetoed by absent delivery", decision)
 			} else if decision.State.Stopped["edge-b"] != "observed_transport_stop_threshold" || decision.State.BasisPoints["edge-b"] != 0 {
@@ -166,8 +162,7 @@ func TestUnifiedPromotionNeedsAdditionalEvidenceAndExpiryPreservesPrimary(t *tes
 	input := unifiedBusinessFixture()
 	input.Policy.Unified.PromotionMinimumConnections = 20
 	for step := 0; step < 32; step++ {
-		decision, err := EvaluateBusinessExploration(input)
-		testkit.NoErr(t, err)
+		decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 		testkit.Require(t, !(decision.State.Unified.PrimaryEdgeID != "edge-a" || decision.State.BasisPoints["edge-b"] >= decision.State.BasisPoints["edge-a"]), "unqualified candidate promoted", decision)
 		input.Previous = &decision.State
 		advanceUnifiedFixture(&input, time.Minute)
@@ -187,8 +182,7 @@ func TestUnifiedSourcesAreOrderIndependentAndCannotResetPredecessor(t *testing.T
 	testkit.NoErr(t, err)
 	reverse, err := MergeUnifiedBusinessInputs([]BusinessExplorationInput{second, input})
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, reverse) || len(first.NetworkSamples) != len(input.NetworkSamples)), "DNS source order affects quality input", err)
-	decision, err := EvaluateBusinessExploration(input)
-	testkit.NoErr(t, err)
+	decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 	second.Previous = &decision.State
 	if _, err := MergeUnifiedBusinessInputs([]BusinessExplorationInput{input, second}); err == nil {
 		t.Fatal("mixed initialized/predecessor sources reset shared state")

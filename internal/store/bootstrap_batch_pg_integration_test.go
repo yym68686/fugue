@@ -19,17 +19,13 @@ func TestBootstrapBatchPostgresIntegration(t *testing.T) {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
-	db, err := sql.Open("pgx", address)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", address))(t)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: address}
 	ctx := context.Background()
-	tx, err := db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
-	if _, err = s.applyPostgresSchemaTx(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.applyPostgresSchemaTx(ctx, tx)))
 	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{
 		schemamigrate.MigratePlatformState,

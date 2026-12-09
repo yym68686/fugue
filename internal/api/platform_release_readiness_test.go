@@ -425,10 +425,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				}
 				fixture := fmt.Sprintf("canary-readiness-%t", advanceDesired)
 				state := newStoreTestDatabase(t, fixture)
-				persistHandoffBusiness(t, openStoreTestSQL(t, fixture), store.RouteBusinessSnapshot{
-					Apps: []model.App{desired}, Releases: []model.AppRelease{stable, candidate},
-					TrafficPolicies: []model.AppTrafficPolicy{traffic},
-				})
+				persistHandoffBusiness(t, openStoreTestSQL(t, fixture), store.RouteBusinessSnapshot{Apps: []model.App{desired}, Releases: []model.AppRelease{stable, candidate}, TrafficPolicies: []model.AppTrafficPolicy{traffic}})
 				fullServer := NewServer(state, auth.New(state, ""), nil, ServerConfig{AppBaseDomain: "example.test"})
 				fullServer.dnsResolver = fakeServiceResolver{}
 				fullServer.newManagedAppStatusClient = server.newManagedAppStatusClient
@@ -450,12 +447,10 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 					{node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtime.DNSRoleLabelKey: runtime.NodeRoleLabelValue}},
 				})
 				static := platformproducer.StaticIntentInput{Consumers: consumers, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", DefaultDNSTTL: 60, ReservedHostnames: []string{}}}
-				draft, err := fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil)
-				mustNoErr(t, err)
+				draft := testkit.Must(fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil))(t)
 				testkit.Require(t, len(draft.RuntimeSnapshot.DNSSelections) != 0, "ready release routes lost owned dynamic DNS queries")
 				testkit.Requiref(t, len(draft.Intent.Routes) == 1, "expected one route, got %d", len(draft.Intent.Routes))
-				result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot})
-				mustNoErr(t, err)
+				result := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot}))(t)
 				raw, _ = json.Marshal(result.RouteArtifact.Content)
 				var routes struct {
 					Routes []platformconfig.CompiledRoute `json:"routes"`

@@ -92,16 +92,13 @@ func TestOriginVIPProxyKeepsHostAndDoesNotReplayPOST(t *testing.T) {
 	defer edge.Close()
 	defer close(finish)
 	client := &http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Post(edge.URL, "text/plain", strings.NewReader("one business request"))
-	mustNoErr(t, err)
+	resp := testkit.Must(client.Post(edge.URL, "text/plain", strings.NewReader("one business request")))(t)
 	defer resp.Body.Close()
 	buf := make([]byte, len("first\n"))
 	if _, err := io.ReadFull(resp.Body, buf); err != nil || string(buf) != "first\n" || resp.StatusCode != http.StatusOK {
 		t.Fatalf("stream did not arrive before origin completed: status=%d body=%q error=%v", resp.StatusCode, buf, err)
 	}
-	if attempts.Load() != 1 || dnsAttempts.Load() != 0 {
-		t.Fatalf("origin attempts=%d; DNS attempts=%d", attempts.Load(), dnsAttempts.Load())
-	}
+	testkit.Requiref(t, !(attempts.Load() != 1 || dnsAttempts.Load() != 0), "origin attempts=%d; DNS attempts=%d", attempts.Load(), dnsAttempts.Load())
 }
 
 func TestOriginVIPBadOrOldBindingNeverDials(t *testing.T) {
@@ -194,8 +191,7 @@ func TestOriginVIPRenewalDoesNotChangeLogicalRouteProof(t *testing.T) {
 	renewed := vipTestRoute("192.0.2.21", 8080, now.Add(5*time.Minute))
 	withoutBinding := vipTestRoute("192.0.2.21", 8080, now)
 	withoutBinding.Upstreams[0].OriginBinding = nil
-	want, err := routeproof.Digest(withoutBinding)
-	mustNoErr(t, err)
+	want := testkit.Must(routeproof.Digest(withoutBinding))(t)
 	for _, item := range []model.EdgeRouteBinding{route, renewed} {
 		if got, err := routeproof.Digest(item); err != nil || want != got {
 			t.Fatalf("origin lease changed relay proof: %q != %q (%v)", want, got, err)
@@ -214,10 +210,8 @@ func TestOriginVIPIsolatedCluster(t *testing.T) {
 	if physical == "" {
 		t.Skip("requires an isolated Kubernetes Service and DNS-blocked test Pod")
 	}
-	ip, rawPort, err := net.SplitHostPort(physical)
-	mustNoErr(t, err)
-	port, err := strconv.Atoi(rawPort)
-	mustNoErr(t, err)
+	ip, rawPort := testkit.Must2(net.SplitHostPort(physical))(t)
+	port := testkit.Must(strconv.Atoi(rawPort))(t)
 	route := vipTestRoute(ip, port, time.Now())
 	faultTag := os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_FAULT")
 	if _, err := os.Stat("/.dockerenv"); err != nil || !strings.HasPrefix(faultTag, "vip-handoff-") || port != 8080 || net.ParseIP(ip) == nil {

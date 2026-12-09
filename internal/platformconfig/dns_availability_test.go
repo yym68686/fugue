@@ -23,8 +23,7 @@ func availabilityCompileFixture() CompileRequest {
 func TestAvailabilityCompilationBindsExactPolicyWithoutGrantingReadiness(t *testing.T) {
 	input := availabilityCompileFixture()
 	before, _ := json.Marshal(input)
-	result, err := Compile(input)
-	mustNoErr(t, err)
+	result := testkit.Must(Compile(input))(t)
 	views := compiledQueryViews(t, result)
 	policy := views[0].Records[0].AnswerPolicy.Availability
 	testkit.Require(t, reflect.DeepEqual(policy, &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy), "availability declaration lost")
@@ -84,15 +83,11 @@ func TestAvailabilityCannotAuthorizeLegacyOrUnboundedRecovery(t *testing.T) {
 				_ = json.Unmarshal(raw, &f)
 				f["availability_routes"] = nil
 				raw, _ = json.Marshal(f)
-				if json.Unmarshal(raw, new(DNSQueryPolicy)) == nil {
-					t.Fatal("null authority accepted")
-				}
+				testkit.Require(t, json.Unmarshal(raw, new(DNSQueryPolicy)) != nil, "null authority accepted")
 				return
 			}
 			rebindPlacement(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("unsafe availability declaration compiled")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "unsafe availability declaration compiled")
 		})
 	}
 }
@@ -102,8 +97,7 @@ func TestRedundantAvailabilityCompilationBindsExactAnswerCount(t *testing.T) {
 	policy := &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy
 	policy.Version, policy.MaxAnswers = model.DNSAvailabilityRedundantVersion, 2
 	rebindPlacement(&input)
-	compiled, err := Compile(input)
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(input))(t)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
 	testkit.Require(t, reflect.DeepEqual(record.AnswerPolicy.Availability, policy), "compiler lost explicit redundant authority")
 	record.AnswerPolicy.Availability.MaxAnswers = 3

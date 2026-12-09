@@ -42,8 +42,7 @@ func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, ed
 		request.Intent.Scope, request.Policy.Scope = scope, scope
 		request.Intent.AuthorityCellID, request.Policy.AuthorityCellID = "cell-a", "cell-a"
 		request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-a"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}
-		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-		mustNoErr(t, err)
+		topology := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(request.Intent))(t)
 		request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 		request.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 100, MaxConcurrency: 4}
 		request.Policy.TrafficRolloutCohorts = []platformconfig.TrafficRolloutCohort{{ID: "initial", EdgeGroupIDs: []string{"cell-a"}}}
@@ -83,9 +82,7 @@ func resignTLSFixture(t *testing.T, c *edgePlatformCandidate) {
 func TestTLSShadowRejectsMixedOrInvalidArtifacts(t *testing.T) {
 	s := NewService(config.EdgeConfig{BundleSigningKey: "synthetic-tls-key", BundleSigningKeyID: "signer"}, log.New(io.Discard, "", 0))
 	a, r := tlsShadowFixtures(t)
-	if _, err := s.verifyPlatformTLSCandidate(a, r); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.verifyPlatformTLSCandidate(a, r)))
 	for _, tc := range []struct {
 		name   string
 		mutate func(*edgePlatformCandidate, *edgePlatformCandidate)
@@ -127,9 +124,7 @@ func TestTLSShadowRejectsMixedOrInvalidArtifacts(t *testing.T) {
 				resignTLSFixture(t, &a)
 				resignTLSFixture(t, &r)
 			}
-			if _, err := s.verifyPlatformTLSCandidate(a, r); err == nil {
-				t.Fatal("invalid pair accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.verifyPlatformTLSCandidate(a, r)), "invalid pair accepted")
 		})
 	}
 }
@@ -144,9 +139,7 @@ func TestTLSShadowAllowsSharedHostnamePathPolicies(t *testing.T) {
 	path["path_prefix"], path["tls_policy"] = "/api", "platform"
 	r.Artifact.Content["routes"] = append(routes, path)
 	resignTLSFixture(t, &r)
-	if _, err := s.verifyPlatformTLSCandidate(a, r); err != nil {
-		t.Fatal("SNI hostname reference must coexist with shared path policies", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.verifyPlatformTLSCandidate(a, r)), "SNI hostname reference must coexist with shared path policies")
 }
 
 func TestTLSShadowConsumerPreservesServingAndDurableCursor(t *testing.T) {
@@ -189,13 +182,9 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 			json.NewEncoder(w).Encode(map[string]any{"artifact": route.ReleaseSet, "assignment": route.Assignment, "release": route.Release})
 		case "/v1/platform-state/consumers/shadow-heartbeat":
 			var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-			if json.NewDecoder(r.Body).Decode(&h) != nil {
-				t.Fatal("invalid heartbeat")
-			}
+			testkit.Require(t, json.NewDecoder(r.Body).Decode(&h) == nil, "invalid heartbeat")
 			hash, _ := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if h.Sequence <= lastSequence || hash != h.EvidenceHash || h.ArtifactKind != tls.Artifact.ArtifactKind || h.ExpectedConsumerSetID != tls.Assignment.ExpectedConsumerSetID || h.CandidateGeneration != tls.Artifact.Generation || h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || (!slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || !slices.Contains(h.CompatibilityCapabilities, platformcontrol.CellRoutesCapabilityV1)) {
-				t.Errorf("false TLS shadow evidence: %+v", h)
-			}
+			testkit.Checkf(t, !(h.Sequence <= lastSequence || hash != h.EvidenceHash || h.ArtifactKind != tls.Artifact.ArtifactKind || h.ExpectedConsumerSetID != tls.Assignment.ExpectedConsumerSetID || h.CandidateGeneration != tls.Artifact.Generation || h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || (!slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || !slices.Contains(h.CompatibilityCapabilities, platformcontrol.CellRoutesCapabilityV1))), "false TLS shadow evidence: %+v", h)
 			lastSequence = h.Sequence
 			reports++
 			if loseReceipt {
@@ -294,8 +283,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	s.Config.EdgeSlot = "a"
 	s.RouteBundleSource = RouteBundleSourceConfig{URL: "http://authority.example.test/v1/edge/routes", CandidateURL: "http://authority.example.test/v1/edge/candidate-routes", TokenFile: tokenFile, VerifierKeyringFile: filepath.Join(dir, "verifier.json"), ActivationStateFile: activation}
 	testkit.Require(t, s.SyncPlatformTLSShadowOnce(ctx) != nil, "missing activation accepted")
-	_, err := edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", Reason: "TLS shadow test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", Reason: "TLS shadow test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())))
 	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"

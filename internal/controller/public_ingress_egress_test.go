@@ -36,8 +36,7 @@ func publicIngressTestApp() (model.App, runtime.ManagedAppObject) {
 func TestPublicIngressEgressAllowsOnlyPublishedFrontPortsAndNamespace(t *testing.T) {
 	app, managed := publicIngressTestApp()
 	service := publicIngressTestService()
-	object, err := publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, app, []map[string]any{service, service})
-	mustNoErr(t, err)
+	object := testkit.Must(publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, app, []map[string]any{service, service}))(t)
 	raw, _ := json.Marshal(object)
 	var policy networkingv1.NetworkPolicy
 	mustNoErr(t, json.Unmarshal(raw, &policy))
@@ -79,9 +78,7 @@ func TestPublicIngressServiceRejectsDriftAndPrivateOrBroadTargets(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			s := publicIngressTestService()
 			change(s)
-			if _, err := publicIngressServiceRule(s, "platform-system"); err == nil {
-				t.Fatal("invalid public transport widened private egress")
-			}
+			testkit.WantErr(t, testkit.Err(publicIngressServiceRule(s, "platform-system")), "invalid public transport widened private egress")
 		})
 	}
 	staged := publicIngressTestService()
@@ -109,9 +106,7 @@ func TestPublicIngressEgressRequiresOptIn(t *testing.T) {
 		case "unrestricted":
 			egress.Mode = "unrestricted"
 		}
-		if _, err := publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, candidate, []map[string]any{publicIngressTestService()}); err == nil {
-			t.Fatalf("%s granted private egress", mode)
-		}
+		testkit.WantErrf(t, testkit.Err(publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, candidate, []map[string]any{publicIngressTestService()})), "%s granted private egress", mode)
 	}
 }
 
@@ -119,13 +114,9 @@ func TestPublicIngressRawAPIListItemsMayOmitTypeMeta(t *testing.T) {
 	service := publicIngressTestService()
 	delete(service, "apiVersion")
 	delete(service, "kind")
-	if _, err := publicIngressServiceRule(service, "platform-system"); err != nil {
-		t.Fatalf("raw v1 ServiceList item rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(publicIngressServiceRule(service, "platform-system")), "raw v1 ServiceList item rejected")
 	service["kind"] = "Pod"
-	if _, err := publicIngressServiceRule(service, "platform-system"); err == nil {
-		t.Fatal("contradictory item kind accepted")
-	}
+	testkit.WantErr(t, testkit.Err(publicIngressServiceRule(service, "platform-system")), "contradictory item kind accepted")
 }
 
 func TestPublicIngressReconcileReadsRawServiceListAndOnlyCreatesNetworkPolicy(t *testing.T) {
@@ -180,14 +171,11 @@ func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
 	raw, _ := json.Marshal(spec)
 	digest := sha256.Sum256(raw)
 	annotations["transport.fugue.dev/digest"] = "sha256:" + hex.EncodeToString(digest[:])
-	rule, err := publicIngressServiceRule(service, "platform-system")
-	mustNoErr(t, err)
+	rule := testkit.Must(publicIngressServiceRule(service, "platform-system"))(t)
 	ports := rule["ports"].([]map[string]any)
 	testkit.Requiref(t, !(len(ports) != 1 || ports[0]["port"] != 443), "probe widened its backend ports: %+v", ports)
 	spec["ports"].([]any)[0].(map[string]any)["targetPort"] = 7831
-	if _, err := publicIngressServiceRule(service, "platform-system"); err == nil {
-		t.Fatal("probe enabled management port")
-	}
+	testkit.WantErr(t, testkit.Err(publicIngressServiceRule(service, "platform-system")), "probe enabled management port")
 }
 
 func TestPublicIngressEgressReadFailurePreservesPolicyAndOptOutDeletesExactOwner(t *testing.T) {

@@ -35,8 +35,7 @@ func retirementAPIFixture(t *testing.T) (*Server, *store.Store, model.DataWorksp
 	clearDefaultDataBackendEnv(t)
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "retirement-fixture")
-	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	mustNoErr(t, err)
+	w := testkit.Must(s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"}))(t)
 	_, key := mustCreateAPIKey(t, s, tenant.ID, "owner", []string{"data.read", "data.write", "data.delete"})
 	return NewServer(s, auth.New(s, ""), nil, ServerConfig{}), s, w, key
 }
@@ -91,9 +90,7 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 	s, st, w, key := retirementAPIFixture(t)
 	shared, unique := testDataDigest("shared"), testDataDigest("unique")
 	for _, v := range []struct{ digest, value string }{{shared, "shared"}, {unique, "unique"}} {
-		if _, err := st.WriteDataBlob(v.digest, strings.NewReader(v.value)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.WriteDataBlob(v.digest, strings.NewReader(v.value))))
 	}
 	manifest := func(digests ...string) model.DataManifest {
 		m := model.DataManifest{}
@@ -102,14 +99,10 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 		}
 		return model.NormalizeDataManifest(m)
 	}
-	if _, err := st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: manifest(shared, unique)}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: manifest(shared, unique)})))
 	other, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: w.TenantID, Name: "other"})
 	mustNoErr(t, err)
-	if _, err := st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: other.ID, Version: "one", Manifest: manifest(shared)}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: other.ID, Version: "one", Manifest: manifest(shared)})))
 	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
 	mustNoErr(t, err)
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
@@ -119,9 +112,7 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 	// Unit-test time travel only; production exposes no grace-shortening option.
 	past := time.Now().Add(-time.Hour)
 	j.WorkspaceRetirement.ReclaimAfter = &past
-	if _, err = s.runWorkspaceRetirement(context.Background(), &j); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.runWorkspaceRetirement(context.Background(), &j)))
 	testkit.Require(t, !(!st.DataBlobExists(shared) || st.DataBlobExists(unique)), "exclusive/shared reclamation incorrect")
 	testkit.Require(t, !(j.WorkspaceRetirement.DeletedObjects != 1 || j.WorkspaceRetirement.DeletedBytes != 6 || !j.WorkspaceRetirement.MetadataDeleted), j.WorkspaceRetirement)
 	if _, err = st.GetDataWorkspace(w.ID, "", true); !errors.Is(err, store.ErrNotFound) {
@@ -135,11 +126,9 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 
 func TestRetirementWorkerDoesNotFailOrdinaryGraceWaiting(t *testing.T) {
 	s, st, w, _ := retirementAPIFixture(t)
-	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-	mustNoErr(t, err)
+	j := testkit.Must(st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture"))(t)
 	s.sweepStorageMaintenance(context.Background())
-	j, err = st.GetStorageMaintenanceJob(j.ID)
-	mustNoErr(t, err)
+	j = testkit.Must(st.GetStorageMaintenanceJob(j.ID))(t)
 	testkit.Require(t, !(j.Status != "retrying" || j.Error != "" || j.Attempts != 0 || j.WorkspaceRetirement.Phase != "grace" || j.RetryAt == nil), j)
 }
 
@@ -149,14 +138,10 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 	for i := 0; i < 12; i++ {
 		value := strings.Repeat("x", i+1)
 		digest := testDataDigest(value)
-		if _, err := st.WriteDataBlob(digest, strings.NewReader(value)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.WriteDataBlob(digest, strings.NewReader(value))))
 		m.Entries = append(m.Entries, model.DataManifestEntry{Kind: "file", SHA256: digest, RelativePath: digest, AssetName: "data", Size: int64(len(value))})
 	}
-	if _, err := st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: m}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: m})))
 	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
 	mustNoErr(t, err)
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
@@ -169,12 +154,9 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 	}
 	testkit.Require(t, !(j.WorkspaceRetirement.Cursor != 10 || j.WorkspaceRetirement.DeletedObjects != 10), j.WorkspaceRetirement)
 	testkit.NoErr(t, st.SaveStorageMaintenanceJob(j, j.UpdatedAt))
-	j, err = st.GetStorageMaintenanceJob(j.ID)
-	mustNoErr(t, err)
+	j = testkit.Must(st.GetStorageMaintenanceJob(j.ID))(t)
 	restarted := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
-	if _, err = restarted.runWorkspaceRetirement(context.Background(), &j); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restarted.runWorkspaceRetirement(context.Background(), &j)))
 	testkit.Require(t, !(j.WorkspaceRetirement.DeletedObjects != 12 || !j.WorkspaceRetirement.MetadataDeleted), j.WorkspaceRetirement)
 	for _, e := range m.Entries {
 		testkit.Require(t, !st.DataBlobExists(e.SHA256), "last-workspace blob stranded")
@@ -184,8 +166,7 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 	// Background namespace ownership must outlive the last workspace so a
 	// delayed object or a former shared object remains discoverable by GC.
 	s.sweepStorageMaintenance(context.Background())
-	jobs, err := st.ListStorageMaintenanceJobs()
-	mustNoErr(t, err)
+	jobs := testkit.Must(st.ListStorageMaintenanceJobs())(t)
 	found := false
 	for _, job := range jobs {
 		if job.Kind == "data-gc" && strings.HasPrefix(job.ScopeID, "retired-backend:") {
@@ -245,9 +226,7 @@ func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
 			mustNoErr(t, err)
 			w, err = st.UpdateDataWorkspace(w.ID, w.TenantID, false, store.DataWorkspaceUpdate{StorageBackendID: &b.ID})
 			mustNoErr(t, err)
-			if _, err = st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: digest, Size: 6, AssetName: "data", RelativePath: "sample"}}}}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: digest, Size: 6, AssetName: "data", RelativePath: "sample"}}}})))
 			j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
 			mustNoErr(t, err)
 			if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {

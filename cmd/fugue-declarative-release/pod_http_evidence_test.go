@@ -87,12 +87,11 @@ func TestPodProbeKeepsEvidenceThroughPredecessorClassification(t *testing.T) {
 			defer server.Close()
 			host, portValue, _ := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
 			port, _ := strconv.Atoi(portValue)
-			pods, err := json.Marshal(map[string]any{"items": []any{map[string]any{
+			pods := testkit.Must(json.Marshal(map[string]any{"items": []any{map[string]any{
 				"metadata": map[string]any{"name": "worker-one", "uid": "worker-uid-one"},
 				"spec":     map[string]any{"containers": []any{map[string]any{"name": "worker", "ports": []any{map[string]any{"name": "http", "containerPort": port}}}}},
 				"status":   map[string]any{"podIP": host, "conditions": []any{map[string]any{"type": "Ready", "status": "True"}}},
-			}}})
-			testkit.NoErr(t, err)
+			}}}))(t)
 			reads := 0
 			cluster := &kubectlCluster{readCommand: func(_ context.Context, _ []byte, _ string, args ...string) ([]byte, error) {
 				reads++

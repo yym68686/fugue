@@ -25,9 +25,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	mustNoErr(t, err)
 	defer db.Close()
 	ctx := t.Context()
-	if _, err = db.ExecContext(ctx, schemamigrate.WorkerReporterHeadsSQL); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, schemamigrate.WorkerReporterHeadsSQL)))
 	s := &Store{db: db}
 	claims := platformcontrol.PlatformComponentIdentityClaims{NodeID: model.NewID("test-node"), Component: model.PlatformConsumerComponentEdgeWorker, ScopeKey: "global", CredentialID: "pod-a"}
 	const hex = "0123456789abcdef"
@@ -64,9 +62,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		defer tx.Rollback()
 		return s.acceptPhysicalWorker(ctx, tx, claims)
 	}
-	if err = unbound(); err != nil {
-		t.Fatal("unregistered node affected", err)
-	}
+	testkit.NoErr(t, unbound(), "unregistered node affected")
 	claims.WorkerFrontServiceUID = "fixture-service"
 	if err = unbound(); !errors.Is(err, ErrWorkerReporterChanged) {
 		t.Fatal("independent credential reported before the first fence", err)
@@ -75,9 +71,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	legacyInFlight, err := db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer legacyInFlight.Rollback()
-	if err = s.acceptPhysicalWorker(ctx, legacyInFlight, claims); err != nil {
-		t.Fatal("staged legacy writer could not start", err)
-	}
+	testkit.NoErr(t, s.acceptPhysicalWorker(ctx, legacyInFlight, claims), "staged legacy writer could not start")
 	if err = write(original, digest(0), true); !errors.Is(err, ErrWorkerReporterChanged) || read().Fenced() {
 		t.Fatal("activation overtook a staged receipt already in flight", err)
 	}
@@ -88,9 +82,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	activeInFlight, err := db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer activeInFlight.Rollback()
-	if err = s.acceptPhysicalWorker(ctx, activeInFlight, claims, original.Bind(ctx, digest(0), claims.CredentialID)); err != nil {
-		t.Fatal("active writer could not establish first head", err)
-	}
+	testkit.NoErr(t, s.acceptPhysicalWorker(ctx, activeInFlight, claims, original.Bind(ctx, digest(0), claims.CredentialID)), "active writer could not establish first head")
 	if err = unbound(); !errors.Is(err, ErrWorkerReporterChanged) {
 		t.Fatal("staged writer raced past an uncommitted activation", err)
 	}
@@ -110,9 +102,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	if err = write(first, digest(0), true); !errors.Is(err, ErrConflict) {
 		t.Fatal("delayed first owner overwrote successor", err)
 	}
-	if err = write(second, digest(0), true); err != nil {
-		t.Fatal("fresh node rollback", err)
-	}
+	testkit.NoErr(t, write(second, digest(0), true), "fresh node rollback")
 	if err = write(first, digest(0), true); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale pre-rollback owner accepted after A/B/A", err)
 	}

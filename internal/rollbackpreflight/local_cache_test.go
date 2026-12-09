@@ -58,11 +58,7 @@ func TestCollectLocalCacheObservationsSelectsPinnedGenerationInsteadOfPreviousFi
 		},
 	}
 
-	observations := CollectLocalCacheObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement},
-		inventory,
-		testKeyring(),
-	)
+	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "pinned archived generation must be selected by content, not filename ordering: %+v", observations)
 }
 
@@ -205,23 +201,13 @@ func TestCollectLocalCacheObservationsFailsClosed(t *testing.T) {
 				SourceID:   "edge-node-a",
 				ObservedAt: now,
 				ValidFor:   time.Minute,
-				Candidates: []LocalCacheCandidate{
-					localRouteCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour),
-				},
+				Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "current", now, 10*time.Minute, time.Hour)},
 			}
 			test.mutate(&inventory)
-			observations := CollectLocalCacheObservations(
-				[]platformsafety.RollbackAssetRequirement{requirement},
-				inventory,
-				test.keyring,
-			)
+			observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, test.keyring)
 			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
 				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
-			result := platformsafety.EvaluateRollbackAssetPreflight(
-				[]platformsafety.RollbackAssetRequirement{requirement},
-				LocalCacheEvidence(observations),
-				now,
-			)
+			result := platformsafety.EvaluateRollbackAssetPreflight([]platformsafety.RollbackAssetRequirement{requirement}, LocalCacheEvidence(observations), now)
 			testkit.Requiref(t, !result.Pass, "invalid local cache evidence must fail closed: %+v", result)
 		})
 	}
@@ -236,13 +222,9 @@ func TestCollectLocalCacheObservationsAllowsRuntimeMaxStaleWindow(t *testing.T) 
 		SourceID:   "edge-node-a",
 		ObservedAt: now,
 		ValidFor:   time.Minute,
-		Candidates: []LocalCacheCandidate{
-			localRouteCacheCandidate(t, requirement, "archive", now.Add(-20*time.Minute), 10*time.Minute, time.Hour),
-		},
+		Candidates: []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "archive", now.Add(-20*time.Minute), 10*time.Minute, time.Hour)},
 	}
-	observations := CollectLocalCacheObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
-	)
+	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "signed cache within configured max-stale must remain available: %+v", observations)
 }
 
@@ -256,13 +238,9 @@ func TestCollectLocalCacheObservationsAllowsConfiguredClockUncertainty(t *testin
 		ObservedAt:       now,
 		ValidFor:         time.Minute,
 		ClockUncertainty: 2 * time.Second,
-		Candidates: []LocalCacheCandidate{
-			localRouteCacheCandidate(t, requirement, "current", now.Add(time.Second), 10*time.Minute, time.Hour),
-		},
+		Candidates:       []LocalCacheCandidate{localRouteCacheCandidate(t, requirement, "current", now.Add(time.Second), 10*time.Minute, time.Hour)},
 	}
-	observations := CollectLocalCacheObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
-	)
+	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "generation time inside explicit clock uncertainty must pass: %+v", observations)
 }
 
@@ -281,14 +259,9 @@ func TestCollectLocalCacheObservationsUsesVerifiedCopyWhenAnotherCopyIsCorrupt(t
 		SourceID:   "edge-node-a",
 		ObservedAt: now,
 		ValidFor:   time.Minute,
-		Candidates: []LocalCacheCandidate{
-			corrupt,
-			localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour),
-		},
+		Candidates: []LocalCacheCandidate{corrupt, localRouteCacheCandidate(t, requirement, "versions/routegen_rollback", now.Add(-time.Minute), 10*time.Minute, time.Hour)},
 	}
-	observations := CollectLocalCacheObservations(
-		[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
-	)
+	observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass ||
 		!strings.Contains(observations[0].Detail, "matching_fail=1")), "one independently verified copy must prove availability while retaining degraded detail: %+v", observations)
 }
@@ -370,13 +343,7 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 				cached.Bundle = bundleauth.SignEdgeDNSBundleWithKeyring(cached.Bundle, testKeyring(), 10*time.Minute)
 				payload, err := json.Marshal(cached)
 				testkit.NoErrf(t, err, "marshal mismatched dns payload: %v", err)
-				envelope, err := lkgcache.NewEnvelope(
-					model.PlatformArtifactKindDNSAnswerBundle,
-					requirement.Identity,
-					payload,
-					cached.Bundle.ValidUntil.Add(time.Hour),
-					now,
-				)
+				envelope, err := lkgcache.NewEnvelope(model.PlatformArtifactKindDNSAnswerBundle, requirement.Identity, payload, cached.Bundle.ValidUntil.Add(time.Hour), now)
 				testkit.NoErrf(t, err, "create mismatched dns envelope: %v", err)
 				candidate.Data, _ = json.Marshal(envelope)
 				return candidate
@@ -401,15 +368,8 @@ func TestCollectLocalCacheObservationsVerifiesDNSEnvelopeAndInnerBundle(t *testi
 		test := test
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			inventory := LocalCacheInventory{
-				SourceID:   "dns-node-a",
-				ObservedAt: now,
-				ValidFor:   time.Minute,
-				Candidates: []LocalCacheCandidate{test.candidate(t)},
-			}
-			observations := CollectLocalCacheObservations(
-				[]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring(),
-			)
+			inventory := LocalCacheInventory{SourceID: "dns-node-a", ObservedAt: now, ValidFor: time.Minute, Candidates: []LocalCacheCandidate{test.candidate(t)}}
+			observations := CollectLocalCacheObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 			testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != test.wantState ||
 				!strings.Contains(observations[0].Detail, test.wantDetail)), "observations = %+v, want state=%q detail containing %q", observations, test.wantState, test.wantDetail)
 		})
@@ -450,11 +410,7 @@ func localRouteCacheCandidate(
 		Routes:       []model.EdgeRouteBinding{},
 		TLSAllowlist: []model.EdgeTLSAllowlistEntry{},
 	}, testKeyring(), validFor)
-	data, err := json.Marshal(localEdgeRouteCacheFile{
-		Version:  1,
-		CachedAt: generatedAt,
-		Bundle:   bundle,
-	})
+	data, err := json.Marshal(localEdgeRouteCacheFile{Version: 1, CachedAt: generatedAt, Bundle: bundle})
 	testkit.NoErrf(t, err, "marshal edge route cache fixture: %v", err)
 	return LocalCacheCandidate{
 		Kind:        requirement.Kind,
@@ -484,21 +440,11 @@ func localDNSCacheCandidate(
 		Zone:        "example.test",
 		Records:     []model.EdgeDNSRecord{},
 	}, testKeyring(), validFor)
-	payload, err := json.Marshal(localDNSCacheFile{
-		Version:  1,
-		CachedAt: generatedAt,
-		Bundle:   bundle,
-	})
+	payload, err := json.Marshal(localDNSCacheFile{Version: 1, CachedAt: generatedAt, Bundle: bundle})
 	testkit.NoErrf(t, err, "marshal dns cache fixture: %v", err)
 	data := payload
 	if envelope {
-		wrapped, err := lkgcache.NewEnvelope(
-			model.PlatformArtifactKindDNSAnswerBundle,
-			requirement.Identity,
-			payload,
-			bundle.ValidUntil.Add(maxStale),
-			generatedAt,
-		)
+		wrapped, err := lkgcache.NewEnvelope(model.PlatformArtifactKindDNSAnswerBundle, requirement.Identity, payload, bundle.ValidUntil.Add(maxStale), generatedAt)
 		testkit.NoErrf(t, err, "create dns cache envelope fixture: %v", err)
 		data, err = json.Marshal(wrapped)
 		testkit.NoErrf(t, err, "marshal dns cache envelope fixture: %v", err)

@@ -174,8 +174,7 @@ func TestReleaseEndpointReadinessCapturedKubernetesObjects(t *testing.T) {
 		ClusterID string                     `json:"cluster_id"`
 		Resources map[string]json.RawMessage `json:"resources"`
 	}
-	raw, err := os.ReadFile(path)
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(path))(t)
 	mustNoErr(t, json.Unmarshal(raw, &input))
 	// Older sanitized captures stored a list; serve its exact objects at
 	// their GET identities for the bounded owner reader too.
@@ -211,9 +210,7 @@ func TestReleaseEndpointReadinessCapturedKubernetesObjects(t *testing.T) {
 			business.TrafficPolicies = []model.AppTrafficPolicy{{AppID: input.App.ID, StableReleaseID: release.ID}}
 		}
 		mustNoErr(t, s.captureReleaseRuntimeReadiness(context.Background(), &projection, business))
-		if projection.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusActive {
-			t.Fatalf("captured workload rejected: %+v", projection.RuntimeSnapshot.Releases[0])
-		}
+		testkit.Requiref(t, projection.RuntimeSnapshot.Releases[0].Status == model.EdgeRouteStatusActive, "captured workload rejected: %+v", projection.RuntimeSnapshot.Releases[0])
 		encoded, _ := json.Marshal(projection.RuntimeSnapshot.Facts["release_readiness"])
 		t.Log(string(encoded))
 	}

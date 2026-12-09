@@ -86,8 +86,7 @@ func TestExecuteReportsTimeWindowRejectionBeforeClusterAccess(t *testing.T) {
 
 func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -135,9 +134,7 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	var plan declarativerelease.Plan
 	testkit.NoErr(t, json.Unmarshal(output.Bytes(), &plan), "decode output")
 	testkit.Requiref(t, !(plan.BaseSHA != base || plan.HeadSHA != head || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "unexpected plan: %+v", plan)
-	if plan.Releases[0].IntentGeneration != 1 || plan.Releases[0].ExpectedPreviousImageDigest != intent.ExpectedPreviousImageDigest {
-		t.Fatalf("intent was not bound: %+v", plan.Releases[0])
-	}
+	testkit.Requiref(t, !(plan.Releases[0].IntentGeneration != 1 || plan.Releases[0].ExpectedPreviousImageDigest != intent.ExpectedPreviousImageDigest), "intent was not bound: %+v", plan.Releases[0])
 	writeFile(t, "README.md", []byte("unrelated after runtime atom\n"))
 	runGit(t, "add", "README.md")
 	runGit(t, "commit", "-m", "second pushed commit")
@@ -148,13 +145,11 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 }
 
 func TestComponentDependencyGraphIncludesTransitiveRepositoryPackages(t *testing.T) {
-	file, err := os.Open("../../deploy/releases/components.json")
-	testkit.NoErr(t, err)
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	registry, decodeErr := declarativerelease.DecodeRegistry(file)
 	closeErr := file.Close()
 	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode registry: decode=%v close=%v", decodeErr, closeErr)
-	expanded, err := expandComponentDependencyRoots(registry)
-	testkit.NoErr(t, err)
+	expanded := testkit.Must(expandComponentDependencyRoots(registry))(t)
 	foundAPIHTTP := false
 	for _, component := range expanded.Components {
 		testkit.Requiref(t, sort.StringsAreSorted(component.SourceRoots), "%s expanded roots are not canonical", component.ID)
@@ -245,8 +240,7 @@ func TestEveryCanonicalExecutorResultFinalizesItsHeldComponentLease(t *testing.T
 
 func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -288,8 +282,7 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 
 func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -409,8 +402,7 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 
 func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -428,8 +420,7 @@ func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
 
 func TestExactIntentAtomOrMergeAcceptsProductionMerge(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -450,8 +441,7 @@ func TestExactIntentAtomOrMergeAcceptsProductionMerge(t *testing.T) {
 
 func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.T) {
 	root := t.TempDir()
-	previousDirectory, err := os.Getwd()
-	testkit.NoErr(t, err)
+	previousDirectory := testkit.Must(os.Getwd())(t)
 	testkit.NoErr(t, os.Chdir(root))
 	t.Cleanup(func() { _ = os.Chdir(previousDirectory) })
 	runGit(t, "init", "--initial-branch=main")
@@ -513,8 +503,7 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 			Health:                      []declarativerelease.HealthProbe{{Type: "deployment", Name: "fugue-fugue-api"}}, Concurrency: "fugue-production-api",
 		}},
 	}
-	unsigned, err := declarativerelease.CanonicalJSON(plan)
-	testkit.NoErr(t, err)
+	unsigned := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytes(unsigned)
 	verification := declarativerelease.RegistryVerification{
 		Image:          "ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -531,9 +520,7 @@ func TestReceiptCommandMaterializesCanonicalArtifact(t *testing.T) {
 	writeAbsoluteJSON(t, verificationPath, verification)
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"receipt", planPath, "api", verificationPath}, &output), "receipt command")
-	if _, err := declarativerelease.DecodeArtifactReceipt(bytes.NewReader(bytes.TrimSpace(output.Bytes()))); err != nil {
-		t.Fatalf("receipt output is invalid: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(declarativerelease.DecodeArtifactReceipt(bytes.NewReader(bytes.TrimSpace(output.Bytes())))), "receipt output is invalid")
 }
 
 func TestEmitGitHubOutputUsesCanonicalSingleComponentMatrix(t *testing.T) {
@@ -565,8 +552,7 @@ func emitGitHubOutputForComponent(t *testing.T, component, concurrency, reposito
 			{ComponentID: component, IntentDigest: "sha256:" + strings.Repeat("a", 64), IntentGeneration: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: strings.Repeat("1", 40), ExpectedPreviousManifestSHA: strings.Repeat("1", 40), ExpectedPreviousOCIRevision: strings.Repeat("1", 40), ExpectedPreviousImageDigest: "sha256:" + strings.Repeat("b", 64), Concurrency: concurrency, Artifact: declarativerelease.Artifact{Repository: repository}, Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", FieldManager: "fugue-api-declarative", Replicas: 2, RolloutMode: "rolling"}},
 		},
 	}
-	unsigned, err := declarativerelease.CanonicalJSON(plan)
-	testkit.NoErr(t, err)
+	unsigned := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytes(unsigned)
 	root := t.TempDir()
 	planPath := filepath.Join(root, "plan.json")
@@ -574,15 +560,13 @@ func emitGitHubOutputForComponent(t *testing.T, component, concurrency, reposito
 	writeAbsoluteJSON(t, planPath, plan)
 	testkit.NoErr(t, os.WriteFile(outputPath, nil, 0o600))
 	testkit.NoErr(t, runEmitGitHubOutput([]string{"emit-github-output", planPath, outputPath}))
-	content, err := os.ReadFile(outputPath)
-	testkit.NoErr(t, err)
+	content := testkit.Must(os.ReadFile(outputPath))(t)
 	return content
 }
 
 func writeJSON(t *testing.T, name string, value any) {
 	t.Helper()
-	content, err := declarativerelease.CanonicalJSON(value)
-	testkit.NoErr(t, err)
+	content := testkit.Must(declarativerelease.CanonicalJSON(value))(t)
 	writeFile(t, name, append(content, '\n'))
 }
 
@@ -594,8 +578,7 @@ func writeFile(t *testing.T, name string, content []byte) {
 
 func writeAbsoluteJSON(t *testing.T, name string, value any) {
 	t.Helper()
-	content, err := declarativerelease.CanonicalJSON(value)
-	testkit.NoErr(t, err)
+	content := testkit.Must(declarativerelease.CanonicalJSON(value))(t)
 	testkit.NoErr(t, os.WriteFile(name, append(content, '\n'), 0o600))
 }
 

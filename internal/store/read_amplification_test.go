@@ -19,14 +19,12 @@ import (
 func artifactReadTestStore(t *testing.T) *Store {
 	t.Helper()
 	address := testpostgres.Database(t, "")
-	db, err := sql.Open("pgx", address)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", address))(t)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{db: db, databaseURL: address, dbReady: true}
-	_, err = s.db.Exec(`CREATE TEMP TABLE fugue_platform_artifacts (
- id text PRIMARY KEY, artifact_kind text DEFAULT 'dns-answer-bundle', scope_key text DEFAULT 'global', scope_json jsonb DEFAULT '{}', schema_version text DEFAULT '', generation text, generation_sequence bigint DEFAULT 1, status text DEFAULT 'validated', content_hash text DEFAULT 'unchanged-claimed-hash', content_json jsonb NOT NULL, validation_results_json jsonb DEFAULT '[]', compatibility_floor text DEFAULT '', metadata_json jsonb DEFAULT '{}', created_by_type text DEFAULT '', created_by_id text DEFAULT '', provenance_json jsonb DEFAULT '{}', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE TEMP TABLE fugue_platform_artifacts (
+ id text PRIMARY KEY, artifact_kind text DEFAULT 'dns-answer-bundle', scope_key text DEFAULT 'global', scope_json jsonb DEFAULT '{}', schema_version text DEFAULT '', generation text, generation_sequence bigint DEFAULT 1, status text DEFAULT 'validated', content_hash text DEFAULT 'unchanged-claimed-hash', content_json jsonb NOT NULL, validation_results_json jsonb DEFAULT '[]', compatibility_floor text DEFAULT '', metadata_json jsonb DEFAULT '{}', created_by_type text DEFAULT '', created_by_id text DEFAULT '', provenance_json jsonb DEFAULT '{}', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`)))
 	return s
 }
 
@@ -34,9 +32,7 @@ func TestConditionalArtifactReadPostgresPreservesFreshAuthority(t *testing.T) {
 	s := artifactReadTestStore(t)
 	payload := strings.Repeat("old", 1024)
 	raw, _ := json.Marshal(map[string]any{"payload": payload})
-	if _, err := s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES ('artifact','generation',$1)`, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES ('artifact','generation',$1)`, raw)))
 	for _, alias := range []string{"artifact", "generation"} {
 		for i := 0; i < 2; i++ {
 			got, err := s.pgGetPlatformArtifact(t.Context(), alias)
@@ -46,32 +42,24 @@ func TestConditionalArtifactReadPostgresPreservesFreshAuthority(t *testing.T) {
 	}
 	testkit.Require(t, s.readMetrics[artifactReadMetric].bodyElisions.Load() == 2, "warm bodies were transferred")
 	before := s.readMetrics[artifactReadMetric].bodyBytes.Load()
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET status='draft', metadata_json='{"policy_digest":"changed"}', provenance_json='{"signature":"revoked"}' WHERE id='artifact'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET status='draft', metadata_json='{"policy_digest":"changed"}', provenance_json='{"signature":"revoked"}' WHERE id='artifact'`)))
 	got, err := s.pgGetPlatformArtifact(t.Context(), "artifact")
 	testkit.Requiref(t, !(err != nil || got.Status != "draft" || got.Metadata["policy_digest"] != "changed" || got.Provenance.Signature != "revoked" || got.Content["payload"] != payload), "stale authority: %+v %v", got, err)
 	testkit.Require(t, s.readMetrics[artifactReadMetric].bodyBytes.Load() == before, "metadata change retransmitted identical content")
 	changed, _ := json.Marshal(map[string]any{"payload": strings.Repeat("new", 1024)})
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=$1 WHERE id='artifact'`, changed); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=$1 WHERE id='artifact'`, changed)))
 	got, err = s.pgGetPlatformArtifact(t.Context(), "artifact")
 	testkit.Require(t, !(err != nil || got.Content["payload"] != strings.Repeat("new", 1024) || got.ContentHash != "unchanged-claimed-hash"), "actual content change hidden by claimed hash", err)
 	// Eviction of all decoded content must trigger a complete read.
 	for i := 0; i < 70; i++ {
 		raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat(fmt.Sprint(i), 2048)})
-		if _, err := artifactcontent.Decode(raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(artifactcontent.Decode(raw)))
 	}
 	before = s.readMetrics[artifactReadMetric].bodyBytes.Load()
 	if _, err = s.pgGetPlatformArtifact(t.Context(), "artifact"); err != nil || s.readMetrics[artifactReadMetric].bodyBytes.Load() <= before {
 		t.Fatal("eviction did not fetch missing body", err)
 	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id='artifact'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id='artifact'`)))
 	if _, err = s.pgGetPlatformArtifact(t.Context(), "artifact"); err != ErrNotFound {
 		t.Fatal("deleted artifact survived cache", err)
 	}
@@ -80,14 +68,10 @@ func TestConditionalArtifactReadPostgresPreservesFreshAuthority(t *testing.T) {
 func TestConditionalArtifactReadPostgresTransferReduction(t *testing.T) {
 	s := artifactReadTestStore(t)
 	raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat("x", 1<<20)})
-	if _, err := s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('large','large-gen',$1)`, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('large','large-gen',$1)`, raw)))
 	started := time.Now()
 	for i := 0; i < 30; i++ {
-		if _, err := s.pgGetPlatformArtifact(t.Context(), "large"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.pgGetPlatformArtifact(t.Context(), "large")))
 	}
 	bodyBytes := s.readMetrics[artifactReadMetric].bodyBytes.Load()
 	testkit.Requiref(t, !(bodyBytes > uint64(len(raw)+100) || s.readMetrics[artifactReadMetric].bodyElisions.Load() != 29), "unexpected body bytes=%d", bodyBytes)
@@ -114,12 +98,10 @@ func TestHostJournaldStatePostgresIgnoresUnrelatedHistory(t *testing.T) {
 	// interval. Keep both same-updater creation times tied to also preserve
 	// deterministic selection while checking every timing/ownership input.
 	terminal := time.Now().UTC().Truncate(time.Microsecond).Add(-25 * time.Hour)
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks
 SET created_at=$1::timestamptz-interval '1 hour', updated_at=now(),
     completed_at=CASE WHEN id='tie-z' THEN $1::timestamptz ELSE NULL END
-WHERE id IN ('tie-a','tie-z')`, terminal); err != nil {
-		t.Fatal(err)
-	}
+WHERE id IN ('tie-a','tie-z')`, terminal)))
 	latest, busy, err = s.ReadHostJournaldPolicyTaskState(context.Background())
 	task := latest["worker"]
 	testkit.Requiref(t, !(err != nil || !busy || task.ID != "tie-z" || task.CompletedAt == nil || !task.CompletedAt.Equal(terminal) || !task.UpdatedAt.After(terminal) || task.RequestedByID != "scheduler" || task.Payload["policy_hash"] != "new"), "terminal time or scheduler ownership lost in projection: %+v busy=%t error=%v", task, busy, err)
@@ -128,9 +110,7 @@ WHERE id IN ('tie-a','tie-z')`, terminal); err != nil {
 func TestConditionalArtifactReadPostgresConcurrentReaders(t *testing.T) {
 	s := artifactReadTestStore(t)
 	raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat("你好", 2048), "nested": map[string]any{"items": []any{1.5, "é", true, nil}}})
-	if _, err := s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('concurrent','concurrent-gen',$1)`, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('concurrent','concurrent-gen',$1)`, raw)))
 	var wg sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		wg.Add(1)
@@ -153,16 +133,12 @@ func TestConditionalArtifactReadPostgresConcurrentReaders(t *testing.T) {
 func TestHostnameLineagePostgresBoundsAndProjectsContent(t *testing.T) {
 	s := artifactReadTestStore(t)
 	raw, _ := json.Marshal(map[string]any{"payload": strings.Repeat("x", 1<<20), "rows": []any{map[string]any{"origin_HOSTNAME": " .Target.example. "}, map[string]any{"hostname": 3}}})
-	if _, err := s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('match','match',$1),('miss','miss','{"hostname":"other.example"}')`, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_platform_artifacts(id,generation,content_json) VALUES('match','match',$1),('miss','miss','{"hostname":"other.example"}')`, raw)))
 	got, err := s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 20, false)
 	testkit.Requiref(t, !(err != nil || len(got) != 1 || got[0].ID != "match" || got[0].Content != nil), "projection: %+v %v", got, err)
 	got, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 5, true)
 	testkit.Require(t, !(err != nil || len(got) != 1 || len(got[0].Content) == 0), "explicit content unavailable", err)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now()+interval '1 minute' WHERE id='miss'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now()+interval '1 minute' WHERE id='miss'`)))
 	got, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 1, false)
 	testkit.Require(t, !(err != nil || len(got) != 0), "candidate boundary was applied after matching", err)
 	if _, err = s.ListPlatformHostnameArtifacts(context.Background(), "dns-answer-bundle", "target.example", 6, true); err != ErrInvalidInput {

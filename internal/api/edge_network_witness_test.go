@@ -25,8 +25,7 @@ func networkWitnessFixture(now time.Time) (model.EdgeNetworkSample, routeprobe.P
 func TestNetworkWitnessCannotBeSubmittedInHeartbeat(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
-	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, now)
-	mustNoErr(t, err)
+	witness := testkit.Must(networkwitness.FromProof(sample, "203.0.113.5", proof, now))(t)
 	active := true
 	request := edgeHeartbeatRequest{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, RouteBundleVersion: sample.BundleVersion, NetworkSamples: []model.EdgeNetworkSample{witness}}
 	testkit.Require(t, len(sanitizeEdgeNetworkSamples(request, &active, now)) == 0, "heartbeat caller forged independent witness")
@@ -76,15 +75,10 @@ func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T)
 				return
 			}
 			testkit.Require(t, modified.Observations[0].RouteWitnessID == witness.ID, "historical linkage omitted")
-			receipt, err := edgequality.Capture(modified)
-			mustNoErr(t, err)
-			if _, err := edgequality.Replay(receipt); err != nil {
-				t.Fatal(err)
-			}
+			receipt := testkit.Must(edgequality.Capture(modified))(t)
+			testkit.NoErr(t, testkit.Err(edgequality.Replay(receipt)))
 			modified.NetworkSamples = modified.NetworkSamples[:1]
-			if _, err := edgequality.Capture(modified); err == nil {
-				t.Fatal("replay evaluator trusts derived historical measurement without witness")
-			}
+			testkit.WantErr(t, testkit.Err(edgequality.Capture(modified)), "replay evaluator trusts derived historical measurement without witness")
 		})
 	}
 }

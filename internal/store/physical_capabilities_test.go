@@ -31,7 +31,5 @@ func TestCombinedPhysicalCapabilitiesPreserveIndependentResults(t *testing.T) {
 			}
 		}
 	}
-	if _, err := physicalCapabilitiesRequired(model.PlatformArtifact{Content: map[string]any{"invalid": make(chan int)}}); err == nil {
-		t.Fatal("malformed content accepted")
-	}
+	testkit.WantErr(t, testkit.Err(physicalCapabilitiesRequired(model.PlatformArtifact{Content: map[string]any{"invalid": make(chan int)}})), "malformed content accepted")
 }

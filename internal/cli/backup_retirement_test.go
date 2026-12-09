@@ -46,9 +46,7 @@ func TestRecoveredBackupRetirementCommand(t *testing.T) {
 			}
 			var out, stderr bytes.Buffer
 			err := runWithStreams(args, &out, &stderr)
-			if (err == nil) != (mode == "preview" || mode == "confirmed" || mode == "with-receipt") {
-				t.Fatalf("unexpected error: %v, out %q", err, out.String())
-			}
+			testkit.Requiref(t, (err == nil) == (mode == "preview" || mode == "confirmed" || mode == "with-receipt"), "unexpected error: %v, out %q", err, out.String())
 			testkit.Requiref(t, !((mode == "missing-reason" && calls != 0) || (mode != "missing-reason" && calls != 1)), "unexpected request count %d", calls)
 			testkit.Requiref(t, !(mode == "confirmed" && !strings.Contains(out.String(), "audit-1")), "missing audit receipt: %s", out.String())
 		})

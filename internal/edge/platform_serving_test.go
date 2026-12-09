@@ -65,8 +65,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				request.Intent.AuthorityCellID, request.Policy.AuthorityCellID = group, group
 				request.Intent.PublicationRole, request.Policy.PublicationRole = platformconfig.PublicationRoleCellRoutes, platformconfig.PublicationRoleCellRoutes
 				request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: group}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "edge", AuthorityCellID: group, ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "edge"}}}}
-				topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-				mustNoErr(t, err)
+				topology := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(request.Intent))(t)
 				request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 			}
 			compiled, err := platformconfig.Compile(request)

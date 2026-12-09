@@ -34,8 +34,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 		testkit.Require(t, !(err != nil || batch.Succeeded != 1), "compile traffic", err)
 		result, err := publisher.Publish(ctx, batch)
 		testkit.Require(t, !(err != nil || result.Published != 1), "publish traffic", result, err)
-		state, err := store.ReadGroupAuthority(ctx, group)
-		mustNoErr(t, err)
+		state := testkit.Must(store.ReadGroupAuthority(ctx, group))(t)
 		now = now.Add(time.Second)
 		return state
 	}
@@ -79,9 +78,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 		before, err := os.ReadFile(store.groupStatePath(group))
 		mustNoErr(t, err)
 		r := request(old.Published.Bundle.Generation, full)
-		if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "traffic_release_conflict") {
-			t.Fatal("historical recovery changed traffic authority", r.Code, r.Body.String())
-		}
+		testkit.Require(t, !(r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "traffic_release_conflict")), "historical recovery changed traffic authority", r.Code, r.Body.String())
 		after, err := os.ReadFile(store.groupStatePath(group))
 		testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "rejected recovery changed durable state", err)
 	}

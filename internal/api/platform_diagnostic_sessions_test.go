@@ -97,17 +97,11 @@ func TestPlatformDiagnosticStartRejectsTenantAndArbitraryTargets(t *testing.T) {
 	server.controlPlaneReleaseInstance = "fugue"
 	server.diagnosticSessionBackend = &fakePlatformDiagnosticBackend{namespace: "fugue-system"}
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", tenantKey, map[string]any{
-		"target": map[string]any{"type": "platform_component", "component": "api"},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", tenantKey, map[string]any{"target": map[string]any{"type": "platform_component", "component": "api"}})
 	mustStatus(t, recorder, http.StatusForbidden)
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
-		"target": map[string]any{"type": "platform_component", "component": "api", "namespace": "tenant-runtime"},
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"target": map[string]any{"type": "platform_component", "component": "api", "namespace": "tenant-runtime"}})
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "limited")), "expected namespace rejection, got %d body=%s", recorder.Code, recorder.Body.String())
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
-		"target": map[string]any{"type": "node_process", "node": "node-1", "process_name": "bash"},
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"target": map[string]any{"type": "node_process", "node": "node-1", "process_name": "bash"}})
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "allowlist")), "expected process allowlist rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 }
 
@@ -120,7 +114,5 @@ func TestResolveNodeProcessDiagnosticTargetRequiresReadyNode(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || target.Type != livediagnostics.TargetNodeProcess), "target=%+v err=%v", target, err)
 	ready.Status.Conditions[0].Status = corev1.ConditionFalse
 	backend.nodes["node-1"] = ready
-	if _, err := resolveNodeProcessDiagnosticTarget(context.Background(), backend, platformDiagnosticTargetRequest{Node: "node-1", ProcessName: "fugue-agent"}); err == nil {
-		t.Fatal("expected NotReady target to be rejected")
-	}
+	testkit.WantErr(t, testkit.Err(resolveNodeProcessDiagnosticTarget(context.Background(), backend, platformDiagnosticTargetRequest{Node: "node-1", ProcessName: "fugue-agent"})), "expected NotReady target to be rejected")
 }

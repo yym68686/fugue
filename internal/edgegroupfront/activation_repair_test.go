@@ -18,8 +18,7 @@ func seedPartialRepair(t *testing.T) (string, ActivationRepairCASRequest, Activa
 		t.Helper()
 		request := repairFixtureActivationRequest(operation, expected, from, to, "bundle-"+to, rollbackOf)
 		request.WorkerSourceCommit, request.WorkerImageDigest = strings.Repeat(to, 40), "sha256:"+strings.Repeat(to, 64)
-		receipt, err := ApplyActivationCAS(path, request, at)
-		testkit.NoErr(t, err)
+		receipt := testkit.Must(ApplyActivationCAS(path, request, at))(t)
 		return receipt.Current
 	}
 	prior := apply(ActivationOperationInit, 0, "a", "a", 0, now)
@@ -116,8 +115,7 @@ func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters
 
 func TestActivationRepairDeadlineSurvivesContentionAndDelayBeforeReplace(t *testing.T) {
 	path, request, current, now := seedPartialRepair(t)
-	lock, err := acquireActivationLock(path)
-	testkit.NoErr(t, err)
+	lock := testkit.Must(acquireActivationLock(path))(t)
 	if _, err := applyTestRepairAt(path, request, now); !errors.Is(err, ErrActivationCASConflict) {
 		t.Fatalf("repair did not immediately reject a busy lock: %v", err)
 	}

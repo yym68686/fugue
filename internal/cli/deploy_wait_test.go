@@ -32,18 +32,12 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{
-		RequireToken:   true,
-		ReadRetryCount: -1,
-		RequestTimeout: 5 * time.Second,
-	})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, ReadRetryCount: -1, RequestTimeout: 5 * time.Second}))(t)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cli := newCLI(&stdout, &stderr)
-	final, err := cli.waitForOperations(client, []model.Operation{{ID: "op_123", Status: model.OperationStatusPending}})
-	mustNoErr(t, err)
+	final := testkit.Must(cli.waitForOperations(client, []model.Operation{{ID: "op_123", Status: model.OperationStatusPending}}))(t)
 	testkit.Requiref(t, attempts == 2, "expected retry after transient gateway error, got %d attempts", attempts)
 	testkit.Requiref(t, !(len(final) != 1 || final[0].ID != "op_123" || final[0].Status != model.OperationStatusCompleted), "unexpected final operations %+v", final)
 	testkit.Requiref(t, bytes.Contains(stderr.Bytes(), []byte("temporarily unavailable; continuing to poll")), "expected transient warning, got stderr=%q", stderr.String())

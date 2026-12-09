@@ -21,9 +21,7 @@ func TestBuilderWorkloadProfileForDockerfileIsHeavy(t *testing.T) {
 func TestDefaultBuilderPodPolicyWaitsForQueuedCapacity(t *testing.T) {
 	t.Parallel()
 
-	if got := defaultBuilderPodPolicy().SelectionTimeoutSeconds; got != 600 {
-		t.Fatalf("expected default builder selection timeout 600s, got %d", got)
-	}
+	testkit.Equal(t, defaultBuilderPodPolicy().SelectionTimeoutSeconds, 600, "expected default builder selection timeout 600s, got")
 }
 
 func TestBuilderPodPolicyUsesStrictActualOOMFloor(t *testing.T) {
@@ -33,11 +31,7 @@ func TestBuilderPodPolicyUsesStrictActualOOMFloor(t *testing.T) {
 	for _, tc := range []struct {
 		failed string
 		want   string
-	}{
-		{failed: "5Gi", want: "5121Mi"},
-		{failed: "7800Mi", want: "7801Mi"},
-		{failed: "12Gi", want: "12289Mi"},
-	} {
+	}{{failed: "5Gi", want: "5121Mi"}, {failed: "7800Mi", want: "7801Mi"}, {failed: "12Gi", want: "12289Mi"}} {
 		got, err := builderPolicyAfterOOM(policy, builderWorkloadProfileHeavy, parseBuilderBytes(tc.failed))
 		testkit.Requiref(t, !(err != nil || got.HeavyMemoryMinimum != tc.want), "failed=%s: minimum=%s err=%v", tc.failed, got.HeavyMemoryMinimum, err)
 	}
@@ -74,9 +68,7 @@ func TestBuilderPodPolicyRejectsOOMFloorAtCeiling(t *testing.T) {
 	t.Parallel()
 
 	policy := builderPodPolicyWithMemoryCeiling(defaultBuilderPodPolicy(), 10*1024*1024*1024)
-	if _, err := builderPolicyAfterOOM(policy, builderWorkloadProfileHeavy, 10<<30); err == nil {
-		t.Fatal("unchanged ceiling admitted")
-	}
+	testkit.WantErr(t, testkit.Err(builderPolicyAfterOOM(policy, builderWorkloadProfileHeavy, 10<<30)), "unchanged ceiling admitted")
 }
 
 func TestBuilderPodPolicyCapsEphemeralGrowthAtTenantCeiling(t *testing.T) {
@@ -97,9 +89,7 @@ func TestBuilderPodPolicyStopsWhenTenantCeilingCannotGrow(t *testing.T) {
 	t.Parallel()
 
 	policy := builderPodPolicyWithMemoryCeiling(defaultBuilderPodPolicy(), DefaultBuilderHeavyMemoryLimitBytes())
-	if _, err := builderPodPolicyForJobAttempt(policy, builderWorkloadProfileHeavy, builderJobAttempt{Number: 2, OOMRetryCount: 1, MinimumMemoryBytes: DefaultBuilderHeavyMemoryLimitBytes() + 1<<20}); err == nil {
-		t.Fatal("expected builder OOM retry to stop when the tenant ceiling cannot grow")
-	}
+	testkit.WantErr(t, testkit.Err(builderPodPolicyForJobAttempt(policy, builderWorkloadProfileHeavy, builderJobAttempt{Number: 2, OOMRetryCount: 1, MinimumMemoryBytes: DefaultBuilderHeavyMemoryLimitBytes() + 1<<20})), "expected builder OOM retry to stop when the tenant ceiling cannot grow")
 }
 
 func TestBuilderPodPolicyStopsWhenEphemeralCeilingCannotGrow(t *testing.T) {
@@ -107,22 +97,19 @@ func TestBuilderPodPolicyStopsWhenEphemeralCeilingCannotGrow(t *testing.T) {
 
 	policy := defaultBuilderPodPolicy()
 	policy.HeavyEphemeralLimitCeiling = formatBuilderStorageBytes(DefaultBuilderHeavyEphemeralLimitBytes())
-	if _, err := builderPodPolicyForJobAttempt(policy, builderWorkloadProfileHeavy, builderJobAttempt{Number: 2, EphemeralRetryCount: 1}); err == nil {
-		t.Fatal("expected builder ephemeral retry to stop when the tenant ceiling cannot grow")
-	}
+	testkit.WantErr(t, testkit.Err(builderPodPolicyForJobAttempt(policy, builderWorkloadProfileHeavy, builderJobAttempt{Number: 2, EphemeralRetryCount: 1})), "expected builder ephemeral retry to stop when the tenant ceiling cannot grow")
 }
 
 func TestBuildKanikoJobObjectAppliesLightBuilderPolicyForArchive(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
+	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		DockerfilePath:     "Dockerfile",
 		BuildContextDir:    ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileLight,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, ok := podSpec["affinity"]; ok {
@@ -149,13 +136,12 @@ func TestBuildKanikoJobObjectAppliesLightBuilderPolicyForArchive(t *testing.T) {
 func TestBuildBuildpacksJobObjectAppliesHeavyBuilderPolicy(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		SourceDir:          ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileHeavy,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, ok := podSpec["affinity"]; ok {
@@ -189,20 +175,13 @@ func TestBuildBuildpacksJobObjectAppliesHeavyBuilderPolicy(t *testing.T) {
 func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		SourceDir:          ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
-		SourceOverlayFiles: []sourceOverlayFile{
-			{
-				RelativePath:  "requirements.txt",
-				Content:       "fastapi\n",
-				OnlyIfMissing: true,
-			},
-		},
-		WorkloadProfile: builderWorkloadProfileHeavy,
-	})
-	mustNoErr(t, err)
+		SourceOverlayFiles: []sourceOverlayFile{{RelativePath: "requirements.txt", Content: "fastapi\n", OnlyIfMissing: true}},
+		WorkloadProfile:    builderWorkloadProfileHeavy,
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
@@ -211,40 +190,34 @@ func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
 		t.Fatalf("expected source-overlay init container, got %#v", got)
 	}
 	command := initContainers[1]["args"].([]string)
-	if !strings.Contains(command[2], "requirements.txt") {
-		t.Fatalf("expected overlay command to mention requirements.txt, got %q", command[2])
-	}
+	testkit.Requiref(t, strings.Contains(command[2], "requirements.txt"), "expected overlay command to mention requirements.txt, got %q", command[2])
 }
 
 func TestBuildBuildpacksJobObjectUsesHostNetworkForPackBuild(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		SourceDir:          ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileHeavy,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	container := podSpec["containers"].([]map[string]any)[0]
 	command := container["args"].([]string)
-	if !strings.Contains(command[2], "--network") || !strings.Contains(command[2], defaultBuildpacksContainerNetwork) {
-		t.Fatalf("expected pack build command to use host network, got %q", command[2])
-	}
+	testkit.Requiref(t, !(!strings.Contains(command[2], "--network") || !strings.Contains(command[2], defaultBuildpacksContainerNetwork)), "expected pack build command to use host network, got %q", command[2])
 }
 
 func TestBuildBuildpacksJobPinsBuilderAndProbesNodeRuntime(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 		ImageRef:            "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		DetectedProvider:    "nodejs",
 		IncludeAptBuildpack: true,
 		WorkloadProfile:     builderWorkloadProfileLight,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
 	for _, expected := range []string{
@@ -265,11 +238,7 @@ func TestBuildBuildpacksJobPinsBuilderAndProbesNodeRuntime(t *testing.T) {
 func TestBuildBuildpacksJobDoesNotRelaxDockerDaemonForSecureRegistry(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
-		ImageRef:         "registry.example/tenant/app:v1",
-		DetectedProvider: "nodejs",
-	})
-	mustNoErr(t, err)
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ImageRef: "registry.example/tenant/app:v1", DetectedProvider: "nodejs"}))(t)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
 	dockerdLine := strings.SplitN(strings.SplitN(command, "dockerd ", 2)[1], "\n", 2)[0]
@@ -279,119 +248,85 @@ func TestBuildBuildpacksJobDoesNotRelaxDockerDaemonForSecureRegistry(t *testing.
 func TestBuildBuildpacksJobRejectsFloatingBuilderOverride(t *testing.T) {
 	t.Parallel()
 
-	_, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
-		ImageRef:     "registry.example/demo:v1",
-		BuilderImage: "docker.io/paketobuildpacks/builder-jammy-base:latest",
-	})
+	_, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ImageRef: "registry.example/demo:v1", BuilderImage: "docker.io/paketobuildpacks/builder-jammy-base:latest"})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest")), "floating builder override was accepted: %v", err)
 }
 
 func TestBuildBuildpacksJobRejectsFloatingRunImageOverride(t *testing.T) {
 	t.Parallel()
 
-	_, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
-		ImageRef: "registry.example/demo:v1",
-		RunImage: "docker.io/paketobuildpacks/run-jammy-base:latest",
-	})
+	_, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{ImageRef: "registry.example/demo:v1", RunImage: "docker.io/paketobuildpacks/run-jammy-base:latest"})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "pinned by sha256 digest")), "floating run image override was accepted: %v", err)
 }
 
 func TestBuildBuildpacksJobObjectAddsAptAndLanguageBuildpacksWhenRequested(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+	jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 		ArchiveDownloadURL:  "https://example.com/archive.tar.gz",
 		SourceDir:           ".",
 		ImageRef:            "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		DetectedProvider:    "python",
 		IncludeAptBuildpack: true,
 		WorkloadProfile:     builderWorkloadProfileHeavy,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	container := podSpec["containers"].([]map[string]any)[0]
 	command := container["args"].([]string)
-	if !strings.Contains(command[2], defaultPaketoAptBuildpack) {
-		t.Fatalf("expected pack build command to include apt buildpack, got %q", command[2])
-	}
-	if !strings.Contains(command[2], "paketo-buildpacks/python") {
-		t.Fatalf("expected pack build command to include python buildpack, got %q", command[2])
-	}
+	testkit.Requiref(t, strings.Contains(command[2], defaultPaketoAptBuildpack), "expected pack build command to include apt buildpack, got %q", command[2])
+	testkit.Requiref(t, strings.Contains(command[2], "paketo-buildpacks/python"), "expected pack build command to include python buildpack, got %q", command[2])
 }
 
 func TestBuildNixpacksJobObjectUsesCompatibleShellOptions(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
+	jobObject := testkit.Must(buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		SourceDir:          ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileLight,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
 	command := initContainers[len(initContainers)-1]["command"].([]string)
-	if strings.Contains(command[2], "pipefail") {
-		t.Fatalf("expected nixpacks init script to avoid pipefail, got %q", command[2])
-	}
+	testkit.Requiref(t, !(strings.Contains(command[2], "pipefail")), "expected nixpacks init script to avoid pipefail, got %q", command[2])
 }
 
 func TestBuildNixpacksJobObjectPassesInferredSystemPackages(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
+	jobObject := testkit.Must(buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		SourceDir:          ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		SystemPackages:     []string{"ffmpeg", "git"},
 		WorkloadProfile:    builderWorkloadProfileLight,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
 	command := initContainers[len(initContainers)-1]["command"].([]string)
-	if !strings.Contains(command[2], "--apt 'ffmpeg' 'git'") {
-		t.Fatalf("expected nixpacks command to include inferred apt packages, got %q", command[2])
-	}
+	testkit.Requiref(t, strings.Contains(command[2], "--apt 'ffmpeg' 'git'"), "expected nixpacks command to include inferred apt packages, got %q", command[2])
 }
 
 func TestBuildKanikoJobObjectAppliesBuilderTolerationsForArchive(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
+	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
 		ArchiveDownloadURL: "https://example.com/archive.tar.gz",
 		DockerfilePath:     "Dockerfile",
 		BuildContextDir:    ".",
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
-		PodPolicy: BuilderPodPolicy{
-			Tolerations: []BuilderToleration{
-				{
-					Key:      "dedicated",
-					Operator: "Equal",
-					Value:    "builders",
-					Effect:   "NoSchedule",
-				},
-			},
-		},
-		WorkloadProfile: builderWorkloadProfileLight,
-	})
-	mustNoErr(t, err)
+		PodPolicy:          BuilderPodPolicy{Tolerations: []BuilderToleration{{Key: "dedicated", Operator: "Equal", Value: "builders", Effect: "NoSchedule"}}},
+		WorkloadProfile:    builderWorkloadProfileLight,
+	}))(t)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	tolerations, ok := podSpec["tolerations"].([]map[string]any)
 	testkit.Requiref(t, ok, "expected pod tolerations to be present")
-	expected := []map[string]any{
-		{
-			"key":      "dedicated",
-			"operator": "Equal",
-			"value":    "builders",
-			"effect":   "NoSchedule",
-		},
-	}
+	expected := []map[string]any{{"key": "dedicated", "operator": "Equal", "value": "builders", "effect": "NoSchedule"}}
 	testkit.Requiref(t, reflect.DeepEqual(tolerations, expected), "expected tolerations %v, got %v", expected, tolerations)
 }
 
@@ -402,14 +337,13 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 	destinationRef := builderDestinationImageRef(managedRef, registryPushBase)
 
 	t.Run("buildpacks", func(t *testing.T) {
-		jobObject, err := buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
+		jobObject := testkit.Must(buildBuildpacksJobObject("fugue-system", "build-demo", buildpacksBuildRequest{
 			ArchiveDownloadURL:  "https://example.com/archive.tar.gz",
 			SourceDir:           ".",
 			ImageRef:            managedRef,
 			DestinationImageRef: destinationRef,
 			WorkloadProfile:     builderWorkloadProfileHeavy,
-		})
-		mustNoErr(t, err)
+		}))(t)
 
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 		if got := podSpec["hostNetwork"]; got != true {
@@ -420,20 +354,17 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 		}
 		container := podSpec["containers"].([]map[string]any)[0]
 		command := container["args"].([]string)
-		if !strings.Contains(command[2], "127.0.0.1:5000/fugue-apps/demo:git-abc123") {
-			t.Fatalf("expected buildpacks destination to use node-local registry, got %q", command[2])
-		}
+		testkit.Requiref(t, strings.Contains(command[2], "127.0.0.1:5000/fugue-apps/demo:git-abc123"), "expected buildpacks destination to use node-local registry, got %q", command[2])
 	})
 
 	t.Run("nixpacks", func(t *testing.T) {
-		jobObject, err := buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
+		jobObject := testkit.Must(buildNixpacksJobObject("fugue-system", "build-demo", nixpacksBuildRequest{
 			ArchiveDownloadURL:  "https://example.com/archive.tar.gz",
 			SourceDir:           ".",
 			ImageRef:            managedRef,
 			DestinationImageRef: destinationRef,
 			WorkloadProfile:     builderWorkloadProfileLight,
-		})
-		mustNoErr(t, err)
+		}))(t)
 
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 		if got := podSpec["hostNetwork"]; got != true {

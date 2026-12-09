@@ -20,34 +20,30 @@ func nodeWorkerFixture(t *testing.T, slot string, generation uint64) (Config, No
 	if slot == "a" {
 		transport.Candidate.Slot = "b"
 	}
-	raw, err := json.Marshal(transport)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(transport))(t)
 	cfg.WorkerTransport = string(raw)
 	now := time.Date(2026, 11, 24, 0, 0, 0, 0, time.UTC)
 	pin := transport.Retained[0]
 	if slot == "b" {
 		pin = transport.Retained[1]
 	}
-	state, err := ApplyActivationCAS(cfg.ActiveSlotFile, ActivationCASRequest{Operation: ActivationOperationInit,
+	state := testkit.Must(ApplyActivationCAS(cfg.ActiveSlotFile, ActivationCASRequest{Operation: ActivationOperationInit,
 		GroupID: cfg.EdgeGroupID, ExpectedSlot: slot, TargetSlot: slot, InitialGeneration: generation,
 		BundleGeneration: "prior.p21.r1", WorkerSourceCommit: pin.Source, WorkerImageDigest: pin.Image,
-		Reason: "observed mixed production baseline"}, now)
-	testkit.NoErr(t, err)
+		Reason: "observed mixed production baseline"}, now))(t)
 	uid := func(i int) string { return fmt.Sprintf("00000000-0000-4000-8000-%012d", i) }
-	j, err := (NodeWorkerJournal{Schema: NodeWorkerJournalSchema,
+	j := testkit.Must((NodeWorkerJournal{Schema: NodeWorkerJournalSchema,
 		Recipient: NativeRecipient{PodUID: uid(1), Node: cfg.EdgeID, Group: cfg.EdgeGroupID, Incarnation: "sha256:" + strings.Repeat("1", 64)},
 		NodeUID:   uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5),
 		PredecessorProcess: NodeWorkerProcessDigest("old-edge", "old-caddy"), CandidateProcess: NodeWorkerProcessDigest("new-edge", "new-caddy"), CandidateComponent: "test-candidate",
 		Expected: state.Current, Candidate: ActivationRepairRelease{transport.Candidate.Slot, "current.p45.r1", transport.Candidate.Source, transport.Candidate.Image},
-		ReleaseDigest: "sha256:" + strings.Repeat("a", 64), CreatedAt: now.Add(time.Second)}).Seal()
-	testkit.NoErr(t, err)
+		ReleaseDigest: "sha256:" + strings.Repeat("a", 64), CreatedAt: now.Add(time.Second)}).Seal())(t)
 	return cfg, j
 }
 
 func testNodeWorkerWrite(t *testing.T, cfg Config, j NodeWorkerJournal, op string, now time.Time) (any, error) {
 	t.Helper()
-	raw, err := json.Marshal(j)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(j))(t)
 	return executeNodeWorkerWrite(cfg, j.Recipient, raw, NodeWorkerWrite{NodeWorkerWriteSchema, j.Recipient, j.Digest, op, now.Add(10 * time.Second)}, func() time.Time { return now })
 }
 
@@ -59,9 +55,7 @@ func TestStagedOverlapBindsTheCandidateBeforeSwitchWithoutRestart(t *testing.T) 
 	raw, err := json.Marshal(transport)
 	testkit.NoErr(t, err)
 	cfg.WorkerTransport = string(raw)
-	if _, err := testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt); err == nil {
-		t.Fatal("staged overlap accepted a journal without an independent probe")
-	}
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt)), "staged overlap accepted a journal without an independent probe")
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
 	j, err = j.Seal()
 	testkit.NoErr(t, err)
@@ -75,29 +69,20 @@ func TestStagedOverlapBindsTheCandidateBeforeSwitchWithoutRestart(t *testing.T) 
 	if _, _, ok := cfg.activationWorkerTargets(j.target()); ok {
 		t.Fatal("unregistered candidate has a route")
 	}
-	if _, err := testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt)))
 	now := j.CreatedAt.Add(time.Second)
 	testkit.NoErr(t, cfg.stageFixedWorkerBinding(NodeWorkerJournal{}, j, func() error { return nil }))
 	expect(NodeWorkerPending, "18443") // interrupted before activation CAS
-	if _, err := testNodeWorkerWrite(t, cfg, j, "commit", now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "commit", now)))
 	expect(NodeWorkerActivated, "38443")
-	if _, err := testNodeWorkerWrite(t, cfg, j, "rollback", now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "rollback", now.Add(time.Second))))
 	expect(NodeWorkerReverted, "18443")
 	other := j
 	other.Expected, _, err = ReadActivationState(cfg.ActiveSlotFile)
 	testkit.NoErr(t, err)
 	other.CreatedAt = now.Add(2 * time.Second)
-	other, err = other.Seal()
-	testkit.NoErr(t, err)
-	if _, err := testNodeWorkerWrite(t, cfg, other, "prepare", other.CreatedAt); err == nil {
-		t.Fatal("silently reused an occupied independent listener")
-	}
+	other = testkit.Must(other.Seal())(t)
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, other, "prepare", other.CreatedAt)), "silently reused an occupied independent listener")
 }
 
 func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.T) {
@@ -105,9 +90,7 @@ func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.
 	secondary, secondaryPlan := nodeWorkerFixture(t, "b", 912)
 	held, heldPlan := nodeWorkerFixture(t, "a", 913)
 	now := plan.CreatedAt
-	if _, err := testNodeWorkerWrite(t, primary, plan, "commit", now); err == nil {
-		t.Fatal("accepted commit before publication preparation")
-	}
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "commit", now)), "accepted commit before publication preparation")
 	p, err := testNodeWorkerWrite(t, primary, plan, "prepare", now)
 	testkit.Requiref(t, !(err != nil || plan.Progress(plan.Expected) != NodeWorkerPending), "preparation failed: %v", err)
 	again, err := testNodeWorkerWrite(t, primary, plan, "prepare", now.Add(time.Second))
@@ -116,9 +99,7 @@ func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.
 		state, found, err := ReadActivationState(cfg.ActiveSlotFile)
 		testkit.Requiref(t, !(err != nil || !found || !sameRepairActivation(state, want)), "prepare changed a serving pointer: %+v err=%v", state, err)
 	}
-	if _, err := testNodeWorkerWrite(t, primary, plan, "commit", now.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "commit", now.Add(2*time.Second))))
 	// Discard the response as if the Guardian disconnected during exec.
 	state, found, err := ReadActivationState(primary.ActiveSlotFile)
 	testkit.Requiref(t, !(err != nil || !found || state.Generation != 913 || state.ActiveSlot != "a" || plan.Progress(state) != NodeWorkerActivated), "fresh observations cannot recover the completed CAS: %+v err=%v", state, err)
@@ -134,9 +115,7 @@ func TestNodeWorkerAdvancesOnlyObservedMemberAndRecoversLostResponse(t *testing.
 	}
 	state.Reason = "a separate actor changed the activation"
 	testkit.Require(t, plan.Progress(state) == NodeWorkerConflict, "mistook a different write at the same generation for this journal")
-	if _, err := testNodeWorkerWrite(t, primary, plan, "rollback", now.Add(3*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, primary, plan, "rollback", now.Add(3*time.Second))))
 	state, found, err = ReadActivationState(primary.ActiveSlotFile)
 	testkit.Requiref(t, !(err != nil || !found || state.Generation != 914 || state.RollbackOfGeneration != 913 || plan.Progress(state) != NodeWorkerReverted), "fresh observations cannot recover a lost compensation reply: %+v err=%v", state, err)
 	_, _, targets, selected = (&Service{}).selectedWorker(primary)
@@ -161,9 +140,7 @@ func TestNodeWorkerFixedTransportPromotesAndRevertsExactRetainedWorker(t *testin
 			j.Candidate.Slot, j.Candidate.WorkerSourceCommit, j.Candidate.WorkerImageDigest = pin.Slot, pin.Source, pin.Image
 			j, err := j.Seal()
 			testkit.NoErr(t, err)
-			if _, err := testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt); err == nil {
-				t.Fatal("accepted an overlap transport for a fixed-port journal")
-			}
+			testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt)), "accepted an overlap transport for a fixed-port journal")
 			transport.Schema, transport.Candidate, transport.HTTP, transport.HTTPS = "fugue.worker-transport-fixed/v1", workerImagePin{}, 0, 0
 			raw, err := json.Marshal(transport)
 			testkit.NoErr(t, err)
@@ -183,9 +160,7 @@ func TestNodeWorkerFixedTransportPromotesAndRevertsExactRetainedWorker(t *testin
 func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testing.T) {
 	cfg, previous := nodeWorkerFixture(t, "a", 42)
 	for i, op := range []string{"prepare", "commit"} {
-		if _, err := testNodeWorkerWrite(t, cfg, previous, op, previous.CreatedAt.Add(time.Duration(i)*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, previous, op, previous.CreatedAt.Add(time.Duration(i)*time.Second))))
 	}
 	state, found, err := ReadActivationState(cfg.ActiveSlotFile)
 	testkit.Requiref(t, !(err != nil || !found || previous.Progress(state) != NodeWorkerActivated), "overlap listener was not activated: %v", err)
@@ -210,18 +185,14 @@ func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testi
 	next.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
 	unbound, err := next.Seal()
 	testkit.NoErr(t, err)
-	if _, err := testNodeWorkerWrite(t, cfg, unbound, "prepare", next.CreatedAt); err == nil {
-		t.Fatal("accepted an overlap predecessor as a legacy fixed listener")
-	}
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, unbound, "prepare", next.CreatedAt)), "accepted an overlap predecessor as a legacy fixed listener")
 	next.OverlapPredecessor = true
 	next, err = next.Seal()
 	testkit.Requiref(t, !(err != nil || next.PredecessorHTTPSPort() != 38443 || next.Digest == unbound.Digest), "overlap listener was not sealed: %v", err)
 
 	wrongListener := cfg
 	wrongListener.Slots = map[string]SlotTargets{"a": cfg.Slots["a"], "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}
-	if _, err := testNodeWorkerWrite(t, wrongListener, next, "prepare", next.CreatedAt); err == nil {
-		t.Fatal("accepted a fixed predecessor port for the overlap Worker")
-	}
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, wrongListener, next, "prepare", next.CreatedAt)), "accepted a fixed predecessor port for the overlap Worker")
 	if got := selectedRotation(t, cfg, "b"); got != state {
 		t.Fatal("staging shifted traffic")
 	}
@@ -265,31 +236,23 @@ func TestNodeWorkerRejectsWrongJournalRecipientDeadlineOrPin(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			write, id, c := w, plan.Recipient, cfg
 			projection := mutate(&write, &id, &c)
-			if _, err := executeNodeWorkerWrite(c, id, projection, write, func() time.Time { return now }); err == nil {
-				t.Fatal("accepted malformed or unbound request")
-			}
+			testkit.WantErr(t, testkit.Err(executeNodeWorkerWrite(c, id, projection, write, func() time.Time { return now })), "accepted malformed or unbound request")
 		})
 	}
 	if _, err := os.Stat(cfg.ActiveSlotFile + ".prepared"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rejected request changed preparation: %v", err)
 	}
-	if _, err := testNodeWorkerWrite(t, cfg, plan, "prepare", now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, plan, "prepare", now)))
 	w.Operation = "commit"
 	n := 0
-	if _, err := executeNodeWorkerWrite(cfg, plan.Recipient, raw, w, func() time.Time {
+	testkit.WantErr(t, testkit.Err(executeNodeWorkerWrite(cfg, plan.Recipient, raw, w, func() time.Time {
 		n++
 		if n == 3 {
 			return w.ExpiresAt
 		}
 		return now
-	}); err == nil {
-		t.Fatal("expired executor reached atomic replacement")
-	}
-	if _, err := testNodeWorkerWrite(t, cfg, plan, "commit", now.Add(PublicationPreparationLifetime-5*time.Second)); err == nil {
-		t.Fatal("commit consumed a preparation about to expire")
-	}
+	})), "expired executor reached atomic replacement")
+	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, plan, "commit", now.Add(PublicationPreparationLifetime-5*time.Second))), "commit consumed a preparation about to expire")
 	state, _, err := ReadActivationState(cfg.ActiveSlotFile)
 	testkit.Requiref(t, !(err != nil || plan.Progress(state) != NodeWorkerPending), "failed commit touched serving state: %+v err=%v", state, err)
 }

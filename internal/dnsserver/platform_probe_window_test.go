@@ -87,9 +87,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 					if renewal && round.Load() == 2 {
 						want = "failed"
 					}
-					if json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != want || h.FencingToken != c.Assignment.FencingToken {
-						t.Error("unexpected serving receipt")
-					}
+					testkit.Check(t, !(json.NewDecoder(r.Body).Decode(&h) != nil || h.ProbeStatus != want || h.FencingToken != c.Assignment.FencingToken), "unexpected serving receipt")
 					_ = json.NewEncoder(w).Encode(model.PlatformConsumerHeartbeatResponse{Consumer: model.PlatformConsumerInstance{IdentityVerified: true, ConsumerID: h.ConsumerID, Sequence: h.Sequence, EvidenceHash: h.EvidenceHash, ExpectedConsumerSetID: h.ExpectedConsumerSetID}})
 				default:
 					t.Error("unexpected endpoint", r.URL.Path)
@@ -259,10 +257,7 @@ func TestFreshUnrecoveredAvailabilityProofDoesNotDeferNextObservation(t *testing
 			p := st.payload
 			p.Policy.DNSReadiness.FactFreshnessSeconds = 120
 			record := &p.Queries[0].Records[0]
-			record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{
-				Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"},
-				RecoverySuccesses: 2, RecoveryMinSeconds: 10,
-			}
+			record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
 			scheduler := &dnsReadinessScheduler{}
 			for i := range st.facts {
 				fact := &st.facts[i]
@@ -311,13 +306,10 @@ func TestFreshUnrecoveredAvailabilityProofDoesNotDeferNextObservation(t *testing
 				proof.ValidUntil = proof.CheckedAt.Add(120 * time.Second)
 				return proof, nil
 			}, nil, deferrable, false)
-			if attempted.Load() != 1 {
-				t.Fatalf("expected exactly the unresolved recovery probe, got %d requests", attempted.Load())
-			}
+			testkit.Requiref(t, attempted.Load() == 1, "expected exactly the unresolved recovery probe, got %d requests", attempted.Load())
 			evaluatedAt := time.Now().UTC()
 			facts := retainValidDNSReadinessFacts(p.Plan, p.Policy.DNSReadiness, st.facts, collected, evaluatedAt)
-			after, err := buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", facts, evaluatedAt)
-			mustNoErr(t, err)
+			after := testkit.Must(buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", facts, evaluatedAt))(t)
 			if passed := checkDNSServingSnapshot(after, evaluatedAt, false) == nil; passed != (scenario != "failed") {
 				t.Fatalf("snapshot result disagrees with the new recovery observation: passed=%t history=%v", passed, facts[0].ProbeHistory)
 			}

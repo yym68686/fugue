@@ -234,8 +234,7 @@ func TestBodyBufferRecoveryConcurrentBudget(t *testing.T) {
 	cfg := recoveryConfig(t)
 	cfg.RequestBodyBufferTotalMaxBytes = 128 << 10
 	s, l := recoveryService(t, cfg, origin.URL)
-	reservation, err := s.bodyBuffer.reserve(96 << 10)
-	mustNoErr(t, err)
+	reservation := testkit.Must(s.bodyBuffer.reserve(96 << 10))(t)
 	defer reservation.release()
 	r, _ := recoveryRequest(bytes.Repeat([]byte("x"), 64<<10), "text/event-stream", "application/json")
 	w := httptest.NewRecorder()
@@ -316,11 +315,7 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 		body string
 		read int
 		want error
-	}{
-		{"complete", "ab", 2, io.EOF},
-		{"closed-mid-upload", "ab", 1, http.ErrBodyReadAfterClose},
-		{"truncated", "a", 2, io.ErrUnexpectedEOF},
-	} {
+	}{{"complete", "ab", 2, io.EOF}, {"closed-mid-upload", "ab", 1, http.ErrBodyReadAfterClose}, {"truncated", "a", 2, io.ErrUnexpectedEOF}} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.ReadRequest(bufio.NewReader(strings.NewReader("POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n" + tc.body)))
 			mustNoErr(t, err)

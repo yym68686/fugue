@@ -19,12 +19,10 @@ import (
 )
 
 func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T) {
-	directory, err := os.MkdirTemp("/tmp", "edge-client-")
-	mustNoErr(t, err)
+	directory := testkit.Must(os.MkdirTemp("/tmp", "edge-client-"))(t)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	path := filepath.Join(directory, "network.sock")
-	listener, err := net.Listen("unix", path)
-	mustNoErr(t, err)
+	listener := testkit.Must(net.Listen("unix", path))(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int64
 	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -114,9 +112,7 @@ func TestPublicClientSamplerDoesNotSuppressAnotherPeerCohort(t *testing.T) {
 	for service.frontNetworkInFlight.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if calls.Load() != 1 || service.frontNetworkObservationStatus().Successes != 1 || service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 0 {
-		t.Fatal("existing route sample suppressed a different network", service.frontNetworkObservationStatus())
-	}
+	testkit.Require(t, !(calls.Load() != 1 || service.frontNetworkObservationStatus().Successes != 1 || service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 0), "existing route sample suppressed a different network", service.frontNetworkObservationStatus())
 	service.observePublicClientNetwork(request, observation.Route, observation.BundleVersion, time.Now().Add(2*time.Second))
 	testkit.Require(t, !(service.frontNetworkInFlight.Load() || service.frontNetworkObservationStatus().Rejections["same_route_recent"] != 1), "same peer cohort bypassed the bounded interval")
 }

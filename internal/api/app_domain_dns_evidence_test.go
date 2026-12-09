@@ -18,18 +18,12 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 	record, err := state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP,
 		Values: []string{app.ID}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceUser}, false)
 	mustNoErr(t, err)
-	created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key,
-		map[string]any{"hostname": host, "dns_mode": "manual"})
+	created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key, map[string]any{"hostname": host, "dns_mode": "manual"})
 	mustStatus(t, created, http.StatusOK)
 	before, err := state.GetAppDomain(host)
 	testkit.Requiref(t, !(err != nil || before.DNSRecordID != record.ID), "initial manual association: %+v %v", before, err)
-	if _, err := state.DeleteDNSRecord(zone.ID, record.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeA,
-		Values: []string{"192.0.2.25"}, Source: model.DNSRecordSourceUser}, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.DeleteDNSRecord(zone.ID, record.ID)))
+	testkit.NoErr(t, testkit.Err(state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeA, Values: []string{"192.0.2.25"}, Source: model.DNSRecordSourceUser}, false)))
 	target := server.primaryCustomDomainTarget(app)
 	resolver.ip[host] = []net.IPAddr{{IP: net.ParseIP("192.0.2.25")}}
 	resolver.ip[target] = resolver.ip[host]

@@ -22,8 +22,7 @@ func TestHistoricalQualityDoesNotUpgradeLearningToMeasured(t *testing.T) {
 	receipt, _ := businessPublicationFixture(t)
 	// This fixture has no client measurements: its learning order is NOT a
 	// historical quality winner, even when stored under a verified parent.
-	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	mustNoErr(t, err)
+	selection := testkit.Must(compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt))(t)
 	raw, _ := json.Marshal(receipt)
 	input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: receipt.Snapshot.Hostname, Type: "A", PhysicalSelection: selection, PhysicalEvidence: raw}}}
 	s, _, _ := qualityRestoreInputFixture(t, input)
@@ -73,8 +72,7 @@ func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
 
 func TestHistoricalQualityLoadsVerifiedOriginalAcrossPolicyMigration(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
-	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	mustNoErr(t, err)
+	selection := testkit.Must(compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt))(t)
 	raw, _ := json.Marshal(receipt)
 	input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: receipt.Snapshot.Hostname, Type: "A", PhysicalSelection: selection, PhysicalEvidence: raw}}}
 	s, _, _ := qualityRestoreInputFixture(t, input)

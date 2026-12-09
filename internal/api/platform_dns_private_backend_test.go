@@ -49,8 +49,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 	seenMembers, seenClaims := map[string]bool{}, map[string]bool{}
 	count := 0
 	for _, manifest := range manifests {
-		raw, err := os.ReadFile(filepath.Join("..", "..", manifest))
-		mustNoErr(t, err)
+		raw := testkit.Must(os.ReadFile(filepath.Join("..", "..", manifest)))(t)
 		var list struct {
 			Items []json.RawMessage `json:"items"`
 		}
@@ -67,9 +66,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 				deployments = append(deployments, d)
 			case "Service":
 				var s corev1.Service
-				if json.Unmarshal(item, &s) != nil {
-					t.Fatal("invalid Service")
-				}
+				testkit.Require(t, json.Unmarshal(item, &s) == nil, "invalid Service")
 				if s.Labels["app.kubernetes.io/managed-by"] == dnsPrivateTransportManager {
 					services = append(services, s)
 				}
@@ -201,9 +198,7 @@ func TestPrivateDNSBackendNeverReplacesPublicAuthority(t *testing.T) {
 				switch r.URL.Path {
 				case base + "/pods":
 					podLists++
-					if podLists == 1 && scenario != "public facts stay public" && r.URL.Query().Get("fieldSelector") != "spec.nodeName="+pod.Spec.NodeName {
-						t.Error("private validation must retain public backends under other service accounts")
-					}
+					testkit.Check(t, !(podLists == 1 && scenario != "public facts stay public" && r.URL.Query().Get("fieldSelector") != "spec.nodeName="+pod.Spec.NodeName), "private validation must retain public backends under other service accounts")
 					json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{pod, publicPod}})
 				case base + "/pods/" + pod.Name:
 					p := *pod.DeepCopy()
@@ -257,9 +252,7 @@ func TestPrivateDNSBackendNeverReplacesPublicAuthority(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(v)
 				case "/apis/discovery.k8s.io/v1/namespaces/" + pod.Namespace + "/endpointslices":
-					if r.URL.Query().Get("labelSelector") != discoveryv1.LabelServiceName+"="+svc.Name {
-						t.Error("wrong Service observation")
-					}
+					testkit.Check(t, r.URL.Query().Get("labelSelector") == discoveryv1.LabelServiceName+"="+svc.Name, "wrong Service observation")
 					json.NewEncoder(w).Encode(endpoints)
 				default:
 					t.Errorf("unexpected observation %s", r.URL)
@@ -293,16 +286,13 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	req.Policy.DNSAnswerRules[0].NodeID = claims.NodeID
 	req.RuntimeSnapshot.DNSConsumers[0].NodeID = claims.NodeID
 	req.RuntimeSnapshot.DNSSelections[0].NodeID = claims.NodeID
-	declared, err := platformconfig.TrafficConsumerTopologyFromIntent(req.Intent)
-	mustNoErr(t, err)
+	declared := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(req.Intent))(t)
 	req.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(declared)
 	c := celldns.Compile(t, req)
 	now := time.Now().UTC()
 	r := model.PlatformArtifactRelease{ID: "dns-gray", ArtifactID: c.ReleaseArtifact.ID, ArtifactKind: c.ReleaseArtifact.ArtifactKind, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Generation: c.ReleaseArtifact.Generation, ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now, LaneKey: platformsafety.ReleaseLaneKey(c.ReleaseArtifact.ArtifactKind, c.ReleaseArtifact.ScopeKey, "gray")}
-	topology, _, err := platformcontrol.DeclaredTrafficConsumerTopology(c.ReleaseArtifact)
-	mustNoErr(t, err)
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: r.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, Generation: c.DNSArtifact.Generation, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Revision: 1, PreparedAt: now, Topology: topology})
-	mustNoErr(t, err)
+	topology, _ := testkit.Must2(platformcontrol.DeclaredTrafficConsumerTopology(c.ReleaseArtifact))(t)
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: r.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, Generation: c.DNSArtifact.Generation, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Revision: 1, PreparedAt: now, Topology: topology}))(t)
 	state := platformPublicationFixture{artifacts: []model.PlatformArtifact{c.ReleaseArtifact, c.DNSArtifact},
 		releases: []model.PlatformArtifactRelease{r}, sets: []model.PlatformExpectedConsumerSet{set},
 		lanes: []model.PlatformReleaseLane{{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey,
@@ -312,8 +302,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowRequest.Policy.Generation += "-successor"
 	shadowRequest.RuntimeSnapshot.IntentGeneration = ""
 	shadowRequest.RuntimeSnapshot.PolicyGeneration = ""
-	shadowCompiled, err := platformconfig.Compile(shadowRequest)
-	mustNoErr(t, err)
+	shadowCompiled := testkit.Must(platformconfig.Compile(shadowRequest))(t)
 	shadowCompiled.DNSArtifact = celldns.Sign(t, shadowCompiled.DNSArtifact, "dns-child-successor", 2)
 	shadowCompiled.ReleaseArtifact = celldns.Sign(t, platformconfig.BuildReleaseSetArtifact(shadowCompiled.ReleaseSet, []string{shadowCompiled.DNSArtifact.ID}, shadowRequest.CreatedAt), "dns-parent-successor", 2)
 	shadowRelease := r
@@ -339,10 +328,8 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-private-dns-identity"}}
 	s.auth.PlatformComponentIdentityKeyring = ring
 	s.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute)
-	mustNoErr(t, err)
-	claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	mustNoErr(t, err)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute))(t)
+	claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(ring, token, now))(t)
 	heartbeat := func(sequence int64) platformcontrol.PlatformConsumerHeartbeatEnvelope {
 		h := trustedPlatformHeartbeatRequest(t, claims, set, time.Now().UTC(), sequence, c.DNSArtifact.GenerationSequence, r.FencingToken, model.NewID("nonce"))
 		h.LKGGeneration = c.DNSArtifact.Generation
@@ -351,8 +338,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 		return h
 	}
 	response := mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(1), http.StatusOK)
-	before, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	mustNoErr(t, err)
+	before := testkit.Must(st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey))(t)
 	testkit.Require(t, !(len(before) != 1 || !before[0].IdentityVerified), "private scoped receipt missing")
 	if result := s.evaluateLiveConsumerConvergence(context.Background(), set, before, s.platformConvergenceBinding(set)); !result.Pass {
 		t.Fatal("private local convergence rejected", result)
@@ -381,8 +367,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	testkit.Require(t, !(e != nil || !reflect.DeepEqual(before, observed)), "serving convergence selected shadow", e)
 	response = performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, heartbeat(2))
 	testkit.Require(t, response.Code != http.StatusOK, "serving receipt accepted on shadow endpoint")
-	auditBefore, err := st.ListAuditEvents("", true, 100)
-	mustNoErr(t, err)
+	auditBefore := testkit.Must(st.ListAuditEvents("", true, 100))(t)
 	invalidate()
 	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(2), http.StatusConflict)
 	shadowHeartbeat.Sequence++
@@ -392,10 +377,8 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat, http.StatusConflict)
 	afterShadow, e := st.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
 	testkit.Require(t, !(e != nil || !reflect.DeepEqual(shadowFacts, afterShadow)), "rejected shadow changed isolated observation", e)
-	after, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	mustNoErr(t, err)
-	auditAfter, err := st.ListAuditEvents("", true, 100)
-	mustNoErr(t, err)
+	after := testkit.Must(st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey))(t)
+	auditAfter := testkit.Must(st.ListAuditEvents("", true, 100))(t)
 	testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter)), "rejected private transport changed facts, cursor or audit")
 	if result := s.evaluateLiveConsumerConvergence(context.Background(), set, after, s.platformConvergenceBinding(set)); result.Pass {
 		t.Fatal("retained private receipt hid changed transport")

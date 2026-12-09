@@ -92,17 +92,11 @@ func TestManagedPostgresReplicationLSNConverged(t *testing.T) {
 func TestManagedPostgresPodDatabaseURLHandlesIPv6AndEscapesCredentials(t *testing.T) {
 	t.Parallel()
 
-	raw := ReplicationURL("2001:db8::10", model.AppPostgresSpec{
-		Database: "example db",
-		User:     "example/user",
-		Password: "secret:@/value",
-	})
+	raw := ReplicationURL("2001:db8::10", model.AppPostgresSpec{Database: "example db", User: "example/user", Password: "secret:@/value"})
 	parsed, err := url.Parse(raw)
 	testkit.NoErrf(t, err, "parse database URL: %v", err)
 	testkit.Requiref(t, !(parsed.Host != "[2001:db8::10]:5432" || parsed.Path != "/example db"), "unexpected database URL target: host=%q path=%q", parsed.Host, parsed.Path)
-	if parsed.User.Username() != "example/user" {
-		t.Fatalf("unexpected database URL user %q", parsed.User.Username())
-	}
+	testkit.Requiref(t, parsed.User.Username() == "example/user", "unexpected database URL user %q", parsed.User.Username())
 	password, ok := parsed.User.Password()
 	testkit.Require(t, !(!ok || password != "secret:@/value"), "database URL password did not round-trip")
 	testkit.Requiref(t, !(parsed.Query().Get("sslmode") != "disable" || parsed.Query().Get("connect_timeout") != "5"), "unexpected database URL query %q", parsed.RawQuery)
@@ -111,28 +105,17 @@ func TestManagedPostgresPodDatabaseURLHandlesIPv6AndEscapesCredentials(t *testin
 func TestManagedPostgresServiceDatabaseURLUsesReadinessApplicationName(t *testing.T) {
 	t.Parallel()
 
-	raw := readinessURL("demo-postgres-rw.tenant-demo.svc", model.AppPostgresSpec{
-		Database: "demo",
-		User:     "demo",
-		Password: "secret",
-	})
+	raw := readinessURL("demo-postgres-rw.tenant-demo.svc", model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"})
 	parsed, err := url.Parse(raw)
 	testkit.NoErrf(t, err, "parse database URL: %v", err)
 	testkit.Requiref(t, parsed.Host == "demo-postgres-rw.tenant-demo.svc:5432", "unexpected primary readiness host %q", parsed.Host)
-	if got := parsed.Query().Get("application_name"); got != "fugue-controller-primary-readiness" {
-		t.Fatalf("unexpected readiness application_name %q", got)
-	}
+	testkit.Equal(t, parsed.Query().Get("application_name"), "fugue-controller-primary-readiness", "unexpected readiness application_name")
 }
 
 func TestProbeManagedPostgresPrimarySQLUsesDirectWritableSessionEvidence(t *testing.T) {
 	t.Parallel()
 
-	connection := &fakeManagedPostgresPrimarySQLConnection{
-		row: fakeManagedPostgresPrimarySQLRow{
-			serverAddress:       "10.42.0.22",
-			transactionReadOnly: "off",
-		},
-	}
+	connection := &fakeManagedPostgresPrimarySQLConnection{row: fakeManagedPostgresPrimarySQLRow{serverAddress: "10.42.0.22", transactionReadOnly: "off"}}
 	var databaseURL string
 	connect := func(_ context.Context, gotDatabaseURL string) (Connection, error) {
 		databaseURL = gotDatabaseURL

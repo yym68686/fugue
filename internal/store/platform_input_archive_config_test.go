@@ -15,9 +15,7 @@ func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment
 	s := archiveTestStore(t)
 	// This bounded store fixture deliberately has no tenant catalog. Install
 	// only the independent singleton configuration DDL from the real migration.
-	if _, err := s.db.ExecContext(t.Context(), strings.Split(schemamigrate.ObjectStorageSQL, "CREATE TABLE IF NOT EXISTS fugue_object_stores")[0]); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), strings.Split(schemamigrate.ObjectStorageSQL, "CREATE TABLE IF NOT EXISTS fugue_object_stores")[0])))
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "synthetic-managed-archive-test-key")
 	old, oldErr := s.GetObjectStorageConfig()
 	t.Cleanup(func() {

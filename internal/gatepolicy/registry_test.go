@@ -20,13 +20,10 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 		SoakMinDuration:       "24h",
 		MinimumSamples:        3,
 		MinimumFailureDomains: 2,
-		BlastRadius: model.GateBlastRadiusPolicy{
-			MaxNodes:                     1,
-			PreserveMinHealthyEdgeGroups: 2,
-		},
-		RollbackOn:    []string{"release_guard_block_rollout"},
-		KillSwitchEnv: "FUGUE_GATE_RELEASE_GUARD_MODE",
-		RunbookRef:    "docs/runbooks/release-guard-blocked.md",
+		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 1, PreserveMinHealthyEdgeGroups: 2},
+		RollbackOn:            []string{"release_guard_block_rollout"},
+		KillSwitchEnv:         "FUGUE_GATE_RELEASE_GUARD_MODE",
+		RunbookRef:            "docs/runbooks/release-guard-blocked.md",
 	}
 	merged := mergePolicy(base, model.GatePolicy{
 		Mode:                  model.GatePolicyModeDisabled,
@@ -34,13 +31,10 @@ func TestGatePolicyOverrideCannotLoosenCompiledSafetyFloor(t *testing.T) {
 		SoakMinDuration:       "1m",
 		MinimumSamples:        1,
 		MinimumFailureDomains: 1,
-		BlastRadius: model.GateBlastRadiusPolicy{
-			MaxNodes:                     100,
-			PreserveMinHealthyEdgeGroups: 1,
-		},
-		RollbackOn:    []string{"new_signal"},
-		KillSwitchEnv: "ATTACKER_CONTROLLED_ENV",
-		RunbookRef:    "unsafe.md",
+		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 100, PreserveMinHealthyEdgeGroups: 1},
+		RollbackOn:            []string{"new_signal"},
+		KillSwitchEnv:         "ATTACKER_CONTROLLED_ENV",
+		RunbookRef:            "unsafe.md",
 	})
 	testkit.Requiref(t, merged.Mode == model.GatePolicyModeEnforced, "override loosened enforced mode: %+v", merged)
 	testkit.Requiref(t, !(merged.Scope != base.Scope || merged.KillSwitchEnv != base.KillSwitchEnv || merged.RunbookRef != base.RunbookRef), "override changed immutable safety binding: %+v", merged)
@@ -102,20 +96,14 @@ func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
 		RunbookRef: "docs/runbooks/app-automation-restart.md",
 	}})
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
-	if policies[0].Mode != model.GatePolicyModeShadow ||
+	testkit.Requiref(t, !(policies[0].Mode != model.GatePolicyModeShadow ||
 		policies[0].Scope != model.GatePolicyScopeApp ||
-		policies[0].BlastRadius.MaxApps != 1 {
-		t.Fatalf("app gate did not receive the compiled one-app shadow boundary: %+v", policies[0])
-	}
+		policies[0].BlastRadius.MaxApps != 1), "app gate did not receive the compiled one-app shadow boundary: %+v", policies[0])
 }
 
 func TestGateKillSwitchOnlyDowngradesMode(t *testing.T) {
 	const envName = "FUGUE_TEST_GATE_KILL_SWITCH"
-	policy := model.GatePolicy{
-		Mode:          model.GatePolicyModeEnforced,
-		DefaultMode:   model.GatePolicyModeEnforced,
-		KillSwitchEnv: envName,
-	}
+	policy := model.GatePolicy{Mode: model.GatePolicyModeEnforced, DefaultMode: model.GatePolicyModeEnforced, KillSwitchEnv: envName}
 	t.Setenv(envName, model.GatePolicyModeShadow)
 	if got := EffectiveMode(policy); got != model.GatePolicyModeShadow {
 		t.Fatalf("expected shadow kill switch to downgrade enforced gate, got %s", got)
@@ -155,16 +143,8 @@ func TestGateKillSwitchConcurrentPrecedence(t *testing.T) {
 }
 
 func TestLongerGatePolicyDurationRejectsInvalidOrShorterOverride(t *testing.T) {
-	if got := longerDuration("24h", "1h"); got != "24h" {
-		t.Fatalf("shorter duration loosened floor: %s", got)
-	}
-	if got := longerDuration("1h", "24h"); got != "24h" {
-		t.Fatalf("longer duration was not retained: %s", got)
-	}
-	if got := longerDuration("24h", "not-a-duration"); got != "24h" {
-		t.Fatalf("invalid duration replaced valid floor: %s", got)
-	}
-	if got := longerDuration("", (48 * time.Hour).String()); got != "48h0m0s" {
-		t.Fatalf("expected valid override for empty floor, got %s", got)
-	}
+	testkit.Equal(t, longerDuration("24h", "1h"), "24h", "shorter duration loosened floor")
+	testkit.Equal(t, longerDuration("1h", "24h"), "24h", "longer duration was not retained")
+	testkit.Equal(t, longerDuration("24h", "not-a-duration"), "24h", "invalid duration replaced valid floor")
+	testkit.Equal(t, longerDuration("", (48*time.Hour).String()), "48h0m0s", "expected valid override for empty floor, got")
 }

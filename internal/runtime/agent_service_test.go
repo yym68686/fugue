@@ -60,9 +60,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 		t.Fatalf("restart did not reach the authenticated poll: %v", err)
 	}
 	testkit.Require(t, !(service.Config.RuntimeID != runtimeID || service.Config.RuntimeKey != runtimeKey || !heartbeat || !poll), "agent did not restore its runtime identity before sending requests")
-	if _, err := os.Stat(cellPath); err != nil {
-		t.Fatalf("agent did not persist its separate cell store: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(cellPath)), "agent did not persist its separate cell store")
 }
 
 type agentRestartTransport func(*http.Request) (*http.Response, error)
@@ -93,8 +91,7 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 	}, log.New(io.Discard, "", 0))
 
 	testkit.Require(t, service.pollAndProcess(context.Background()) != nil, "expected poll failure")
-	records, err := localwal.ReadAll(walPath)
-	mustNoErr(t, err)
+	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed"), "unexpected wal records: %+v", records)
 }
 
@@ -102,12 +99,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	t.Parallel()
 
 	now := time.Now().UTC()
-	desiredSpec := model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_external",
-	}
+	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
 		Operation: model.Operation{
 			ID:                "op_deploy_1",
@@ -160,8 +152,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	defer server.Close()
 
 	tempDir := t.TempDir()
-	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	mustNoErr(t, err)
+	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
 		ServerURL:        server.URL,
 		RuntimeKey:       "runtime_key",
@@ -174,11 +165,9 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 1, "expected first completion attempt, got %d", completeCalls)
-	pending, err := cellStore.CountPendingCompletions()
-	mustNoErr(t, err)
+	pending := testkit.Must(cellStore.CountPendingCompletions())(t)
 	testkit.Requiref(t, pending == 1, "expected one pending completion, got %d", pending)
-	cellStoreData, err := os.ReadFile(filepath.Join(tempDir, "cell-store.json"))
-	mustNoErr(t, err)
+	cellStoreData := testkit.Must(os.ReadFile(filepath.Join(tempDir, "cell-store.json")))(t)
 	testkit.Requiref(t, !(strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec")), "cell store persisted raw desired task payload: %s", string(cellStoreData))
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
@@ -191,8 +180,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 2, "expected replayed completion after control plane recovery, got %d calls", completeCalls)
-	pending, err = cellStore.CountPendingCompletions()
-	mustNoErr(t, err)
+	pending = testkit.Must(cellStore.CountPendingCompletions())(t)
 	testkit.Requiref(t, pending == 0, "expected completion outbox to drain, got %d", pending)
 }
 
@@ -200,8 +188,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
-	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	mustNoErr(t, err)
+	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeKey:       "runtime_key",
 		RuntimeID:        "runtime_external",
@@ -230,12 +217,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	desiredSpec := model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_external",
-	}
+	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
 		Operation: model.Operation{
 			ID:                "op_deploy_route",
@@ -255,10 +237,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 			TenantID:  "tenant_1",
 			ProjectID: "project_1",
 			Name:      "demo",
-			Route: &model.AppRoute{
-				Hostname:    "demo.apps.example.com",
-				ServicePort: 8080,
-			},
+			Route:     &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080},
 			Spec:      desiredSpec,
 			CreatedAt: now,
 			UpdatedAt: now,
@@ -266,13 +245,11 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
 
-	snapshot, err := service.RefreshCellSnapshot(context.Background())
-	mustNoErr(t, err)
+	snapshot := testkit.Must(service.RefreshCellSnapshot(context.Background()))(t)
 	testkit.Requiref(t, !(snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10"), "expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
 	testkit.Requiref(t, !(len(snapshot.Peers) != 1 || snapshot.Peers[0].IP != "100.64.0.11"), "expected one mesh peer, got %+v", snapshot.Peers)
 	testkit.Requiref(t, snapshot.RouteCount == 1, "expected one cached route, got %d", snapshot.RouteCount)
-	routes, err := cellStore.ListRoutes()
-	mustNoErr(t, err)
+	routes := testkit.Must(cellStore.ListRoutes())(t)
 	testkit.Requiref(t, !(len(routes) != 1 || routes[0].Hostname != "demo.apps.example.com"), "expected cached app route, got %+v", routes)
 }
 
@@ -280,8 +257,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
-	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	mustNoErr(t, err)
+	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeID:        "runtime_external",
 		RuntimeName:      "worker-1",
@@ -302,12 +278,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 	}
 
 	now := time.Now().UTC()
-	desiredSpec := model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_external",
-	}
+	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
 		Operation: model.Operation{
 			ID:                "op_deploy_route",
@@ -327,19 +298,14 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 			TenantID:  "tenant_1",
 			ProjectID: "project_1",
 			Name:      "demo",
-			Route: &model.AppRoute{
-				Hostname:    "demo.apps.example.com",
-				ServicePort: 8080,
-			},
+			Route:     &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080},
 			Spec:      desiredSpec,
 			CreatedAt: now,
 			UpdatedAt: now,
 		},
 	}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
-	if _, err := service.RefreshCellSnapshot(context.Background()); err != nil {
-		t.Fatalf("refresh snapshot: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(service.RefreshCellSnapshot(context.Background())), "refresh snapshot")
 
 	request := httptest.NewRequest(http.MethodGet, "/cell/bundle", nil)
 	request.RemoteAddr = "127.0.0.1:10000"
@@ -368,25 +334,17 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 			RuntimeID:   "runtime_peer",
 			RuntimeName: "worker-2",
 			Endpoint:    "100.64.0.11",
-			Mesh: CellMesh{
-				Provider:        "tailscale",
-				IP:              "100.64.0.11",
-				Hostname:        "worker-2",
-				DiscoverySource: "tailscale",
-			},
-			ObservedAt: time.Now().UTC(),
+			Mesh:        CellMesh{Provider: "tailscale", IP: "100.64.0.11", Hostname: "worker-2", DiscoverySource: "tailscale"},
+			ObservedAt:  time.Now().UTC(),
 		}), "encode peer snapshot")
 	}))
 	defer peerServer.Close()
 
-	host, portRaw, err := net.SplitHostPort(strings.TrimPrefix(peerServer.URL, "http://"))
-	mustNoErr(t, err)
-	port, err := strconv.Atoi(portRaw)
-	mustNoErr(t, err)
+	host, portRaw := testkit.Must2(net.SplitHostPort(strings.TrimPrefix(peerServer.URL, "http://")))(t)
+	port := testkit.Must(strconv.Atoi(portRaw))(t)
 
 	tempDir := t.TempDir()
-	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	mustNoErr(t, err)
+	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeID:         "runtime_external",
 		WorkDir:           filepath.Join(tempDir, "work"),
@@ -397,22 +355,12 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 	}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 
-	err = service.RefreshCellPeers(context.Background(), CellSnapshot{
-		Mesh: CellMesh{IP: "100.64.0.10"},
-		Peers: []CellPeer{{
-			Hostname: "worker-2",
-			IP:       host,
-			Online:   true,
-		}},
-	})
-	mustNoErr(t, err)
-	observations, err := cellStore.ListPeerObservations()
-	mustNoErr(t, err)
+	testkit.NoErr(t, service.RefreshCellPeers(context.Background(), CellSnapshot{Mesh: CellMesh{IP: "100.64.0.10"}, Peers: []CellPeer{{Hostname: "worker-2", IP: host, Online: true}}}))
+	observations := testkit.Must(cellStore.ListPeerObservations())(t)
 	testkit.Requiref(t, len(observations) == 1, "expected one peer observation, got %+v", observations)
 	if observations[0].Snapshot == nil || observations[0].Snapshot.RuntimeID != "runtime_peer" {
 		t.Fatalf("expected stored peer snapshot, got %+v", observations[0])
 	}
-	count, err := cellStore.CountPeerObservations()
-	mustNoErr(t, err)
+	count := testkit.Must(cellStore.CountPeerObservations())(t)
 	testkit.Requiref(t, count == 1, "expected one observed peer, got %d", count)
 }

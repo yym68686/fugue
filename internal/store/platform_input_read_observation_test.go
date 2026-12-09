@@ -28,17 +28,12 @@ func TestPlatformInputReadObservationPostgresOriginalWitnessFailure(t *testing.T
 			proof, err := s.prepareCompilerInputActivation(ctx, roots)
 			mustNoErr(t, err)
 			if mode == "changed" {
-				if _, err := s.db.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-root'`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-root'`)))
 			}
 			if mode == "locked" {
-				tx, err := s.db.BeginTx(ctx, nil)
-				mustNoErr(t, err)
+				tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
 				defer tx.Rollback()
-				if _, err := tx.ExecContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-root' FOR UPDATE`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-root' FOR UPDATE`)))
 			}
 			applied := false
 			err = s.withPreparedCompilerInputActivation(ctx, proof, nil, func(context.Context, *sql.Tx) error { applied = true; return nil })

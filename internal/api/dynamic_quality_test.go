@@ -97,9 +97,7 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, _, err := dynamicQualityRoutes(projection, policy)
 	testkit.Require(t, !(err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2), "multi-path owner was skipped", jobs, err)
-	if jobs[0].EvidenceServices[0].PathPrefix != "/" || jobs[0].EvidenceServices[0].TrafficClass != "dynamic_api" || jobs[0].EvidenceServices[1].PathPrefix != "/stream" || jobs[0].EvidenceServices[1].TrafficClass != "streaming" {
-		t.Fatal("service paths or classes were mixed", jobs[0])
-	}
+	testkit.Require(t, !(jobs[0].EvidenceServices[0].PathPrefix != "/" || jobs[0].EvidenceServices[0].TrafficClass != "dynamic_api" || jobs[0].EvidenceServices[1].PathPrefix != "/stream" || jobs[0].EvidenceServices[1].TrafficClass != "streaming"), "service paths or classes were mixed", jobs[0])
 }
 
 func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.T) {

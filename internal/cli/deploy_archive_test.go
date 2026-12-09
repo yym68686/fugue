@@ -33,8 +33,7 @@ tests
 	mustWriteArchiveTestFile(t, root, ".pytest_cache/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n")
 	mustWriteArchiveTestFile(t, root, "demo.egg-info/PKG-INFO", "Metadata-Version: 2.4\n")
 
-	archiveBytes, archiveName, err := createSourceArchive(root, "demo")
-	mustNoErr(t, err)
+	archiveBytes, archiveName := testkit.Must2(createSourceArchive(root, "demo"))(t)
 	testkit.Requiref(t, archiveName == "demo.tgz", "expected archive name demo.tgz, got %q", archiveName)
 	entries := listArchiveTestEntries(t, archiveBytes)
 

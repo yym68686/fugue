@@ -210,12 +210,10 @@ func TestRealProxyAbortsTruncatedResponseWithoutReplay(t *testing.T) {
 		service.ProxyHandler().ServeHTTP(w, r)
 	}))
 	defer proxy.Close()
-	req, err := http.NewRequest(http.MethodPost, proxy.URL+"/result", strings.NewReader("request"))
-	mustNoErr(t, err)
+	req := testkit.Must(http.NewRequest(http.MethodPost, proxy.URL+"/result", strings.NewReader("request")))(t)
 	req.Host = "demo.fugue.pro"
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Do(req)
-	mustNoErr(t, err)
+	resp := testkit.Must(client.Do(req))(t)
 	data, readErr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	select {

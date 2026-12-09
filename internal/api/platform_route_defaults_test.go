@@ -46,12 +46,8 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 	// The same frozen fact becomes stale under the new signed freshness window.
 	originRoute := platformconfig.RouteIntent{Hostname: "origin.example.test", UpstreamURL: "http://origin:80", Enabled: true, OriginRef: "origin", RuntimeID: "runtime"}
 	facts := platformconfig.RuntimeSnapshot{CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", ObservedAt: now.Add(-20 * time.Second), Status: model.EdgeRouteStatusActive}}}
-	if _, err = platformconfig.ResolveRouteOrigins([]platformconfig.RouteIntent{originRoute}, facts, pinned.Policy); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = platformconfig.ResolveRouteOrigins([]platformconfig.RouteIntent{originRoute}, facts, changed.Policy); err == nil {
-		t.Fatal("new freshness policy did not reject stale fact")
-	}
+	testkit.NoErr(t, testkit.Err(platformconfig.ResolveRouteOrigins([]platformconfig.RouteIntent{originRoute}, facts, pinned.Policy)))
+	testkit.WantErr(t, testkit.Err(platformconfig.ResolveRouteOrigins([]platformconfig.RouteIntent{originRoute}, facts, changed.Policy)), "new freshness policy did not reject stale fact")
 	record := platformconfig.DNSIntent{RecordKind: model.EdgeDNSRecordKindCustomDomainTarget}
 	inactive := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusDisabled}}
 	testkit.Require(t, !(!platformconfig.DNSRouteStateAllowed(record, inactive, pinned.Policy) || platformconfig.DNSRouteStateAllowed(record, inactive, changed.Policy)), "signed DNS inactive behavior ignored")
@@ -72,9 +68,7 @@ func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Require(t, !(len(result.Policy.RouteConstraints) != 1 || result.Policy.RouteConstraints[0].ID != "business" || result.Policy.RouteConstraints[0].MinHealthyEdgeNodes != 4), "business override lost", result.Policy.RouteConstraints)
 	defaults.RouteConstraints[0].Hostname = "absent.example.test"
-	if _, err = projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, explicit, nil, nil, nil, nil, nil, &defaults); err == nil {
-		t.Fatal("unreferenced base rule silently ignored")
-	}
+	testkit.WantErr(t, testkit.Err(projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, explicit, nil, nil, nil, nil, nil, &defaults)), "unreferenced base rule silently ignored")
 	defaults.RouteConstraints[0].Hostname = route.Hostname
 	defaults.RouteConstraints[0].TenantID = "foreign"
 	result, err = projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, nil, nil, nil, nil, nil, nil, &defaults)

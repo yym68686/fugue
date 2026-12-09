@@ -28,8 +28,7 @@ func TestManifestTransitionRejectedBeforePrepareExecuteOrRecoveryWrites(t *testi
 		t.Fatal("prepare consulted runtime before rejecting transition", err)
 	}
 	fake := &fakeCluster{observations: []Observation{prewrite, prewrite}, health: []Observation{prewrite}}
-	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now())
-	mustNoErr(t, err)
+	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now()))(t)
 	for _, action := range []string{"execute", "rollback", "repair"} {
 		t.Run(action, func(t *testing.T) {
 			b := &rejectingManifestBinder{fakeCluster: &fakeCluster{observations: []Observation{forward}, cas: []Observation{forward}, health: []Observation{forward}}}

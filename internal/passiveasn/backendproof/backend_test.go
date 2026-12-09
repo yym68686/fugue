@@ -15,16 +15,13 @@ import (
 func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
 	node := model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"}
-	front := edgequality.PassiveFrontIdentity{
-		Backend: model.EdgeClientNetworkBackend{PodUID: "pod-a"}, ProcessStartedAt: now.Add(-time.Minute), IPv4: "192.0.2.1",
-	}
+	front := edgequality.PassiveFrontIdentity{Backend: model.EdgeClientNetworkBackend{PodUID: "pod-a"}, ProcessStartedAt: now.Add(-time.Minute), IPv4: "192.0.2.1"}
 	rtt := 20.0
 	v4 := model.EdgeClientNetworkSample{ConnectionID: "v4", Slot: "a", Scope: "tcp_peer:192.0.2.0/24",
 		StartedAt: now.Add(-10 * time.Second), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt}
 	v6 := v4
 	v6.ConnectionID, v6.Scope = "v6", "tcp_peer:2001:db8:aa::/48"
-	batch := frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: node.ID, GroupID: node.EdgeGroupID,
-		Samples: []model.EdgeClientNetworkSample{v4, v6}}
+	batch := frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: node.ID, GroupID: node.EdgeGroupID, Samples: []model.EdgeClientNetworkSample{v4, v6}}
 	first, status := BindFrontBatch(batch, node, &front, now)
 	testkit.Requiref(t, !(status != "ready" || len(first) != 1 || first[0].ClientNetwork.ConnectionID != v4.ConnectionID ||
 		*first[0].ClientNetwork.Backend != front.Backend || batch.Samples[0].Backend != nil), "valid v4 sample was not independently bound: %s, count %d", status, len(first))
@@ -38,8 +35,7 @@ func TestFrontEvidenceBindsTheVerifiedPodAndFiltersAddressFamilies(t *testing.T)
 func TestFrontEvidenceRejectsAnEntireInvalidBatch(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC)
 	node := model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"}
-	identity := edgequality.PassiveFrontIdentity{Backend: model.EdgeClientNetworkBackend{PodUID: "pod-a"},
-		ProcessStartedAt: now.Add(-time.Minute), IPv4: "192.0.2.1"}
+	identity := edgequality.PassiveFrontIdentity{Backend: model.EdgeClientNetworkBackend{PodUID: "pod-a"}, ProcessStartedAt: now.Add(-time.Minute), IPv4: "192.0.2.1"}
 	rtt := 20.0
 	sample := model.EdgeClientNetworkSample{ConnectionID: "one", Slot: "a", Scope: "tcp_peer:192.0.2.0/24",
 		StartedAt: now.Add(-time.Second), ObservedAt: now, TCPInfoAvailable: true, RTTMS: &rtt}
@@ -84,8 +80,7 @@ func TestFrontEvidenceRejectsAnEntireInvalidBatch(t *testing.T) {
 
 func TestDNSProofDoesNotTreatLoadedStateAsWireEvidence(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 15, 0, 0, time.UTC)
-	loaded := dnsserver.DNSDecisionPublication{ArtifactID: "candidate", Digest: "digest", ReleaseSetID: "release",
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull}
+	loaded := dnsserver.DNSDecisionPublication{ArtifactID: "candidate", Digest: "digest", ReleaseSetID: "release", ReleaseChannel: model.PlatformArtifactReleaseChannelFull}
 	snapshot := dnsserver.DNSDecisionSnapshot{ProcessID: "dns-process",
 		Publication: dnsserver.DNSDecisionPublicationState{Loaded: &loaded},
 		Receipts:    []dnsserver.DNSDecisionReceipt{{ProcessID: "dns-process", ObservedAt: now, AnswerPublication: &loaded}}}

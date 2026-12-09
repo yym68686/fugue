@@ -28,11 +28,7 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 			RuntimeResources: &model.ResourceSpec{CPUMilliCores: 120, MemoryMebibytes: 640},
 		},
 	}
-	proposed := model.AppSpec{
-		Image:    "example/app:next",
-		Replicas: 2,
-		Postgres: &model.AppPostgresSpec{Database: "app"},
-	}
+	proposed := model.AppSpec{Image: "example/app:next", Replicas: 2, Postgres: &model.AppPostgresSpec{Database: "app"}}
 	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "omitting Fugue's resource fields must be allowed")
 	testkit.Requiref(t, !(!resourceSpecsEqual(proposed.Resources, current.Resources) ||
 		!appRightSizingEqual(proposed.RightSizing, current.RightSizing) ||

@@ -135,10 +135,7 @@ func TestRequestExplainTraceAndApplicationIDsDoNotInventMissingMeasurements(t *t
 		id     string
 		status int
 		class  string
-	}{
-		{"trace_example", 200, "none"},
-		{"req_example", 408, "http.request_timeout"},
-	} {
+	}{{"trace_example", 200, "none"}, {"req_example", 408, "http.request_timeout"}} {
 		t.Run(tc.id, func(t *testing.T) {
 			_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 			at := time.Now().UTC().Add(-time.Minute)

@@ -50,9 +50,7 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	}
 	assertRefused("does not cover all current generations")
 	testkit.NoErr(t, s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
-	if _, err := s.SaveAppMailBinding(model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}, 0); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SaveAppMailBinding(model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}, 0)))
 	if ctl, err := s.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("could not prepare schedule: %+v %v", ctl, err)
 	}
@@ -62,29 +60,19 @@ func TestPostgresAppMailActivationRefusesUnsettledWorkAndKeepsCutover(t *testing
 	}); err != nil || !ran {
 		t.Fatalf("could not hold foreground writer gate: %t %v", ran, err)
 	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM fugue_app_mail_reconcile WHERE app_id='app'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `DELETE FROM fugue_app_mail_reconcile WHERE app_id='app'`)))
 	assertRefused("does not cover all current generations")
-	if _, err := seedAppMailReconciliation(ctx, s.db, "", 10); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(seedAppMailReconciliation(ctx, s.db, "", 10)))
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`)))
 	assertRefused("generation trigger is not enabled")
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings ENABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings ENABLE TRIGGER fugue_app_mail_reconcile_enqueue`)))
 	cutover := func() time.Time {
 		t.Helper()
 		var at time.Time
 		testkit.NoErr(t, s.db.QueryRowContext(ctx, `SELECT updated_at FROM fugue_meta WHERE key=$1 AND value='controller'`, appMailReconcileOwnerKey).Scan(&at))
 		return at
 	}
-	if err := activate(); err != nil {
-		t.Fatal("safe handoff refused:", err)
-	}
+	testkit.NoErr(t, activate(), "safe handoff refused")
 	start := cutover()
 	if err := activate(); err != nil || !cutover().Equal(start) {
 		t.Fatalf("replay changed activation: %v", err)
@@ -104,14 +92,12 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 	path := filepath.Join(t.TempDir(), "mail-standby")
 	ctx := t.Context()
 	first := newRepositoryFixture(t, path)
-	if _, err := first.db.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(first.db.ExecContext(ctx, `
 		ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue;
 		INSERT INTO fugue_app_mail_bindings(app_id,generation,body)
 			SELECT 'app-'||lpad(n::text,3,'0'),1,'{}'::jsonb FROM generate_series(1,101) n;
 		ALTER TABLE fugue_app_mail_bindings ENABLE TRIGGER fugue_app_mail_reconcile_enqueue
-	`); err != nil {
-		t.Fatal(err)
-	}
+	`)))
 	if ctl, err := first.PrepareAppMailReconciliation(ctx); err != nil || ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("first standby page: %+v %v", ctl, err)
 	}
@@ -123,15 +109,11 @@ func TestPostgresAppMailStandbyResumesSeedingAndRefusesMissingTrigger(t *testing
 	if ctl, err := restarted.PrepareAppMailReconciliation(ctx); err != nil || !ctl.Seeded || ctl.Owner != "api" {
 		t.Fatalf("restart failed to resume seed cursor: %+v %v", ctl, err)
 	}
-	if _, err := restarted.GetAppMailReconciliation(ctx, "app-101"); err != nil {
-		t.Fatal("final binding missing:", err)
-	}
+	testkit.NoErr(t, testkit.Err(restarted.GetAppMailReconciliation(ctx, "app-101")), "final binding missing")
 	if lease, claimed, err := restarted.ClaimAppMailReconciliation(ctx); claimed || err != nil {
 		t.Fatalf("standby acquired an execution lease: %+v %t %v", lease, claimed, err)
 	}
-	if _, err := restarted.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restarted.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`)))
 	if ctl, err := restarted.PrepareAppMailReconciliation(ctx); err == nil || ctl.Seeded {
 		t.Fatalf("missing enqueue fence did not disable readiness: %+v %v", ctl, err)
 	}
@@ -175,9 +157,7 @@ func TestPostgresAppMailLegacyWriterSharesHandoffFence(t *testing.T) {
 	if err = takeover.QueryRowContext(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, appMailReconcileOwnerKey).Scan(&exclusive); err != nil || !exclusive {
 		t.Fatalf("drained legacy request still held fence: %t %v", exclusive, err)
 	}
-	if _, err = takeover.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'controller')`, appMailReconcileOwnerKey); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(takeover.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'controller')`, appMailReconcileOwnerKey)))
 	testkit.NoErr(t, takeover.Commit())
 	for _, periodic := range []bool{false, true} {
 		if ran, err := s.withLegacyAppMailReconciliation(ctx, periodic, func() error {
@@ -195,9 +175,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	ctx := t.Context()
 	mustExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := api.db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, query, args...)))
 	}
 	testkit.NoErr(t, api.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
 	binding, err := api.SaveAppMailBinding(model.AppMailBinding{AppID: "app", TenantID: "tenant", ProjectID: "project", Hostname: "app.apps.example.test", LocalPart: "support", State: "active"}, 0)
@@ -234,14 +212,10 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	if err = api.SaveAppMailReconciliationDNS(ctx, wrong, dns); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("unowned lease recorded provider DNS: %v", err)
 	}
-	if err = worker.SaveAppMailReconciliationDNS(ctx, first, dns); err != nil {
-		t.Fatal("owned lease could not record provider DNS:", err)
-	}
+	testkit.NoErr(t, worker.SaveAppMailReconciliationDNS(ctx, first, dns), "owned lease could not record provider DNS")
 	observed, err := api.GetAppMailBinding(binding.AppID)
 	testkit.Requiref(t, !(err != nil || len(observed.ProviderDNSRecords) != 1 || observed.Generation != binding.Generation || !observed.UpdatedAt.Equal(binding.UpdatedAt)), "provider observation changed lifecycle or was lost: %+v %v", observed, err)
-	if err = worker.SaveAppMailReconciliationDNS(ctx, first, dns); err != nil {
-		t.Fatal("exact replay failed:", err)
-	}
+	testkit.NoErr(t, worker.SaveAppMailReconciliationDNS(ctx, first, dns), "exact replay failed")
 	if err = worker.SaveAppMailReconciliationDNS(ctx, first, nil); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatal("out-of-order response replaced newer requirements:", err)
 	}
@@ -294,9 +268,7 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || status.AttemptCount != 0 || status.LastSuccessAt == nil || status.LastResult != contract.AppMailReconcileSynced), "unpersisted success: %+v %v", status, err)
 	mustExec(`UPDATE fugue_app_mail_reconcile SET next_attempt_at=statement_timestamp()-interval '1 second' WHERE app_id=$1`, binding.AppID)
 	revocation := claim(restarted, 2)
-	if err = restarted.RevokeAppMailReconciliation(ctx, revocation); err != nil {
-		t.Fatal("valid claim could not persist revocation:", err)
-	}
+	testkit.NoErr(t, restarted.RevokeAppMailReconciliation(ctx, revocation), "valid claim could not persist revocation")
 	if ok, err := restarted.FinishAppMailReconciliation(ctx, revocation, contract.AppMailReconcileDesiredChanged); ok || err != nil {
 		t.Fatalf("completed superseded revocation lease: %t %v", ok, err)
 	}
@@ -308,18 +280,12 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	s := newRepositoryFixture(t, "")
 	ctx := t.Context()
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings DISABLE TRIGGER fugue_app_mail_reconcile_enqueue`)))
 	testkit.NoErr(t, s.SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: "provider", Enabled: true}))
 	for _, id := range []string{"a", "b"} {
-		if _, err := s.SaveAppMailBinding(model.AppMailBinding{AppID: id, TenantID: "tenant", ProjectID: "project", Hostname: id + ".apps.example.test", LocalPart: "support", State: "active"}, 0); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.SaveAppMailBinding(model.AppMailBinding{AppID: id, TenantID: "tenant", ProjectID: "project", Hostname: id + ".apps.example.test", LocalPart: "support", State: "active"}, 0)))
 	}
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings ENABLE TRIGGER fugue_app_mail_reconcile_enqueue`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `ALTER TABLE fugue_app_mail_bindings ENABLE TRIGGER fugue_app_mail_reconcile_enqueue`)))
 	seed := func(after, want string) {
 		t.Helper()
 		if next, e := seedAppMailReconciliation(ctx, s.db, after, 1); next != want || e != nil {
@@ -335,9 +301,7 @@ func TestPostgresAppMailReconciliationSeedAndIntentRollback(t *testing.T) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE fugue_app_mail_bindings SET generation=generation+1 WHERE app_id='a'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `UPDATE fugue_app_mail_bindings SET generation=generation+1 WHERE app_id='a'`)))
 	var gen uint64
 	if err = tx.QueryRowContext(ctx, `SELECT generation FROM fugue_app_mail_reconcile WHERE app_id='a'`).Scan(&gen); err != nil || gen != 2 {
 		t.Fatalf("generation lacking matching work in write transaction: %d %v", gen, err)
@@ -407,9 +371,7 @@ func newRepositoryFixture(t *testing.T, name string) Repository {
 		"CREATE TABLE IF NOT EXISTS fugue_meta (key TEXT PRIMARY KEY,value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
 		PlatformConfigTableSQL, BindingsTableSQL, ReconcileTableSQL, ReconcileIndexSQL, ReconcileEnqueueSQL, ReconcileTriggerSQL,
 	} {
-		if _, err = db.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), statement)))
 	}
 	return New(db, func(err error) error {
 		if errors.Is(err, sql.ErrNoRows) {

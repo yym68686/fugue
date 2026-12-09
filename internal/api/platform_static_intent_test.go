@@ -18,25 +18,20 @@ import (
 func createTestStaticIntent(t *testing.T, s *Server, gen, upstream string) model.PlatformArtifact {
 	t.Helper()
 	intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: gen, Routes: []platformconfig.RouteIntent{{Hostname: "static.example", UpstreamURL: upstream, Enabled: true}}, DNS: []platformconfig.DNSIntent{{Hostname: "text.example", Type: "TXT", Values: []string{"stable"}, TTL: 60, ValueExpirations: map[string]time.Time{"stable": time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}}}}
-	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: mustPlatformIntentContent(intent)})
-	mustNoErr(t, err)
-	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}})
-	mustNoErr(t, err)
+	a := testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: mustPlatformIntentContent(intent)}))(t)
+	a = testkit.Must(s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}}))(t)
 	return a
 }
 
 func TestStaticIntentCaptureIgnoresAmbientRoutesAndDNS(t *testing.T) {
 	_, s, tenant, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	base := createTestStaticIntent(t, s, "base", "http://static:8080")
-	input, err := s.loadStaticPlatformIntent(base.ID, base.ContentHash)
-	mustNoErr(t, err)
+	input := testkit.Must(s.loadStaticPlatformIntent(base.ID, base.ContentHash))(t)
 	principal := platformProducerPrincipal()
-	first, err := s.capturePlatformIntentWithStatic(context.Background(), principal, input)
-	mustNoErr(t, err)
+	first := testkit.Must(s.capturePlatformIntentWithStatic(context.Background(), principal, input))(t)
 	s.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example", UpstreamURL: "http://wrong:9999"}}
 	s.dnsStaticRecords = []model.EdgeDNSRecord{{Name: "text.example", Type: "TXT", Values: []string{"wrong"}, TTL: 1}}
-	second, err := s.capturePlatformIntentWithStatic(context.Background(), principal, input)
-	mustNoErr(t, err)
+	second := testkit.Must(s.capturePlatformIntentWithStatic(context.Background(), principal, input))(t)
 	testkit.Require(t, !(!reflect.DeepEqual(first.Intent, second.Intent) || !reflect.DeepEqual(first.Policy, second.Policy)), "ambient configuration changed pinned input")
 	for _, r := range second.Intent.Routes {
 		testkit.Require(t, r.Hostname != "ambient.example", "ambient route imported")
@@ -60,13 +55,9 @@ func TestStaticIntentCaptureIgnoresAmbientRoutesAndDNS(t *testing.T) {
 		r = performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+ref, admin, nil)
 		testkit.Require(t, r.Code != 200, "invalid exact ref fell back to environment", ref)
 	}
-	if _, err = s.loadStaticPlatformIntent(base.ID, "sha256:wrong"); err == nil {
-		t.Fatal("wrong static digest accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.loadStaticPlatformIntent(base.ID, "sha256:wrong")), "wrong static digest accepted")
 	s.bundleRevokedKeyIDs = append(s.bundleRevokedKeyIDs, base.Provenance.KeyID)
-	if _, err = s.loadStaticPlatformIntent(base.ID, base.ContentHash); err == nil {
-		t.Fatal("revoked static intent accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.loadStaticPlatformIntent(base.ID, base.ContentHash)), "revoked static intent accepted")
 }
 
 func TestProducerUsesPinnedStaticIntentAndSwitchesVersions(t *testing.T) {
@@ -90,9 +81,7 @@ func TestProducerUsesPinnedStaticIntentAndSwitchesVersions(t *testing.T) {
 		if _, _, _, _, err = state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.reconcilePlatformConfiguration(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfiguration(context.Background())))
 		parent, release, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 		testkit.Require(t, !(err != nil || !found || parent.Metadata[platformproducer.StaticIntentIDMetadata] != base.ID || parent.Metadata[platformproducer.StaticIntentDigestMetadata] != base.ContentHash), "pinned source not bound", err)
 		testkit.Require(t, !(i > 0 && (release.ID == previous.ID || release.FencingToken != previous.FencingToken+1)), "new base did not publish")

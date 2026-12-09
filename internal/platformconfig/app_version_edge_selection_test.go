@@ -24,8 +24,7 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 		row.Status = model.EdgeRouteStatusActive
 		row.DeploymentGeneration = "image-a"
 	}
-	old := TrafficPolicyConstraint{ID: "policy", TenantID: app.TenantID, AppID: app.AppID,
-		Mode: model.AppTrafficModeSingle, StableReleaseID: "stable", StableWeight: 100}
+	old := TrafficPolicyConstraint{ID: "policy", TenantID: app.TenantID, AppID: app.AppID, Mode: model.AppTrafficModeSingle, StableReleaseID: "stable", StableWeight: 100}
 	r.Policy.TrafficConstraints = []TrafficPolicyConstraint{old}
 	r.RuntimeSnapshot.Releases = []ReleaseObservation{
 		{ID: "stable", TenantID: app.TenantID, AppID: app.AppID, RuntimeID: app.RuntimeID, Status: model.EdgeRouteStatusActive,

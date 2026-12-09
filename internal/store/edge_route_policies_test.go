@@ -27,8 +27,7 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	s := newStoreTestDatabase(t, path)
 	input := testExclusionPolicy()
 	seedStoreTestIdentity(t, s, input.TenantID, "edge-test", input.AppID)
-	created, err := s.PutEdgeRoutePolicyCAS(input, 0, "")
-	mustNoErr(t, err)
+	created := testkit.Must(s.PutEdgeRoutePolicyCAS(input, 0, ""))(t)
 	testkit.Requiref(t, !(created.ExclusionGeneration != 1 || created.ExclusionFence == "" || created.ExclusionScope != model.EdgeExclusionScopeEdge), "unexpected created CAS record: %+v", created)
 	if _, err := s.DeleteEdgeRoutePolicy(created.Hostname); !errors.Is(err, ErrConflict) {
 		t.Fatalf("generic delete bypassed exclusion fence: %v", err)
@@ -61,8 +60,7 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	}
 
 	reopened := newStoreTestDatabase(t, path)
-	stored, err := reopened.GetEdgeRoutePolicy(created.Hostname)
-	mustNoErr(t, err)
+	stored := testkit.Must(reopened.GetEdgeRoutePolicy(created.Hostname))(t)
 	testkit.Requiref(t, !(stored.ExclusionGeneration != 2 || stored.ExclusionFence == created.ExclusionFence || stored.ExclusionReason != "concurrent update"), "reopened CAS record mismatch: %+v", stored)
 	if _, err := reopened.DeleteEdgeRoutePolicyCAS(stored.Hostname, created.ExclusionGeneration, created.ExclusionFence); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale delete = %v, want conflict", err)
@@ -124,8 +122,7 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	seedStoreTestIdentity(t, s, legacy.TenantID, "edge-test", legacy.AppID)
 	// Simulate data from before PostgreSQL started rejecting unfenced
 	// exclusions, then rerun the real schema migration against it.
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(t.Context(), `ALTER TABLE fugue_edge_route_policies DISABLE TRIGGER fugue_edge_route_policy_exclusion_cas_guard`); err != nil {
 		t.Fatal(err)
@@ -142,8 +139,7 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	mustNoErr(t, tx.Commit())
 
 	reopened := newStoreTestDatabase(t, path)
-	stored, err := reopened.GetEdgeRoutePolicy(legacy.Hostname)
-	mustNoErr(t, err)
+	stored := testkit.Must(reopened.GetEdgeRoutePolicy(legacy.Hostname))(t)
 	testkit.Requiref(t, !(stored.ExclusionLifecycle != model.EdgeExclusionLifecycleLegacyHold || stored.ExclusionGeneration != 1 || stored.ExclusionFence == "" || stored.ExclusionCreatedAt == nil), "legacy exclusion did not migrate fail-closed: %+v", stored)
 	testkit.Require(t, model.EdgeRoutePolicyHasExclusions(stored), "legacy migration silently cleared exclusion")
 }

@@ -45,8 +45,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 	row.AppID, row.TenantID = "api", "tenant"
 	payload := dnsServingPayload{
 		Plan: &shared, Queries: []platformconfig.DNSQueryView{view},
-		Records: []platformconfig.DNSIntent{{Hostname: host, Type: "A", RecordKind: "hosted",
-			AppID: row.AppID, TenantID: row.TenantID, TTL: row.TTL, Values: row.Values}},
+		Records: []platformconfig.DNSIntent{{Hostname: host, Type: "A", RecordKind: "hosted", AppID: row.AppID, TenantID: row.TenantID, TTL: row.TTL, Values: row.Values}},
 		Policy: platformconfig.PolicySnapshot{
 			MaxStaleSeconds: 3600, DNSReadiness: &policy,
 			DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
@@ -72,8 +71,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 				p := &oldPayload.Queries[0].Records[0].AnswerPolicy
 				p.PolicyKind, p.PhysicalOrder = model.DNSAnswerPolicyKindPhysicalQuality, nil
 				p.RankingVersion, p.RankingScope = model.DNSPhysicalSelectionVersion, "global"
-				p.PhysicalSelection = &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion,
-					Scope: "global", PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b"}}
+				p.PhysicalSelection = &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, Scope: "global", PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b"}}
 			case "join":
 				oldPayload, newPayload = newPayload, oldPayload
 			case "tenant":
@@ -232,8 +230,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 				nextFacts[i].Proof.Digest = "sha256:" + strings.Repeat("f", 64)
 			}
 			makeNext := func(f []dnsReadinessFact) *dnsServingState {
-				next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt}, after, "route", view.NodeID, view.EdgeGroupID, f, now)
-				mustNoErr(t, err)
+				next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt}, after, "route", view.NodeID, view.EdgeGroupID, f, now))(t)
 				return next
 			}
 			q := new(dns.Msg)
@@ -258,8 +255,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 					facts[i].Ready = false
 				}
 			}
-			mixed, err := buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, facts, now)
-			mustNoErr(t, err)
+			mixed := testkit.Must(buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, facts, now))(t)
 			mixed.transition = old.transition
 			if got := mixed.answer(q, "", now); got.Rcode != dns.RcodeServerFailure {
 				t.Fatal("mixed publications fabricated quorum", got)
@@ -300,10 +296,8 @@ func TestDNSRecordTransitionIsolatesChangedAliasSharingRouteProofs(t *testing.T)
 	}
 	hosts := dnsTransitionRecords(old, bridge)
 	testkit.Require(t, !(!hosts[hostname] || hosts[alias.Name]), "changed alias incorrectly disabled its unchanged shared-route sibling", hosts)
-	old, err := buildDNSServingState(record, previous, "route", view.NodeID, view.EdgeGroupID, nil, now)
-	mustNoErr(t, err)
-	transition, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt}, next, "route", view.NodeID, view.EdgeGroupID, facts, now)
-	mustNoErr(t, err)
+	old = testkit.Must(buildDNSServingState(record, previous, "route", view.NodeID, view.EdgeGroupID, nil, now))(t)
+	transition := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt}, next, "route", view.NodeID, view.EdgeGroupID, facts, now))(t)
 	old.transition = &dnsRecordTransition{state: transition, hosts: hosts}
 	for _, candidate := range []string{hostname, alias.Name} {
 		question := new(dns.Msg)

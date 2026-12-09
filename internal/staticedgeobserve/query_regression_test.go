@@ -80,8 +80,7 @@ func TestSlowQueryDoesNotReviveSupersededPendingWait(t *testing.T) {
 func BenchmarkExactDiskQuery(b *testing.B) {
 	dir := b.TempDir()
 	os.Chmod(dir, 0700)
-	s, err := NewStore(StoreConfig{NodeID: "edge-a", Directory: dir, MaxRecords: 1})
-	testkit.NoErr(b, err)
+	s := testkit.Must(NewStore(StoreConfig{NodeID: "edge-a", Directory: dir, MaxRecords: 1}))(b)
 	defer s.Close()
 	at := time.Now().Add(-time.Minute)
 	for i := 0; i < 12000; i++ {
@@ -95,8 +94,7 @@ func BenchmarkExactDiskQuery(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		out, err := s.Query(q)
-		testkit.NoErr(b, err)
+		out := testkit.Must(s.Query(q))(b)
 		if !out.DiskScanComplete {
 			b.ReportMetric(1, "incomplete/query")
 		}
@@ -276,8 +274,7 @@ func TestDiskIndexConcurrentRotationAndReads(t *testing.T) {
 	}()
 	q := Query{Since: at.Add(-time.Second), Until: time.Now(), MinReadMS: 1000, Limit: 20}
 	for i := 0; i < 30; i++ {
-		out, err := s.Query(q)
-		testkit.NoErr(t, err)
+		out := testkit.Must(s.Query(q))(t)
 		for _, r := range out.Records {
 			testkit.Require(t, !(r.Validate() != nil || r.Body.ReadBlockMS < 1000), "invalid concurrent evidence")
 		}
@@ -312,8 +309,7 @@ func TestQueryBusyDoesNotBlockCollectorSubmission(t *testing.T) {
 func TestRepeatedSnapshotsDoNotExhaustDiskIndex(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
-	s, err := NewStore(StoreConfig{NodeID: "edge-a", Directory: dir})
-	testkit.NoErr(t, err)
+	s := testkit.Must(NewStore(StoreConfig{NodeID: "edge-a", Directory: dir}))(t)
 	defer s.Close()
 	r := queryFixture(t, 1, time.Now().Add(-time.Minute), 0)
 	s.write(r)
@@ -321,7 +317,5 @@ func TestRepeatedSnapshotsDoNotExhaustDiskIndex(t *testing.T) {
 		r.Sequence++
 		s.indexRecord(s.file.Name(), r, 0, 1, nil)
 	}
-	if s.indexRecords != 1 || s.Status()["disk_index_complete"] != true {
-		t.Fatalf("repeated snapshot positions exhausted bounded index: entries=%d complete=%v", s.indexRecords, s.Status()["disk_index_complete"])
-	}
+	testkit.Requiref(t, !(s.indexRecords != 1 || s.Status()["disk_index_complete"] != true), "repeated snapshot positions exhausted bounded index: entries=%d complete=%v", s.indexRecords, s.Status()["disk_index_complete"])
 }

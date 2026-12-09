@@ -53,8 +53,7 @@ func TestDNSReadinessPlanMatchesSharedRouteProjectionWithoutRenewingValues(t *te
 	replay, err := Compile(r)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(compiled.DNSArtifact.Content, replay.DNSArtifact.Content)), "readiness plan depends on enumeration or wall clock", err)
 	r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt = r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt.Add(-time.Hour)
-	changed, err := Compile(r)
-	mustNoErr(t, err)
+	changed := testkit.Must(Compile(r))(t)
 	testkit.Require(t, !(compiled.Lineage.IntentDigest != changed.Lineage.IntentDigest || compiled.Lineage.PolicyDigest != changed.Lineage.PolicyDigest || compiled.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || !reflect.DeepEqual(compiled.DNSArtifact.Content["readiness_plan"], changed.DNSArtifact.Content["readiness_plan"])), "endpoint observation became readiness or altered stable requirements")
 }
 
@@ -63,10 +62,8 @@ func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
 	route := r.Intent.Routes[0]
 	route.PathPrefix = "/api"
 	r.Intent.Routes = append(r.Intent.Routes, route)
-	routes, err := ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	mustNoErr(t, err)
-	plan, err := CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
-	mustNoErr(t, err)
+	routes := testkit.Must(ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy))(t)
+	plan := testkit.Must(CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy))(t)
 	testkit.Require(t, len(plan.Probes) == 8, "missing shared-host dependency")
 	for _, target := range plan.Records[0].Targets {
 		testkit.Require(t, len(target.ProbeIDs) == 2, "partial route dependency authorized")
@@ -86,9 +83,7 @@ func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := dnsReadinessFixture()
 			mutate(&r)
-			if _, err := CompileDNSReadiness(r.Intent, []CompiledRoute{{RouteIntent: r.Intent.Routes[0]}}, r.RuntimeSnapshot, r.Policy); err == nil {
-				t.Fatal("invalid readiness input accepted")
-			}
+			testkit.WantErr(t, testkit.Err(CompileDNSReadiness(r.Intent, []CompiledRoute{{RouteIntent: r.Intent.Routes[0]}}, r.RuntimeSnapshot, r.Policy)), "invalid readiness input accepted")
 		})
 	}
 	plan.Probes[0].RouteDigest = "sha256:" + strings.Repeat("z", 64)

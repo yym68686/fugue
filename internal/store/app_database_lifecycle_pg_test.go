@@ -19,10 +19,7 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 		name               string
 		persistedSuspended bool
 		activeMutation     bool
-	}{
-		{name: "persisted suspended", persistedSuspended: true},
-		{name: "active suspend", activeMutation: true},
-	} {
+	}{{name: "persisted suspended", persistedSuspended: true}, {name: "active suspend", activeMutation: true}} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			db, mock, err := sqlmock.New()
@@ -108,14 +105,7 @@ WHERE id = $1
 		"project_database_import",
 		"app_database_import",
 		0,
-		pgLifecycleBoundServiceRow(
-			now,
-			"tenant_database_import",
-			"project_database_import",
-			"app_database_import",
-			"service_database_import",
-			false,
-		),
+		pgLifecycleBoundServiceRow(now, "tenant_database_import", "project_database_import", "app_database_import", "service_database_import", false),
 	)
 	mock.ExpectQuery(`(?s)SELECT id, tenant_id, app_id, source_upload_id.*FROM fugue_app_database_import_jobs.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs("dbimport_lost_race").
@@ -205,12 +195,7 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
 
-	_, err = stateStore.CreateOperation(model.Operation{
-		TenantID:  tenantID,
-		Type:      model.OperationTypeDatabaseSuspend,
-		AppID:     appID,
-		ServiceID: serviceID,
-	})
+	_, err = stateStore.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresImportInProgressConflict), "CreateOperation error = %v, want actionable import-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -240,23 +225,11 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBacku
 		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow(tenantID, appID))
 	expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, pgLifecycleOperationRows())
 	mock.ExpectQuery(`(?s)SELECT EXISTS \(.*FROM fugue_backup_runs.*status IN \(\$1, \$2\).*target_type = \$3`).
-		WithArgs(
-			model.BackupRunStatusPending,
-			model.BackupRunStatusRunning,
-			model.BackupTargetAppDatabase,
-			appID,
-			"demo-postgres",
-			"demo-postgres",
-		).
+		WithArgs(model.BackupRunStatusPending, model.BackupRunStatusRunning, model.BackupTargetAppDatabase, appID, "demo-postgres", "demo-postgres").
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
 
-	_, err = stateStore.CreateOperation(model.Operation{
-		TenantID:  tenantID,
-		Type:      model.OperationTypeDatabaseSuspend,
-		AppID:     appID,
-		ServiceID: serviceID,
-	})
+	_, err = stateStore.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresBackupInProgressConflict), "CreateOperation error = %v, want actionable backup-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

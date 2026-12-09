@@ -38,14 +38,8 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	stable, err := service.EnsureStableRelease(context.Background(), app)
 	testkit.NoErrf(t, err, "ensure stable: %v", err)
-	if _, err := service.EnsureStableTrafficPolicy(context.Background(), principal, app); err != nil {
-		t.Fatalf("ensure traffic policy: %v", err)
-	}
-	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{
-		Role:        model.AppReleaseRoleCandidate,
-		UpstreamURL: "http://candidate.internal:8080",
-		Status:      model.AppReleaseStatusReady,
-	})
+	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
+	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
 
 	policy, err := service.PromoteRelease(context.Background(), principal, app, candidate, 100)
@@ -85,18 +79,10 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 		},
 	}
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
-	if _, err := service.EnsureStableTrafficPolicy(context.Background(), principal, app); err != nil {
-		t.Fatalf("ensure traffic policy: %v", err)
-	}
-	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{
-		Role:        model.AppReleaseRoleCandidate,
-		UpstreamURL: "http://candidate.internal:8080",
-		Status:      model.AppReleaseStatusReady,
-	})
+	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
+	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
-	if _, err := service.PromoteRelease(context.Background(), principal, app, candidate, 5); err != nil {
-		t.Fatalf("start candidate canary: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(service.PromoteRelease(context.Background(), principal, app, candidate, 5)), "start candidate canary")
 
 	policy, err := service.AbortRelease(context.Background(), principal, app, candidate, true, "probe failed")
 	testkit.NoErrf(t, err, "abort candidate: %v", err)
@@ -115,20 +101,16 @@ func TestAppReleasePromotionRollsBackWhenTrafficWriteFails(t *testing.T) {
 	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	policy, err := service.EnsureStableTrafficPolicy(t.Context(), actor, app)
 	testkit.NoErr(t, err)
-	candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
-		Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
-	})
+	candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady})
 	testkit.NoErr(t, err)
 	db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
 	testkit.NoErr(t, err)
 	defer db.Close()
 	// Establish a reject-only fixture after the first policy is persisted. The
 	// transition touches both releases before trying the policy write.
-	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION fail_traffic_update() RETURNS trigger LANGUAGE plpgsql AS $$
+	testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), `CREATE FUNCTION fail_traffic_update() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'fixture rejects traffic update'; END; $$;
-CREATE TRIGGER fail_traffic_update BEFORE UPDATE ON fugue_app_traffic_policies FOR EACH ROW EXECUTE FUNCTION fail_traffic_update();`); err != nil {
-		t.Fatal(err)
-	}
+CREATE TRIGGER fail_traffic_update BEFORE UPDATE ON fugue_app_traffic_policies FOR EACH ROW EXECUTE FUNCTION fail_traffic_update();`)))
 	for _, command := range []struct {
 		name string
 		run  func() (model.AppTrafficPolicy, error)
@@ -161,24 +143,17 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 	service := AppReleaseService{Store: state}
 	actor := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "test"}
 	create := func() model.AppRelease {
-		candidate, err := service.CreateRelease(t.Context(), app, CreateReleaseRequest{
-			Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady,
-		})
-		testkit.NoErr(t, err)
+		candidate := testkit.Must(service.CreateRelease(t.Context(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.example.test", Status: model.AppReleaseStatusReady}))(t)
 		return candidate
 	}
 	stale, active := create(), create()
-	if _, err := service.PromoteRelease(t.Context(), actor, app, active, 25); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(service.PromoteRelease(t.Context(), actor, app, active, 25)))
 	if _, err := service.AbortRelease(t.Context(), actor, app, stale, true, "stale abort"); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("unexpected stale abort outcome: %v", err)
 	}
 	got, err := state.GetAppTrafficPolicy(app.TenantID, false, app.ID)
 	testkit.Requiref(t, !(err != nil || got.CandidateReleaseID != active.ID || got.CandidateWeight != 25), "stale abort changed active traffic: %+v %v", got, err)
-	if _, err := service.PromoteRelease(t.Context(), actor, app, active, 100); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(service.PromoteRelease(t.Context(), actor, app, active, 100)))
 	if _, err := service.AbortRelease(t.Context(), actor, app, active, true, "late abort"); !errors.Is(err, storecontract.ErrConflict) {
 		t.Fatalf("unexpected abort outcome after promotion: %v", err)
 	}
@@ -210,12 +185,7 @@ func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 		MaxEdgeUpstreamErrorRate:   0.005,
 		MaxP95TTFBMilliseconds:     2000,
 		MaxP99DurationMilliseconds: 30000,
-		Probes: []model.AppReleaseProbe{{
-			Name:           "health",
-			Method:         http.MethodGet,
-			Path:           "/health",
-			ExpectedStatus: http.StatusOK,
-		}},
+		Probes:                     []model.AppReleaseProbe{{Name: "health", Method: http.MethodGet, Path: "/health", ExpectedStatus: http.StatusOK}},
 	})
 	testkit.Requiref(t, gate.Status == model.AppReleaseGateStatusFail, "expected gate fail, got %+v", gate)
 	for _, want := range []string{"below minimum", "5xx rate", "edge upstream error rate", "p95 ttfb", "p99 duration", "probe health failed"} {
@@ -345,9 +315,7 @@ func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 		"JSONExtractString(summary_json, 'release_id') = 'rel_candidate'",
 		"toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')",
 	} {
-		if !strings.Contains(queries[1], want) {
-			t.Fatalf("expected raw query to contain %q, got %q", want, queries[1])
-		}
+		testkit.Requiref(t, strings.Contains(queries[1], want), "expected raw query to contain %q, got %q", want, queries[1])
 	}
 }
 
@@ -402,13 +370,8 @@ func releaseflowTestApp() model.App {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
-		Status: model.AppStatus{CurrentReplicas: 1},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
+		Status:    model.AppStatus{CurrentReplicas: 1},
 	}
 }
 

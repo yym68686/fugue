@@ -116,9 +116,7 @@ func TestManagedAppLiveGuardLegacyIdentitySafeHandoffRequiresPromotion(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &Service{}
-			safe := &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-				Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate,
-			}}
+			safe := &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}}
 			current := managedAppLiveGuardTestApp(nil)
 			desired := current
 			desired.Spec.Image = "registry.example/live-guard:v2"

@@ -35,19 +35,14 @@ func TestPrivateListenerAddress(t *testing.T) {
 }
 
 func TestKubeletOnlyDoesNotServeEtcdOrHostMetrics(t *testing.T) {
-	if _, err := metricsEndpointHandler("", true); err == nil {
-		t.Fatal("kubelet-only mode accepted missing credentials")
-	}
+	testkit.WantErr(t, testkit.Err(metricsEndpointHandler("", true)), "kubelet-only mode accepted missing credentials")
 	dir := t.TempDir()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
+	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key))(t)
 	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
-	handler, err := metricsEndpointHandler(dir, true)
-	testkit.NoErr(t, err)
+	handler := testkit.Must(metricsEndpointHandler(dir, true))(t)
 	for _, target := range []string{"/metrics", "/host-metrics", "/pods", "/kubelet-cadvisor?extra=1"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
@@ -83,9 +78,7 @@ func TestRelayUsesOneFixedReadOnlyRequest(t *testing.T) {
 		relay.ServeHTTP(w, r)
 		testkit.Checkf(t, !(w.Code != tc.status || (w.Code == 200 && w.Body.String() != "etcd_server_has_leader 1\n")), "%s %s returned %d", tc.method, tc.path, w.Code)
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("invalid requests reached loopback: total=%d", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 1, "invalid requests reached loopback: total=%d", calls.Load())
 }
 
 func TestRelayRejectsRedirectAndOversizedBodyWithoutLeakingBytes(t *testing.T) {
@@ -118,15 +111,12 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 	now := time.Now()
 	makeCert := func(template, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (tls.Certificate, *x509.Certificate, *ecdsa.PrivateKey) {
 		t.Helper()
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		testkit.NoErr(t, err)
+		key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 		if parent == nil {
 			parent, parentKey = template, key
 		}
-		der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), parentKey)
-		testkit.NoErr(t, err)
-		cert, err := x509.ParseCertificate(der)
-		testkit.NoErr(t, err)
+		der := testkit.Must(x509.CreateCertificate(rand.Reader, template, parent, key.Public(), parentKey))(t)
+		cert := testkit.Must(x509.ParseCertificate(der))(t)
 		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: cert}, cert, key
 	}
 	newCA := func(serial int64) (*x509.Certificate, *ecdsa.PrivateKey) {

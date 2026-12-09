@@ -69,9 +69,7 @@ func TestCopyBudgetNeverReadsBeyondPayloadCeiling(t *testing.T) {
 	testkit.NoErr(t, err)
 	got, err := io.ReadAll(r)
 	_ = r.Close()
-	if !errors.Is(err, ErrBudget) || string(got) != "abcd" || b.Usage().GetBytes != 4 {
-		t.Fatal(string(got), b.Usage(), err)
-	}
+	testkit.Require(t, !(!errors.Is(err, ErrBudget) || string(got) != "abcd" || b.Usage().GetBytes != 4), string(got), b.Usage(), err)
 }
 
 func TestCopyBudgetCountsBothCompleteGetPasses(t *testing.T) {
@@ -80,8 +78,7 @@ func TestCopyBudgetCountsBothCompleteGetPasses(t *testing.T) {
 	o := &memoryBudgetObjects{values: map[string][]byte{}}
 	n := int64((len(raw) + m.SegmentBytes - 1) / m.SegmentBytes)
 	b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 1 << 20, MaxGetBytes: 2 << 20, MaxPutRequests: n, MaxGetRequests: 2 * n, BytesPerSecond: 1 << 30})
-	result, err := Copy(t.Context(), b, b.Source(t.Context(), bytes.NewReader(raw)), m, func(Segment) error { return nil })
-	testkit.NoErr(t, err)
+	result := testkit.Must(Copy(t.Context(), b, b.Source(t.Context(), bytes.NewReader(raw)), m, func(Segment) error { return nil }))(t)
 	var stored int64
 	for _, s := range result.Segments {
 		stored += int64(s.StoredBytes)
@@ -104,14 +101,12 @@ func TestCopyBudgetShortReadsChargeActualBytes(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "source", true: "get"}[remote], func(t *testing.T) {
 			o := &countedObjects{data: []byte("x")}
-			b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 1 << 20, MaxGetBytes: 1 << 20,
-				MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 64 << 10})
+			b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 1 << 20, MaxGetBytes: 1 << 20, MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 64 << 10})
 			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 			defer cancel()
 			var r io.Reader = b.Source(ctx, bytes.NewReader(o.data))
 			if remote {
-				body, err := b.Get(ctx, "x")
-				testkit.NoErr(t, err)
+				body := testkit.Must(b.Get(ctx, "x"))(t)
 				defer body.Close()
 				r = body
 			}
@@ -133,14 +128,12 @@ func TestCopyBudgetReadCancellationCountsTransferredBytes(t *testing.T) {
 	for _, remote := range []bool{false, true} {
 		t.Run(map[bool]string{false: "source", true: "get"}[remote], func(t *testing.T) {
 			o := &countedObjects{data: []byte("transferred")}
-			b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 32, MaxGetBytes: 32,
-				MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 1})
+			b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 32, MaxGetBytes: 32, MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 1})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 			defer cancel()
 			var r io.Reader = b.Source(ctx, bytes.NewReader(o.data))
 			if remote {
-				body, err := b.Get(ctx, "x")
-				testkit.NoErr(t, err)
+				body := testkit.Must(b.Get(ctx, "x"))(t)
 				defer body.Close()
 				r = body
 			}
@@ -158,8 +151,7 @@ func TestCopyBudgetReadCancellationCountsTransferredBytes(t *testing.T) {
 
 func TestCopyBudgetPacesActualReadPayload(t *testing.T) {
 	o := &countedObjects{data: bytes.Repeat([]byte{'x'}, 64<<10)}
-	b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 1 << 20, MaxGetBytes: 1 << 20,
-		MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 64 << 10})
+	b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 1 << 20, MaxGetBytes: 1 << 20, MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 64 << 10})
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 	buffer := make([]byte, 64<<10)
@@ -186,8 +178,7 @@ func TestCopyBudgetRetainsReadErrorWhenPacingCanceled(t *testing.T) {
 	defer cancel()
 	cause := errors.New("synthetic read error")
 	o := &countedObjects{}
-	b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 32, MaxGetBytes: 32,
-		MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 1})
+	b, _ := NewBudgetObjects(o, o, CopyBudget{MaxPutBytes: 32, MaxGetBytes: 32, MaxPutRequests: 1, MaxGetRequests: 1, BytesPerSecond: 1})
 	for _, remote := range []bool{false, true} {
 		ctx, cancel = context.WithCancel(t.Context())
 		source := copyBudgetCancelReader{cancel: cancel, cause: cause}

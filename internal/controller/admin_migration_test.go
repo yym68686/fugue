@@ -14,10 +14,8 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 	t.Parallel()
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "Operations")
-	admin, _, err := state.CreateAPIKey(tenant.ID, "operator", []string{"platform.admin"})
-	mustNoErr(t, err)
-	regular, _, err := state.CreateAPIKey(tenant.ID, "deployer", []string{"app.migrate"})
-	mustNoErr(t, err)
+	admin, _ := testkit.Must2(state.CreateAPIKey(tenant.ID, "operator", []string{"platform.admin"}))(t)
+	regular, _ := testkit.Must2(state.CreateAPIKey(tenant.ID, "deployer", []string{"app.migrate"}))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	desired := current
@@ -53,9 +51,7 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 	if decision := svc.zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{}); !decision.Refused {
 		t.Fatal("administrator migration bypassed single-writer data protection")
 	}
-	if _, err := state.DisableAPIKey(admin.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.DisableAPIKey(admin.ID)))
 	testkit.Require(t, !svc.administratorMigrationOperation(model.Operation{Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeAPIKey, RequestedByID: admin.ID}), "revoked key retained administrator migration authority")
 }
 
@@ -114,12 +110,10 @@ func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testin
 	project, _ := st.CreateProject(tenant.ID, "applications", "")
 	rt, _, _ := st.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
 	target, _, _ := st.CreateRuntime(tenant.ID, "destination", model.RuntimeTypeManagedOwned, "", nil)
-	app, err := st.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: rt.ID, Image: "example/sample:stable", Replicas: 1})
-	mustNoErr(t, err)
+	app := testkit.Must(st.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: rt.ID, Image: "example/sample:stable", Replicas: 1}))(t)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
-	op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", SourceRuntimeID: rt.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired})
-	mustNoErr(t, err)
+	op := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", SourceRuntimeID: rt.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired}))(t)
 	svc := &Service{Store: st}
 	svc.newKubeClient = func(string) (*kubeClient, error) {
 		t.Fatal("administrator destination was pinned back to the current node")
@@ -148,17 +142,14 @@ func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testin
 	if _, ok := svc.activeAdministratorMigration(unknown, app); ok {
 		t.Fatal("explicit missing operation inherited another operation")
 	}
-	if _, err := st.FailOperation(op.ID, "test completion"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "test completion")))
 	for _, ctx := range []context.Context{context.Background(), explicit} {
 		if _, ok := svc.activeAdministratorMigration(ctx, app); ok {
 			t.Fatal("completed operation retained maintenance authority")
 		}
 	}
 	zero := 0
-	stop, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", DesiredReplicas: &zero})
-	mustNoErr(t, err)
+	stop := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", DesiredReplicas: &zero}))(t)
 	if _, ok := svc.activeAdministratorMigration(context.Background(), app); ok {
 		t.Fatal("queued stop authorized applying a serving snapshot")
 	}

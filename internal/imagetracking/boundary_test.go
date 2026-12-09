@@ -33,7 +33,7 @@ func TestTrackingWriteCapabilityIsWiredOnlyAtComposition(t *testing.T) {
 		"internal/store/app_image_tracking.go":  true,
 	}
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -73,7 +73,6 @@ func TestTrackingWriteCapabilityIsWiredOnlyAtComposition(t *testing.T) {
 				return true
 			})
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

@@ -21,10 +21,7 @@ type providerReadTransport func(*http.Request) (*http.Response, error)
 func (f providerReadTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestObserveBindingUsesOnlyGetAndRejectsStaleResult(t *testing.T) {
-	binding := model.AppMailBinding{
-		AppID: "sample", TenantID: "tenant", ProjectID: "project",
-		Hostname: "sample.apps.example.test", Generation: 2, State: "active",
-	}
+	binding := model.AppMailBinding{AppID: "sample", TenantID: "tenant", ProjectID: "project", Hostname: "sample.apps.example.test", Generation: 2, State: "active"}
 	token := strings.Repeat("t", 32)
 	p := NewProvider(providerConfigFixture{model.App{
 		Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"},
@@ -55,10 +52,7 @@ func (f providerConfigFixture) GetApp(string) (model.App, error) { return f.app,
 func TestProviderReadinessRejectsMismatchedSuffixAndCredentials(t *testing.T) {
 	app := model.App{
 		Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"},
-		Spec: model.AppSpec{Env: map[string]string{
-			"FUGUE_MAIL_APP_BASE_DOMAIN": "apps.example.test",
-			"FUGUE_MAIL_SERVICE_TOKEN":   strings.Repeat("t", 32),
-		}},
+		Spec:  model.AppSpec{Env: map[string]string{"FUGUE_MAIL_APP_BASE_DOMAIN": "apps.example.test", "FUGUE_MAIL_SERVICE_TOKEN": strings.Repeat("t", 32)}},
 	}
 	p := NewProvider(providerConfigFixture{app})
 	testkit.NoErr(t, p.CheckReconciliationConfig(" APPS.EXAMPLE.TEST. "))

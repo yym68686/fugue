@@ -67,8 +67,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				var err error
 				static, err = s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: content})
 				mustNoErr(t, err)
-				static, err = s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}})
-				mustNoErr(t, err)
+				static = testkit.Must(s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}}))(t)
 			}
 			if dnsCase {
 				gen := model.NewID("dns-policy")
@@ -101,8 +100,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				var err error
 				dnsInput, err = s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: content})
 				mustNoErr(t, err)
-				dnsInput, err = s.ValidatePlatformArtifact(dnsInput.ID, []model.PlatformArtifactValidationResult{{Name: "dns", Pass: true}})
-				mustNoErr(t, err)
+				dnsInput = testkit.Must(s.ValidatePlatformArtifact(dnsInput.ID, []model.PlatformArtifactValidationResult{{Name: "dns", Pass: true}}))(t)
 			}
 			makePolicy := func(mode string) model.PlatformArtifactRelease {
 				gen := model.NewID("producer-policy")
@@ -152,10 +150,8 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				if scenario == "member lineage" && i == 1 {
 					child.Metadata["intent_digest"] = "sha256:wrong"
 				}
-				stored, err := s.CreatePlatformArtifact(child)
-				mustNoErr(t, err)
-				stored, err = s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-				mustNoErr(t, err)
+				stored := testkit.Must(s.CreatePlatformArtifact(child))(t)
+				stored = testkit.Must(s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}}))(t)
 				ids = append(ids, stored.ID)
 			}
 			// An older shadow is already active; the producer publishes a new

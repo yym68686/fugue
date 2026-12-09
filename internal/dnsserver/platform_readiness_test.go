@@ -171,9 +171,7 @@ func TestDNSReadinessCacheRechecksProofsWithoutRenewingLease(t *testing.T) {
 	result, err = service.observePlatformDNSReadiness(ctx, candidate, assignment)
 	testkit.Require(t, !(err != nil || result.FencingToken != assignment.FencingToken || result.Status.ReadyProbes != 0), "new release reused old facts", err)
 	mustNoErr(t, os.WriteFile(path, []byte("corrupt"), 0600))
-	if _, err := service.observePlatformDNSReadiness(context.Background(), candidate, assignment); err == nil {
-		t.Fatal("corrupt readiness cache silently reset")
-	}
+	testkit.WantErr(t, testkit.Err(service.observePlatformDNSReadiness(context.Background(), candidate, assignment)), "corrupt readiness cache silently reset")
 }
 
 func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
@@ -268,12 +266,8 @@ func TestDNSServingReadinessFailureSummaryExplainsExpiredCheckpoint(t *testing.T
 	now := time.Now().UTC()
 	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now.Add(-2 * time.Minute)},
 		payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 60}}}
-	if got := dnsServingReadinessFailureSummary(st, now); got != "checkpoint_expired=1" {
-		t.Fatalf("expired checkpoint was not distinguished: %q", got)
-	}
-	if got := dnsServingReadinessFailureSummary(st, st.record.AppliedAt.Add(time.Minute)); got != "" {
-		t.Fatalf("diagnostics changed the exact expiry boundary: %q", got)
-	}
+	testkit.Equal(t, dnsServingReadinessFailureSummary(st, now), "checkpoint_expired=1", "expired checkpoint was not distinguished")
+	testkit.Equal(t, dnsServingReadinessFailureSummary(st, st.record.AppliedAt.Add(time.Minute)), "", "diagnostics changed the exact expiry boundary")
 }
 
 func TestAppVersionDNSDeadlineDoesNotRenewOnReapply(t *testing.T) {

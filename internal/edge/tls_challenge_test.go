@@ -31,9 +31,7 @@ func TestAllConsumersForwardSameChallengeAndFailClosedOffline(t *testing.T) {
 		request := httptest.NewRequest(http.MethodGet, "http://site.example.test/.well-known/acme-challenge/"+token, nil)
 		output := httptest.NewRecorder()
 		service.handleProxy(output, request)
-		if output.Code != 200 || output.Body.String() != proof {
-			t.Fatal("wrong edge did not serve shared challenge", output.Code, output.Body.String())
-		}
+		testkit.Require(t, !(output.Code != 200 || output.Body.String() != proof), "wrong edge did not serve shared challenge", output.Code, output.Body.String())
 	}
 	testkit.Require(t, calls == 6, calls)
 	service := NewService(config.EdgeConfig{APIURL: authority.URL, CaddyTLSMode: caddyTLSModeSharedOnly, CaddyHTTPListenAddr: ":18080"}, nil)
@@ -72,8 +70,7 @@ func TestSharedOnlyCaddyHasExplicitHTTPChallengeListener(t *testing.T) {
 	service, bundle, _ := sharedOnlyTLSFixture(t)
 	service.Config.CaddyHTTPListenAddr = "127.0.0.1:18080"
 	service.Config.CaddyAdminURL = "http://127.0.0.1:2019"
-	raw, _, err := service.buildCaddyConfig(bundle)
-	mustNoErr(t, err)
+	raw, _ := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	var document map[string]any
 	testkit.NoErr(t, json.Unmarshal(raw, &document))
 	servers := document["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)

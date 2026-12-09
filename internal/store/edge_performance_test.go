@@ -82,10 +82,9 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordEdgePerformanceSamples(nil, now.Add(-2*time.Hour)))
 
-	samples, err := s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
-	mustNoErr(t, err)
+	samples := testkit.Must(s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{}))(t)
 	testkit.Requiref(t, len(samples) == 1, "expected one recent demo sample, got %+v", samples)
-	if samples[0].ID != "recent-hk" ||
+	testkit.Requiref(t, !(samples[0].ID != "recent-hk" ||
 		samples[0].Hostname != "demo.fugue.pro" ||
 		samples[0].EdgeGroupID != "edge-group-country-hk" ||
 		samples[0].Method != "POST" ||
@@ -105,11 +104,8 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 		samples[0].ClientTCPBytesRetrans != 4096 ||
 		samples[0].ClientTCPRTORate != 0.01 ||
 		samples[0].ClientTCPDeliveryBPS != 2*1024*1024 ||
-		samples[0].OriginFailureClass != "origin_dns_failed" {
-		t.Fatalf("unexpected normalized sample: %+v", samples[0])
-	}
-	edgeSamples, err := s.ListEdgePerformanceSamplesForEdge("edge-hk-1", time.Time{})
-	mustNoErr(t, err)
+		samples[0].OriginFailureClass != "origin_dns_failed"), "unexpected normalized sample: %+v", samples[0])
+	edgeSamples := testkit.Must(s.ListEdgePerformanceSamplesForEdge("edge-hk-1", time.Time{}))(t)
 	testkit.Requiref(t, !(len(edgeSamples) != 1 || edgeSamples[0].ID != "recent-hk"), "expected edge-scoped sample list, got %+v", edgeSamples)
 }
 
@@ -120,8 +116,7 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	writeRollups := func(rollups []model.EdgeQualityRollup, retention map[string]time.Time) error {
 		t.Helper()
-		session, err := s.BeginEdgeQualityRollupBuild(t.Context())
-		mustNoErr(t, err)
+		session := testkit.Must(s.BeginEdgeQualityRollupBuild(t.Context()))(t)
 		defer session.Rollback()
 		if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
 			t.Fatalf("acquire rollup writer: owned=%t err=%v", owned, err)
@@ -163,8 +158,7 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	}, nil), "upsert rollups")
 	mustNoErr(t, writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}))
 
-	rollups, err := s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute))
-	mustNoErr(t, err)
+	rollups := testkit.Must(s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute)))(t)
 	testkit.Requiref(t, len(rollups) == 1, "expected one retained rollup, got %+v", rollups)
 	rollup := rollups[0]
 	testkit.Requiref(t, !(rollup.Hostname != "demo.fugue.pro" ||

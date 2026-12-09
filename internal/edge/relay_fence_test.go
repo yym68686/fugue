@@ -32,18 +32,15 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 		if endpoint {
 			p.Endpoints = []relayroute.Endpoint{ep}
 		}
-		payload, err := json.Marshal(p)
-		mustNoErr(t, err)
-		raw, err := json.Marshal(relayroute.SignedPolicy{Payload: payload, Signature: ed25519.Sign(priv, payload)})
-		mustNoErr(t, err)
+		payload := testkit.Must(json.Marshal(p))(t)
+		raw := testkit.Must(json.Marshal(relayroute.SignedPolicy{Payload: payload, Signature: ed25519.Sign(priv, payload)}))(t)
 		mustNoErr(t, os.WriteFile(policy, raw, 0600))
 	}
 	_, _, cert := relayFixtureCertificates(t, now)
 	leaf := cert(ep.TLSName, 7)
 	start := func() *edgeOriginRelay {
 		t.Helper()
-		f, err := openRelayPolicyFence(state, ep.Edge, ep.Slot, pub)
-		mustNoErr(t, err)
+		f := testkit.Must(openRelayPolicyFence(state, ep.Edge, ep.Slot, pub))(t)
 		return &edgeOriginRelay{fence: f, key: pub, policyFile: policy, local: ep, certificate: leaf,
 			s: &Service{Config: config.EdgeConfig{EdgeID: ep.Edge, EdgeSlot: ep.Slot}}}
 	}
@@ -68,9 +65,7 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 	e = start()
 	e.refresh(now)
 	testkit.Require(t, e.current(now) == nil, "conflicting lease with the off generation was restored")
-	if _, err := openRelayPolicyFence(state, ep.Edge, "b", pub); err == nil {
-		t.Fatal("accepted a fence from another slot")
-	}
+	testkit.WantErr(t, testkit.Err(openRelayPolicyFence(state, ep.Edge, "b", pub)), "accepted a fence from another slot")
 }
 
 func TestRelayFenceFailsClosedWhenPersistenceFails(t *testing.T) {
@@ -78,8 +73,7 @@ func TestRelayFenceFailsClosedWhenPersistenceFails(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "private")
 	mustNoErr(t, os.Mkdir(dir, 0700))
 	path := filepath.Join(dir, "state.json")
-	f, err := openRelayPolicyFence(path, "edge-a", "a", key)
-	mustNoErr(t, err)
+	f := testkit.Must(openRelayPolicyFence(path, "edge-a", "a", key))(t)
 	before := &relayroute.Policy{Mode: "off", Generation: 1}
 	mustNoErr(t, f.accept(before))
 	mustNoErr(t, os.Chmod(dir, 0755))

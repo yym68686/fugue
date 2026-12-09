@@ -15,12 +15,7 @@ import (
 func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 
 	var (
 		mu      sync.Mutex
@@ -43,8 +38,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	backendURL, err := url.Parse(backend.URL)
-	mustNoErr(t, err)
+	backendURL := testkit.Must(url.Parse(backend.URL))(t)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -77,12 +71,8 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 		testkit.Requiref(t, probe.Timing.BodyByteObserved, "expected first body byte observed, got %+v", probe)
 		testkit.Requiref(t, probe.Timing.SSEEventObserved, "expected first SSE event observed, got %+v", probe)
 		testkit.Requiref(t, len(probe.FirstChunks) >= 2, "expected at least 2 chunk samples, got %+v", probe.FirstChunks)
-		if probe.FirstChunks[0].Kind != "sse_comment" || probe.FirstChunks[0].Payload != ": keepalive\n\n" {
-			t.Fatalf("expected keepalive comment frame, got %+v", probe.FirstChunks[0])
-		}
-		if probe.FirstChunks[1].Kind != "sse_event" || probe.FirstChunks[1].Payload != "data: ready\n\n" {
-			t.Fatalf("expected first SSE event frame, got %+v", probe.FirstChunks[1])
-		}
+		testkit.Requiref(t, !(probe.FirstChunks[0].Kind != "sse_comment" || probe.FirstChunks[0].Payload != ": keepalive\n\n"), "expected keepalive comment frame, got %+v", probe.FirstChunks[0])
+		testkit.Requiref(t, !(probe.FirstChunks[1].Kind != "sse_event" || probe.FirstChunks[1].Payload != "data: ready\n\n"), "expected first SSE event frame, got %+v", probe.FirstChunks[1])
 	}
 
 	mu.Lock()
@@ -93,12 +83,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -109,8 +94,7 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 	}))
 	defer backend.Close()
 
-	backendURL, err := url.Parse(backend.URL)
-	mustNoErr(t, err)
+	backendURL := testkit.Must(url.Parse(backend.URL))(t)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -122,12 +106,7 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request-stream", apiKey, map[string]any{
-		"method":     "GET",
-		"path":       "/events",
-		"accepts":    []string{"text/event-stream"},
-		"timeout_ms": 100,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/request-stream", apiKey, map[string]any{"method": "GET", "path": "/events", "accepts": []string{"text/event-stream"}, "timeout_ms": 100})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {

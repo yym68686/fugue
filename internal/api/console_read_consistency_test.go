@@ -18,11 +18,7 @@ func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
 	_, key := mustCreateAPIKey(t, stateStore, app.TenantID, "platform-reader", []string{"platform.admin"})
 	path := "/v1/apps?include_resource_usage=false&include_live_status=false"
 	mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
-	if _, err := stateStore.CreateApp(app.TenantID, app.ProjectID, "second-service", "", model.AppSpec{
-		Image: "ghcr.io/example/second:latest", Ports: []int{8080}, Replicas: 1,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateApp(app.TenantID, app.ProjectID, "second-service", "", model.AppSpec{Image: "ghcr.io/example/second:latest", Ports: []int{8080}, Replicas: 1})))
 	latest := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 	var list struct {
 		Apps []model.App `json:"apps"`
@@ -46,8 +42,7 @@ func TestBillingReadsChangesWrittenByAnotherProcess(t *testing.T) {
 	stateStore, server, key, app := setupSearchTestServer(t)
 	path := "/v1/billing?include_current_usage=false"
 	mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
-	updated, err := stateStore.SetTenantBillingBalance(app.TenantID, 12345, nil)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.SetTenantBillingBalance(app.TenantID, 12345, nil))(t)
 	latest := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
@@ -66,8 +61,7 @@ func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
 	server.consoleGalleryCache = responsecache.New[consoleGalleryResponse](time.Minute, func() time.Time { return clock })
 	server.consoleGalleryCache.Set(key, consoleGalleryResponse{Projects: []consoleProjectSummary{{ID: "expired-project"}}})
 	clock = time.Now()
-	response, err := server.cachedConsoleGalleryResponse(context.Background(), principal, false)
-	mustNoErr(t, err)
+	response := testkit.Must(server.cachedConsoleGalleryResponse(context.Background(), principal, false))(t)
 	testkit.Requiref(t, !(len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID), "expired summary substituted for current projects: %+v", response.Projects)
 }
 

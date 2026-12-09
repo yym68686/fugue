@@ -37,9 +37,7 @@ func TestDNSAuthorityPolicyIsVersionedBoundAndDeterministic(t *testing.T) {
 			case "expire":
 				copy.Policy.DNSAuthorities[0].ExpireSeconds = 1
 			}
-			if _, err := Compile(copy); err == nil {
-				t.Fatal("invalid authority policy compiled")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(copy)), "invalid authority policy compiled")
 		})
 	}
 }

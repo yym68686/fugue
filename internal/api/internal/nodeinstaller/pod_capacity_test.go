@@ -37,8 +37,7 @@ repair_record_failure() { :; }
 			cmd.Env = append(os.Environ(), "FUGUE_NODE_UPDATER_K3S_CONFIG_FILE="+config, "FUGUE_NODE_UPDATE_TASK_POD_CAPACITY_MODE=resources", "FUGUE_NODE_UPDATE_TASK_DRY_RUN="+tc.dry, "FUGUE_NODE_UPDATE_TASK_ALLOW_RESTART="+tc.allow, "FAIL_RELOAD="+tc.fail)
 			output, err := cmd.CombinedOutput()
 			testkit.Requiref(t, (tc.fail == "true" || (tc.dry == "false" && tc.allow == "false")) == (err != nil), "unexpected result: %s %v", output, err)
-			got, err := os.ReadFile(config)
-			testkit.NoErr(t, err)
+			got := testkit.Must(os.ReadFile(config))(t)
 			if !tc.wantChange {
 				testkit.Require(t, string(got) == initial, "dry-run/refused/failed task changed config")
 				return
@@ -88,7 +87,6 @@ func TestPodCapacityReloadReturnsImmediatelyOnSystemdFailure(t *testing.T) {
 	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "SYSTEMCTL_COMMANDS="+commands)
 	output, err := cmd.CombinedOutput()
 	testkit.Requiref(t, !(err == nil || ctx.Err() != nil || !strings.Contains(string(output), "capacity reload failed")), "systemd failure was masked or waited for health: %s %v", output, err)
-	used, err := os.ReadFile(commands)
-	testkit.NoErr(t, err)
+	used := testkit.Must(os.ReadFile(commands))(t)
 	testkit.Requiref(t, string(used) == "restart k3s-agent\n", "capacity reload tried unexpected commands after restart failure: %q", used)
 }

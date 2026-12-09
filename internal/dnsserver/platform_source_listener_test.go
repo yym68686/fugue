@@ -126,9 +126,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	driftOnRead.Store(0)
 	service := newService(t)
 	mustNoErr(t, service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }))
-	if assignmentReads.Load() != 2 || sourceReads.Load() != 4 || receipts.Load() != 1 {
-		t.Fatalf("unexpected pre/post apply and receipt checks: assignments=%d sources=%d receipts=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load())
-	}
+	testkit.Requiref(t, !(assignmentReads.Load() != 2 || sourceReads.Load() != 4 || receipts.Load() != 1), "unexpected pre/post apply and receipt checks: assignments=%d sources=%d receipts=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load())
 	previous := service.platformServing.Load()
 	testkit.Require(t, !(previous == nil || !previous.record.Positive), "initial source context not admitted")
 	checkpoint := service.platformCheckpoint.Load()
@@ -148,9 +146,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	}
 	driftOnAssignmentRead.Store(0)
 	mustNoErr(t, service.syncPlatformDNSServingOnce(t.Context(), unexpectedProbe, checkWire))
-	if assignmentReads.Load() != 6 || sourceReads.Load() != 6 || receipts.Load() != 2 || wireCalls != 2 || service.platformServing.Load() != previous || service.platformCheckpoint.Load() != checkpoint {
-		t.Fatalf("receipt did not take the bounded no-apply path: assignments=%d sources=%d receipts=%d wire=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load(), wireCalls)
-	}
+	testkit.Requiref(t, !(assignmentReads.Load() != 6 || sourceReads.Load() != 6 || receipts.Load() != 2 || wireCalls != 2 || service.platformServing.Load() != previous || service.platformCheckpoint.Load() != checkpoint), "receipt did not take the bounded no-apply path: assignments=%d sources=%d receipts=%d wire=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load(), wireCalls)
 	listenerFailure := errors.New("listener stopped")
 	if tried, err := service.reportFreshDNSRouteSourceHeartbeat(t.Context(), service.platformConsumerClient(), platformconsumer.Identity{}, previous, func(*dnsServingState) error { return listenerFailure }); tried || !errors.Is(err, listenerFailure) || receipts.Load() != 2 {
 		t.Fatalf("listener failure could acknowledge the old publication: tried=%v err=%v", tried, err)
@@ -238,8 +234,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		scope.Lanes[0].Version++
 	}
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
-	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, time.Now())
-	mustNoErr(t, err)
+	plans = testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, time.Now()))(t)
 	negative = true
 	testkit.Require(t, service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }) != nil, "incomplete changed source context admitted")
 	current := service.platformServing.Load()
@@ -262,7 +257,5 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 			t.Fatal("source failure leaked across records or fabricated quorum", answer)
 		}
 	}
-	if _, err := service.decodeDNSCheckpoint(mustDNSJSON(t, current.record)); err != nil {
-		t.Fatal("retained context no longer authenticates", err)
-	}
+	testkit.NoErr(t, testkit.Err(service.decodeDNSCheckpoint(mustDNSJSON(t, current.record))), "retained context no longer authenticates")
 }

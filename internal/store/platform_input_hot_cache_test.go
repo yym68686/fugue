@@ -17,8 +17,7 @@ import (
 
 func hotCacheSnapshot(t *testing.T, conn *sql.Conn) *sql.Tx {
 	t.Helper()
-	tx, err := conn.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	mustNoErr(t, err)
+	tx := testkit.Must(conn.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}))(t)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	mustNoErr(t, compilerInputHotInventoryGuards(t.Context(), tx))
 	return tx
@@ -30,9 +29,7 @@ func hotCacheWarm(t *testing.T, conn *sql.Conn, refs []inputarchive.HotReference
 	defer tx.Rollback()
 	c := &compilerInputHotCache{entries: map[string]compilerInputHotCacheEntry{}, capture: true, stopBefore: time.Now().Add(time.Minute)}
 	mustNoErr(t, c.bind(t.Context(), tx))
-	if _, err := c.resolve(t.Context(), tx, refs, nil, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(c.resolve(t.Context(), tx, refs, nil, false)))
 	mustNoErr(t, tx.Rollback())
 	c.capture = false
 	return c
@@ -66,13 +63,9 @@ func TestHotCachePostgresRevalidatesConcurrentUpdatesDeletesAndInsertions(t *tes
 			switch change {
 			case "metadata-hot-update":
 				writer, e := db.BeginTx(t.Context(), nil)
-				if e != nil {
-					t.Fatal(e)
-				}
+				testkit.Require(t, e == nil, e)
 				defer writer.Rollback()
-				if _, err = writer.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=metadata_json||jsonb_build_object('cache_probe','changed') WHERE id=$1`, ref.ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(writer.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=metadata_json||jsonb_build_object('cache_probe','changed') WHERE id=$1`, ref.ID)))
 				var hot int64
 				if err := writer.QueryRow(`SELECT pg_stat_get_xact_tuples_hot_updated('fugue_platform_artifacts'::regclass)`).Scan(&hot); err != nil || hot < 1 {
 					t.Fatal("fixture did not exercise a HOT update", hot, err)
@@ -109,12 +102,8 @@ func TestHotCachePostgresFinalSnapshotCannotMixLaterSourceOrRoots(t *testing.T) 
 	mustNoErr(t, c.bind(t.Context(), tx))
 	before, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
 	testkit.Require(t, !(err != nil || !before.UniverseComplete || c.report.Hits == 0), before, err)
-	if _, err := db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json='{}' WHERE id=$1`, ref.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE fugue_platform_lkg_snapshots SET artifact_id='artifact-neutral-4',generation='artifact-neutral-4'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json='{}' WHERE id=$1`, ref.ID)))
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_lkg_snapshots SET artifact_id='artifact-neutral-4',generation='artifact-neutral-4'`)))
 	after, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
 	testkit.Require(t, !(err != nil || before.AuditSHA256 != after.AuditSHA256), "concurrent roots/source crossed RR", err)
 	_ = tx.Rollback()
@@ -141,9 +130,7 @@ func TestHotCachePostgresRelationRewriteAndDifferentConnectionInvalidate(t *test
 	testkit.Require(t, !(err != nil || c.session.accepts(stamp)), "other physical connection accepted", err)
 	_ = tx.Rollback()
 	_ = other.Close()
-	if _, err := db.Exec(`VACUUM FULL fugue_platform_artifacts`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`VACUUM FULL fugue_platform_artifacts`)))
 	tx = hotCacheSnapshot(t, conn)
 	defer tx.Rollback()
 	stamp, err = compilerInputHotCacheSessionRead(t.Context(), tx)
@@ -205,8 +192,7 @@ func TestHotCachePostgresOwnsResultsAndChargesCombinedBatch(t *testing.T) {
 	for i := range 5 {
 		refs = append(refs, seedHotIndexDNS(t, db, "neutral-cache-batch-"+strings.Repeat("x", i+1), 7<<20))
 	}
-	conn, err := db.Conn(t.Context())
-	mustNoErr(t, err)
+	conn := testkit.Must(db.Conn(t.Context()))(t)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, refs[:4])
 	tx := hotCacheSnapshot(t, conn)
@@ -215,9 +201,7 @@ func TestHotCachePostgresOwnsResultsAndChargesCombinedBatch(t *testing.T) {
 	testkit.Require(t, len(node.References) != 0, "fixture has no dependencies")
 	node.References[0].ID = "mutated"
 	hotCacheRead(t, tx, c, refs[:4])
-	if _, err := c.resolve(t.Context(), tx, refs, nil, false); err == nil {
-		t.Fatal("cache hits concealed a combined source batch over 32MiB")
-	}
+	testkit.WantErr(t, testkit.Err(c.resolve(t.Context(), tx, refs, nil, false)), "cache hits concealed a combined source batch over 32MiB")
 }
 
 func TestPreparedRetentionInventoryPostgresMatchesFinalProofAndRefusesCancellation(t *testing.T) {
@@ -243,9 +227,7 @@ func TestHotCachePostgresFinalSnapshotLocksRelationAndBoundsPreparation(t *testi
 	writer, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer writer.Rollback()
-	if _, err := writer.Exec(`SET LOCAL lock_timeout='250ms'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Exec(`SET LOCAL lock_timeout='250ms'`)))
 	_, err = writer.Exec(`TRUNCATE fugue_platform_artifacts`)
 	var pgErr *pgconn.PgError
 	testkit.Require(t, !(!errors.As(err, &pgErr) || pgErr.Code != "55P03"), "final proof did not hold relation lock", err)
@@ -305,9 +287,7 @@ func TestHotCachePostgresConnectionLossRefusesSameConnectionWork(t *testing.T) {
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, []inputarchive.HotReference{ref})
-	if _, err := db.Exec(`SELECT pg_terminate_backend($1)`, c.session.Backend); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`SELECT pg_terminate_backend($1)`, c.session.Backend)))
 	// database/sql must not replace the pinned Conn with a pooled session.
 	tx, err := conn.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err == nil {

@@ -23,9 +23,7 @@ func TestPlatformShadowConsumersMigrationPostgres(t *testing.T) {
 	testkit.NoErr(t, err)
 	defer db.Close()
 	schema := fmt.Sprintf("shadow_migration_%d", time.Now().UnixNano())
-	if _, err = db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE SCHEMA "+schema)))
 	defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
 	q := u.Query()
 	q.Set("search_path", schema)
@@ -45,25 +43,17 @@ func TestPlatformShadowConsumersMigrationPostgres(t *testing.T) {
 	testkit.NoErr(t, err)
 	good := `{"consumer_id":"dns-server:cell-test:dns-a","artifact_kind":"dns_answer_bundle","scope_key":"authority-cell:cell-test"}`
 	insert := `INSERT INTO fugue_platform_shadow_consumers(consumer_id,artifact_kind,scope_key,body) VALUES('dns-server:cell-test:dns-a','dns_answer_bundle','authority-cell:cell-test',$1)`
-	if _, err = scopedDB.Exec(insert, good); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(scopedDB.Exec(insert, good)))
 	// Hold an unrelated serving writer open throughout migration.
-	if _, err = db.Exec("CREATE TABLE " + schema + ".serving (id int primary key, value text)"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE TABLE "+schema+".serving (id int primary key, value text)")))
 	tx, err := db.Begin()
 	testkit.NoErr(t, err)
 	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO " + schema + ".serving VALUES(1,'retained')"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec("INSERT INTO "+schema+".serving VALUES(1,'retained')")))
 	busy, err := scopedDB.Begin()
 	testkit.NoErr(t, err)
 	defer busy.Rollback()
-	if _, err = busy.Exec(`LOCK TABLE fugue_platform_shadow_consumers IN ACCESS SHARE MODE`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(busy.Exec(`LOCK TABLE fugue_platform_shadow_consumers IN ACCESS SHARE MODE`)))
 	started := time.Now()
 	if err = MigratePlatformShadowConsumers(context.Background(), scoped); err == nil || time.Since(started) > 2*time.Second {
 		t.Fatal("busy shadow table did not refuse bounded migration", err)
@@ -77,15 +67,9 @@ func TestPlatformShadowConsumersMigrationPostgres(t *testing.T) {
 	if err = scopedDB.QueryRow(`SELECT body=$1::jsonb FROM fugue_platform_shadow_consumers`, good).Scan(&retained); err != nil || !retained {
 		t.Fatal("migration changed existing DNS observation", err)
 	}
-	if _, err = scopedDB.Exec(insert, good); err == nil {
-		t.Fatal("duplicate slot accepted")
-	}
-	if _, err = scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET body=$1`, strings.Replace(good, "dns-a", "foreign", 1)); err == nil {
-		t.Fatal("foreign identity accepted")
-	}
-	if _, err = scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET body=$1`, strings.TrimSuffix(good, "}")+`,"oversized":"`+strings.Repeat("x", 65536)+`"}`); err == nil {
-		t.Fatal("unbounded observation accepted")
-	}
+	testkit.WantErr(t, testkit.Err(scopedDB.Exec(insert, good)), "duplicate slot accepted")
+	testkit.WantErr(t, testkit.Err(scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET body=$1`, strings.Replace(good, "dns-a", "foreign", 1))), "foreign identity accepted")
+	testkit.WantErr(t, testkit.Err(scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET body=$1`, strings.TrimSuffix(good, "}")+`,"oversized":"`+strings.Repeat("x", 65536)+`"}`)), "unbounded observation accepted")
 	for _, kind := range []string{"edge_route_bundle", "caddy_route_config"} {
 		for _, scope := range []string{"global", "authority-cell:cell-test"} {
 			_, err = scopedDB.Exec(`INSERT INTO fugue_platform_shadow_consumers(consumer_id,artifact_kind,scope_key,body)
@@ -93,12 +77,8 @@ func TestPlatformShadowConsumersMigrationPostgres(t *testing.T) {
 			testkit.Require(t, err == nil, "edge slot refused", kind, scope, err)
 		}
 	}
-	if err = MigratePlatformShadowConsumers(context.Background(), scoped); err != nil {
-		t.Fatal("repeat migration with edge slots failed", err)
-	}
-	if _, err = scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET scope_key='global',body=jsonb_set(body,'{scope_key}','"global"') WHERE artifact_kind='dns_answer_bundle'`); err == nil {
-		t.Fatal("global DNS shadow accepted")
-	}
+	testkit.NoErr(t, MigratePlatformShadowConsumers(context.Background(), scoped), "repeat migration with edge slots failed")
+	testkit.WantErr(t, testkit.Err(scopedDB.Exec(`UPDATE fugue_platform_shadow_consumers SET scope_key='global',body=jsonb_set(body,'{scope_key}','"global"') WHERE artifact_kind='dns_answer_bundle'`)), "global DNS shadow accepted")
 	var value string
 	if err = scopedDB.QueryRow(`SELECT value FROM serving WHERE id=1`).Scan(&value); err != nil || value != "retained" {
 		t.Fatal("serving write changed", err)

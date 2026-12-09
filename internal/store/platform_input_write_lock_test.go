@@ -13,9 +13,7 @@ import (
 
 func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	s, _, _ := inputActivationFixture(t, 1)
-	if _, err := s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}})))
 	insertTaskConfigurationLKG(t, s, "activation-root")
 	lkg, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
 	testkit.Require(t, !(err != nil || lkg == nil), lkg, err)
@@ -25,28 +23,22 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	artifact.ID, artifact.Generation, artifact.ScopeKey = "other-root", "other-root", "other-scope"
 	artifact, err = platformsafety.SignPlatformArtifact(artifact, s.platformArtifactSigningKeyring())
 	mustNoErr(t, err)
-	if _, err := pgInsertPlatformArtifact(t.Context(), s.db, artifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifact(t.Context(), s.db, artifact)))
 	otherLKG.ID, otherLKG.ScopeKey = "other-lkg", "other-scope"
 	otherLKG.ArtifactID, otherLKG.Generation = artifact.ID, artifact.Generation
 	otherLKG.ArtifactProvenance, otherLKG.ContentHash = artifact.Provenance, artifact.ContentHash
 	otherLKG, err = platformsafety.SignPlatformLKGSnapshot(otherLKG, s.platformArtifactSigningKeyring())
 	mustNoErr(t, err)
-	if _, err := pgUpsertPlatformLKGSnapshot(t.Context(), s.db, otherLKG); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(t.Context(), s.db, otherLKG)))
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	prepare := func(scope string) (*compilerInputActivationProof, []compilerInputPinBinding) {
 		t.Helper()
 		lkg, err := s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, scope)
 		testkit.Require(t, !(err != nil || lkg == nil), lkg, err)
-		proof, err := s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, []PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: scope, LKG: lkg}})
-		mustNoErr(t, err)
+		proof := testkit.Must(s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, []PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: scope, LKG: lkg}}))(t)
 		proof.lkgReadOnly = false // Exercise publication admission, not a reader.
-		proof, pins, err := s.prepareCompilerInputActivationPins(ctx, proof)
-		mustNoErr(t, err)
+		proof, pins := testkit.Must2(s.prepareCompilerInputActivationPins(ctx, proof))(t)
 		return proof, pins
 	}
 	first, pins := prepare("global")
@@ -76,12 +68,10 @@ func TestPlatformInputPostgresLKGWriterLocksExactPresentSelector(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if err := s.withPreparedCompilerInputActivation(ctx, other, otherPins, func(ctx context.Context, tx *sql.Tx) error {
+	testkit.NoErr(t, s.withPreparedCompilerInputActivation(ctx, other, otherPins, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE fugue_platform_lkg_snapshots SET updated_at=now() WHERE scope_key='other-scope'`)
 		return err
-	}); err != nil {
-		t.Fatal("unrelated LKG writer serialized behind publication", err)
-	}
+	}), "unrelated LKG writer serialized behind publication")
 	for _, query := range []string{
 		`SELECT id FROM fugue_platform_lkg_snapshots WHERE scope_key='global' FOR SHARE`,
 		`UPDATE fugue_platform_lkg_snapshots SET updated_at=now() WHERE scope_key='global'`,

@@ -30,9 +30,7 @@ func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T
 		t.Fatal("wrong chunk accepted", err)
 	}
 	tail := archive[SourceUploadChunkSize:]
-	if _, err = s.PutSourceUploadChunk(v.ID, 1, fmt.Sprintf("%x", sha256.Sum256(tail)), tail); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.PutSourceUploadChunk(v.ID, 1, fmt.Sprintf("%x", sha256.Sum256(tail)), tail)))
 	v, err = s.CompleteSourceUploadSession(v.ID)
 	mustNoErr(t, err)
 	var wg sync.WaitGroup

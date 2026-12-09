@@ -50,7 +50,6 @@ func readFunctionSource(t *testing.T, path, signature string) string {
 
 func readTextFile(t *testing.T, path string) string {
 	t.Helper()
-	body, err := os.ReadFile(path)
-	testkit.NoErr(t, err)
+	body := testkit.Must(os.ReadFile(path))(t)
 	return string(body)
 }

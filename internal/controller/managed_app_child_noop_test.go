@@ -41,13 +41,9 @@ func TestManagedAppChildAuditSkipsUnchangedWritesAtFleetScale(t *testing.T) {
 		}
 		mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
 	}
-	if patches.Load() != 0 || gets.Load() != 2*appCount {
-		t.Fatalf("GET=%d PATCH=%d", gets.Load(), patches.Load())
-	}
+	testkit.Requiref(t, !(patches.Load() != 0 || gets.Load() != 2*appCount), "GET=%d PATCH=%d", gets.Load(), patches.Load())
 	for _, proof := range []string{"apply_skipped_noop[apps/v1/Deployment]=276", "apply_skipped_noop[v1/Service]=276", "replace_spec_skipped_noop[apps/v1/Deployment]=276"} {
-		if !strings.Contains(stats.summary(), proof) {
-			t.Fatalf("missing %s from %s", proof, stats.summary())
-		}
+		testkit.Requiref(t, strings.Contains(stats.summary(), proof), "missing %s from %s", proof, stats.summary())
 	}
 }
 
@@ -98,16 +94,12 @@ func TestManagedAppChildAuditRepairsDriftAndDoesNotSuppressOwnership(t *testing.
 			c := &kubeClient{baseURL: server.URL, client: server.Client()}
 			ctx := withManagedAppWriteObservation(context.Background(), &kubeWriteStats{})
 			mustNoErr(t, c.applyObject(ctx, wanted, nil))
-			if patched.Load() != 1 {
-				t.Fatalf("drift did not produce an apply: PATCH=%d", patched.Load())
-			}
+			testkit.Requiref(t, patched.Load() == 1, "drift did not produce an apply: PATCH=%d", patched.Load())
 			if tc.deployment {
 				// Our simulated admission retained the drift after SSA. The
 				// existing full-spec repair must continue to run.
 				mustNoErr(t, c.replaceObjectSpec(ctx, wanted))
-				if patched.Load() != 2 {
-					t.Fatalf("drift persisted after apply: PATCH=%d", patched.Load())
-				}
+				testkit.Requiref(t, patched.Load() == 2, "drift persisted after apply: PATCH=%d", patched.Load())
 			}
 		})
 	}
@@ -118,10 +110,7 @@ func managedAppChildFixture(deployment bool) (wanted, live map[string]any) {
 	object := map[string]any{
 		"apiVersion": "v1", "kind": "Service",
 		"metadata": map[string]any{"name": "sample", "namespace": "sandbox", "labels": map[string]any{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}},
-		"spec": map[string]any{
-			"selector": selector,
-			"ports":    []any{map[string]any{"name": "sample", "port": 8000, "targetPort": 8000, "protocol": "TCP"}},
-		},
+		"spec":     map[string]any{"selector": selector, "ports": []any{map[string]any{"name": "sample", "port": 8000, "targetPort": 8000, "protocol": "TCP"}}},
 	}
 	if deployment {
 		object["apiVersion"], object["kind"] = "apps/v1", "Deployment"
@@ -143,10 +132,7 @@ func managedAppChildFixture(deployment bool) (wanted, live map[string]any) {
 	live = normalizeKubeMap(object)
 	meta := objectMapField(live, "metadata")
 	meta["uid"], meta["resourceVersion"] = "sample-uid", "123"
-	meta["managedFields"] = []any{map[string]any{
-		"manager": runtime.FugueLabelManagedByValue, "operation": "Apply",
-		"fieldsV1": map[string]any{"f:spec": map[string]any{}},
-	}}
+	meta["managedFields"] = []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:spec": map[string]any{}}}}
 	spec := objectMapField(live, "spec")
 	if !deployment {
 		spec["clusterIP"], spec["clusterIPs"], spec["ipFamilies"], spec["ipFamilyPolicy"] = "10.0.0.1", []any{"10.0.0.1"}, []any{"IPv4"}, "SingleStack"
@@ -181,11 +167,7 @@ func TestManagedAppDeploymentReadinessProbeInitialDelayZeroIsNoop(t *testing.T) 
 		"timeoutSeconds":      1,
 		"failureThreshold":    30,
 	}
-	wContainer["lifecycle"] = map[string]any{
-		"preStop": map[string]any{
-			"httpGet": map[string]any{"path": "/drain/prestop", "port": 19090, "scheme": "HTTP"},
-		},
-	}
+	wContainer["lifecycle"] = map[string]any{"preStop": map[string]any{"httpGet": map[string]any{"path": "/drain/prestop", "port": 19090, "scheme": "HTTP"}}}
 	// Kubernetes API server omits initialDelaySeconds: 0 and defaults successThreshold: 1.
 	lContainer := mapSlice(nestedObjectValue(live, "spec", "template", "spec", "containers"))[0]
 	lContainer["readinessProbe"] = map[string]any{
@@ -195,11 +177,7 @@ func TestManagedAppDeploymentReadinessProbeInitialDelayZeroIsNoop(t *testing.T) 
 		"successThreshold": float64(1),
 		"failureThreshold": float64(30),
 	}
-	lContainer["lifecycle"] = map[string]any{
-		"preStop": map[string]any{
-			"httpGet": map[string]any{"path": "/drain/prestop", "port": float64(19090), "scheme": "HTTP"},
-		},
-	}
+	lContainer["lifecycle"] = map[string]any{"preStop": map[string]any{"httpGet": map[string]any{"path": "/drain/prestop", "port": float64(19090), "scheme": "HTTP"}}}
 	testkit.Require(t, managedAppChildApplyAlreadyDone(live, wanted), "expected deployment with readinessProbe initialDelaySeconds=0 to match live API-defaulted object")
 }
 
@@ -211,11 +189,7 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 			"uid":             "uid-" + name,
 			"resourceVersion": "10",
 			"labels":          labels,
-			"managedFields": []any{map[string]any{
-				"manager":   runtime.FugueLabelManagedByValue,
-				"operation": "Apply",
-				"fieldsV1":  map[string]any{ownedField: map[string]any{}},
-			}},
+			"managedFields":   []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{ownedField: map[string]any{}}}},
 		}
 		if ns != "" {
 			m["namespace"] = ns
@@ -230,22 +204,15 @@ func TestManagedAppExtendedChildKindsNoopAndDrift(t *testing.T) {
 		drift   func(map[string]any)
 	}{
 		{
-			name: "Namespace",
-			desired: map[string]any{
-				"apiVersion": "v1", "kind": "Namespace",
-				"metadata": map[string]any{"name": "fg-tenant-x"},
-			},
+			name:    "Namespace",
+			desired: map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "fg-tenant-x"}},
 			live: map[string]any{
 				"apiVersion": "v1", "kind": "Namespace",
 				"metadata": map[string]any{
 					"name":            "fg-tenant-x",
 					"uid":             "uid-ns",
 					"resourceVersion": "5",
-					"managedFields": []any{map[string]any{
-						"manager":   runtime.FugueLabelManagedByValue,
-						"operation": "Apply",
-						"fieldsV1":  map[string]any{"f:metadata": map[string]any{}},
-					}},
+					"managedFields":   []any{map[string]any{"manager": runtime.FugueLabelManagedByValue, "operation": "Apply", "fieldsV1": map[string]any{"f:metadata": map[string]any{}}}},
 				},
 			},
 			drift: func(l map[string]any) {

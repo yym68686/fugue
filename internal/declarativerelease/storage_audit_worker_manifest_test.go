@@ -10,10 +10,8 @@ import (
 )
 
 func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/storage-audit-worker/resources.json")
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/storage-audit-worker/resources.json"))(t)
+	set := testkit.Must(DecodeResourceSet(bytes.NewReader(raw)))(t)
 	testkit.Require(t, !(len(set.Items) != 1 || set.Items[0]["kind"] != "Deployment"), "storage audit deploy must not install additional resources or privileges")
 	template := apiTLSObject(t, apiTLSObject(t, set.Items[0], "spec"), "template")
 	pod := apiTLSObject(t, template, "spec")
@@ -29,8 +27,7 @@ func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
 	sec := apiTLSObject(t, container, "securityContext")
 	testkit.Require(t, !(sec["allowPrivilegeEscalation"] != false || sec["readOnlyRootFilesystem"] != true), "storage audit must be non-privileged with a read-only root")
 
-	raw, err = os.ReadFile("../../deploy/environments/production/observability/scrape-policy.json")
-	mustNoErr(t, err)
+	raw = testkit.Must(os.ReadFile("../../deploy/environments/production/observability/scrape-policy.json"))(t)
 	var policy struct {
 		Jobs []struct {
 			Job    string `json:"job_name"`

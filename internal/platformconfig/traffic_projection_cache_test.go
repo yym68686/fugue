@@ -17,8 +17,7 @@ func cachedProjectionFixture(t testing.TB) (model.PlatformArtifact, model.Platfo
 	for i := 0; i < 32; i++ {
 		req.Policy.TrafficRolloutCohorts = append(req.Policy.TrafficRolloutCohorts, TrafficRolloutCohort{ID: fmt.Sprintf("cohort-%s%d", strings.Repeat("a", 80), i), EdgeGroupIDs: []string{"cell-a"}})
 	}
-	out, err := Compile(req)
-	mustNoErr(t, err)
+	out := testkit.Must(Compile(req))(t)
 	parent, child := out.ReleaseArtifact, out.RouteArtifact
 	// Exercise the same generic JSON tree returned by PostgreSQL.
 	raw, _ := json.Marshal(child.Content)

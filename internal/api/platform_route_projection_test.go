@@ -118,8 +118,7 @@ func TestInvalidRouteLKGDoesNotFallBackToBusinessProjection(t *testing.T) {
 	_, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
 	testkit.Require(t, !(err == nil || !found), "invalid LKG was treated as absence of configuration")
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
-	mustNoErr(t, err)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute))(t)
 	mustJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil, http.StatusServiceUnavailable)
 }
 

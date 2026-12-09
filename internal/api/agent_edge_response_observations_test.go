@@ -32,11 +32,8 @@ func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t 
 			if response.Code != code {
 				t.Fatal(response.Code, response.Body.String())
 			}
-			if code == 503 && (!strings.Contains(response.Body.String(), errAgentEdgeUnavailable.Error()) || strings.Contains(response.Body.String(), "private")) {
-				t.Fatal("public error contract changed or private diagnostic leaked", response.Body.String())
-			}
-			value, err := f.s.OperationSnapshot(context.Background())
-			mustNoErr(t, err)
+			testkit.Require(t, !(code == 503 && (!strings.Contains(response.Body.String(), errAgentEdgeUnavailable.Error()) || strings.Contains(response.Body.String(), "private"))), "public error contract changed or private diagnostic leaked", response.Body.String())
+			value := testkit.Must(f.s.OperationSnapshot(context.Background()))(t)
 			raw, _ := json.Marshal(value)
 			var snapshot struct {
 				Stages []struct {

@@ -21,9 +21,7 @@ func TestKeepBackupRunLeaseGivesUpBeforeRecoveryOnDatabaseOutage(t *testing.T) {
 	kept := keepBackupRunLease(ctx, started, ttl, period, func(renewCtx context.Context, _ time.Time) error {
 		renewed = true
 		deadline, ok := renewCtx.Deadline()
-		if !ok || !deadline.Equal(started.Add(ttl-period)) {
-			t.Errorf("renewal deadline = %v, want %v", deadline, started.Add(ttl-period))
-		}
+		testkit.Checkf(t, !(!ok || !deadline.Equal(started.Add(ttl-period))), "renewal deadline = %v, want %v", deadline, started.Add(ttl-period))
 		<-renewCtx.Done()
 		return renewCtx.Err()
 	})
@@ -70,9 +68,7 @@ func TestKeepBackupRunLeaseRetriesTransientFailureAndStopsOnConflict(t *testing.
 		default:
 			// The test context expires first, so canceling it is handled as a
 			// clean stop until the DB takes the claim away explicitly.
-			if confirmedAt.IsZero() || renewCtx.Err() != nil {
-				t.Errorf("renewal was not retried within the execution context")
-			}
+			testkit.Checkf(t, !(confirmedAt.IsZero() || renewCtx.Err() != nil), "renewal was not retried within the execution context")
 			return storecontract.ErrConflict
 		}
 	})

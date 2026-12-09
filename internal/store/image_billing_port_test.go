@@ -15,10 +15,7 @@ func TestImageStorageBillingCommitIsTenantBound(t *testing.T) {
 	var ownerAppID string
 	for _, tenant := range []model.Tenant{owner, other} {
 		project := mustCreateProject(t, s, tenant.ID, "storage measurement", "")
-		app, err := s.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{
-			Image: "registry.example/fixture:stable", Replicas: 1,
-		})
-		mustNoErr(t, err)
+		app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Image: "registry.example/fixture:stable", Replicas: 1}))(t)
 		if tenant.ID == owner.ID {
 			ownerAppID = app.ID
 		}
@@ -29,13 +26,11 @@ func TestImageStorageBillingCommitIsTenantBound(t *testing.T) {
 	if _, ok := any(repo).(*Store); ok {
 		t.Fatal("image billing port exposes the unrestricted Store")
 	}
-	apps, err := repo.Apps()
-	mustNoErr(t, err)
+	apps := testkit.Must(repo.Apps())(t)
 	testkit.Requiref(t, !(len(apps) != 1 || apps[0].ID != ownerAppID), "expected only the billed tenant's app, got %#v", apps)
 	mustNoErr(t, repo.CommitStorage(3))
 	for tenant, want := range map[string]int64{owner.ID: 3, other.ID: 0} {
-		summary, err := s.GetTenantBillingSummary(tenant)
-		mustNoErr(t, err)
+		summary := testkit.Must(s.GetTenantBillingSummary(tenant))(t)
 		if got := summary.ManagedCommitted.StorageGibibytes; got != want {
 			t.Fatalf("tenant storage = %d GiB, want %d GiB", got, want)
 		}

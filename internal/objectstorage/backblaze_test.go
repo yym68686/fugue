@@ -41,9 +41,7 @@ func TestAuthorizeB2RefusesRestrictedKeysAndUnsafeEndpoints(t *testing.T) {
 				testkit.Check(t, !(!ok || id != tc.id || secret != "synthetic-secret"), "expected only fixed-endpoint Basic auth")
 				return b2Response(200, strings.Replace(b2AuthFixture, tc.source, tc.replacement, 1))
 			})
-			if _, err := AuthorizeB2(ctx, tc.id, "synthetic-secret", mock); err == nil {
-				t.Fatal("unsafe authorization accepted")
-			}
+			testkit.WantErr(t, testkit.Err(AuthorizeB2(ctx, tc.id, "synthetic-secret", mock)), "unsafe authorization accepted")
 		})
 	}
 }
@@ -66,17 +64,13 @@ func TestB2ManagedBucketAndScopedKeyLifecycle(t *testing.T) {
 		testkit.Require(t, json.NewDecoder(r.Body).Decode(&input) == nil, "invalid Native API request")
 		switch strings.TrimPrefix(r.URL.Path, "/b2api/v4/") {
 		case "b2_list_buckets":
-			if input["accountId"] != "012345abcdef" || input["bucketName"] != name {
-				t.Error("not scoped to named bucket")
-			}
+			testkit.Check(t, !(input["accountId"] != "012345abcdef" || input["bucketName"] != name), "not scoped to named bucket")
 			if exists {
 				return b2Response(200, `{"buckets":[`+bucket+`]}`)
 			}
 			return b2Response(200, `{"buckets":[]}`)
 		case "b2_create_bucket":
-			if input["bucketType"] != "allPrivate" || !reflect.DeepEqual(input["bucketInfo"], map[string]any{"fuguebucket": name}) {
-				t.Error("bucket was not created private and marked")
-			}
+			testkit.Check(t, !(input["bucketType"] != "allPrivate" || !reflect.DeepEqual(input["bucketInfo"], map[string]any{"fuguebucket": name})), "bucket was not created private and marked")
 			exists = true
 			return b2Response(200, bucket)
 		case "b2_list_keys":
@@ -92,14 +86,10 @@ func TestB2ManagedBucketAndScopedKeyLifecycle(t *testing.T) {
 			removed = append(removed, input["applicationKeyId"].(string))
 			return b2Response(200, `{}`)
 		case "b2_create_key":
-			if !reflect.DeepEqual(input["bucketIds"], []any{"exact-bucket-id"}) || !reflect.DeepEqual(input["capabilities"], []any{"listBuckets", "listFiles", "readFiles"}) {
-				t.Error("grant exceeded requested scope")
-			}
+			testkit.Check(t, !(!reflect.DeepEqual(input["bucketIds"], []any{"exact-bucket-id"}) || !reflect.DeepEqual(input["capabilities"], []any{"listBuckets", "listFiles", "readFiles"})), "grant exceeded requested scope")
 			return b2Response(200, `{"applicationKeyId":"`+keyID+`","applicationKey":"synthetic-raw-key","keyName":"`+b2GrantName(grant)+`","bucketIds":["exact-bucket-id"]}`)
 		case "b2_delete_bucket":
-			if input["bucketId"] != "exact-bucket-id" {
-				t.Error("unbound deletion")
-			}
+			testkit.Check(t, input["bucketId"] == "exact-bucket-id", "unbound deletion")
 			exists = false
 			return b2Response(200, `{}`)
 		}

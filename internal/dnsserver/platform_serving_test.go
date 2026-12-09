@@ -46,8 +46,7 @@ func TestDNSArtifactAnswersRecheckQuorumExpiryAndZoneOwnership(t *testing.T) {
 	}
 	p := dnsServingPayload{Plan: &plan, Queries: views, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy, DNSAuthorities: authorities, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
 	before, _ := json.Marshal([]any{views, plan, facts})
-	st, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{GenerationSequence: 12}}}, p, "route", "dns-a", "edge-group-a", facts, now)
-	mustNoErr(t, err)
+	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{GenerationSequence: 12}}}, p, "route", "dns-a", "edge-group-a", facts, now))(t)
 	for _, tc := range []struct {
 		name           string
 		kind           uint16
@@ -82,8 +81,7 @@ func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *te
 		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
 	}}
-	st, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", facts, now)
-	mustNoErr(t, err)
+	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", facts, now))(t)
 	query := func(name string) *dns.Msg {
 		req := new(dns.Msg)
 		req.SetQuestion(name, dns.TypeA)
@@ -92,8 +90,7 @@ func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *te
 	if got := query("target.example.test."); got.Rcode != dns.RcodeSuccess || len(got.Answer) == 0 {
 		t.Fatal("fresh dynamic record lost its answer")
 	}
-	st, err = buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", nil, now)
-	mustNoErr(t, err)
+	st = testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", nil, now))(t)
 	if got := query("target.example.test."); got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 {
 		t.Fatal("temporary proof loss became an empty positive answer", got)
 	}
@@ -121,8 +118,7 @@ func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testin
 	for i := range facts {
 		facts[i].Proof.ValidUntil = now.Add(2 * time.Minute)
 	}
-	fresh, err := buildDNSServingState(old.record, payload, old.routeID, old.record.NodeID, old.record.GroupID, facts, now)
-	mustNoErr(t, err)
+	fresh := testkit.Must(buildDNSServingState(old.record, payload, old.routeID, old.record.NodeID, old.record.GroupID, facts, now))(t)
 	testkit.Require(t, dnsServingCanSkipProbeSweep(fresh, now), "a complete, sufficiently fresh proof window was needlessly reprobed")
 	fresh.checkedAt = now.Add(time.Second)
 	testkit.Require(t, !dnsServingCanSkipProbeSweep(fresh, now), "a future observation suppressed a new probe")
@@ -131,8 +127,7 @@ func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testin
 func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
 	parent, previous := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
-	payload, routeID, err := s.verifyDNSServingRelease(parent, previous)
-	mustNoErr(t, err)
+	payload, routeID := testkit.Must2(s.verifyDNSServingRelease(parent, previous))(t)
 	old := &dnsServingState{record: dnsServingCheckpoint{Parent: parent, Candidate: previous, AppliedAt: time.Now()}, payload: payload, routeID: routeID}
 	next := previous
 	next.Release.ID = "next-release"
@@ -696,7 +691,6 @@ func TestNeutralDNSRejectsForeignIdentityBeforeFetchingOrChangingState(t *testin
 }
 func mustDNSJSON(t *testing.T, v any) []byte {
 	t.Helper()
-	b, err := json.Marshal(v)
-	mustNoErr(t, err)
+	b := testkit.Must(json.Marshal(v))(t)
 	return b
 }

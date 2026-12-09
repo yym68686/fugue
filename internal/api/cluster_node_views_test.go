@@ -49,26 +49,12 @@ func TestBuildClusterNodePolicyViewReportsDedicatedModeDrift(t *testing.T) {
 			runtimepkg.EdgeRoleLabelKey:       runtimepkg.NodeRoleLabelValue,
 			runtimepkg.DNSRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
 		},
-		taints: []kubeNodeTaint{{
-			Key:    runtimepkg.DedicatedTaintKey,
-			Value:  runtimepkg.DedicatedEdgeValue,
-			Effect: "NoSchedule",
-		}},
+		taints: []kubeNodeTaint{{Key: runtimepkg.DedicatedTaintKey, Value: runtimepkg.DedicatedEdgeValue, Effect: "NoSchedule"}},
 		node: model.ClusterNode{
-			Conditions: map[string]model.ClusterNodeCondition{
-				clusterNodeConditionReady: {Status: "true"},
-				clusterNodeConditionDisk:  {Status: "false"},
-			},
+			Conditions: map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}, clusterNodeConditionDisk: {Status: "false"}},
 		},
 	}
-	machine := model.Machine{
-		ID: "machine_mixed_edge",
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: true,
-			AllowEdge:       true,
-			AllowDNS:        true,
-		},
-	}
+	machine := model.Machine{ID: "machine_mixed_edge", Policy: model.MachinePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true}}
 
 	policy := buildClusterNodePolicyView(snapshot, &machine, nil)
 	testkit.Require(t, policy != nil, "expected cluster node policy")
@@ -95,14 +81,7 @@ func TestBuildClusterNodePolicyViewSavedEdgePolicyOverridesRuntimeIdentityFallba
 		PoolMode:        model.RuntimePoolModeDedicated,
 		ClusterNodeName: "edge-1",
 	}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		RuntimeID: runtimeObj.ID,
-		Policy: model.MachinePolicy{
-			AllowAppRuntime: false,
-			AllowEdge:       true,
-		},
-	}
+	machine := model.Machine{ID: "machine_edge", RuntimeID: runtimeObj.ID, Policy: model.MachinePolicy{AllowAppRuntime: false, AllowEdge: true}}
 
 	policy := buildClusterNodePolicyView(snapshot, &machine, &runtimeObj)
 	testkit.Require(t, policy != nil, "expected cluster node policy")

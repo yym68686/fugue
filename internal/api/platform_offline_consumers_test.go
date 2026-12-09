@@ -17,14 +17,11 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	create := func(kind, scope, generation string, value any) model.PlatformArtifact {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		var content map[string]any
 		mustNoErr(t, json.Unmarshal(raw, &content))
-		artifact, err := server.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-		mustNoErr(t, err)
-		artifact, err = server.store.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "isolated-fixture", Pass: true}})
-		mustNoErr(t, err)
+		artifact := testkit.Must(server.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content}))(t)
+		artifact = testkit.Must(server.store.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "isolated-fixture", Pass: true}}))(t)
 		return artifact
 	}
 	policy, consumers, dns := pinnedDNSFixture()
@@ -114,8 +111,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		selected, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
 		testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(selected.EdgeNodes, inventory.EdgeNodes[1:]) || !reflect.DeepEqual(selected.HostedRouteTLSOnly, inventory.EdgeNodes[:1]) || !reflect.DeepEqual(selected.DNSNodes, inventory.DNSNodes)), "hosted-only registration changed DNS or ordinary Worker membership: %+v, %v", selected, err)
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindEdgeRankingPolicy} {
-			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", Revision: 1, PreparedAt: at, Topology: selected})
-			mustNoErr(t, err)
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", Revision: 1, PreparedAt: at, Topology: selected}))(t)
 			var marked int
 			for _, member := range set.Consumers {
 				if member.HostedRouteTLSOnly {
@@ -142,9 +138,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		bad.Probes = append(append([]platformconfig.DNSReadinessProbe(nil), plan.Probes...), platformconfig.DNSReadinessProbe{EdgeID: hold.EdgeID, Address: hold.PublicIPv4 + ":443"})
 		unsafeDNS := create(model.PlatformArtifactKindDNSAnswerBundle, "global", "retained-unsafe-dns", map[string]any{"readiness_plan": bad})
 		candidate.Content = map[string]any{"artifact_ids": []any{unsafeDNS.ID}, "artifact_kinds": []any{model.PlatformArtifactKindDNSAnswerBundle}}
-		if _, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory); err == nil {
-			t.Fatal("route/TLS flag re-enabled a held DNS probe")
-		}
+		testkit.WantErr(t, testkit.Err(server.applyGlobalOfflineConsumerIntent(candidate, inventory)), "route/TLS flag re-enabled a held DNS probe")
 	})
 	t.Run("replacement expectation comes from pinned recovered source", func(t *testing.T) {
 		at := time.Now().UTC()
@@ -166,17 +160,14 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		newParent.Content = map[string]any{"artifact_ids": []any{child.ID}, "artifact_kinds": []any{model.PlatformArtifactKindDNSAnswerBundle}}
 		newParent.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash,
 			platformproducer.StaticIntentIDMetadata: intent.ID, platformproducer.StaticIntentDigestMetadata: intent.ContentHash, platformproducer.PolicyReleaseMetadata: newRelease.ID}
-		if _, err := server.applyGlobalOfflineConsumerIntent(newParent, topology); err == nil {
-			t.Fatal("DNS included the replacement before signed recovery")
-		}
+		testkit.WantErr(t, testkit.Err(server.applyGlobalOfflineConsumerIntent(newParent, topology)), "DNS included the replacement before signed recovery")
 		proof := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Minute), Successes: 3, Admitted: true}
 		raw, _ := json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{proof}})
 		newParent.Metadata[platformproducer.OfflineRecoveryMetadata] = string(raw)
 		selected, err := server.applyGlobalOfflineConsumerIntent(newParent, topology)
 		testkit.Require(t, !(err != nil || len(selected.EdgeNodes) != 2 || len(selected.WorkerEnrollments) != 1 || selected.WorkerEnrollments[hold.EdgeID] != hold.WorkerEnrollment.ID), "published topology lost exact replacement identity", selected, err)
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
-			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", PreparedAt: at, Topology: selected})
-			mustNoErr(t, err)
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", PreparedAt: at, Topology: selected}))(t)
 			legacy := platformcontrol.ProjectExpectedConsumerSetToTopology(set, topology)
 			current := platformcontrol.ProjectExpectedConsumerSetToTopology(set, selected)
 			testkit.Require(t, !(legacy.RequiredCardinality != 1 || current.RequiredCardinality != 2 || !reflect.DeepEqual(current.Consumers, platformcontrol.ProjectExpectedConsumerOwners(set).Consumers)), "convergence projection must retain the pinned Worker enrollment", kind, legacy.Consumers, current.Consumers)

@@ -30,19 +30,15 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 	ctx := t.Context()
 	mustNoErr(t, s.ensureDatabaseReady())
 	for _, statement := range []string{schemamigrate.CompilerInputLifecycleSQL, schemamigrate.CompilerInputZeroTempSQL, schemamigrate.PlatformQualityEvidenceRetentionSQL} {
-		if _, err := s.db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, statement)))
 	}
 	now := time.Now().UTC()
 	digest := func(n string) string { return "sha256:" + strings.Repeat(n, 64) }
 	seedExpired := func(key string) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
   (content_hash, evidence, size_bytes, created_at, expires_at) VALUES ($1, $2, 1, $3, $4)`,
-			key, []byte("a"), now.Add(-2*time.Hour), now.Add(-time.Hour)); err != nil {
-			t.Fatal(err)
-		}
+			key, []byte("a"), now.Add(-2*time.Hour), now.Add(-time.Hour))))
 	}
 	assertPresent := func(key string, want bool) {
 		t.Helper()
@@ -59,9 +55,7 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 	createRole := func(prefix string) string {
 		t.Helper()
 		role := quotePostgresIntegrationIdentifier(t, model.NewID(prefix))
-		if _, err := db.ExecContext(ctx, `CREATE ROLE `+role+` NOLOGIN`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `CREATE ROLE `+role+` NOLOGIN`)))
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -72,28 +66,18 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 		return role
 	}
 	workerRole := createRole("quality_worker_test")
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(`
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, fmt.Sprintf(`
 GRANT USAGE ON SCHEMA fugue_observation_maintenance TO %[1]s;
 GRANT SELECT ON fugue_observation_maintenance.quality_evidence_worker_progress TO %[1]s;
-GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v1() TO %[1]s;`, workerRole)); err != nil {
-		t.Fatal(err)
-	}
+GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v1() TO %[1]s;`, workerRole))))
 	worker, err := s.db.Conn(ctx)
 	mustNoErr(t, err)
 	defer worker.Close()
-	if _, err := worker.ExecContext(ctx, `SET ROLE `+workerRole); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(worker.ExecContext(ctx, `SET ROLE `+workerRole)))
 	defer worker.ExecContext(ctx, `RESET ROLE`)
-	if _, err := worker.ExecContext(ctx, `SELECT evidence FROM fugue_platform_quality_evidence`); err == nil {
-		t.Fatal("retention role could read raw evidence")
-	}
-	if _, err := worker.ExecContext(ctx, `SELECT key FROM fugue_meta`); err == nil {
-		t.Fatal("retention role could read shared metadata")
-	}
-	if _, err := worker.ExecContext(ctx, `UPDATE fugue_observation_maintenance.quality_evidence_progress SET total_deleted=0`); err == nil {
-		t.Fatal("retention role could forge durable progress")
-	}
+	testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, `SELECT evidence FROM fugue_platform_quality_evidence`)), "retention role could read raw evidence")
+	testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, `SELECT key FROM fugue_meta`)), "retention role could read shared metadata")
+	testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, `UPDATE fugue_observation_maintenance.quality_evidence_progress SET total_deleted=0`)), "retention role could forge durable progress")
 	report, err := observationstorage.ReadQualityEvidenceRetentionProgress(ctx, worker)
 	testkit.Requiref(t, !(err != nil || report.Owner != "api" || report.CompletedPasses != 0 || !report.CompletedAt.IsZero()), "standby report: %+v, %v", report, err)
 	queryPass := func(db interface {
@@ -109,20 +93,16 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 	queryPass(worker, "standby", 0)
 	assertPresent(digest("a"), true)
 	for range 2 {
-		if _, err := s.db.ExecContext(ctx, schemamigrate.PlatformQualityEvidenceRetentionActivateSQL); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, schemamigrate.PlatformQualityEvidenceRetentionActivateSQL)))
 	}
 	seedExpired(digest("b"))
 	legacy, err := s.db.Conn(ctx)
 	mustNoErr(t, err)
 	defer legacy.Close()
 	legacyRole := createRole("quality_api_test")
-	if _, err := legacy.ExecContext(ctx, fmt.Sprintf(`
+	testkit.NoErr(t, testkit.Err(legacy.ExecContext(ctx, fmt.Sprintf(`
 GRANT SELECT, DELETE ON public.fugue_platform_quality_evidence TO %[1]s;
-SET ROLE %[1]s;`, legacyRole)); err != nil {
-		t.Fatal(err)
-	}
+SET ROLE %[1]s;`, legacyRole))))
 	defer legacy.ExecContext(ctx, `RESET ROLE`)
 	if _, err := legacy.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b")); err == nil ||
 		!strings.Contains(err.Error(), "legacy periodic quality evidence deletion fenced") {
@@ -131,18 +111,14 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	admission, err := legacy.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer admission.Rollback()
-	if _, err := admission.ExecContext(ctx, `SET LOCAL fugue.quality_evidence_admission='v1'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admission.ExecContext(ctx, `SET LOCAL fugue.quality_evidence_admission='v1'`)))
 	result, err := admission.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b"))
 	mustNoErr(t, err)
 	if touched, err := result.RowsAffected(); err != nil || touched != 1 {
 		t.Fatalf("foreground admission deleted %d rows: %v", touched, err)
 	}
 	mustNoErr(t, admission.Rollback())
-	if _, err := legacy.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b")); err == nil {
-		t.Fatal("foreground admission authorization leaked past the transaction")
-	}
+	testkit.WantErr(t, testkit.Err(legacy.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b"))), "foreground admission authorization leaked past the transaction")
 	assertPresent(digest("b"), true)
 	newEvidence := platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(`{}`)}}}
 	newDigest, err := platformconfig.RuntimeSnapshotDigest(newEvidence)
@@ -152,19 +128,15 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	assertPresent(digest("b"), false)
 	assertPresent(newDigest, true)
 
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
    (content_hash, evidence, size_bytes, created_at, expires_at)
    SELECT 'sha256:' || repeat('0',60) || lpad(to_hex(i),4,'0'), decode('61','hex'), 1, $1, $2
-   FROM generate_series(1,257) AS seed(i)`, now.Add(-2*time.Hour), now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+   FROM generate_series(1,257) AS seed(i)`, now.Add(-2*time.Hour), now.Add(-time.Hour))))
 	inFlight, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer inFlight.Rollback()
 	// The worker must respect the database lock used by foreground admission.
-	if _, err = inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock(315609238744329)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock(315609238744329)`)))
 	queryPass(worker, "busy", 0)
 	mustNoErr(t, inFlight.Rollback())
 	interrupted, err := worker.BeginTx(ctx, nil)
@@ -175,19 +147,13 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	queryPass(worker, "completed", 256)
 	queryPass(worker, "completed", 1)
 	assertPresent(newDigest, true)
-	if _, err := s.db.ExecContext(ctx, schemamigrate.PlatformQualityEvidenceRetentionSQL); err != nil {
-		t.Fatalf("retry installation must leave authorization and progress intact: %v", err)
-	}
-	if _, err := worker.ExecContext(ctx, `RESET ROLE`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, schemamigrate.PlatformQualityEvidenceRetentionSQL)), "retry installation must leave authorization and progress intact")
+	testkit.NoErr(t, testkit.Err(worker.ExecContext(ctx, `RESET ROLE`)))
 	mustNoErr(t, worker.Close())
 	reopened, err := s.db.Conn(ctx)
 	mustNoErr(t, err)
 	defer reopened.Close()
-	if _, err := reopened.ExecContext(ctx, `SET ROLE `+workerRole); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(reopened.ExecContext(ctx, `SET ROLE `+workerRole)))
 	defer reopened.ExecContext(ctx, `RESET ROLE`)
 	report, err = observationstorage.ReadQualityEvidenceRetentionProgress(ctx, reopened)
 	testkit.Requiref(t, !(err != nil || report.Owner != "worker" || report.CompletedPasses != 2 || report.TotalDeleted != 257 || report.CompletedAt.Before(now)), "reopened worker must see committed progress: %+v, %v", report, err)
@@ -197,23 +163,20 @@ func compactOnlyStoreFixture(t *testing.T, s *Store) (platformconfig.CompileResu
 	t.Helper()
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("synthetic-compact-key", "compact", "", "", nil))
 	at := time.Now().UTC().Add(-time.Minute)
-	c, err := platformconfig.Compile(platformconfig.CompileRequest{OmitOriginalInput: true,
+	c := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{OmitOriginalInput: true,
 		Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy"},
-		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("audit", 1000)}}})
-	mustNoErr(t, err)
+		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("audit", 1000)}}}))(t)
 	mustNoErr(t, s.EnsurePlatformCompilationInputsContext(t.Context(), c))
 	var ids []string
 	for _, a := range []model.PlatformArtifact{c.IntentArtifact, c.PolicyArtifact, c.RouteArtifact, c.DNSArtifact, c.TLSArtifact} {
-		stored, _, err := s.EnsurePlatformArtifact(a)
-		mustNoErr(t, err)
+		stored, _ := testkit.Must2(s.EnsurePlatformArtifact(a))(t)
 		if a.ArtifactKind != model.PlatformArtifactKindPlatformIntent && a.ArtifactKind != model.PlatformArtifactKindPolicySnapshot {
 			ids = append(ids, stored.ID)
 		}
 	}
 	parentDraft := platformconfig.BuildReleaseSetArtifact(c.ReleaseSet, ids, time.Now().UTC())
 	parentDraft.Metadata[platformconfig.QualityEvidenceDigestMetadata] = c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata]
-	parent, _, err := s.EnsurePlatformArtifact(parentDraft)
-	mustNoErr(t, err)
+	parent, _ := testkit.Must2(s.EnsurePlatformArtifact(parentDraft))(t)
 	return c, parent
 }
 
@@ -233,8 +196,7 @@ func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 		node, _ := compilerInputArtifactRuntimeNode(parent)
 		t.Fatal("operational dependency closure required original", err, node.References)
 	}
-	node, err := compilerInputArtifactHotNode(parent)
-	mustNoErr(t, err)
+	node := testkit.Must(compilerInputArtifactHotNode(parent))(t)
 	for _, ref := range node.References {
 		testkit.Require(t, !(ref.Kind == "input" && ref.ID == c.Lineage.InputSnapshotDigest), "new retention closure promised full original")
 	}
@@ -259,9 +221,7 @@ func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *tes
 	}
 	fresh := &Store{db: s.db, databaseURL: s.databaseURL, dbReady: true}
 	fresh.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("synthetic-compact-key", "compact", "", "", nil))
-	if _, err := fresh.GetPlatformArtifactRuntimeInput(parent); err != nil {
-		t.Fatal("PG cold read required original", err)
-	}
+	testkit.NoErr(t, testkit.Err(fresh.GetPlatformArtifactRuntimeInput(parent)), "PG cold read required original")
 	var bindings int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_audit_bindings WHERE original_digest=$1`, c.Lineage.InputSnapshotDigest).Scan(&bindings); err != nil || bindings != 0 {
 		t.Fatal("new generation created legacy audit obligation", bindings, err)
@@ -272,14 +232,12 @@ func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *tes
 	digest, _ := platformconfig.RuntimeSnapshotDigest(quality)
 	mustNoErr(t, s.qualityEvidence.Admit(t.Context(), db, quality, digest, time.Now()))
 	parent.Metadata[platformconfig.QualityEvidenceDigestMetadata] = digest
-	parent, err := platformsafety.SignPlatformArtifact(parent, s.platformArtifactSigningKeyring())
-	mustNoErr(t, err)
+	parent = testkit.Must(platformsafety.SignPlatformArtifact(parent, s.platformArtifactSigningKeyring()))(t)
 	if got, err := fresh.GetPlatformArtifactQualityInputContext(t.Context(), parent, nil); err != nil || len(got.DNSSelections) != 1 || string(got.DNSSelections[0].PhysicalEvidence) != `{"original":true}` {
 		t.Fatal("PG cold comparison history unavailable", err)
 	}
-	result, err := db.Exec(`UPDATE fugue_platform_quality_evidence
-SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE content_hash=$1`, digest)
-	mustNoErr(t, err)
+	result := testkit.Must(db.Exec(`UPDATE fugue_platform_quality_evidence
+SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE content_hash=$1`, digest))(t)
 	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
 		t.Fatalf("expiry fixture matched %d rows: %v", changed, err)
 	}
@@ -287,9 +245,7 @@ SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE
 		t.Fatal("PG expired history served before worker removed it", err)
 	}
 	// An unavailable optional pool must not abort independent operational writes.
-	if _, err := db.Exec(`DROP TABLE fugue_platform_quality_evidence`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`DROP TABLE fugue_platform_quality_evidence`)))
 	c.InputSnapshot.DNSSelections = quality.DNSSelections
 	c.Lineage.InputSnapshotDigest, _ = platformconfig.RuntimeSnapshotDigest(c.InputSnapshot)
 	runtime := platformconfig.ConfigurationRuntimeInput(c.InputSnapshot)

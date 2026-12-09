@@ -43,12 +43,9 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 	mustNoErr(t, err)
 	verify := func(id, path string, variables map[string]string) {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join("../..", path))
-		mustNoErr(t, err)
-		raw, err = MaterializeManifestTemplate(raw, variables)
-		mustNoErr(t, err)
-		names, err := ReferencedRequiredSecrets(raw)
-		mustNoErr(t, err)
+		raw := testkit.Must(os.ReadFile(filepath.Join("../..", path)))(t)
+		raw = testkit.Must(MaterializeManifestTemplate(raw, variables))(t)
+		names := testkit.Must(ReferencedRequiredSecrets(raw))(t)
 		for _, name := range names {
 			testkit.Checkf(t, allowed[name], "Guardian cannot read required Secret %q for %s", name, id)
 		}

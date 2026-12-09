@@ -35,12 +35,10 @@ func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
 		{http.MethodGet, "/readyz?mode=writer", 404, "404 page not found\n"},
 		{http.MethodPost, observationdiagnostics.EnrollmentPath, 403, "credential request denied\n"},
 	} {
-		req, err := http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.path, bytes.NewReader(body))
-		testkit.NoErr(t, err)
+		req := testkit.Must(http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.path, bytes.NewReader(body)))(t)
 		req.Header.Set("Content-Type", observationdiagnostics.EnrollmentCSRType)
 		req.Header.Set("Authorization", "Bearer "+token(`["`+Audience+`"]`))
-		response, err := server.Client().Do(req)
-		testkit.NoErr(t, err)
+		response := testkit.Must(server.Client().Do(req))(t)
 		data, readErr := io.ReadAll(response.Body)
 		_ = response.Body.Close()
 		testkit.Requiref(t, !(readErr != nil || response.StatusCode != tc.status || string(data) != tc.response), "%s %s: unexpected response %d %q (%v)", tc.method, tc.path, response.StatusCode, data, readErr)
@@ -69,9 +67,7 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	testkit.NoErr(t, err)
 	expires, err := renewal.Refresh(t.Context())
 	testkit.Requiref(t, !(err != nil || expires.IsZero()), "first enrollment failed: %v", err)
-	if _, err := observationdiagnostics.NewClient(dir); err != nil {
-		t.Fatalf("enrolled keypair is unusable: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(observationdiagnostics.NewClient(dir)), "enrolled keypair is unusable")
 	if renewed, err := renewal.Refresh(t.Context()); err != nil || !expires.Equal(renewed) ||
 		tokenReads.Load() != 1 || cluster.reviews != 1 {
 		t.Fatal("valid credential must be reused without re-enrolling")
@@ -79,10 +75,9 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 
 	// The diagnostic CA does not automatically authorize an enrollment
 	// server. The token must not reach a server outside the TLS trust root.
-	untrustedFetch, err := observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) {
+	untrustedFetch := testkit.Must(observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) {
 		return []byte(token(`["` + Audience + `"]`)), nil
-	})
-	testkit.NoErr(t, err)
+	}))(t)
 	if out, err := untrustedFetch(t.Context(), csrFor(t, newKey(t), &x509.CertificateRequest{})); err == nil || len(out) != 0 || cluster.reviews != 1 {
 		t.Fatal("untrusted enrollment TLS must fail before token review")
 	}

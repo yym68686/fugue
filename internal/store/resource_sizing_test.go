@@ -12,10 +12,7 @@ import (
 func TestAutomaticResourceSizingRejectsGenericOperationAdmission(t *testing.T) {
 	s := &Store{}
 	for _, actor := range []string{model.OperationRequestedByRightSizing, model.OperationRequestedByRightSizingDownscale} {
-		op := model.Operation{
-			TenantID: "tenant", AppID: "app", Type: model.OperationTypeDeploy,
-			RequestedByType: model.ActorTypeSystem, RequestedByID: actor,
-		}
+		op := model.Operation{TenantID: "tenant", AppID: "app", Type: model.OperationTypeDeploy, RequestedByType: model.ActorTypeSystem, RequestedByID: actor}
 		if _, err := s.CreateOperation(op); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("generic deployment admitted actor %q: %v", actor, err)
 		}

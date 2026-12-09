@@ -19,25 +19,19 @@ func TestAppTrafficShadowMigrationPostgres(t *testing.T) {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || (u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost") || !strings.HasPrefix(u.Path, "/fugue_test")), "requires a disposable loopback fugue_test database")
-	base, err := sql.Open("pgx", address)
-	testkit.NoErr(t, err)
+	base := testkit.Must(sql.Open("pgx", address))(t)
 	defer base.Close()
 	schema := fmt.Sprintf("app_traffic_shadow_%d", time.Now().UnixNano())
-	if _, err = base.Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(base.Exec(`CREATE SCHEMA `+schema)))
 	defer base.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	db, err := sql.Open("pgx", u.String())
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", u.String()))(t)
 	defer db.Close()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(query)))
 	}
 	exec(`CREATE TABLE fugue_app_traffic_policies (
  app_id text PRIMARY KEY, tenant_id text NOT NULL, mode text NOT NULL,

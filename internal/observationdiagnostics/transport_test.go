@@ -34,31 +34,24 @@ type testAuthority struct {
 
 func newTestAuthority(t *testing.T) testAuthority {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
+	k := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fixture"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	raw, err := x509.CreateCertificate(rand.Reader, cert, cert, &k.PublicKey, k)
-	testkit.NoErr(t, err)
-	parsed, err := x509.ParseCertificate(raw)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(x509.CreateCertificate(rand.Reader, cert, cert, &k.PublicKey, k))(t)
+	parsed := testkit.Must(x509.ParseCertificate(raw))(t)
 	return testAuthority{k, parsed, raw}
 }
 
 func (a testAuthority) issue(t *testing.T, name string, usage x509.ExtKeyUsage) string {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	testkit.NoErr(t, err)
+	k := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
+	serial := testkit.Must(rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128)))(t)
 	cert := &x509.Certificate{SerialNumber: serial, DNSNames: []string{name},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Minute),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
-	der, err := x509.CreateCertificate(rand.Reader, cert, a.cert, &k.PublicKey, a.key)
-	testkit.NoErr(t, err)
-	key, err := x509.MarshalPKCS8PrivateKey(k)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, a.cert, &k.PublicKey, a.key))(t)
+	key := testkit.Must(x509.MarshalPKCS8PrivateKey(k))(t)
 	dir := t.TempDir()
 	for file, data := range map[string][]byte{
 		"ca.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: a.raw}),
@@ -126,15 +119,9 @@ func TestDiagnosticListenerMutualIdentityAndScope(t *testing.T) {
 			testkit.Requiref(t, resp.StatusCode == tc.code, "status %d, want %d", resp.StatusCode, tc.code)
 		})
 	}
-	if calls.Load() != 1 {
-		t.Fatalf("diagnostic handler called %d times", calls.Load())
-	}
-	if _, _, err := verifiedCredentials(backend, strings.Replace(name, "uid-a", "uid-b", 1), x509.ExtKeyUsageServerAuth); err == nil {
-		t.Fatal("accepted mismatched serving certificate")
-	}
-	if _, err := NewClient(wrongWorker); err == nil {
-		t.Fatal("accepted mismatched worker certificate")
-	}
+	testkit.Requiref(t, calls.Load() == 1, "diagnostic handler called %d times", calls.Load())
+	testkit.WantErr(t, testkit.Err2(verifiedCredentials(backend, strings.Replace(name, "uid-a", "uid-b", 1), x509.ExtKeyUsageServerAuth)), "accepted mismatched serving certificate")
+	testkit.WantErr(t, testkit.Err(NewClient(wrongWorker)), "accepted mismatched worker certificate")
 }
 
 func TestListenerRefusesBeforeEnrollmentAndLoadsFirstBundleWithoutRestart(t *testing.T) {
@@ -151,9 +138,7 @@ func TestListenerRefusesBeforeEnrollmentAndLoadsFirstBundleWithoutRestart(t *tes
 	testkit.NoErrf(t, err, "missing diagnostic leaf prevented starting the isolated listener: %v", err)
 	defer server.Close()
 	go func() { _ = server.Serve(listener) }()
-	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{
-		MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name, Certificates: []tls.Certificate{cert},
-	}}
+	transport := &http.Transport{DisableKeepAlives: true, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots, ServerName: name, Certificates: []tls.Certificate{cert}}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
 	target := "https://" + listener.Addr().String() + frontnetwork.PassivePath + "?" + frontnetwork.PassiveStatsQuery
@@ -177,9 +162,7 @@ func TestDiagnosticSelectEndpointRejectsAmbiguousPorts(t *testing.T) {
 	ep, err := SelectEndpoint(pod, "dns", DNS)
 	testkit.Requiref(t, !(err != nil || ep.Address != pod.Status.PodIP || ep.Port != 9443 || ep.PodUID != "uid-a"), "bad selected endpoint: %+v %v", ep, err)
 	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: "sidecar", Ports: []corev1.ContainerPort{{Name: PortName, Protocol: corev1.ProtocolTCP, ContainerPort: 9444}}})
-	if _, err := SelectEndpoint(pod, "dns", DNS); err == nil {
-		t.Fatal("accepted competing diagnostic port")
-	}
+	testkit.WantErr(t, testkit.Err(SelectEndpoint(pod, "dns", DNS)), "accepted competing diagnostic port")
 }
 
 func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
@@ -203,7 +186,7 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	serverDir := a.issue(t, name, x509.ExtKeyUsageServerAuth)
 	clientDir := a.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
 	var mode atomic.Int32
-	server, listener, err := Listen(net.JoinHostPort(address, "0"), serverDir, "system", "uid-a", Front, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server, listener := testkit.Must2(Listen(net.JoinHostPort(address, "0"), serverDir, "system", "uid-a", Front, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch mode.Load() {
 		case 1:
 			_, _ = io.WriteString(w, `{"ok":true} {}`)
@@ -216,12 +199,10 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 		default:
 			_, _ = io.WriteString(w, `{"ok":true}`)
 		}
-	}))
-	testkit.NoErr(t, err)
+	})))(t)
 	defer server.Close()
 	go server.Serve(listener)
-	client, err := NewClient(clientDir)
-	testkit.NoErr(t, err)
+	client := testkit.Must(NewClient(clientDir))(t)
 	ep := Endpoint{Namespace: "system", PodUID: "uid-a", Role: Front, Address: address, Port: int32(listener.Addr().(*net.TCPAddr).Port)}
 	var got struct{ OK bool }
 	if err := client.ReadFront(t.Context(), ep, &got); err != nil || !got.OK {
@@ -259,8 +240,7 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	}
 	loadBundle := func(dir string) []byte {
 		t.Helper()
-		bundle, err := os.ReadFile(filepath.Join(dir, credentialBundle))
-		testkit.NoErr(t, err)
+		bundle := testkit.Must(os.ReadFile(filepath.Join(dir, credentialBundle)))(t)
 		return bundle
 	}
 	nextServer := loadBundle(a.issue(t, name, x509.ExtKeyUsageServerAuth))

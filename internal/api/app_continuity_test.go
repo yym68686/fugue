@@ -17,32 +17,20 @@ func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-			Password: "secret",
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret"},
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
-		"app_failover": map[string]any{
-			"enabled":           true,
-			"target_runtime_id": targetRuntime.ID,
-		},
-		"database_failover": map[string]any{
-			"enabled":           true,
-			"target_runtime_id": targetRuntime.ID,
-		},
+		"app_failover":      map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
+		"database_failover": map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 
@@ -52,8 +40,7 @@ func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
 		} `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Failover == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired continuity spec on operation, got %+v", op.DesiredSpec)
 	}
@@ -69,16 +56,9 @@ func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *te
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	runtime, _, err := s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: runtime.ID,
-		Replicas:  1,
-		Ports:     []int{8080},
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppSafeZeroDowntimePublicEnabled: true})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
@@ -110,8 +90,7 @@ func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *te
 		t.Fatalf("expected zero downtime response, got %+v", response.ZeroDowntime)
 	}
 	testkit.Requiref(t, !(!response.ZeroDowntimeEffective || response.ZeroDowntimeSource != model.AppZeroDowntimeRequirementSourceServicePolicy), "expected effective service-policy response, got effective=%t source=%q", response.ZeroDowntimeEffective, response.ZeroDowntimeSource)
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Continuity == nil || op.DesiredSpec.Continuity.ZeroDowntime == nil {
 		t.Fatalf("expected desired zero downtime spec on operation, got %+v", op.DesiredSpec)
 	}
@@ -124,16 +103,9 @@ func TestPatchAppContinuitySafeZeroDowntimeRequiresPublicFlagForTenant(t *testin
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	runtime, _, err := s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: runtime.ID,
-		Replicas:  1,
-		Ports:     []int{8080},
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, safeZeroDowntimeContinuityPatch(), http.StatusForbidden)
@@ -146,15 +118,8 @@ func TestPatchAppContinuitySafeZeroDowntimeAllowsPlatformAdminDuringPrivateRollo
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	runtime, _, err := s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: runtime.ID,
-		Replicas:  1,
-		Ports:     []int{8080},
-	})
-	mustNoErr(t, err)
+	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
 
 	server := NewServer(s, auth.New(s, "bootstrap-secret"), nil, ServerConfig{})
 	mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", "bootstrap-secret", safeZeroDowntimeContinuityPatch(), http.StatusAccepted)
@@ -166,37 +131,21 @@ func TestPatchAppContinuityReturnsAlreadyCurrent(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                "demo",
-			Password:                "secret",
-			FailoverTargetRuntimeID: targetRuntime.ID,
-		},
-		Failover: &model.AppFailoverSpec{
-			TargetRuntimeID: targetRuntime.ID,
-			Auto:            true,
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", FailoverTargetRuntimeID: targetRuntime.ID},
+		Failover:  &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true},
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
-		"app_failover": map[string]any{
-			"enabled":           true,
-			"target_runtime_id": targetRuntime.ID,
-		},
-		"database_failover": map[string]any{
-			"enabled":           true,
-			"target_runtime_id": targetRuntime.ID,
-		},
+		"app_failover":      map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
+		"database_failover": map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
 	})
 	mustStatus(t, recorder, http.StatusOK)
 	if body := recorder.Body.String(); !strings.Contains(body, `"already_current":true`) {
@@ -210,12 +159,10 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
@@ -226,15 +173,10 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 			Instances:               2,
 			SynchronousReplicas:     1,
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
-		"database_failover": map[string]any{
-			"enabled": false,
-		},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": false}})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -243,8 +185,7 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 		} `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}
@@ -259,10 +200,9 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
@@ -272,16 +212,10 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 			Instances:                        1,
 			PrimaryPlacementPendingRebalance: true,
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
-		"database_failover": map[string]any{
-			"enabled":       false,
-			"rebalance_now": true,
-		},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": false, "rebalance_now": true}})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -290,8 +224,7 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 		} `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}
@@ -304,31 +237,18 @@ func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacem
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                         "demo",
-			Password:                         "secret",
-			PrimaryPlacementPendingRebalance: true,
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", PrimaryPlacementPendingRebalance: true},
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
-		"database_failover": map[string]any{
-			"enabled":           true,
-			"target_runtime_id": targetRuntime.ID,
-			"rebalance_now":     true,
-		},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID, "rebalance_now": true}})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -337,8 +257,7 @@ func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacem
 		} `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on operation, got %+v", op.DesiredSpec)
 	}

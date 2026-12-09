@@ -12,10 +12,8 @@ import (
 func TestLonghornCleanupBlocksSharedLiveReferences(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	manifest := model.BackupManifest{Metadata: map[string]string{"longhorn_backup_url": "s3://example@auto/root?backup=one&volume=one"}}
-	a, err := s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest})
-	mustNoErr(t, err)
-	_, err = s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest})
-	mustNoErr(t, err)
+	a := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest}))(t)
+	testkit.NoErr(t, testkit.Err(s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest})))
 	if referenced, err := s.LonghornBackupHasOtherReferences(a); err != nil || !referenced {
 		t.Fatalf("live alias not protected: %v %v", referenced, err)
 	}

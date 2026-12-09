@@ -22,15 +22,11 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 				ImageRef: "ghcr.io/example/service:main", Enabled: true, LastQueuedDigest: "sha256:old", LastTriggeredAt: &last})
 			mustNoErr(t, err)
 			if scenario == "retired_cleanup_failed" {
-				if _, err := retireFixtureRelease(t.Context(), s.Store, old); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), s.Store, old)))
 			}
 			if scenario == "unbound_missing" {
-				if _, err := s.Store.CreateAppRelease(model.AppRelease{ID: "unbound-failure", AppID: app.ID, TenantID: app.TenantID,
-					Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed, DeploymentName: "absent", ServiceName: "absent"}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.Store.CreateAppRelease(model.AppRelease{ID: "unbound-failure", AppID: app.ID, TenantID: app.TenantID,
+					Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed, DeploymentName: "absent", ServiceName: "absent"})))
 			}
 			reads := 0
 			f.extra = func(w http.ResponseWriter, r *http.Request) bool {
@@ -73,15 +69,12 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 func TestImageTrackingConsecutiveFailureBackoffIsBoundedAndNewDigestResetsIt(t *testing.T) {
 	st, tenant, _, app := newImageTrackingSyncTestStore(t)
 	for i := 0; i < 8; i++ {
-		op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
-			RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec})
-		mustNoErr(t, err)
+		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
+			RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec}))(t)
 		if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 			t.Fatal("claim", err)
 		}
-		if _, err := st.FailOperation(op.ID, "temporary deployment failure"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "temporary deployment failure")))
 	}
 	now := time.Now()
 	tracking := model.AppImageTracking{LastQueuedDigest: "sha256:old", LastTriggeredAt: &now}

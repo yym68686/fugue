@@ -14,7 +14,7 @@ func TestAppDomainWritesStayInTheirRepository(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	write := regexp.MustCompile(`(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:public\.)?fugue_app_domains\b`)
 	for _, tree := range []string{"internal", "cmd"} {
-		if err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -37,8 +37,6 @@ func TestAppDomainWritesStayInTheirRepository(t *testing.T) {
 			}
 			testkit.Checkf(t, !write.Match(source), "%s: hostname claims must be written through the app-domain repository", relative)
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 }

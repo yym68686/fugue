@@ -91,12 +91,8 @@ func BenchmarkCompilerInputNewWrite(b *testing.B) {
 		testkit.NoErr(b, state.db.QueryRow(`SELECT size_bytes,chunk_count FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&size, &chunks))
 		b.SetBytes(size)
 		b.ReportMetric(float64(chunks), "chunks/op")
-		if _, err := state.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest); err != nil {
-			b.Fatal(err)
-		}
-		if _, err := state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, testkit.Err(state.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest)))
+		testkit.NoErr(b, testkit.Err(state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)))
 		b.StartTimer()
 	}
 }

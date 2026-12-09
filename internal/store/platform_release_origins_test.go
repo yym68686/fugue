@@ -19,9 +19,7 @@ func TestReboundOriginGuardPostgresProtectsServingAndRollback(t *testing.T) {
 	now := time.Now().UTC()
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, q, args...)))
 	}
 	release := model.AppRelease{ID: "release", TenantID: tenant.ID, AppID: app.ID,
 		RevisionWorkload: &model.AppReleaseWorkload{Namespace: "tenant-ns", DeploymentName: "revision", ServiceName: "revision"}}
@@ -37,8 +35,7 @@ VALUES ($1,$2,$3,'stable','serving',$4,$4,'revision','revision','{"service_name"
 	}
 	persist := func(a model.PlatformArtifact) {
 		t.Helper()
-		body, err := json.Marshal(a.Content)
-		mustNoErr(t, err)
+		body := testkit.Must(json.Marshal(a.Content))(t)
 		exec(`INSERT INTO fugue_platform_artifacts
 (id,artifact_kind,scope_key,generation,status,content_hash,content_json,created_at,updated_at)
 VALUES ($1,$2,$3,$1,'validated',$1,$4,$5,$5)`, a.ID, a.ArtifactKind, a.ScopeKey, string(body), now)

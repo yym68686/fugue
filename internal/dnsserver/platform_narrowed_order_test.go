@@ -48,8 +48,7 @@ func narrowedPhysicalTransitionFixture(t *testing.T, reverse bool) (*dnsServingS
 	checkpoint := base.record
 	checkpoint.AppliedAt = now.Add(-time.Minute)
 	checkpoint.Candidate.Release = model.PlatformArtifactRelease{ID: "previous", ReleasedAt: now.Add(-time.Minute)}
-	old, err := buildDNSServingState(checkpoint, before, "route", "dns-a", "edge-group-a", nil, now)
-	mustNoErr(t, err)
+	old := testkit.Must(buildDNSServingState(checkpoint, before, "route", "dns-a", "edge-group-a", nil, now))(t)
 	next := checkpoint.Candidate
 	next.Release = model.PlatformArtifactRelease{ID: "successor", ReleasedAt: now}
 	next.Artifact.ID, next.Artifact.ContentHash = "artifact-next", "sha256:next"
@@ -69,8 +68,7 @@ func TestDNSRecordTransitionUsesNarrowerPhysicalSelectorWithExactSuccessorFacts(
 			}
 			makeNext := func(nextFacts []dnsReadinessFact) *dnsServingState {
 				t.Helper()
-				state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", nextFacts, now)
-				mustNoErr(t, err)
+				state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", nextFacts, now))(t)
 				return state
 			}
 			old.transition = &dnsRecordTransition{state: makeNext(facts), hosts: allowed}
@@ -153,8 +151,7 @@ func TestDNSNarrowedTransitionDoesNotReviveRemovedFallback(t *testing.T) {
 		view := bridge.payload.Queries[0]
 		records, err := materializeDNSQueries(view, bridge.payload.Plan, bridge.payload.Policy.DNSReadiness, facts, now)
 		testkit.Require(t, !(err != nil || len(records[0].Values) == 0), "fixture must have a ready quorum before selector exclusion", err)
-		next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", view.NodeID, view.EdgeGroupID, facts, now)
-		mustNoErr(t, err)
+		next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", view.NodeID, view.EdgeGroupID, facts, now))(t)
 		hosts := dnsTransitionRecords(old, bridge)
 		testkit.Require(t, hosts[old.payload.Plan.Records[0].Hostname], "fixture did not reach the forward transition")
 		old.transition = &dnsRecordTransition{state: next, hosts: hosts}

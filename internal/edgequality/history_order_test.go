@@ -48,9 +48,7 @@ func TestHistoricalPublishedOrderSurvivesMissingTranscriptsAndReadmitsRecovery(t
 		raw, _ := json.Marshal(receipt)
 		var restarted Receipt
 		testkit.Require(t, json.Unmarshal(raw, &restarted) == nil, "round trip")
-		if _, err := Replay(restarted); err != nil {
-			t.Fatal("published order not replayable", err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(restarted)), "published order not replayable")
 	}
 }
 

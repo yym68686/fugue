@@ -88,8 +88,7 @@ func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *tes
 			}))
 			defer server.Close()
 			transition.CandidateStageURL = server.URL + edgeCandidateStagePath
-			r := kubectlEdgeGroupRuntime{client: client, transition: transition, release: declarativerelease.PlanRelease{
-				SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "test-system"}}}
+			r := kubectlEdgeGroupRuntime{client: client, transition: transition, release: declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "test-system"}}}
 			if scenario == "stale facts" {
 				r.release.SupersedesFailedConfigSHA = ""
 			}
@@ -128,9 +127,7 @@ func TestStageCandidateRefreshesWorkerFactsWithoutRecoveringHealthyConfig(t *tes
 			}
 			testkit.Requiref(t, !(posts != expectedPosts || snapshots != expectedSnapshots), "unbounded or stale retry: stages=%d snapshots=%d", posts, snapshots)
 			for _, action := range client.Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatal("candidate retry mutated code authority", action.GetVerb())
-				}
+				testkit.Require(t, action.GetVerb() == "get", "candidate retry mutated code authority", action.GetVerb())
 			}
 		})
 	}

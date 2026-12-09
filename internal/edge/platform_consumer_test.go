@@ -46,9 +46,7 @@ func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing
 	second, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
 	testkit.Requiref(t, !(err != nil || first != second), "non-deterministic index: %s %s %v", first, second, err)
 	compiled.RouteArtifact.Content["routes"] = []platformconfig.CompiledRoute{}
-	if _, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test"); err == nil {
-		t.Fatal("empty candidate index accepted")
-	}
+	testkit.WantErr(t, testkit.Err(validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")), "empty candidate index accepted")
 }
 
 func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
@@ -152,12 +150,9 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		request.Intent.DNS = []platformconfig.DNSIntent{{Hostname: route.Hostname, AppID: "app", TenantID: "tenant", Type: "FUGUE_APP", Values: []string{"app"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "ipv4_only", IPv6Policy: "ipv4_only", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
 		request.Policy.DNSReadiness = &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 16}
 		request.Policy.EdgeSelectionConstraints = []platformconfig.EdgeSelectionConstraint{{TenantID: "tenant", Hostname: route.Hostname, AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2, FactMaxAgeSeconds: 60}}
-		compiledRoutes, err := platformconfig.ResolveRouteOrigins(request.Intent.Routes, request.RuntimeSnapshot, request.Policy)
-		mustNoErr(t, err)
-		compiledRoutes, err = platformconfig.ApplyRoutePolicyConstraints(compiledRoutes, request.Policy, request.RuntimeSnapshot.CapturedAt)
-		mustNoErr(t, err)
-		digest, err := platformconfig.DNSPlacementInputDigest(request.Intent.DNS[0], compiledRoutes, request.Policy)
-		mustNoErr(t, err)
+		compiledRoutes := testkit.Must(platformconfig.ResolveRouteOrigins(request.Intent.Routes, request.RuntimeSnapshot, request.Policy))(t)
+		compiledRoutes = testkit.Must(platformconfig.ApplyRoutePolicyConstraints(compiledRoutes, request.Policy, request.RuntimeSnapshot.CapturedAt))(t)
+		digest := testkit.Must(platformconfig.DNSPlacementInputDigest(request.Intent.DNS[0], compiledRoutes, request.Policy))(t)
 		captured := *request.RuntimeSnapshot.CapturedAt
 		request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: captured, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{
 			{EdgeID: "edge-a", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}},
@@ -170,13 +165,11 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		request.RuntimeSnapshot.IsolateTrafficAvailability = true
 		request.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}}
 		request.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{{ID: "release-a", AppID: "app-a", TenantID: "tenant-a", ObservedAt: *request.RuntimeSnapshot.CapturedAt, Status: model.EdgeRouteStatusActive, UpstreamURL: route.UpstreamURL}}
-		old, err := platformconfig.Compile(request)
-		mustNoErr(t, err)
+		old := testkit.Must(platformconfig.Compile(request))(t)
 		var previous []platformconfig.CompiledRoute
 		raw, _ := json.Marshal(old.RouteArtifact.Content["routes"])
 		mustNoErr(t, json.Unmarshal(raw, &previous))
-		digest, err := platformconfig.TrafficPartitionInputDigest(request.Intent, request.Policy, route.TenantID, route.AppID)
-		mustNoErr(t, err)
+		digest := testkit.Must(platformconfig.TrafficPartitionInputDigest(request.Intent, request.Policy, route.TenantID, route.AppID))(t)
 		request.RuntimeSnapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{AppID: route.AppID, TenantID: route.TenantID, InputDigest: digest, Source: model.PlatformPublicationPrecondition{ArtifactID: "parent-old", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "full-old", FencingToken: 1}, RouteArtifactID: "routes-old", RouteArtifactDigest: "sha256:" + strings.Repeat("b", 64), ObservedAt: *request.RuntimeSnapshot.CapturedAt, ExpiresAt: request.RuntimeSnapshot.CapturedAt.Add(time.Hour), Routes: previous}}
 		request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	}
@@ -209,14 +202,10 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/platform-state/consumers/identity":
-			if r.Header.Get("Authorization") != "Bearer pod-token" {
-				t.Error("identity credential mismatch")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer pod-token", "identity credential mismatch")
 			json.NewEncoder(w).Encode(map[string]any{"token": "component-token", "expires_at": time.Now().Add(time.Minute), "component": "edge-worker", "node_id": "edge-node", "scope_key": "global", "artifact_kinds": []string{a.ArtifactKind}})
 		case "/v1/platform-state/consumers/assignment":
-			if r.Header.Get("Authorization") != "Bearer component-token" {
-				t.Error("assignment credential mismatch")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer component-token", "assignment credential mismatch")
 			if r.URL.Query().Get("serving_only") == "true" {
 				if scenario == "serving unavailable" {
 					w.WriteHeader(http.StatusServiceUnavailable)
@@ -232,14 +221,10 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 			if onDownload != nil {
 				onDownload()
 			}
-			if r.URL.Query().Get("expected_consumer_set_id") != "route-set" {
-				t.Error("expected set missing")
-			}
+			testkit.Check(t, r.URL.Query().Get("expected_consumer_set_id") == "route-set", "expected set missing")
 			json.NewEncoder(w).Encode(candidate)
 		case "/v1/platform-state/consumers/shadow-heartbeat":
-			if r.Header.Get("Authorization") != "Bearer component-token" {
-				t.Error("heartbeat credential mismatch")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer component-token", "heartbeat credential mismatch")
 			var h platformcontrol.PlatformConsumerHeartbeatEnvelope
 			if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
 				t.Error(err)
@@ -247,9 +232,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 				return
 			}
 			hash, _ := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if !slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || h.Sequence <= lastSequence || hash != h.EvidenceHash || h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || h.LKGExpired {
-				t.Errorf("false shadow evidence: %+v", h)
-			}
+			testkit.Checkf(t, !(!slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || h.Sequence <= lastSequence || hash != h.EvidenceHash || h.ApplyStatus != "staged" || h.ProbeStatus != "shadow_validated" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || h.LKGExpired), "false shadow evidence: %+v", h)
 			lastSequence = h.Sequence
 			reports++
 			if loseReceipt {
@@ -277,8 +260,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	}
 	s := create()
 	if scenario == "unassigned member" || scenario == "serving unavailable" {
-		projection, err := routeartifact.ProjectRelease(parent, a, assignment, original.Release, keyring)
-		mustNoErr(t, err)
+		projection := testkit.Must(routeartifact.ProjectRelease(parent, a, assignment, original.Release, keyring))(t)
 		bundle, _ := s.Bundle()
 		bundle.TrafficRelease = projection.TrafficRelease
 		bundle.TrafficRelease.ReleaseChannel = model.PlatformArtifactReleaseChannelFull
@@ -300,9 +282,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	servingIndex := s.currentRouteIndex()
 	ctx := context.Background()
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
-	if s.Status().PlatformCandidate.State != "shadow_verified" {
-		t.Fatal(s.Status().PlatformCandidate)
-	}
+	testkit.Require(t, s.Status().PlatformCandidate.State == "shadow_verified", s.Status().PlatformCandidate)
 	testkit.Require(t, s.Status().PlatformCandidate.RouteIndexDigest != "", "candidate route index digest was not recorded")
 	staged, _ := os.ReadFile(cache + ".platform-shadow.json")
 	var persisted edgePlatformCandidate
@@ -310,9 +290,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	gotContent, _ := json.Marshal(persisted.Artifact.Content)
 	wantContent, _ := json.Marshal(candidate.Artifact.Content)
 	testkit.Require(t, bytes.Equal(gotContent, wantContent), "candidate persistence lost compiled fields or cache policy")
-	if persisted.RouteIndexDigest != s.Status().PlatformCandidate.RouteIndexDigest {
-		t.Fatalf("candidate route index digest was not persisted: file=%q status=%q", persisted.RouteIndexDigest, s.Status().PlatformCandidate.RouteIndexDigest)
-	}
+	testkit.Requiref(t, persisted.RouteIndexDigest == s.Status().PlatformCandidate.RouteIndexDigest, "candidate route index digest was not persisted: file=%q status=%q", persisted.RouteIndexDigest, s.Status().PlatformCandidate.RouteIndexDigest)
 	resignCandidate := func() {
 		t.Helper()
 		var err error
@@ -396,8 +374,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	activation := filepath.Join(dir, "activation.json")
 	s.RouteBundleSource = RouteBundleSourceConfig{URL: "http://authority.example.test/v1/edge/routes", CandidateURL: "http://authority.example.test/v1/edge/candidate-routes", TokenFile: tokenFile, VerifierKeyringFile: filepath.Join(dir, "verifier.json"), ActivationStateFile: activation}
 	testkit.Require(t, s.SyncPlatformShadowOnce(ctx) != nil, "unknown activation authorized reporting")
-	_, err = edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: "edge-group-test", ExpectedSlot: "b", TargetSlot: "b", Reason: "platform shadow activation test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: "edge-group-test", ExpectedSlot: "b", TargetSlot: "b", Reason: "platform shadow activation test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())))
 	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
 	testkit.Require(t, reports == 3, "inactive worker reported")
 	s.Config.EdgeSlot = "b"

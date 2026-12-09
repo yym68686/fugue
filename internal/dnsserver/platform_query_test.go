@@ -88,9 +88,7 @@ func TestDNSQueryReceiptBindsExactReleaseAndConsumer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			bad := factsReceipt
 			mutate(&bad)
-			if _, err := service.evaluatePlatformDNSQueries(candidate, assignment, &bad); err == nil {
-				t.Fatal("unbound facts admitted to query")
-			}
+			testkit.WantErr(t, testkit.Err(service.evaluatePlatformDNSQueries(candidate, assignment, &bad)), "unbound facts admitted to query")
 		})
 	}
 }

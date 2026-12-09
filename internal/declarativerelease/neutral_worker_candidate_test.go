@@ -80,27 +80,17 @@ func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing
 				case "Service":
 					s := r["spec"].(map[string]any)
 					ports := s["ports"].([]any)
-					if s["type"] != "ClusterIP" || s["externalIPs"] != nil || s["loadBalancerIP"] != nil || len(ports) != 1 || ports[0].(map[string]any)["name"] != "health" {
-						t.Fatal("candidate exposes serving transport")
-					}
+					testkit.Require(t, !(s["type"] != "ClusterIP" || s["externalIPs"] != nil || s["loadBalancerIP"] != nil || len(ports) != 1 || ports[0].(map[string]any)["name"] != "health"), "candidate exposes serving transport")
 				case "PersistentVolumeClaim":
-					if r["metadata"].(map[string]any)["annotations"].(map[string]any)["fugue.pro/release-retain-on-rollback"] != "true" {
-						t.Fatal("code rollback may discard cell state")
-					}
+					testkit.Require(t, r["metadata"].(map[string]any)["annotations"].(map[string]any)["fugue.pro/release-retain-on-rollback"] == "true", "code rollback may discard cell state")
 				case "NetworkPolicy":
 					s := r["spec"].(map[string]any)
 					ingress := s["ingress"].([]any)
-					if len(ingress) != 1 {
-						t.Fatal("candidate ingress is not observer-only")
-					}
+					testkit.Require(t, len(ingress) == 1, "candidate ingress is not observer-only")
 					entry := ingress[0].(map[string]any)
-					if len(entry["ports"].([]any)) != 1 || fmt.Sprint(entry["ports"].([]any)[0].(map[string]any)["port"]) != "7832" {
-						t.Fatal("candidate allows business traffic")
-					}
+					testkit.Require(t, !(len(entry["ports"].([]any)) != 1 || fmt.Sprint(entry["ports"].([]any)[0].(map[string]any)["port"]) != "7832"), "candidate allows business traffic")
 					peer := entry["from"].([]any)[0].(map[string]any)
-					if peer["namespaceSelector"] == nil || peer["podSelector"].(map[string]any)["matchLabels"].(map[string]any)["app.kubernetes.io/component"] != "api" {
-						t.Fatal("candidate observer is not bounded")
-					}
+					testkit.Require(t, !(peer["namespaceSelector"] == nil || peer["podSelector"].(map[string]any)["matchLabels"].(map[string]any)["app.kubernetes.io/component"] != "api"), "candidate observer is not bounded")
 				}
 			}
 		}

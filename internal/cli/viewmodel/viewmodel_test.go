@@ -19,20 +19,9 @@ func TestViewModelsNormalStateAndFieldMapping(t *testing.T) {
 		TenantID:  "tenant_123",
 		ProjectID: "project_123",
 		Name:      "web",
-		Route: &model.AppRoute{
-			Hostname:    "web",
-			PathPrefix:  "/",
-			BaseDomain:  "example.com",
-			PublicURL:   "https://web.example.com",
-			ServicePort: 8080,
-		},
-		Spec: model.AppSpec{RuntimeID: "runtime_a", Replicas: replicas},
-		Status: model.AppStatus{
-			Phase:            "ready",
-			CurrentRuntimeID: "runtime_a",
-			CurrentReplicas:  2,
-			LastOperationID:  "op_deploy",
-		},
+		Route:     &model.AppRoute{Hostname: "web", PathPrefix: "/", BaseDomain: "example.com", PublicURL: "https://web.example.com", ServicePort: 8080},
+		Spec:      model.AppSpec{RuntimeID: "runtime_a", Replicas: replicas},
+		Status:    model.AppStatus{Phase: "ready", CurrentRuntimeID: "runtime_a", CurrentReplicas: 2, LastOperationID: "op_deploy"},
 	}
 	readyEvidence := 2
 	presentEvidence := true

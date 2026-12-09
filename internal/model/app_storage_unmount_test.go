@@ -24,9 +24,7 @@ func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
 	actual.PersistentStorage.Mounts[0].Mode = 0
 	testkit.Require(t, !(spec.PersistentStorage.Mounts[1].Mode != 0o750 || len(spec.PersistentStorage.Mounts) != 3), "result aliased the original mount entries")
 	for _, input := range []string{"/config/", "/x/../config", "config", "//config", "/data/child", "/"} {
-		if _, _, err := AppSpecWithoutPersistentMount(spec, input); err == nil {
-			t.Fatalf("expected unsafe or non-exact path %q to be refused", input)
-		}
+		testkit.WantErrf(t, testkit.Err2(AppSpecWithoutPersistentMount(spec, input)), "expected unsafe or non-exact path %q to be refused", input)
 	}
 	for name, change := range map[string]func(*AppSpec){
 		"last mount":    func(s *AppSpec) { s.PersistentStorage.Mounts = s.PersistentStorage.Mounts[:1] },
@@ -38,9 +36,7 @@ func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			other := spec.DeepCopy()
 			change(&other)
-			if _, _, err := AppSpecWithoutPersistentMount(other, "/config"); err == nil {
-				t.Fatal("unexpected allowance")
-			}
+			testkit.WantErr(t, testkit.Err2(AppSpecWithoutPersistentMount(other, "/config")), "unexpected allowance")
 		})
 	}
 }

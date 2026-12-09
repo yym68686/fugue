@@ -22,10 +22,9 @@ func businessSelectionRecord(t *testing.T, now time.Time) model.EdgeDNSRecord {
 		BucketSeconds: 300, RequiredBuckets: 3, MinimumConnectionsPerBucket: 3, CooldownSeconds: 600, EvidenceMaxAgeSeconds: 600,
 		MinimumCohortCoverageBasisPoints: 9000, RTTAdvantageRatio: .15, DeliveryAdvantageRatio: .2, MaximumRTTRegressionRatio: .1,
 		MaximumDeliveryRegressionRatio: .1, MaximumRetransmissionIncrease: .01, StopRTTMS: 3000, StopRetransmissionRate: .2}
-	receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api",
+	receipt := testkit.Must(edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api",
 		Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
-			{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-	mustNoErr(t, err)
+			{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}}))(t)
 	selection.Version = model.DNSPhysicalBusinessSelectionVersion
 	selection.BusinessAllocation = &model.DNSBusinessAllocation{Policy: policy, State: receipt.Decision.State, ValidUntil: receipt.Decision.ValidUntil, ReceiptDigest: receipt.Digest}
 	mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
@@ -45,10 +44,9 @@ func TestUnifiedDNSSeparatesExplorationAndQualityAcrossExecutors(t *testing.T) {
 	policy.MaximumCandidateBasisPoints = 10000
 	policy.Unified = &model.BusinessUnifiedPolicy{MinimumConnectionsPerCohort: 5, RTTAdvantageMS: 20, PromotionMinimumConnections: 8, PromotionMinimumCoverageBasisPoints: 9000}
 	policy.InitialDNSPublications["dns-b"] = policy.InitialDNSPublications["dns-a"]
-	receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
+	receipt := testkit.Must(edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
 		{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
-		{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-	mustNoErr(t, err)
+		{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}}))(t)
 	selection.PrimarySince = &receipt.Decision.State.Unified.PrimarySince
 	for _, nodeID := range []string{"dns-a", "dns-b"} {
 		selection.BusinessAllocation = &model.DNSBusinessAllocation{ExecutionNodeID: nodeID, Policy: policy, State: receipt.Decision.State, ReceiptDigest: receipt.Digest, ValidUntil: receipt.Decision.ValidUntil}

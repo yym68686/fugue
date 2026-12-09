@@ -30,11 +30,9 @@ func TestEdgeTopologyIsSignedIntentWithoutChangingServingContent(t *testing.T) {
 		Intent: PlatformIntent{Generation: "intent-a", Routes: []RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin", Enabled: true}}, DNS: []DNSIntent{{Hostname: "example.test", Type: "TXT", Values: []string{"proof"}, TTL: 60}}},
 		Policy: PolicySnapshot{Generation: "policy-a"},
 	}
-	without, err := Compile(request)
-	mustNoErr(t, err)
+	without := testkit.Must(Compile(request))(t)
 	request.Intent.EdgeTopology = &topology
-	with, err := Compile(request)
-	mustNoErr(t, err)
+	with := testkit.Must(Compile(request))(t)
 	testkit.Require(t, !(reflect.DeepEqual(with.Lineage.IntentDigest, without.Lineage.IntentDigest) ||
 		!reflect.DeepEqual(with.RouteArtifact.Content["routes"], without.RouteArtifact.Content["routes"]) ||
 		!reflect.DeepEqual(with.DNSArtifact.Content["records"], without.DNSArtifact.Content["records"]) ||
@@ -43,9 +41,7 @@ func TestEdgeTopologyIsSignedIntentWithoutChangingServingContent(t *testing.T) {
 	topology.Edges[0].FailureDomains["host"] = "changed"
 	testkit.Require(t, normalized.EdgeTopology.Edges[0].FailureDomains["host"] == "host-a", "topology normalization aliased caller input")
 	request.Intent.EdgeTopology.Cells[0].ID = "unknown"
-	if _, err := Compile(request); err == nil {
-		t.Fatal("invalid topology was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(request)), "invalid topology was accepted")
 }
 
 func TestCompileOriginsAreFixedFactsAndNeverMutateIntent(t *testing.T) {
@@ -71,8 +67,7 @@ func TestCompileOriginsAreFixedFactsAndNeverMutateIntent(t *testing.T) {
 	replay, err := Compile(request)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(failed.RouteArtifact.Content, replay.RouteArtifact.Content)), "wall clock changed origin compilation", err)
 	request.RuntimeSnapshot.Origins[0].Status = "active"
-	healthy, err := Compile(request)
-	mustNoErr(t, err)
+	healthy := testkit.Must(Compile(request))(t)
 	testkit.Require(t, !(healthy.Lineage.IntentDigest != failed.Lineage.IntentDigest || healthy.Lineage.PolicyDigest != failed.Lineage.PolicyDigest || healthy.Lineage.InputSnapshotDigest == failed.Lineage.InputSnapshotDigest || reflect.DeepEqual(healthy.RouteArtifact.Content, failed.RouteArtifact.Content)), "origin facts did not remain separate in lineage")
 	testkit.Require(t, readRoutes(healthy.RouteArtifact.Content)[0].Status == "", "origin recovery did not restore declared state")
 	for _, mutate := range []func(*CompileRequest){
@@ -88,9 +83,7 @@ func TestCompileOriginsAreFixedFactsAndNeverMutateIntent(t *testing.T) {
 		invalid := request
 		invalid.RuntimeSnapshot.Origins = append([]OriginObservation(nil), request.RuntimeSnapshot.Origins...)
 		mutate(&invalid)
-		if _, err := Compile(invalid); err == nil {
-			t.Fatal("invalid origin facts accepted")
-		}
+		testkit.WantErr(t, testkit.Err(Compile(invalid)), "invalid origin facts accepted")
 	}
 }
 
@@ -116,9 +109,7 @@ func TestRoutePathCompilerDeterminismAndValidation(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			invalid := input
 			invalid.Intent.Routes = append(append([]RouteIntent(nil), input.Intent.Routes...), bad)
-			if _, err := Compile(invalid); err == nil {
-				t.Fatal("invalid route accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(invalid)), "invalid route accepted")
 		})
 	}
 }
@@ -146,9 +137,7 @@ func TestRouteIntentWeightedUpstreamsAreCanonicalAndBounded(t *testing.T) {
 		invalid.Intent.Routes = append([]RouteIntent(nil), input.Intent.Routes...)
 		invalid.Intent.Routes[0].Upstreams = append([]UpstreamIntent(nil), input.Intent.Routes[0].Upstreams...)
 		invalid.Intent.Routes[0].Upstreams[0].Weight = total - invalid.Intent.Routes[0].Upstreams[1].Weight
-		if _, err := Compile(invalid); err == nil {
-			t.Fatalf("weight total %d accepted", total)
-		}
+		testkit.WantErrf(t, testkit.Err(Compile(invalid)), "weight total %d accepted", total)
 	}
 }
 
@@ -158,20 +147,12 @@ func TestCompileIsDeterministicAndCarriesLineage(t *testing.T) {
 			Generation: "intent-0001",
 			Routes:     []RouteIntent{{Hostname: "b.example", UpstreamURL: "http://b", Enabled: true}, {Hostname: "a.example", UpstreamURL: "http://a", Enabled: true}},
 		},
-		Policy: PolicySnapshot{
-			Generation:          "policy-0001",
-			MinimumHealthyEdges: 2,
-			DependencyOrder:     []string{"route", "tls", "dns"},
-		},
+		Policy: PolicySnapshot{Generation: "policy-0001", MinimumHealthyEdges: 2, DependencyOrder: []string{"route", "tls", "dns"}},
 	}
-	first, err := Compile(request)
-	mustNoErr(t, err)
-	second, err := Compile(request)
-	mustNoErr(t, err)
-	firstDigest, err := Digest(first.RouteArtifact.Content)
-	mustNoErr(t, err)
-	secondDigest, err := Digest(second.RouteArtifact.Content)
-	mustNoErr(t, err)
+	first := testkit.Must(Compile(request))(t)
+	second := testkit.Must(Compile(request))(t)
+	firstDigest := testkit.Must(Digest(first.RouteArtifact.Content))(t)
+	secondDigest := testkit.Must(Digest(second.RouteArtifact.Content))(t)
 	testkit.Requiref(t, firstDigest == secondDigest, "route compiler is not deterministic: %s != %s", firstDigest, secondDigest)
 	testkit.Requiref(t, !(first.Lineage.IntentDigest == "" || first.Lineage.PolicyDigest == "" || first.Lineage.CompilerVersion == ""), "lineage is incomplete: %+v", first.Lineage)
 	testkit.Requiref(t, !(first.Lineage.IntentGeneration != request.Intent.Generation || first.Lineage.PolicyGeneration != request.Policy.Generation), "lineage generation binding is incomplete: %+v", first.Lineage)
@@ -209,35 +190,29 @@ func TestCompileFixedRuntimeSnapshotIsStableAcrossWallClockChanges(t *testing.T)
 		RuntimeSnapshot: RuntimeSnapshot{IntentGeneration: "intent-fixed-snapshot", PolicyGeneration: "policy-fixed-snapshot", Facts: map[string]any{"healthy_edges": 2}},
 		CreatedAt:       time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
-	first, err := Compile(request)
-	mustNoErr(t, err)
+	first := testkit.Must(Compile(request))(t)
 	request.CreatedAt = request.CreatedAt.Add(24 * time.Hour)
-	second, err := Compile(request)
-	mustNoErr(t, err)
-	firstDigest, err := Digest(first.RouteArtifact.Content)
-	mustNoErr(t, err)
-	secondDigest, err := Digest(second.RouteArtifact.Content)
-	mustNoErr(t, err)
+	second := testkit.Must(Compile(request))(t)
+	firstDigest := testkit.Must(Digest(first.RouteArtifact.Content))(t)
+	secondDigest := testkit.Must(Digest(second.RouteArtifact.Content))(t)
 	testkit.Requiref(t, firstDigest == secondDigest, "fixed runtime snapshot produced different artifact digest: %s != %s", firstDigest, secondDigest)
 }
 
 func TestImportEnvironmentBuildsAuditableIntent(t *testing.T) {
-	result, err := ImportEnvironment(map[string]string{
+	result := testkit.Must(ImportEnvironment(map[string]string{
 		"FUGUE_PLATFORM_ROUTES_JSON":    `[{"hostname":"App.Example.","upstream_url":"http://app:8080","enabled":true}]`,
 		"FUGUE_DNS_STATIC_RECORDS_JSON": `[{"name":"App.Example.","type":"A","values":["203.0.113.10"],"ttl":60}]`,
 		"FUGUE_BUNDLE_SIGNING_KEY":      "must-not-be-imported",
-	}, "env-import-1")
-	mustNoErr(t, err)
+	}, "env-import-1"))(t)
 	testkit.Requiref(t, !(result.SourceDigest == "" || len(result.ImportedKeys) != 2 || len(result.Intent.Routes) != 1 || len(result.Intent.DNS) != 1), "unexpected import result: %+v", result)
 	testkit.Requiref(t, !(result.Intent.Routes[0].Hostname != "app.example" || result.Intent.DNS[0].Type != "A"), "environment values were not normalized: %+v", result.Intent)
 }
 
 func TestImportEnvironmentAcceptsLegacyEnvelopesAndPreservesRouteState(t *testing.T) {
-	result, err := ImportEnvironment(map[string]string{
+	result := testkit.Must(ImportEnvironment(map[string]string{
 		"FUGUE_PLATFORM_ROUTES_JSON":    `{"routes":[{"hostname":"Active.Example.","upstream_url":"http://active:8080"},{"hostname":"Disabled.Example.","upstream_url":"http://disabled:8080","status":"disabled","edge_group_id":"edge-group-country-us"}]}`,
 		"FUGUE_DNS_STATIC_RECORDS_JSON": `{"records":[{"name":"Active.Example.","type":"A","values":["203.0.113.10"],"ttl":60}]}`,
-	}, "env-envelope-1")
-	mustNoErr(t, err)
+	}, "env-envelope-1"))(t)
 	testkit.Requiref(t, !(len(result.Intent.Routes) != 2 || len(result.Intent.DNS) != 1), "legacy envelope records were lost: %+v", result.Intent)
 	testkit.Requiref(t, !(!result.Intent.Routes[0].Enabled || result.Intent.Routes[1].Enabled || result.Intent.Routes[1].EdgeGroupID != "edge-group-country-us"), "legacy route state was not preserved: %+v", result.Intent.Routes)
 }
@@ -253,9 +228,7 @@ func TestCompileRejectsConstraintGraphCyclesAndUnknownNodes(t *testing.T) {
 			},
 		},
 	}
-	if _, err := Compile(base); err != nil {
-		t.Fatalf("valid constraint graph rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(Compile(base)), "valid constraint graph rejected")
 	base.Policy.ConstraintGraph.Edges = append(base.Policy.ConstraintGraph.Edges, ConstraintEdge{From: "dns", To: "route", Relation: "requires"})
 	if _, err := Compile(base); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("expected graph cycle rejection, got %v", err)

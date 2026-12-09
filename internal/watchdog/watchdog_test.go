@@ -17,13 +17,10 @@ func TestRunReportsHTTPProbeAndObserveOnlyProviderAction(t *testing.T) {
 	defer server.Close()
 
 	report := Run(context.Background(), Config{
-		RunnerURL:    server.URL,
-		Timeout:      time.Second,
-		ProviderMode: ProviderActionModeObserve,
-		ProviderTargets: []ProviderPowerTarget{{
-			Provider:   "test-provider",
-			InstanceID: "vm-1",
-		}},
+		RunnerURL:       server.URL,
+		Timeout:         time.Second,
+		ProviderMode:    ProviderActionModeObserve,
+		ProviderTargets: []ProviderPowerTarget{{Provider: "test-provider", InstanceID: "vm-1"}},
 	}, NoopProviderPowerClient{Mode: ProviderActionModeObserve})
 
 	testkit.Requiref(t, !report.Pass, "expected failed report for HTTP 503, got %+v", report)
@@ -36,9 +33,7 @@ func TestRunReportsHTTPProbeAndObserveOnlyProviderAction(t *testing.T) {
 		}
 		testkit.Requiref(t, !(probe.Name == "authoritative_dns" && probe.Status != ProbeStatusSkipped), "DNS probe without config should be skipped, got %+v", probe)
 	}
-	if !foundRunner {
-		t.Fatalf("expected github_runner probe in %+v", report.Probes)
-	}
+	testkit.Requiref(t, foundRunner, "expected github_runner probe in %+v", report.Probes)
 }
 
 func TestParseProviderTargets(t *testing.T) {
@@ -65,9 +60,7 @@ func TestRunReportsDBTCPProbe(t *testing.T) {
 			testkit.Requiref(t, probe.Status == ProbeStatusPass, "expected DB TCP pass, got %+v", probe)
 		}
 	}
-	if !found {
-		t.Fatalf("expected DB TCP probe in %+v", report.Probes)
-	}
+	testkit.Requiref(t, found, "expected DB TCP probe in %+v", report.Probes)
 }
 
 func TestClassifyProviderPowerEvent(t *testing.T) {

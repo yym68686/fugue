@@ -82,8 +82,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 				}
 				testkit.Requiref(t, after[key].(uint64) == before[key].(uint64)+delta, "%s: before=%v after=%v", key, before, after)
 			}
-			observation, err := s.StorageObservation(t.Context(), "")
-			mustNoErr(t, err)
+			observation := testkit.Must(s.StorageObservation(t.Context(), ""))(t)
 			if got := observation.(map[string]any)["compiler_input_writer_activity"]; !reflect.DeepEqual(got, after) {
 				t.Fatalf("runtime storage snapshot omitted the writer outcome: %v", got)
 			}

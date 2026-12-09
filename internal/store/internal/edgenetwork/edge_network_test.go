@@ -19,8 +19,7 @@ import (
 
 func testRepository(t *testing.T) Repository {
 	t.Helper()
-	db, err := sql.Open("pgx", testpostgres.Database(t, "edge-network"))
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", testpostgres.Database(t, "edge-network")))(t)
 	t.Cleanup(func() { db.Close() })
 	return NewRepository(db, func(context.Context, *sql.Tx, time.Time) (bool, error) { return true, nil }, errors.New("invalid input"))
 }
@@ -83,8 +82,7 @@ func TestNetworkSamplesPostgresBatchAtomicity(t *testing.T) {
 }
 
 func TestNetworkSamplesUseOneBoundedInsert(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual)))(t)
 	defer db.Close()
 	now := time.Now().UTC()
 	s := NewRepository(db, func(_ context.Context, _ *sql.Tx, cutoff time.Time) (bool, error) {

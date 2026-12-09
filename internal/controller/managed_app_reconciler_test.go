@@ -29,9 +29,7 @@ func TestManagedAppExpectedObjectNamesOmitsVolSyncByDefault(t *testing.T) {
 			Image:     "ghcr.io/example/demo:latest",
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{
-				MountPath: "/workspace",
-			},
+			Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"},
 		},
 	}
 
@@ -50,15 +48,11 @@ func TestManagedAppExpectedObjectNamesIncludesVolSyncWhenReplicationEnabled(t *t
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Workspace: &model.AppWorkspaceSpec{
-				MountPath: "/workspace",
-			},
-			VolumeReplication: &model.AppVolumeReplicationSpec{
-				Mode: model.AppVolumeReplicationModeScheduled,
-			},
+			Image:             "ghcr.io/example/demo:latest",
+			Replicas:          1,
+			RuntimeID:         "runtime_demo",
+			Workspace:         &model.AppWorkspaceSpec{MountPath: "/workspace"},
+			VolumeReplication: &model.AppVolumeReplicationSpec{Mode: model.AppVolumeReplicationModeScheduled},
 		},
 	}
 
@@ -78,24 +72,15 @@ func TestEnsureManagedPostgresDataSafetyRejectsImplicitInitDBForExistingService(
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Status: model.AppStatus{
-			Phase:           "deployed",
-			CurrentReplicas: 1,
-		},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 		BackingServices: []model.BackingService{
 			{
 				ID:         "svc_pg",
 				OwnerAppID: "app_demo",
 				Type:       model.BackingServiceTypePostgres,
 				Status:     model.BackingServiceStatusActive,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						ServiceName: "demo-postgres",
-						Database:    "app",
-						User:        "app",
-					},
-				},
-				CreatedAt: time.Date(2026, time.May, 14, 10, 0, 0, 0, time.UTC),
+				Spec:       model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "demo-postgres", Database: "app", User: "app"}},
+				CreatedAt:  time.Date(2026, time.May, 14, 10, 0, 0, 0, time.UTC),
 			},
 		},
 	}
@@ -104,11 +89,8 @@ func TestEnsureManagedPostgresDataSafetyRejectsImplicitInitDBForExistingService(
 			"apiVersion": runtime.CloudNativePGAPIVersion,
 			"kind":       runtime.CloudNativePGClusterKind,
 			"metadata": map[string]any{
-				"name": "demo-postgres",
-				"labels": map[string]any{
-					runtime.FugueLabelBackingServiceType: model.BackingServiceTypePostgres,
-					runtime.FugueLabelBackingServiceID:   "svc_pg",
-				},
+				"name":   "demo-postgres",
+				"labels": map[string]any{runtime.FugueLabelBackingServiceType: model.BackingServiceTypePostgres, runtime.FugueLabelBackingServiceID: "svc_pg"},
 			},
 		},
 	}
@@ -147,73 +129,33 @@ func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *te
 			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
 				t.Fatalf("unexpected pvc label selector %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{
-							"name": pvcName,
-						},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": pvcName,
-				},
-				"spec": map[string]any{
-					"storageClassName": "local-path",
-					"resources": map[string]any{
-						"requests": map[string]string{
-							"storage": "1Gi",
-						},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]string{
-						"storage": "1Gi",
-					},
-				},
+				"metadata": map[string]any{"name": pvcName},
+				"spec":     map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]string{"storage": "1Gi"}}},
+				"status":   map[string]any{"capacity": map[string]string{"storage": "1Gi"}},
 			})
 		case "/apis/storage.k8s.io/v1/storageclasses/local-path":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": "local-path",
-				},
-				"allowVolumeExpansion": false,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "local-path"}, "allowVolumeExpansion": false})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	objects := []map[string]any{
 		{
 			"apiVersion": runtime.CloudNativePGAPIVersion,
 			"kind":       runtime.CloudNativePGClusterKind,
-			"metadata": map[string]any{
-				"name":      clusterName,
-				"namespace": namespace,
-			},
-			"spec": map[string]any{
-				"instances": 1,
-				"storage": map[string]any{
-					"size": "5Gi",
-				},
-			},
+			"metadata":   map[string]any{"name": clusterName, "namespace": namespace},
+			"spec":       map[string]any{"instances": 1, "storage": map[string]any{"size": "5Gi"}},
 		},
 	}
 
 	svc := &Service{}
-	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
-	mustNoErr(t, err)
+	stabilized := testkit.Must(svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects))(t)
 	testkit.Require(t, stabilized, "expected managed postgres storage spec to be stabilized")
 
 	spec := objects[0]["spec"].(map[string]any)
@@ -237,87 +179,40 @@ func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t 
 		switch r.URL.Path {
 		case "/apis/postgresql.cnpg.io/v1/namespaces/" + namespace + "/clusters/" + clusterName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name":      clusterName,
-					"namespace": namespace,
-				},
-				"spec": map[string]any{
-					"storage": map[string]string{
-						"size": "5Gi",
-					},
-				},
+				"metadata": map[string]any{"name": clusterName, "namespace": namespace},
+				"spec":     map[string]any{"storage": map[string]string{"size": "5Gi"}},
 			})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims":
 			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
 				t.Fatalf("unexpected pvc label selector %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{
-							"name": pvcName,
-						},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": pvcName,
-				},
-				"spec": map[string]any{
-					"storageClassName": "local-path",
-					"resources": map[string]any{
-						"requests": map[string]string{
-							"storage": "1Gi",
-						},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]string{
-						"storage": "1Gi",
-					},
-				},
+				"metadata": map[string]any{"name": pvcName},
+				"spec":     map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]string{"storage": "1Gi"}}},
+				"status":   map[string]any{"capacity": map[string]string{"storage": "1Gi"}},
 			})
 		case "/apis/storage.k8s.io/v1/storageclasses/local-path":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": "local-path",
-				},
-				"allowVolumeExpansion": false,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "local-path"}, "allowVolumeExpansion": false})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	objects := []map[string]any{
 		{
 			"apiVersion": runtime.CloudNativePGAPIVersion,
 			"kind":       runtime.CloudNativePGClusterKind,
-			"metadata": map[string]any{
-				"name":      clusterName,
-				"namespace": namespace,
-			},
-			"spec": map[string]any{
-				"instances": 1,
-				"storage": map[string]any{
-					"size": "5Gi",
-				},
-			},
+			"metadata":   map[string]any{"name": clusterName, "namespace": namespace},
+			"spec":       map[string]any{"instances": 1, "storage": map[string]any{"size": "5Gi"}},
 		},
 	}
 
 	svc := &Service{}
-	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
-	mustNoErr(t, err)
+	stabilized := testkit.Must(svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects))(t)
 	testkit.Require(t, !stabilized, "expected recorded cluster storage spec to remain unchanged")
 
 	spec := objects[0]["spec"].(map[string]any)
@@ -339,31 +234,17 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/fugue-postgres-rwo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata":             map[string]any{"name": "fugue-postgres-rwo"},
-				"allowVolumeExpansion": true,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "fugue-postgres-rwo"}, "allowVolumeExpansion": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
 			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
 				t.Fatalf("unexpected pvc label selector %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{
-					"metadata": map[string]any{"name": pvcName},
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
-				"spec": map[string]any{
-					"storageClassName": "fugue-postgres-rwo",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "10Gi"},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "10Gi"},
-				},
+				"spec":     map[string]any{"storageClassName": "fugue-postgres-rwo", "resources": map[string]any{"requests": map[string]any{"storage": "10Gi"}}},
+				"status":   map[string]any{"capacity": map[string]any{"storage": "10Gi"}},
 			})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			var body struct {
@@ -375,35 +256,20 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 			}
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			patchedStorage = body.Spec.Resources.Requests["storage"]
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": pvcName},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	objects := []map[string]any{
 		{
 			"apiVersion": runtime.CloudNativePGAPIVersion,
 			"kind":       runtime.CloudNativePGClusterKind,
-			"metadata": map[string]any{
-				"name":      clusterName,
-				"namespace": namespace,
-			},
-			"spec": map[string]any{
-				"storage": map[string]any{
-					"size":         "20Gi",
-					"storageClass": "fugue-postgres-rwo",
-				},
-			},
+			"metadata":   map[string]any{"name": clusterName, "namespace": namespace},
+			"spec":       map[string]any{"storage": map[string]any{"size": "20Gi", "storageClass": "fugue-postgres-rwo"}},
 		},
 	}
 
@@ -422,10 +288,8 @@ func TestManagedPostgresMissingClusterShouldBlockOnlyWhenServiceHasRuntimeHistor
 		OwnerAppID: "app_demo",
 		Type:       model.BackingServiceTypePostgres,
 		Status:     model.BackingServiceStatusActive,
-		Spec: model.BackingServiceSpec{
-			Postgres: &model.AppPostgresSpec{Database: "app", User: "app"},
-		},
-		CreatedAt: now.Add(-time.Hour),
+		Spec:       model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "app", User: "app"}},
+		CreatedAt:  now.Add(-time.Hour),
 	}
 
 	testkit.Require(t, !managedPostgresMissingClusterShouldBlock(app, service, runtime.ManagedBackingServiceStatus{}, now), "expected old undeployed service without runtime evidence to remain eligible for first initdb")
@@ -448,9 +312,7 @@ func TestManagedPostgresStatefulClusterDetector(t *testing.T) {
 	t.Parallel()
 
 	cluster := kubeCloudNativePGCluster{}
-	cluster.Metadata.Labels = map[string]string{
-		runtime.FugueLabelBackingServiceID: "svc_pg",
-	}
+	cluster.Metadata.Labels = map[string]string{runtime.FugueLabelBackingServiceID: "svc_pg"}
 	testkit.Require(t, managedPostgresClusterLooksStateful(cluster), "expected backing-service labeled CNPG cluster to look stateful")
 }
 
@@ -473,39 +335,19 @@ func TestPruneManagedAppStaleObjectsDoesNotInspectOrDeletePVCs(t *testing.T) {
 				Header:     header,
 			}, nil
 		case req.Method == http.MethodGet:
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     header,
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: header}, nil
 		case req.Method == http.MethodDelete:
 			deleted = append(deleted, req.URL.Path)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     header,
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: header}, nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
 			return nil, nil
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   "fugue-system",
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fugue-system"}
 	svc := &Service{}
-	desiredObjects := []map[string]any{
-		{
-			"kind": "PersistentVolumeClaim",
-			"metadata": map[string]any{
-				"name": "app-demo-workspace-current",
-			},
-		},
-	}
+	desiredObjects := []map[string]any{{"kind": "PersistentVolumeClaim", "metadata": map[string]any{"name": "app-demo-workspace-current"}}}
 
 	mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, namespace, app, desiredObjects))
 	testkit.Require(t, !listedPVCs, "ordinary stale-object pruning must not inventory PVCs for deletion")
@@ -517,29 +359,16 @@ func TestBuildManagedAppStatusKeepsCurrentReleaseDuringRollout(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	currentStartedAt := time.Date(2026, time.March, 26, 9, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	currentReadyAt := time.Date(2026, time.March, 26, 9, 2, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	nextReleaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-		Status: runtime.ManagedAppStatus{
-			CurrentReleaseKey:       "release_previous",
-			CurrentReleaseStartedAt: currentStartedAt,
-			CurrentReleaseReadyAt:   currentReadyAt,
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
+		Status:   runtime.ManagedAppStatus{CurrentReleaseKey: "release_previous", CurrentReleaseStartedAt: currentStartedAt, CurrentReleaseReadyAt: currentReadyAt},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
@@ -578,23 +407,14 @@ func TestBuildManagedAppStatusPromotesPendingReleaseWhenReady(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	pendingStartedAt := time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	nextReleaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
 		Status: runtime.ManagedAppStatus{
 			CurrentReleaseKey:       "release_previous",
 			CurrentReleaseStartedAt: time.Date(2026, time.March, 26, 9, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
@@ -623,22 +443,10 @@ func TestBuildManagedAppStatusWaitsForOldReplicasToTerminate(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 3,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 3}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 3
 	deployment.Status.ObservedGeneration = 3
@@ -658,24 +466,13 @@ func TestBuildManagedAppStatusMarksCrashLoopingPodsAsError(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-		Status: runtime.ManagedAppStatus{
-			PendingReleaseKey: "superseded-release",
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
+		Status:   runtime.ManagedAppStatus{PendingReleaseKey: "superseded-release"},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
@@ -691,13 +488,8 @@ func TestBuildManagedAppStatusMarksCrashLoopingPodsAsError(t *testing.T) {
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-abc123",
-				CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC),
-			},
-			Spec: kubePodSpec{
-				NodeName: "gcp1",
-			},
+			}{Name: "demo-abc123", CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)},
+			Spec: kubePodSpec{NodeName: "gcp1"},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -709,19 +501,9 @@ func TestBuildManagedAppStatusMarksCrashLoopingPodsAsError(t *testing.T) {
 				Phase: "Running",
 				ContainerStatuses: []kubeContainerStatus{
 					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason:  "CrashLoopBackOff",
-								Message: "back-off restarting failed container",
-							},
-						},
-						LastState: kubeRuntimeState{
-							Terminated: &kubeStateDetail{
-								Reason:   "OOMKilled",
-								ExitCode: 137,
-							},
-						},
+						Name:      "demo",
+						State:     kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}},
+						LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "OOMKilled", ExitCode: 137}},
 					},
 				},
 			},
@@ -740,22 +522,10 @@ func TestBuildManagedAppStatusIgnoresRecoveredContainerLastFailure(t *testing.T)
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 2}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 2
@@ -772,13 +542,8 @@ func TestBuildManagedAppStatusIgnoresRecoveredContainerLastFailure(t *testing.T)
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-abc123",
-				CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC),
-			},
-			Spec: kubePodSpec{
-				NodeName: "gcp1",
-			},
+			}{Name: "demo-abc123", CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)},
+			Spec: kubePodSpec{NodeName: "gcp1"},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -787,19 +552,8 @@ func TestBuildManagedAppStatusIgnoresRecoveredContainerLastFailure(t *testing.T)
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name:  "demo",
-						Ready: true,
-						LastState: kubeRuntimeState{
-							Terminated: &kubeStateDetail{
-								Reason:   "Error",
-								ExitCode: 3,
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", Ready: true, LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 3}}}},
 			},
 		},
 	}
@@ -815,22 +569,10 @@ func TestBuildManagedAppStatusPrefersPodFailureOverDeploymentCondition(t *testin
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 2}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 2
@@ -853,13 +595,8 @@ func TestBuildManagedAppStatusPrefersPodFailureOverDeploymentCondition(t *testin
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-abc123",
-				CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC),
-			},
-			Spec: kubePodSpec{
-				NodeName: "gcp1",
-			},
+			}{Name: "demo-abc123", CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)},
+			Spec: kubePodSpec{NodeName: "gcp1"},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -871,19 +608,9 @@ func TestBuildManagedAppStatusPrefersPodFailureOverDeploymentCondition(t *testin
 				Phase: "Running",
 				ContainerStatuses: []kubeContainerStatus{
 					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason:  "CrashLoopBackOff",
-								Message: "back-off restarting failed container",
-							},
-						},
-						LastState: kubeRuntimeState{
-							Terminated: &kubeStateDetail{
-								Reason:   "Error",
-								ExitCode: 1,
-							},
-						},
+						Name:      "demo",
+						State:     kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}},
+						LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 1}},
 					},
 				},
 			},
@@ -902,22 +629,10 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 2}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 2
@@ -947,18 +662,8 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Failed",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Terminated: &kubeStateDetail{
-								Reason:   "Error",
-								ExitCode: 143,
-							},
-						},
-					},
-				},
+				Phase:             "Failed",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 143}}}},
 			},
 		},
 		{
@@ -968,10 +673,7 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-new",
-				CreationTimestamp: time.Date(2026, time.March, 26, 9, 11, 0, 0, time.UTC),
-			},
+			}{Name: "demo-new", CreationTimestamp: time.Date(2026, time.March, 26, 9, 11, 0, 0, time.UTC)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -980,18 +682,8 @@ func TestBuildManagedAppStatusIgnoresSIGTERMAndTerminatingPods(t *testing.T) {
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						LastState: kubeRuntimeState{
-							Terminated: &kubeStateDetail{
-								Reason:   "Error",
-								ExitCode: 143,
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 143}}}},
 			},
 		},
 	}
@@ -1007,21 +699,12 @@ func TestBuildManagedAppStatusIgnoresPodFailuresFromPreviousRelease(t *testing.T
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
 		Status: runtime.ManagedAppStatus{
 			CurrentReleaseKey:       "release_previous",
 			CurrentReleaseStartedAt: time.Date(2026, time.March, 26, 9, 0, 0, 0, time.UTC).Format(time.RFC3339Nano),
@@ -1041,10 +724,7 @@ func TestBuildManagedAppStatusIgnoresPodFailuresFromPreviousRelease(t *testing.T
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-old",
-				CreationTimestamp: time.Date(2026, time.March, 26, 9, 1, 0, 0, time.UTC),
-			},
+			}{Name: "demo-old", CreationTimestamp: time.Date(2026, time.March, 26, 9, 1, 0, 0, time.UTC)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1053,17 +733,8 @@ func TestBuildManagedAppStatusIgnoresPodFailuresFromPreviousRelease(t *testing.T
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "CrashLoopBackOff",
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}},
 			},
 		},
 	}
@@ -1081,12 +752,7 @@ func TestBuildManagedAppStatusIgnoresFailureFromSupersededPendingRelease(t *test
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v3",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v3", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	newReleaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	managed := runtime.ManagedAppObject{
@@ -1110,13 +776,7 @@ func TestBuildManagedAppStatusIgnoresFailureFromSupersededPendingRelease(t *test
 	oldPod.Metadata.Name = "demo-old-failed"
 	oldPod.Metadata.CreationTimestamp = time.Date(2026, time.March, 26, 9, 1, 0, 0, time.UTC)
 	oldPod.Status.Phase = "Running"
-	oldPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name: "demo",
-		State: kubeRuntimeState{Waiting: &kubeStateDetail{
-			Reason:  "ImagePullBackOff",
-			Message: "old release manifest missing",
-		}},
-	}}
+	oldPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "ImagePullBackOff", Message: "old release manifest missing"}}}}
 
 	status := buildManagedAppStatus(managed, app, deployment, true, []kubePod{oldPod}, nil)
 	testkit.Requiref(t, status.Phase == runtime.ManagedAppPhaseProgressing, "expected superseding release to start as progressing, got phase=%q message=%q", status.Phase, status.Message)
@@ -1130,27 +790,15 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	releaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	pendingStartedAt := time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-		Status: runtime.ManagedAppStatus{
-			PendingReleaseKey:       releaseKey,
-			PendingReleaseStartedAt: pendingStartedAt.Format(time.RFC3339Nano),
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
+		Status:   runtime.ManagedAppStatus{PendingReleaseKey: releaseKey, PendingReleaseStartedAt: pendingStartedAt.Format(time.RFC3339Nano)},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
@@ -1166,10 +814,7 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-old",
-				CreationTimestamp: pendingStartedAt.Add(-time.Minute),
-			},
+			}{Name: "demo-old", CreationTimestamp: pendingStartedAt.Add(-time.Minute)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1178,17 +823,8 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "CrashLoopBackOff",
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}},
 			},
 		},
 		{
@@ -1198,10 +834,7 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-new",
-				CreationTimestamp: pendingStartedAt.Add(time.Minute),
-			},
+			}{Name: "demo-new", CreationTimestamp: pendingStartedAt.Add(time.Minute)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1210,17 +843,8 @@ func TestBuildManagedAppStatusOnlyConsidersPodFailuresAfterPendingReleaseStart(t
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "CrashLoopBackOff",
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}},
 			},
 		},
 	}
@@ -1237,25 +861,14 @@ func TestBuildManagedAppStatusIgnoresLegacyPodFailuresBeforeLastAppliedTime(t *t
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	lastAppliedAt := time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-		Status: runtime.ManagedAppStatus{
-			LastAppliedTime: lastAppliedAt.Format(time.RFC3339Nano),
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 2},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
+		Status:   runtime.ManagedAppStatus{LastAppliedTime: lastAppliedAt.Format(time.RFC3339Nano)},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
@@ -1271,10 +884,7 @@ func TestBuildManagedAppStatusIgnoresLegacyPodFailuresBeforeLastAppliedTime(t *t
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-old-failed",
-				CreationTimestamp: lastAppliedAt.Add(-time.Minute),
-			},
+			}{Name: "demo-old-failed", CreationTimestamp: lastAppliedAt.Add(-time.Minute)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1283,17 +893,8 @@ func TestBuildManagedAppStatusIgnoresLegacyPodFailuresBeforeLastAppliedTime(t *t
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "CrashLoopBackOff",
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}},
 			},
 		},
 	}
@@ -1310,28 +911,15 @@ func TestBuildManagedAppStatusRefreshesPendingCutoffForSameReleaseRetry(t *testi
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	releaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	oldPendingStartedAt := time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 3,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-		Status: runtime.ManagedAppStatus{
-			ObservedGeneration:      2,
-			PendingReleaseKey:       releaseKey,
-			PendingReleaseStartedAt: oldPendingStartedAt.Format(time.RFC3339Nano),
-		},
+		Metadata: runtime.ManagedAppMeta{Generation: 3},
+		Spec:     runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}},
+		Status:   runtime.ManagedAppStatus{ObservedGeneration: 2, PendingReleaseKey: releaseKey, PendingReleaseStartedAt: oldPendingStartedAt.Format(time.RFC3339Nano)},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 3
@@ -1347,10 +935,7 @@ func TestBuildManagedAppStatusRefreshesPendingCutoffForSameReleaseRetry(t *testi
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-old-failed",
-				CreationTimestamp: oldPendingStartedAt.Add(time.Minute),
-			},
+			}{Name: "demo-old-failed", CreationTimestamp: oldPendingStartedAt.Add(time.Minute)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1359,17 +944,8 @@ func TestBuildManagedAppStatusRefreshesPendingCutoffForSameReleaseRetry(t *testi
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Running",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "CrashLoopBackOff",
-							},
-						},
-					},
-				},
+				Phase:             "Running",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff"}}}},
 			},
 		},
 	}
@@ -1387,22 +963,10 @@ func TestBuildManagedAppStatusKeepsContainerCreatingPodsAsProgressing(t *testing
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 2}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 2
@@ -1419,17 +983,8 @@ func TestBuildManagedAppStatusKeepsContainerCreatingPodsAsProgressing(t *testing
 				InitContainerStatuses []kubeContainerStatus `json:"initContainerStatuses,omitempty"`
 				ContainerStatuses     []kubeContainerStatus `json:"containerStatuses,omitempty"`
 			}{
-				Phase: "Pending",
-				ContainerStatuses: []kubeContainerStatus{
-					{
-						Name: "demo",
-						State: kubeRuntimeState{
-							Waiting: &kubeStateDetail{
-								Reason: "ContainerCreating",
-							},
-						},
-					},
-				},
+				Phase:             "Pending",
+				ContainerStatuses: []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "ContainerCreating"}}}},
 			},
 		},
 	}
@@ -1445,22 +1000,10 @@ func TestBuildManagedAppStatusKeepsUnschedulablePodsProgressing(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v2",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:v2", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
-	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Generation: 2,
-		},
-		Spec: runtime.ManagedAppSpec{
-			Scheduling: runtime.SchedulingConstraints{},
-		},
-	}
+	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 2}, Spec: runtime.ManagedAppSpec{Scheduling: runtime.SchedulingConstraints{}}}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Generation = 2
 	deployment.Status.ObservedGeneration = 2
@@ -1475,10 +1018,7 @@ func TestBuildManagedAppStatusKeepsUnschedulablePodsProgressing(t *testing.T) {
 				DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
 				Labels            map[string]string `json:"labels,omitempty"`
 				Annotations       map[string]string `json:"annotations,omitempty"`
-			}{
-				Name:              "demo-abc123",
-				CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC),
-			},
+			}{Name: "demo-abc123", CreationTimestamp: time.Date(2026, time.March, 26, 10, 0, 0, 0, time.UTC)},
 			Status: struct {
 				Phase                 string                `json:"phase"`
 				Reason                string                `json:"reason,omitempty"`
@@ -1526,11 +1066,7 @@ func TestBuildManagedBackingServiceStatusTracksCurrentRuntime(t *testing.T) {
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
 
-	status := buildManagedBackingServiceStatus(previous, runtime.ManagedBackingServiceDeployment{
-		ServiceID:    "service_demo",
-		ResourceName: "demo-postgres",
-		RuntimeKey:   "runtime_same",
-	}, deployment, true)
+	status := buildManagedBackingServiceStatus(previous, runtime.ManagedBackingServiceDeployment{ServiceID: "service_demo", ResourceName: "demo-postgres", RuntimeKey: "runtime_same"}, deployment, true)
 
 	testkit.Requiref(t, status.CurrentRuntimeStartedAt == startedAt, "expected service runtime started at %q, got %q", startedAt, status.CurrentRuntimeStartedAt)
 	testkit.Requiref(t, status.CurrentRuntimeReadyAt == readyAt, "expected service runtime ready at %q, got %q", readyAt, status.CurrentRuntimeReadyAt)
@@ -1557,12 +1093,7 @@ func TestBuildManagedBackingServiceClusterStatusTracksHibernationLifecycle(t *te
 	cluster.Metadata.Annotations = map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}
 	cluster.Spec.Instances = 1
 	cluster.Status.ReadyInstances = 1
-	cluster.Status.Conditions = []runtime.ManagedAppCondition{{
-		Type:    runtime.CloudNativePGHibernationAnno,
-		Status:  "True",
-		Reason:  "Hibernated",
-		Message: "Cluster has been hibernated",
-	}}
+	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: runtime.CloudNativePGHibernationAnno, Status: "True", Reason: "Hibernated", Message: "Cluster has been hibernated"}}
 
 	progressing := buildManagedBackingServiceClusterStatus(previous, deployment, cluster, true)
 	testkit.Requiref(t, progressing.Phase == model.ManagedPostgresRuntimePhaseSuspending, "expected suspending while a ready instance remains, got %q", progressing.Phase)
@@ -1583,11 +1114,7 @@ func TestManagedBackingServiceClusterHibernationReadinessRequiresAllEvidence(t *
 	cluster := kubeCloudNativePGCluster{}
 	cluster.Metadata.Annotations = map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}
 	cluster.Spec.Instances = 1
-	cluster.Status.Conditions = []runtime.ManagedAppCondition{{
-		Type:   runtime.CloudNativePGHibernationAnno,
-		Status: "True",
-		Reason: "Hibernated",
-	}}
+	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: runtime.CloudNativePGHibernationAnno, Status: "True", Reason: "Hibernated"}}
 	testkit.Require(t, managedBackingServiceClusterDeploymentReady(suspendedDeployment, cluster, true), "expected annotation on, hibernation True, and zero ready instances to complete suspension")
 
 	cluster.Status.ReadyInstances = 1
@@ -1617,12 +1144,7 @@ func TestManagedBackingServiceClusterRuntimeStatusReportsInvalidHibernation(t *t
 	deployment := runtime.ManagedBackingServiceDeployment{ResourceName: "demo-postgres", DesiredInstances: 1, Suspended: true}
 	cluster := kubeCloudNativePGCluster{}
 	cluster.Metadata.Annotations = map[string]string{runtime.CloudNativePGHibernationAnno: "invalid"}
-	cluster.Status.Conditions = []runtime.ManagedAppCondition{{
-		Type:    runtime.CloudNativePGHibernationAnno,
-		Status:  "False",
-		Reason:  "WrongAnnotationValue",
-		Message: "invalid annotation value",
-	}}
+	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: runtime.CloudNativePGHibernationAnno, Status: "False", Reason: "WrongAnnotationValue", Message: "invalid annotation value"}}
 
 	phase, message := managedBackingServiceClusterRuntimeStatus(deployment, cluster, true)
 	testkit.Requiref(t, phase == model.ManagedPostgresRuntimePhaseError, "expected invalid annotation to report error, got %q", phase)
@@ -1642,12 +1164,7 @@ func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *te
 			Ports:     []int{8000},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Postgres: &model.AppPostgresSpec{
-				Database:    "uniapi",
-				User:        "uniapi",
-				Password:    "secret",
-				ServiceName: "sample-api-web-api-db-postgres",
-			},
+			Postgres:  &model.AppPostgresSpec{Database: "uniapi", User: "uniapi", Password: "secret", ServiceName: "sample-api-web-api-db-postgres"},
 		},
 	}
 
@@ -1655,30 +1172,17 @@ func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *te
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.Method == http.MethodGet:
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodDelete:
 			deleted = append(deleted, req.Method+" "+req.URL.Path)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
 			return nil, nil
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   "fugue-system",
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fugue-system"}
 
 	svc := &Service{}
 	mustNoErr(t, svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app))
@@ -1694,18 +1198,14 @@ func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *te
 	sort.Strings(want)
 	testkit.Requiref(t, len(deleted) == len(want), "expected delete requests %v, got %v", want, deleted)
 	for i := range want {
-		if deleted[i] != want[i] {
-			t.Fatalf("expected delete request %q, got %q", want[i], deleted[i])
-		}
+		testkit.Requiref(t, deleted[i] == want[i], "expected delete request %q, got %q", want[i], deleted[i])
 	}
 }
 
 func TestBackfillManagedAppSourceUsesStoreSourceForLegacyManagedApps(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID: "app_demo",
-	}
+	app := model.App{ID: "app_demo"}
 	stored := model.App{
 		Source: &model.AppSource{
 			Type:             model.AppSourceTypeDockerImage,
@@ -1729,11 +1229,7 @@ func TestBackfillManagedAppSourceUsesStoreSourceForLegacyManagedApps(t *testing.
 func TestSelectManagedAppDesiredAppPrefersManagedSnapshotWhenStoredBaselineNeedsRecovery(t *testing.T) {
 	t.Parallel()
 
-	managedSnapshot := model.App{
-		Spec: model.AppSpec{
-			Image: "registry.pull.example/fugue-apps/argus-runtime:upload-abcdef123456",
-		},
-	}
+	managedSnapshot := model.App{Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/argus-runtime:upload-abcdef123456"}}
 	stored := model.App{
 		Spec: model.AppSpec{},
 		Source: &model.AppSource{
@@ -1755,9 +1251,7 @@ func TestSelectManagedAppDesiredAppRefreshesStoredBackingServicesDuringBaselineR
 	t.Parallel()
 
 	managedSnapshot := model.App{
-		Spec: model.AppSpec{
-			Image: "registry.pull.example/fugue-apps/demo:live",
-		},
+		Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:live"},
 		BackingServices: []model.BackingService{
 			{
 				ID:   "service_demo",
@@ -1786,25 +1280,10 @@ func TestSelectManagedAppDesiredAppRefreshesStoredBackingServicesDuringBaselineR
 				ID:   "service_demo",
 				Name: "demo-postgres",
 				Type: model.BackingServiceTypePostgres,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						RuntimeID:       "runtime_target",
-						PrimaryNodeName: "node-target",
-						Instances:       1,
-					},
-				},
+				Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_target", PrimaryNodeName: "node-target", Instances: 1}},
 			},
 		},
-		Bindings: []model.ServiceBinding{
-			{
-				ID:        "binding_demo",
-				AppID:     "app_demo",
-				ServiceID: "service_demo",
-				Env: map[string]string{
-					"DB_HOST": "demo-postgres-rw",
-				},
-			},
-		},
+		Bindings: []model.ServiceBinding{{ID: "binding_demo", AppID: "app_demo", ServiceID: "service_demo", Env: map[string]string{"DB_HOST": "demo-postgres-rw"}}},
 	}
 
 	got, usedStoredBaseline := selectManagedAppDesiredApp(managedSnapshot, stored, false)
@@ -1817,12 +1296,8 @@ func TestSelectManagedAppDesiredAppRefreshesStoredBackingServicesDuringBaselineR
 
 	stored.BackingServices[0].Spec.Postgres.RuntimeID = "changed"
 	stored.Bindings[0].Env["DB_HOST"] = "changed"
-	if got.BackingServices[0].Spec.Postgres.RuntimeID != "runtime_target" {
-		t.Fatalf("expected backing service copy to be isolated, got %+v", got.BackingServices[0].Spec.Postgres)
-	}
-	if got.Bindings[0].Env["DB_HOST"] != "demo-postgres-rw" {
-		t.Fatalf("expected binding copy to be isolated, got %+v", got.Bindings[0].Env)
-	}
+	testkit.Requiref(t, got.BackingServices[0].Spec.Postgres.RuntimeID == "runtime_target", "expected backing service copy to be isolated, got %+v", got.BackingServices[0].Spec.Postgres)
+	testkit.Requiref(t, got.Bindings[0].Env["DB_HOST"] == "demo-postgres-rw", "expected binding copy to be isolated, got %+v", got.Bindings[0].Env)
 }
 
 func TestComparableManagedAppBackingServicesIgnoreObservedRuntimeStatus(t *testing.T) {
@@ -1849,9 +1324,7 @@ func TestSelectManagedAppDesiredAppKeepsManagedSnapshotBackingServicesDuringActi
 	t.Parallel()
 
 	managedSnapshot := model.App{
-		Spec: model.AppSpec{
-			Image: "registry.pull.example/fugue-apps/demo:live",
-		},
+		Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:live"},
 		BackingServices: []model.BackingService{
 			{
 				ID:   "service_demo",
@@ -1880,13 +1353,7 @@ func TestSelectManagedAppDesiredAppKeepsManagedSnapshotBackingServicesDuringActi
 				ID:   "service_demo",
 				Name: "demo-postgres",
 				Type: model.BackingServiceTypePostgres,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						RuntimeID:       "runtime_target",
-						PrimaryNodeName: "node-target",
-						Instances:       1,
-					},
-				},
+				Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_target", PrimaryNodeName: "node-target", Instances: 1}},
 			},
 		},
 	}
@@ -1901,15 +1368,9 @@ func TestSelectManagedAppDesiredAppKeepsManagedSnapshotBackingServicesDuringActi
 func TestSelectManagedAppDesiredAppUsesStoredBaselineWhenRecoveryIsNotNeeded(t *testing.T) {
 	t.Parallel()
 
-	managedSnapshot := model.App{
-		Spec: model.AppSpec{
-			Image: "registry.pull.example/fugue-apps/demo:old",
-		},
-	}
+	managedSnapshot := model.App{Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:old"}}
 	stored := model.App{
-		Spec: model.AppSpec{
-			Image: "registry.pull.example/fugue-apps/demo:new",
-		},
+		Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:new"},
 		Source: &model.AppSource{
 			Type:             model.AppSourceTypeUpload,
 			UploadID:         "upload_demo",
@@ -1929,33 +1390,19 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Active Operation")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         "upload_demo",
 		ArchiveSHA256:    "sha256-old",
 		BuildStrategy:    model.AppBuildStrategyDockerfile,
 		CommitSHA:        "sha256-old",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-new"
-	if _, err := stateStore.CreateOperation(model.Operation{
-		TenantID:    app.TenantID,
-		Type:        model.OperationTypeDeploy,
-		AppID:       app.ID,
-		DesiredSpec: &desiredSpec,
-	}); err != nil {
-		t.Fatalf("create active deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec})), "create active deploy operation")
 
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 
 	requests := 0
 	client := &kubeClient{
@@ -1966,9 +1413,7 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 		})},
 		baseURL: "http://kube.test",
 	}
-	svc := &Service{
-		Store: stateStore,
-	}
+	svc := &Service{Store: stateStore}
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	testkit.Requiref(t, requests == 0, "expected no kubernetes requests while active operation owns apply, got %d", requests)
 }
@@ -1979,11 +1424,7 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Targeted Event Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.example/fugue-apps/demo:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/fugue-apps/demo:latest"})
+	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/fugue-apps/demo:latest"})
 	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
@@ -2020,10 +1461,7 @@ func TestManagedAppBaselineUsesNormalizedBuildSource(t *testing.T) {
 	t.Parallel()
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:    "registry.pull.example/fugue-apps/demo:git-current",
-			Replicas: 1,
-		},
+		Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Replicas: 1},
 		BuildSource: &model.AppSource{
 			Type:             model.AppSourceTypeUpload,
 			UploadID:         "upload_current",
@@ -2063,10 +1501,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshot(t *test
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Source: &model.AppSource{
-			Type:     model.AppSourceTypeDockerImage,
-			ImageRef: "ghcr.io/example/demo:latest",
-		},
+		Source:    &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"},
 		Spec: model.AppSpec{
 			Image:                         "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
 			Ports:                         []int{8080},
@@ -2074,10 +1509,8 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshot(t *test
 			RuntimeID:                     "runtime_demo",
 			TerminationGracePeriodSeconds: 2100,
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeSharedProjectRWX,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mode:   model.AppPersistentStorageModeSharedProjectRWX,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -2107,24 +1540,16 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineResourceRolloutSnapshot
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Source: &model.AppSource{
-			Type:     model.AppSourceTypeDockerImage,
-			ImageRef: "ghcr.io/example/demo:latest",
-		},
+		Source:    &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"},
 		Spec: model.AppSpec{
 			Image:     "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
 			Ports:     []int{8080},
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   670,
-				MemoryMebibytes: 512,
-			},
+			Resources: &model.ResourceSpec{CPUMilliCores: 670, MemoryMebibytes: 512},
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeSharedProjectRWX,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mode:   model.AppPersistentStorageModeSharedProjectRWX,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
@@ -2205,12 +1630,7 @@ func TestSelectManagedAppDesiredAppPreservesStatelessOnlineImageRolloutSnapshot(
 			ImageRef:         "ghcr.io/example/demo:latest",
 			ResolvedImageRef: "registry.push.example/demo:image-new",
 		},
-		Spec: model.AppSpec{
-			Image:     "registry.fugue.internal:5000/fugue-apps/demo@sha256:new",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec: model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo@sha256:new", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
@@ -2241,10 +1661,7 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
-		Resources: &model.ResourceSpec{
-			CPUMilliCores:   680,
-			MemoryMebibytes: 768,
-		},
+		Resources: &model.ResourceSpec{CPUMilliCores: 680, MemoryMebibytes: 768},
 	}, model.AppSource{
 		Type:             model.AppSourceTypeDockerImage,
 		ImageRef:         "ghcr.io/example/demo:latest",
@@ -2252,20 +1669,11 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 	})
 	mustNoErr(t, err)
 
-	staleManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
-		},
-	}))
+	staleManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue}}))
 	mustNoErr(t, err)
 	latestApp := app
 	latestApp.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
-	latestManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(latestApp, runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
-			kubeHostnameLabelKey:       "node-a",
-		},
-	}))
+	latestManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(latestApp, runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue, kubeHostnameLabelKey: "node-a"}}))
 	mustNoErr(t, err)
 	latestManagedJSON, err := json.Marshal(latestManaged)
 	mustNoErr(t, err)
@@ -2283,19 +1691,8 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 	})
 
 	svc := &Service{Store: stateStore}
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
-	refreshedApp, refreshedManaged, skipApply, err := svc.refreshStoredManagedAppDesiredBeforeApply(
-		context.Background(),
-		client,
-		namespace,
-		staleManaged,
-		runtime.AppFromManagedApp(staleManaged),
-	)
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
+	refreshedApp, refreshedManaged, skipApply, err := svc.refreshStoredManagedAppDesiredBeforeApply(context.Background(), client, namespace, staleManaged, runtime.AppFromManagedApp(staleManaged))
 	mustNoErr(t, err)
 	testkit.Require(t, !skipApply, "expected reconcile to continue after active operation completed")
 	testkit.Require(t, gotLatestManaged, "expected latest managed app snapshot to be fetched")
@@ -2318,10 +1715,7 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRestartRolloutSnapshot(
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Source: &model.AppSource{
-			Type:     model.AppSourceTypeDockerImage,
-			ImageRef: "ghcr.io/example/demo:latest",
-		},
+		Source:    &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"},
 		Spec: model.AppSpec{
 			Image:        "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
 			Ports:        []int{8080},
@@ -2469,10 +1863,8 @@ func TestStoredManagedAppDesiredWithRolloutIntentKeepsStorageStructureChangeFail
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeMovableRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n", Mode: 0o644},
-				},
+				Mode:   model.AppPersistentStorageModeMovableRWO,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n", Mode: 0o644}},
 			},
 		},
 	}
@@ -2508,33 +1900,22 @@ func TestSelectManagedAppDesiredAppPreservesCurrentOnlineRolloutSnapshotDespiteS
 			ResolvedImageRef: "ghcr.io/example/demo@sha256:abc",
 		},
 		Spec: model.AppSpec{
-			Image:     "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env: map[string]string{
-				"CONFIG_URL":       "http://file_url/api.yaml",
-				"FUGUE_PROJECT_ID": "project_demo",
-				"FUGUE_TOKEN":      "runtime-token",
-			},
+			Image:                         "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
+			Ports:                         []int{8080},
+			Replicas:                      1,
+			RuntimeID:                     "runtime_demo",
+			Env:                           map[string]string{"CONFIG_URL": "http://file_url/api.yaml", "FUGUE_PROJECT_ID": "project_demo", "FUGUE_TOKEN": "runtime-token"},
 			TerminationGracePeriodSeconds: 2101,
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeSharedProjectRWX,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mode:   model.AppPersistentStorageModeSharedProjectRWX,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineLifecycleUpdate
-	managedSnapshot.Source = &model.AppSource{
-		Type:     model.AppSourceTypeDockerImage,
-		ImageRef: "ghcr.io/example/demo:latest",
-	}
-	managedSnapshot.Spec.Env = map[string]string{
-		"CONFIG_URL": "http://file_url/api.yaml",
-	}
+	managedSnapshot.Source = &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"}
+	managedSnapshot.Spec.Env = map[string]string{"CONFIG_URL": "http://file_url/api.yaml"}
 
 	selected, useStored := selectManagedAppDesiredApp(managedSnapshot, stored, false)
 	testkit.Require(t, !useStored, "expected source and injected env drift to keep the current online rollout snapshot")
@@ -2555,12 +1936,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		ArchiveSHA256:    "sha256-latest",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-latest",
 	}
-	latestApp, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo:git-latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, latestSource)
+	latestApp, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, latestSource)
 	mustNoErr(t, err)
 
 	staleApp := latestApp
@@ -2609,8 +1985,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodGet && req.URL.Path == managedAppAPIPath(namespace, managedName):
 			if recordedManagedApp == nil {
-				data, err := json.Marshal(managed)
-				mustNoErr(t, err)
+				data := testkit.Must(json.Marshal(managed))(t)
 				return okJSONResponse(string(data)), nil
 			}
 			data, err := json.Marshal(recordedManagedApp)
@@ -2628,16 +2003,8 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		}
 	})
 
-	svc := &Service{
-		Store:    stateStore,
-		Renderer: runtime.Renderer{},
-	}
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
+	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if got := managedAppSpecImage(recordedManagedApp); got != latestApp.Spec.Image {
@@ -2654,31 +2021,17 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Runtime Recovery")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
-	}, model.AppRoute{
-		Hostname:    "demo.example.com",
-		BaseDomain:  "example.com",
-		PublicURL:   "https://demo.example.com",
-		ServicePort: 8080,
-	})
+	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 8080})
 	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Name:       runtime.ManagedAppResourceName(app),
-			Namespace:  namespace,
-			Generation: 1,
-		},
+		Metadata: runtime.ManagedAppMeta{Name: runtime.ManagedAppResourceName(app), Namespace: namespace, Generation: 1},
 		Spec: runtime.ManagedAppSpec{
 			AppID:     app.ID,
 			TenantID:  app.TenantID,
@@ -2703,10 +2056,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 	}
 
 	testRenderer := runtime.Renderer{}
-	deployment, found := (&Service{Renderer: testRenderer}).expectedManagedAppDeployment(
-		testRenderer.PrepareApp(runtime.AppFromManagedApp(managed)),
-		managed.Spec.Scheduling,
-	)
+	deployment, found := (&Service{Renderer: testRenderer}).expectedManagedAppDeployment(testRenderer.PrepareApp(runtime.AppFromManagedApp(managed)), managed.Spec.Scheduling)
 	testkit.Require(t, found, "expected managed app deployment")
 	deployment.Metadata.Generation = 1
 	deployment.Status.ObservedGeneration = 1
@@ -2718,17 +2068,9 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.Method == http.MethodPatch && strings.HasSuffix(req.URL.Path, "/status"):
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch:
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deployment.Metadata.Name:
 			data, err := json.Marshal(deployment)
 			mustNoErr(t, err)
@@ -2738,11 +2080,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 			meta["uid"] = "deployment-current"
 			meta["labels"] = map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}
 			data, _ = json.Marshal(raw)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(string(data))),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/leases/"):
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -2750,11 +2088,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 				Header:     make(http.Header),
 			}, nil
 		case req.Method == http.MethodGet && req.URL.RawQuery != "":
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && strings.Contains(req.URL.Path, "/endpoints/"):
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -2767,29 +2101,16 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-	}
-	svc := &Service{
-		Store: stateStore,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
+	svc := &Service{Store: stateStore}
 
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 
-	updated, err := stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Require(t, updated.Source != nil, "expected source to be preserved after reconcile")
-	if got := updated.Source.CommitSHA; got != "newcommit" {
-		t.Fatalf("expected recovered commit newcommit, got %q", got)
-	}
-	if got := updated.Source.ResolvedImageRef; got != "registry.push.example/fugue-apps/demo:git-newcommit" {
-		t.Fatalf("expected recovered resolved image, got %q", got)
-	}
-	if got := updated.Spec.Image; got != "registry.pull.example/fugue-apps/demo:git-newcommit" {
-		t.Fatalf("expected recovered runtime image, got %q", got)
-	}
+	testkit.Equal(t, updated.Source.CommitSHA, "newcommit", "expected recovered commit newcommit, got")
+	testkit.Equal(t, updated.Source.ResolvedImageRef, "registry.push.example/fugue-apps/demo:git-newcommit", "expected recovered resolved image, got")
+	testkit.Equal(t, updated.Spec.Image, "registry.pull.example/fugue-apps/demo:git-newcommit", "expected recovered runtime image, got")
 }
 
 func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testing.T) {
@@ -2798,10 +2119,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Failed Snapshot")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeUpload,
 		UploadID:      "upload_demo",
 		ArchiveSHA256: "sha256-demo",
@@ -2814,11 +2132,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 	managedName := runtime.ManagedAppResourceName(app)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Name:       managedName,
-			Namespace:  namespace,
-			Generation: 1,
-		},
+		Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 1},
 		Spec: runtime.ManagedAppSpec{
 			AppID:     app.ID,
 			TenantID:  app.TenantID,
@@ -2896,14 +2210,8 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-	}
-	svc := &Service{
-		Store: stateStore,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
+	svc := &Service{Store: stateStore}
 
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	testkit.Require(t, recordedDisabledManagedApp != nil, "expected unrecoverable managed app snapshot to be disabled")
@@ -2918,20 +2226,10 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 func TestValidateManagedAppDeployableImageRejectsPositiveReplicasWithoutImage(t *testing.T) {
 	t.Parallel()
 
-	err := validateManagedAppDeployableImage(model.App{
-		ID: "app_empty",
-		Spec: model.AppSpec{
-			Replicas: 1,
-		},
-	})
+	err := validateManagedAppDeployableImage(model.App{ID: "app_empty", Spec: model.AppSpec{Replicas: 1}})
 	testkit.Require(t, err != nil, "expected missing image with positive replicas to be rejected")
 
-	testkit.NoErr(t, validateManagedAppDeployableImage(model.App{
-		ID: "app_disabled",
-		Spec: model.AppSpec{
-			Replicas: 0,
-		},
-	}), "expected disabled app without image to remain valid, got")
+	testkit.NoErr(t, validateManagedAppDeployableImage(model.App{ID: "app_disabled", Spec: model.AppSpec{Replicas: 0}}), "expected disabled app without image to remain valid, got")
 }
 
 func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObjects(t *testing.T) {
@@ -2945,16 +2243,10 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Env: map[string]string{
-			"APP_ENV":    "prod",
-			"FUGUE_ONLY": "user-defined",
-		},
+		Env:       map[string]string{"APP_ENV": "prod", "FUGUE_ONLY": "user-defined"},
 	})
 	mustNoErr(t, err)
-	app.Route = &model.AppRoute{
-		Hostname:  "gateway.example.com",
-		PublicURL: "https://gateway.example.com",
-	}
+	app.Route = &model.AppRoute{Hostname: "gateway.example.com", PublicURL: "https://gateway.example.com"}
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
@@ -2968,37 +2260,21 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.Method == http.MethodPatch && strings.HasSuffix(req.URL.Path, "/status"):
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch &&
 			req.URL.Path == managedAppAPIPath(namespace, managedName) &&
 			strings.HasPrefix(req.Header.Get("Content-Type"), "application/json-patch+json"):
 			var patch []map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
-			if len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec" {
-				t.Fatalf("expected managed app spec replacement patch, got %#v", patch)
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			testkit.Requiref(t, !(len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec"), "expected managed app spec replacement patch, got %#v", patch)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch &&
 			req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName &&
 			strings.HasPrefix(req.Header.Get("Content-Type"), "application/json-patch+json"):
 			var patch []map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
-			if len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec" {
-				t.Fatalf("expected deployment spec replacement patch, got %#v", patch)
-			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			testkit.Requiref(t, !(len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec"), "expected deployment spec replacement patch, got %#v", patch)
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
@@ -3008,11 +2284,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			case "Deployment":
 				recordedDeployment = body
 			}
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && req.URL.Path == managedAppAPIPath(namespace, managedName):
 			if recordedManagedApp == nil {
 				return &http.Response{
@@ -3023,11 +2295,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			}
 			data, err := json.Marshal(recordedManagedApp)
 			mustNoErr(t, err)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(string(data))),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -3041,11 +2309,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 				Header:     make(http.Header),
 			}, nil
 		case req.Method == http.MethodGet && req.URL.RawQuery != "":
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: make(http.Header)}, nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
 			return nil, nil
@@ -3055,21 +2319,11 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	svc := &Service{
 		Store: stateStore,
 		Renderer: runtime.Renderer{
-			WorkloadIdentity: runtime.WorkloadIdentityConfig{
-				APIBaseURL: "api.example.com",
-				SigningKey: "signing-secret",
-			},
-			AppObservability: runtime.AppObservabilityConfig{
-				Endpoint: "telemetry-agent.fugue-system.svc.cluster.local:7834",
-			},
+			WorkloadIdentity: runtime.WorkloadIdentityConfig{APIBaseURL: "api.example.com", SigningKey: "signing-secret"},
+			AppObservability: runtime.AppObservabilityConfig{Endpoint: "telemetry-agent.fugue-system.svc.cluster.local:7834"},
 		},
 		newKubeClient: func(namespace string) (*kubeClient, error) {
-			return &kubeClient{
-				client:      &http.Client{Transport: transport},
-				baseURL:     "http://kube.test",
-				bearerToken: "token",
-				namespace:   namespace,
-			}, nil
+			return &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}, nil
 		},
 	}
 
@@ -3141,11 +2395,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Disabled Source Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeUpload,
 		UploadID:      "upload_demo",
 		ArchiveSHA256: "sha256-demo",
@@ -3232,12 +2482,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 		Store:    stateStore,
 		Renderer: runtime.Renderer{},
 		newKubeClient: func(namespace string) (*kubeClient, error) {
-			return &kubeClient{
-				client:      &http.Client{Transport: transport},
-				baseURL:     "http://kube.test",
-				bearerToken: "token",
-				namespace:   namespace,
-			}, nil
+			return &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}, nil
 		},
 	}
 
@@ -3261,16 +2506,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 	targetRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "shared-us", model.RuntimeTypeManagedShared, "", nil)
 	mustNoErr(t, err)
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo:git-current"
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     imageRef,
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: targetRuntime.ID,
-	}, model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         imageRef,
-		ResolvedImageRef: imageRef,
-	}, model.AppRoute{})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: imageRef, Ports: []int{8080}, Replicas: 1, RuntimeID: targetRuntime.ID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: imageRef, ResolvedImageRef: imageRef}, model.AppRoute{})
 	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
@@ -3281,7 +2517,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 	})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
-	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
@@ -3291,10 +2527,8 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		CacheEndpoint:   "http://worker-target.example.com:5000",
 		Status:          model.ImageReplicaStatusStale,
 		LastVerifiedAt:  &now,
-	}); err != nil {
-		t.Fatalf("upsert stale target replica: %v", err)
-	}
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	})), "upsert stale target replica")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
 		ImageRef:        imageRef,
@@ -3305,23 +2539,12 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		CacheEndpoint:   "http://worker-target.example.com:5000",
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &now,
-	}); err != nil {
-		t.Fatalf("upsert target image location: %v", err)
-	}
+	})), "upsert target image location")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
 	deploymentName := runtime.RuntimeAppResourceName(app)
-	targetScheduling := runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
-			kubeHostnameLabelKey:       "worker-target",
-		},
-	}
-	staleManagedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
-		},
-	})
+	targetScheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue, kubeHostnameLabelKey: "worker-target"}}
+	staleManagedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue}})
 
 	var recordedDeployment map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -3364,12 +2587,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		Config:   config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2},
 		Renderer: runtime.Renderer{},
 		newKubeClient: func(namespace string) (*kubeClient, error) {
-			return &kubeClient{
-				client:      &http.Client{Transport: transport},
-				baseURL:     "http://kube.test",
-				bearerToken: "token",
-				namespace:   namespace,
-			}, nil
+			return &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}, nil
 		},
 	}
 
@@ -3378,33 +2596,19 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 	if got := deploymentTemplateNodeSelector(recordedDeployment); !stringMapsEqual(got, targetScheduling.NodeSelector) {
 		t.Fatalf("expected deployment to use target runtime scheduling, got %#v", got)
 	}
-	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
-	mustNoErr(t, err)
+	refreshedImage := testkit.Must(stateStore.GetImage(image.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, refreshedImage.LifecycleState == model.ImageLifecycleAvailable, "expected target image location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 }
 
 func TestBackfillManagedAppSourceDoesNotOverrideManagedSnapshot(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID: "app_demo",
-		Source: &model.AppSource{
-			Type:           model.AppSourceTypeDockerImage,
-			ComposeService: "managed",
-		},
-	}
-	stored := model.App{
-		Source: &model.AppSource{
-			Type:           model.AppSourceTypeDockerImage,
-			ComposeService: "store",
-		},
-	}
+	app := model.App{ID: "app_demo", Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ComposeService: "managed"}}
+	stored := model.App{Source: &model.AppSource{Type: model.AppSourceTypeDockerImage, ComposeService: "store"}}
 
 	backfillManagedAppSource(&app, stored)
 
-	if got := app.Source.ComposeService; got != "managed" {
-		t.Fatalf("expected managed snapshot source to win, got %q", got)
-	}
+	testkit.Equal(t, app.Source.ComposeService, "managed", "expected managed snapshot source to win, got")
 }
 
 func TestSummarizeManagedAppPodFailureReportsServiceProcessExit(t *testing.T) {
@@ -3414,19 +2618,8 @@ func TestSummarizeManagedAppPodFailureReportsServiceProcessExit(t *testing.T) {
 	pod.Metadata.Name = "demo-exited"
 	pod.Spec.NodeName = "worker-1"
 	pod.Status.Phase = "Succeeded"
-	pod.Status.InitContainerStatuses = []kubeContainerStatus{{
-		Name: "init-persistent-storage",
-		State: kubeRuntimeState{
-			Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0},
-		},
-	}}
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  "demo",
-		Ready: false,
-		State: kubeRuntimeState{
-			Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0},
-		},
-	}}
+	pod.Status.InitContainerStatuses = []kubeContainerStatus{{Name: "init-persistent-storage", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0}}}}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", Ready: false, State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0}}}}
 
 	summary := summarizeManagedAppPodFailure(pod)
 	testkit.Requiref(t, strings.Contains(summary, "process exited successfully instead of staying online"), "expected service process exit summary, got %q", summary)
@@ -3528,11 +2721,7 @@ func deploymentTemplateNodeSelector(obj map[string]any) map[string]string {
 }
 
 func okJSONResponse(body string) *http.Response {
-	return &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Header:     make(http.Header),
-	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 
 func notFoundJSONResponse() *http.Response {
@@ -3570,12 +2759,7 @@ func TestDeleteManagedAppResourcesIgnoresMissingCustomResourceAPIsForStatelessAp
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "sample-api-web-api",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/sample-api:v1",
-			Ports:     []int{8000},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/sample-api:v1", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 
 	var deleted []string
@@ -3588,45 +2772,27 @@ func TestDeleteManagedAppResourcesIgnoresMissingCustomResourceAPIsForStatelessAp
 				Header:     make(http.Header),
 			}, nil
 		case req.Method == http.MethodGet:
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodDelete:
 			deleted = append(deleted, req.Method+" "+req.URL.Path)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
 			return nil, nil
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   "fugue-system",
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fugue-system"}
 
 	svc := &Service{}
 	mustNoErr(t, svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app))
 
-	want := []string{
-		"DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo",
-		"DELETE /apis/apps/v1/namespaces/fg-tenant-demo/deployments/app-demo",
-	}
+	want := []string{"DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo", "DELETE /apis/apps/v1/namespaces/fg-tenant-demo/deployments/app-demo"}
 	sort.Strings(deleted)
 	sort.Strings(want)
 	testkit.Requiref(t, len(deleted) == len(want), "expected delete requests %v, got %v", want, deleted)
 	for i := range want {
-		if deleted[i] != want[i] {
-			t.Fatalf("expected delete request %q, got %q", want[i], deleted[i])
-		}
+		testkit.Requiref(t, deleted[i] == want[i], "expected delete request %q, got %q", want[i], deleted[i])
 	}
 }
 
@@ -3652,11 +2818,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedStatus = body.Status
 			patchedStatuses = append(patchedStatuses, body.Status)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch && req.URL.Path == deploymentAPIPath(namespace, managedName):
 			var body struct {
 				Spec struct {
@@ -3665,11 +2827,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 			}
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			scaled = append(scaled, fmt.Sprintf("%s=%d", req.URL.Path, body.Spec.Replicas))
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && (strings.HasPrefix(req.URL.Path, "/apis/postgresql.cnpg.io/") || strings.HasPrefix(req.URL.Path, "/apis/volsync.backube/")):
 			return &http.Response{
 				StatusCode: http.StatusNotFound,
@@ -3677,70 +2835,39 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 				Header:     make(http.Header),
 			}, nil
 		case req.Method == http.MethodGet:
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"items":[]}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"items":[]}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodDelete:
 			deleted = append(deleted, req.Method+" "+req.URL.Path)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
 			return nil, nil
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   "fugue-system",
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fugue-system"}
 	var logs bytes.Buffer
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(&logs, "", 0),
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(&logs, "", 0)}
 
 	managed := runtime.ManagedAppObject{
-		Metadata: runtime.ManagedAppMeta{
-			Name:       managedName,
-			Namespace:  namespace,
-			Generation: 1,
-		},
+		Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 1},
 		Spec: runtime.ManagedAppSpec{
 			AppID:    "app_demo",
 			TenantID: "tenant_demo",
 			Name:     "demo",
-			AppSpec: model.AppSpec{
-				Image:     "ghcr.io/example/demo:latest",
-				Ports:     []int{8080},
-				Replicas:  1,
-				RuntimeID: "runtime_demo",
-			},
+			AppSpec:  model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 		},
 	}
 
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
-	if !strings.Contains(logs.String(), "disabled orphan managed app") {
-		t.Fatalf("expected initial orphan disable to be logged, got %q", logs.String())
-	}
+	testkit.Requiref(t, strings.Contains(logs.String(), "disabled orphan managed app"), "expected initial orphan disable to be logged, got %q", logs.String())
 	logs.Reset()
 
 	testkit.Requiref(t, patchedStatus.Phase == runtime.ManagedAppPhaseDisabled, "expected disabled orphan status phase %q, got %q", runtime.ManagedAppPhaseDisabled, patchedStatus.Phase)
 	testkit.Requiref(t, !(!strings.Contains(patchedStatus.Message, "app not found in store") || !strings.Contains(patchedStatus.Message, "retained storage")), "expected orphan status message to mention missing store app, got %q", patchedStatus.Message)
 	testkit.Requiref(t, len(patchedStatuses) == 2, "expected transitional and verified disabled status patches, got %+v", patchedStatuses)
-	if patchedStatuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(patchedStatuses[0].Message), "retained storage") {
-		t.Fatalf("expected first status to be non-adoptable shutdown progress, got %+v", patchedStatuses[0])
-	}
-	if !managedAppOrphanWorkloadZeroVerified(patchedStatuses[1]) {
-		t.Fatalf("expected final disabled status to carry zero-workload proof, got %+v", patchedStatuses[1])
-	}
+	testkit.Requiref(t, !(patchedStatuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(patchedStatuses[0].Message), "retained storage")), "expected first status to be non-adoptable shutdown progress, got %+v", patchedStatuses[0])
+	testkit.Requiref(t, managedAppOrphanWorkloadZeroVerified(patchedStatuses[1]), "expected final disabled status to carry zero-workload proof, got %+v", patchedStatuses[1])
 	testkit.Requiref(t, !(len(scaled) != 1 || scaled[0] != deploymentAPIPath(namespace, managedName)+"=0"), "expected orphan reconcile to scale deployment to zero, got %v", scaled)
 	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0] != "DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo"), "expected orphan reconcile to delete only app service, got deletes %v", deleted)
 	testkit.Requiref(t, patches == 2, "expected transitional and disabled status patches, got %d", patches)
@@ -3748,9 +2875,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 	managed.Status = patchedStatus
 	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	testkit.Requiref(t, patches == 2, "expected unchanged disabled orphan status to skip patch, got %d patches", patches)
-	if strings.Contains(logs.String(), "disabled orphan managed app") {
-		t.Fatalf("expected unchanged disabled orphan status to skip repeated log, got %q", logs.String())
-	}
+	testkit.Requiref(t, !(strings.Contains(logs.String(), "disabled orphan managed app")), "expected unchanged disabled orphan status to skip repeated log, got %q", logs.String())
 }
 
 func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(t *testing.T) {
@@ -3762,12 +2887,7 @@ func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 3},
-		Status: runtime.ManagedAppStatus{
-			Phase:              runtime.ManagedAppPhaseDisabled,
-			Message:            reason,
-			ReadyReplicas:      0,
-			ObservedGeneration: 3,
-		},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, Message: reason, ReadyReplicas: 0, ObservedGeneration: 3},
 	}
 	var statuses []runtime.ManagedAppStatus
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -3790,12 +2910,7 @@ func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 
 	err := (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "scale orphan managed app deployment")), "expected scale failure, got %v", err)
@@ -3815,12 +2930,7 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 4},
-		Status: runtime.ManagedAppStatus{
-			Phase:              runtime.ManagedAppPhaseDisabled,
-			Message:            reason,
-			ReadyReplicas:      0,
-			ObservedGeneration: 4,
-		},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseDisabled, Message: reason, ReadyReplicas: 0, ObservedGeneration: 4},
 	}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = managedName
@@ -3855,21 +2965,12 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 
 	mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 	testkit.Requiref(t, len(statuses) == 1, "expected only non-adoptable transition status while pod remains, got %+v", statuses)
-	if statuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(statuses[0].Message), "retained storage") {
-		t.Fatalf("remaining pod must not publish adoptable marker: %+v", statuses[0])
-	}
-	if managedAppOrphanWorkloadZeroVerified(statuses[0]) {
-		t.Fatalf("remaining pod must not publish zero-workload proof: %+v", statuses[0])
-	}
+	testkit.Requiref(t, !(statuses[0].Phase != runtime.ManagedAppPhaseProgressing || strings.Contains(strings.ToLower(statuses[0].Message), "retained storage")), "remaining pod must not publish adoptable marker: %+v", statuses[0])
+	testkit.Requiref(t, !(managedAppOrphanWorkloadZeroVerified(statuses[0])), "remaining pod must not publish zero-workload proof: %+v", statuses[0])
 }
 
 func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *testing.T) {
@@ -3901,10 +3002,7 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 		pods             []kubePod
 		wantPodListCalls int
 	}{
-		{
-			name:       "deployment recreated at one replica",
-			deployment: recreatedDeployment,
-		},
+		{name: "deployment recreated at one replica", deployment: recreatedDeployment},
 		{
 			name:             "terminating pod remains after deployment reaches zero",
 			deployment:       zeroDeployment,
@@ -3923,11 +3021,7 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 					Message:            reason,
 					ReadyReplicas:      0,
 					ObservedGeneration: 9,
-					Conditions: []runtime.ManagedAppCondition{{
-						Type:   managedAppOrphanWorkloadZeroConditionType,
-						Status: "True",
-						Reason: "Verified",
-					}},
+					Conditions:         []runtime.ManagedAppCondition{{Type: managedAppOrphanWorkloadZeroConditionType, Status: "True", Reason: "Verified"}},
 				},
 			}
 
@@ -3966,12 +3060,7 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 					return nil, nil
 				}
 			})
-			client := &kubeClient{
-				client:      &http.Client{Transport: transport},
-				baseURL:     "http://kube.test",
-				bearerToken: "token",
-				namespace:   namespace,
-			}
+			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 
 			mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 			testkit.Requiref(t, len(statuses) == 1, "expected stale proof to be revoked without a new terminal marker, got %+v", statuses)
@@ -4033,9 +3122,7 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 				} `json:"preconditions"`
 			}
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&options))
-			if options.Preconditions.UID != "pod-uid" {
-				t.Fatalf("expected exact UID precondition, got %q", options.Preconditions.UID)
-			}
+			testkit.Requiref(t, options.Preconditions.UID == "pod-uid", "expected exact UID precondition, got %q", options.Preconditions.UID)
 			deleted++
 			return okJSONResponse(`{}`), nil
 		default:
@@ -4043,16 +3130,10 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 
-	zero, err := service.managedAppOrphanWorkloadAtZero(context.Background(), client, namespace, app)
-	mustNoErr(t, err)
+	zero := testkit.Must(service.managedAppOrphanWorkloadAtZero(context.Background(), client, namespace, app))(t)
 	testkit.Require(t, zero, "expected terminal pods not to count as a live orphan workload")
 	testkit.Requiref(t, deleted == 1, "expected the proven old Evicted pod to be pruned, got %d deletes", deleted)
 }
@@ -4071,8 +3152,7 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 		Bindings: []model.ServiceBinding{{ID: "binding_orphan_lifecycle", TenantID: "tenant_orphan_lifecycle", AppID: "app_orphan_lifecycle", ServiceID: "service_orphan_lifecycle"}},
 	}
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedMap))(t)
 	managed.Metadata.UID = "managed-orphan-lifecycle-uid"
 	managed.Metadata.Generation = 2
 	clusterName := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)[0].ResourceName
@@ -4102,8 +3182,7 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
-	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
-	mustNoErr(t, err)
+	statuses := testkit.Must((&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app))(t)
 	testkit.Requiref(t, len(hibernationPatches) == 1, "expected one CNPG hibernation patch, got %+v", hibernationPatches)
 	metadata := hibernationPatches[0]["metadata"].(map[string]any)
 	testkit.Requiref(t, !(metadata["uid"] != "cluster-uid" || metadata["resourceVersion"] != "42"), "expected UID/resourceVersion-fenced hibernation patch, got %+v", metadata)
@@ -4129,8 +3208,7 @@ func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *te
 		Bindings: []model.ServiceBinding{{ID: "binding_non_owner", TenantID: "tenant_non_owner", AppID: "app_non_owner", ServiceID: "service_non_owner"}},
 	}
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedMap))(t)
 	managed.Metadata.Name = runtime.ManagedAppResourceName(app)
 	managed.Metadata.UID = "managed-non-owner-uid"
 	clusterName := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)[0].ResourceName
@@ -4148,8 +3226,7 @@ func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *te
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
-	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
-	mustNoErr(t, err)
+	statuses := testkit.Must((&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app))(t)
 	testkit.Requiref(t, patches == 0, "non-owner cluster must never be patched, got %d patches", patches)
 	testkit.Requiref(t, !(len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseError || !strings.Contains(statuses[0].Message, "ownership conflict")), "expected ownership-conflict status, got %+v", statuses)
 }
@@ -4159,12 +3236,7 @@ func TestManagedAppStatusServingCurrentAllowsTerminalCleanupDuringStatusError(t 
 
 	managed := runtime.ManagedAppObject{Metadata: runtime.ManagedAppMeta{Generation: 7}}
 	app := model.App{Spec: model.AppSpec{Replicas: 1}}
-	status := runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseError,
-		DesiredReplicas:    1,
-		ReadyReplicas:      1,
-		ObservedGeneration: 7,
-	}
+	status := runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 7}
 	testkit.Require(t, managedAppStatusServingCurrent(managed, status, app), "expected a current fully serving workload to permit old terminal-pod cleanup")
 	status.ObservedGeneration = 6
 	testkit.Require(t, !managedAppStatusServingCurrent(managed, status, app), "expected stale observed status to fail closed")
@@ -4199,13 +3271,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 		runtime.FugueLabelTenantID:  app.TenantID,
 	}
 	pod.ObservedUID = "pod-uid"
-	pod.ObservedOwnerReferences = []kubePodOwnerReference{{
-		APIVersion: "apps/v1",
-		Kind:       "ReplicaSet",
-		Name:       "demo-rs",
-		UID:        "rs-uid",
-		Controller: true,
-	}}
+	pod.ObservedOwnerReferences = []kubePodOwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "demo-rs", UID: "rs-uid", Controller: true}}
 	pod.Status.Phase = "Failed"
 	pod.Status.Reason = "Evicted"
 	pod.Status.Conditions = []kubePodCondition{{
@@ -4234,9 +3300,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 				} `json:"preconditions"`
 			}
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&options))
-			if options.Preconditions.UID != pod.ObservedUID {
-				t.Fatalf("expected UID precondition %q, got %q", pod.ObservedUID, options.Preconditions.UID)
-			}
+			testkit.Requiref(t, options.Preconditions.UID == pod.ObservedUID, "expected UID precondition %q, got %q", pod.ObservedUID, options.Preconditions.UID)
 			deleted = true
 			return okJSONResponse(`{}`), nil
 		default:
@@ -4244,12 +3308,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 
 	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
@@ -4271,8 +3330,7 @@ func TestCurrentZeroDowntimeBlockSkipsCleanupWithoutFreshReadyProof(t *testing.T
 		if req.Method != http.MethodGet || req.URL.Path != deploymentAPIPath(namespace, name) {
 			t.Fatalf("unready proof must not list or delete pods, got %s %s", req.Method, req.URL.String())
 		}
-		payload, err := json.Marshal(deployment)
-		mustNoErr(t, err)
+		payload := testkit.Must(json.Marshal(deployment))(t)
 		return okJSONResponse(string(payload)), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: namespace}

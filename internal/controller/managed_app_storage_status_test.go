@@ -95,32 +95,11 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 					return nil, nil
 				}
 			})
-			client := &kubeClient{
-				client:      &http.Client{Transport: transport},
-				baseURL:     "http://kube.test",
-				bearerToken: "test",
-				namespace:   namespace,
-			}
-			app := model.App{
-				ID:       "app_demo",
-				TenantID: "tenant_demo",
-				Name:     "demo",
-				Spec: model.AppSpec{
-					Replicas: 1,
-				},
-			}
+			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "test", namespace: namespace}
+			app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 			managed := runtime.ManagedAppObject{
-				Metadata: runtime.ManagedAppMeta{
-					Name:       managedName,
-					Namespace:  namespace,
-					Generation: 4,
-				},
-				Spec: runtime.ManagedAppSpec{
-					AppID:    app.ID,
-					TenantID: app.TenantID,
-					Name:     app.Name,
-					AppSpec:  app.Spec,
-				},
+				Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 4},
+				Spec:     runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, Name: app.Name, AppSpec: app.Spec},
 				Status: runtime.ManagedAppStatus{
 					CurrentReleaseKey:       "release-previous",
 					CurrentReleaseStartedAt: "2026-07-27T12:00:00Z",
@@ -128,14 +107,7 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 				},
 			}
 
-			err := patchManagedAppStorageExpansionErrorStatus(
-				context.Background(),
-				client,
-				namespace,
-				managed,
-				app,
-				cause,
-			)
+			err := patchManagedAppStorageExpansionErrorStatus(context.Background(), client, namespace, managed, app, cause)
 			testkit.Requiref(t, errors.Is(err, cause), "expected original cause, got %v", err)
 			testkit.Requiref(t, patched.Phase == runtime.ManagedAppPhaseError, "expected error phase, got %q", patched.Phase)
 			testkit.Requiref(t, strings.Contains(patched.Message, "resize error"), "expected resize error message, got %q", patched.Message)
@@ -160,22 +132,13 @@ func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConve
 		switch {
 		case r.Method == http.MethodGet &&
 			r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet &&
 			r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
-				"spec": map[string]any{
-					"storageClassName": "local-path",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "1Gi"},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "1Gi"},
-				},
+				"spec":     map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}},
+				"status":   map[string]any{"capacity": map[string]any{"storage": "1Gi"}},
 			})
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/apis/storage.k8s.io/"):
 			storageClassRequests++
@@ -186,22 +149,13 @@ func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConve
 	}))
 	defer server.Close()
 
-	client := &kubeClient{
-		client:      server.Client(),
-		baseURL:     server.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	err := (&Service{}).prepareManagedPostgresInPlaceStorageExpansion(
+	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
+	testkit.NoErr(t, (&Service{}).prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
-		managedPostgresStorageTarget{
-			StorageClassName: "fugue-postgres-rwo",
-			StorageSize:      "1Gi",
-		},
-	)
-	mustNoErr(t, err)
+		managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "1Gi"},
+	))
 	testkit.Requiref(t, storageClassRequests == 0, "expected no storage-class lookup for a converged PVC, got %d", storageClassRequests)
 }

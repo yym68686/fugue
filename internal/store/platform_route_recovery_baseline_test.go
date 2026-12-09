@@ -35,9 +35,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	keys := bundleauth.NewKeyring("synthetic-route-recovery-artifact-key", "fixture", "", "", nil)
 	exec := func(q string, args ...any) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, q, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, q, args...)))
 	}
 	roleName := model.NewID("projection_installer")
 	role := pgx.Identifier{roleName}.Sanitize()
@@ -82,9 +80,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		tx, err := login.BeginTx(ctx, nil)
 		mustNoErr(t, err)
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ WRITE`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SET TRANSACTION READ WRITE`)))
 		_, err = tx.ExecContext(ctx, q)
 		var pgErr *pgconn.PgError
 		testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "42501"), "installer denial not enforced for %s: %v", q, err)
@@ -122,28 +118,24 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	mustDeny(installer, `SELECT fugue_platform_ownership.authorize_route_projection_v1('fixture',1,1,NULL,NULL,NULL)`)
 	create := func(id, kind, scope, generation string, content any) model.PlatformArtifact {
 		t.Helper()
-		raw, err := json.Marshal(content)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(content))(t)
 		var body map[string]any
 		mustNoErr(t, json.Unmarshal(raw, &body))
 		now := time.Now().UTC().Truncate(time.Microsecond)
-		digest, err := platformconfig.Digest(body)
-		mustNoErr(t, err)
-		a, err := platformsafety.SignPlatformArtifact(model.PlatformArtifact{
+		digest := testkit.Must(platformconfig.Digest(body))(t)
+		a := testkit.Must(platformsafety.SignPlatformArtifact(model.PlatformArtifact{
 			ID: id, ArtifactKind: kind, ScopeKey: scope, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope},
 			SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: generation, GenerationSequence: 1,
 			Status: model.PlatformArtifactStatusValidated, Content: body, ContentHash: digest,
 			CreatedByType: model.ActorTypeBootstrap, CreatedByID: "fixture", CreatedAt: now, UpdatedAt: now,
-		}, keys)
-		mustNoErr(t, err)
+		}, keys))(t)
 		reference := id == "fixture-dns"
 		if reference {
 			exec(`INSERT INTO public.fugue_platform_artifact_contents
 				(content_hash,content_json,size_bytes,content_kind,created_at,updated_at)
 				VALUES ($1,$2::jsonb,$3,'platform-artifact-v1',$4,$4)`, digest, raw, len(raw), now)
 		}
-		a, err = pgInsertPlatformArtifact(ctx, db, a, reference)
-		mustNoErr(t, err)
+		a = testkit.Must(pgInsertPlatformArtifact(ctx, db, a, reference))(t)
 		return a
 	}
 	hold := platformproducer.OfflineEdge{EdgeID: "fixture-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
@@ -220,8 +212,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	forged.RouteHolds, forged.RouteKeys = nil, nil
 	forgedBody, err := json.Marshal(forged)
 	mustNoErr(t, err)
-	forgedEnvelope := SignedRouteRecoveryProjection{Body: forgedBody,
-		Signature: ed25519.Sign(private, append([]byte(forged.Schema+"\x00"), forgedBody...))}
+	forgedEnvelope := SignedRouteRecoveryProjection{Body: forgedBody, Signature: ed25519.Sign(private, append([]byte(forged.Schema+"\x00"), forgedBody...))}
 	testkit.Require(t, authorize(forgedEnvelope) != nil, "authorizer accepted a signed noncanonical projection")
 	refuseInstall("a signed projection with different decisions", forgedEnvelope)
 	refuseInstall("an exact envelope without authorization", signed)
@@ -243,8 +234,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		`SELECT 1 FROM fugue_platform_artifacts WHERE id='fixture-dns' FOR UPDATE`,
 	} {
 		func() {
-			tx, err := db.BeginTx(ctx, nil)
-			mustNoErr(t, err)
+			tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 			defer tx.Rollback()
 			var present int
 			mustNoErr(t, tx.QueryRowContext(ctx, locked).Scan(&present))
@@ -295,12 +285,8 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		t.Fatalf("Guardian missed the changed checkpoint: %+v, %v", schedule, err)
 	}
 	exec(`UPDATE fugue_meta SET value='{"last_attempt":"invalid"}' WHERE key=$1`, storageKey)
-	if _, err := guardianPreview(); err == nil {
-		t.Fatal("Guardian accepted a malformed checkpoint")
-	}
-	if _, err := PreviewAPIRouteRecovery(ctx, db, keys, false); err == nil {
-		t.Fatal("API accepted a malformed checkpoint")
-	}
+	testkit.WantErr(t, testkit.Err(guardianPreview()), "Guardian accepted a malformed checkpoint")
+	testkit.WantErr(t, testkit.Err(PreviewAPIRouteRecovery(ctx, db, keys, false)), "API accepted a malformed checkpoint")
 	exec(`UPDATE fugue_meta SET value=$2 WHERE key=$1`, storageKey, oldPayload)
 	for _, stale := range []offlinerecovery.ReleaseBinding{
 		{ReleaseID: "wrong-release", ReleaseVersion: 7, ReleaseFence: 9},
@@ -331,14 +317,12 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	exec("UPDATE fugue_platform_artifacts SET provenance_json='{}' WHERE id=$1", dns.ID)
 	refuses("tampered DNS inputs", keys)
 	refuseInstall("unverified DNS inputs", signed)
-	provenance, err := json.Marshal(dns.Provenance)
-	mustNoErr(t, err)
+	provenance := testkit.Must(json.Marshal(dns.Provenance))(t)
 	exec("UPDATE fugue_platform_artifacts SET provenance_json=$2::jsonb WHERE id=$1", dns.ID, provenance)
 	exec("UPDATE fugue_platform_artifact_releases SET version=8,fencing_token=10 WHERE id='fixture-active'")
 	exec("UPDATE fugue_platform_release_lanes SET version=8,fencing_token=10 WHERE lane_key=$1", lane)
 	refuseInstall("replay following a valid release transition", signed)
-	next, err = SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, 8, 10)
-	mustNoErr(t, err)
+	next = testkit.Must(SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, 8, 10))(t)
 	exec(`UPDATE fugue_platform_ownership.route_projection_install_intent SET expires_at=clock_timestamp()-interval '1s'`)
 	if installed, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, 8, 10, next); err != nil || installed.ReleaseFence != 10 {
 		t.Fatalf("could not authorize the exact new fence: %+v, %v", installed, err)

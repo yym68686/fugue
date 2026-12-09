@@ -30,8 +30,7 @@ func TestContextPrecedenceAndAPIIsolation(t *testing.T) {
 	testkit.Require(t, c.effectiveProjectName() == "from-flag", "flag must override environment")
 	c.root.BaseURL = "https://other.example.com"
 	testkit.Require(t, !(c.contextValue("project") != "" || c.contextValue("tenant") != ""), "cross-API scope leaked")
-	raw, err := os.ReadFile(connectionContextPath())
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(connectionContextPath()))(t)
 	testkit.Require(t, !(strings.Contains(string(raw), "token") || strings.Contains(string(raw), "spec")), "context must not persist credentials or serving state")
 }
 func TestContextRejectsSecretURLsAndUnknownFields(t *testing.T) {
@@ -40,9 +39,7 @@ func TestContextRejectsSecretURLsAndUnknownFields(t *testing.T) {
 	}
 	t.Setenv("FUGUE_CONTEXT_FILE", filepath.Join(t.TempDir(), "contexts.json"))
 	mustNoErr(t, os.WriteFile(connectionContextPath(), []byte(`{"schema_version":1,"contexts":[],"token":"forbidden"}`), 0600))
-	if _, err := readConnectionContexts(); err == nil {
-		t.Fatal("unknown fields accepted")
-	}
+	testkit.WantErr(t, testkit.Err(readConnectionContexts()), "unknown fields accepted")
 	t.Setenv("FUGUE_CONTEXT", "none")
 	if value, err := loadActiveConnectionContext(); err != nil || value != nil {
 		t.Fatal("explicit recovery bypass failed")
@@ -62,8 +59,7 @@ func TestCapabilitiesSeparatesProtocolAndAuthorization(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out, stderr bytes.Buffer
-	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "capabilities"}, &out, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "capabilities"}, &out, &stderr))
 	var result map[string]any
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	testkit.Require(t, !(result["authorization"] != "enforced_by_server" || result["feature_enablement"] != "unknown"), result)

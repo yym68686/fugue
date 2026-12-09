@@ -16,10 +16,7 @@ import (
 
 func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(t *testing.T) {
 	fixture := newManagedPostgresResizeExecutorFixture(t)
-	target := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "300m", "memory": "1280Mi"},
-		Limits:   map[string]string{"cpu": "500m", "memory": "1792Mi"},
-	}
+	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "1280Mi"}, Limits: map[string]string{"cpu": "500m", "memory": "1792Mi"}}
 	gates := config.ManagedPostgresInPlaceResizeConfig{
 		Enabled:                     true,
 		CPURequestUpscaleEnabled:    true,
@@ -28,15 +25,7 @@ func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(
 		MemoryLimitUpscaleEnabled:   true,
 	}
 
-	final, err := executeManagedPostgresResizeStages(
-		context.Background(),
-		target,
-		gates,
-		5*time.Second,
-		time.Millisecond,
-		fixture.hooks(),
-	)
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks()))(t)
 	testkit.Requiref(t, fixture.patchCalls == 2, "patch calls = %d, want one limit and one request stage", fixture.patchCalls)
 	testkit.Requiref(t, fixture.probeCalls == 3, "probe calls = %d, want preflight plus each stage", fixture.probeCalls)
 	testkit.Requiref(t, !(final.Observation.PodUID != fixture.initialPodUID ||
@@ -51,17 +40,12 @@ func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(
 	if got := fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying); strings.Join(got, ",") != "limit_upscale,request_upscale" {
 		t.Fatalf("applied stages = %v", got)
 	}
-	if got := fixture.eventCount(model.OperationEvidenceTypePostgresResizeVerified); got != 2 {
-		t.Fatalf("verified event count = %d, want 2", got)
-	}
+	testkit.Equal(t, fixture.eventCount(model.OperationEvidenceTypePostgresResizeVerified), 2, "verified event count")
 }
 
 func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t *testing.T) {
 	fixture := newManagedPostgresResizeExecutorFixture(t)
-	target := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "300m", "memory": "768Mi"},
-		Limits:   map[string]string{"cpu": "500m", "memory": "1024Mi"},
-	}
+	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}, Limits: map[string]string{"cpu": "500m", "memory": "1024Mi"}}
 	gates := config.ManagedPostgresInPlaceResizeConfig{
 		Enabled:                       true,
 		CPURequestUpscaleEnabled:      true,
@@ -70,10 +54,7 @@ func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t
 		MemoryLimitDownscaleEnabled:   true,
 	}
 
-	final, err := executeManagedPostgresResizeStages(
-		context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks(),
-	)
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks()))(t)
 	wantStages := "limit_upscale,request_upscale,request_downscale,limit_downscale"
 	if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != wantStages {
 		t.Fatalf("applied stages = %q, want %q", got, wantStages)
@@ -88,19 +69,14 @@ func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t
 
 func TestExecuteManagedPostgresResizeStagesValidatesEveryDirectionGateBeforePatch(t *testing.T) {
 	fixture := newManagedPostgresResizeExecutorFixture(t)
-	target := kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m", "memory": "1024Mi"},
-		Limits:   map[string]string{"cpu": "200m", "memory": "1792Mi"},
-	}
+	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "150m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m", "memory": "1792Mi"}}
 	gates := config.ManagedPostgresInPlaceResizeConfig{
 		Enabled:                  true,
 		CPURequestUpscaleEnabled: true,
 		// Memory limit upscale deliberately remains disabled.
 	}
 
-	_, err := executeManagedPostgresResizeStages(
-		context.Background(), target, gates, time.Second, time.Millisecond, fixture.hooks(),
-	)
+	_, err := executeManagedPostgresResizeStages(context.Background(), target, gates, time.Second, time.Millisecond, fixture.hooks())
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "limits_memory_upscale_disabled")), "expected disabled later-stage gate to block the plan, got %v", err)
 	testkit.Requiref(t, !(fixture.patchCalls != 0 || fixture.probeCalls != 0), "blocked plan crossed a mutation/probe boundary: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
 	if got := fixture.lastEvent(); got.State != managedPostgresResizeStateBlocked || got.Reason != "resize_policy_blocked" {
@@ -115,21 +91,18 @@ func TestExecuteManagedPostgresResizeStagesReportsDeferredThenConverges(t *testi
 	target := cloneKubeResourceRequirements(fixture.snapshot.Observation.DesiredResources)
 	target.Requests["cpu"] = "150m"
 
-	final, err := executeManagedPostgresResizeStages(
+	final := testkit.Must(executeManagedPostgresResizeStages(
 		context.Background(),
 		target,
 		config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true},
 		5*time.Second,
 		time.Millisecond,
 		fixture.hooks(),
-	)
-	mustNoErr(t, err)
+	))(t)
 	if final.Observation.ActualResources == nil || final.Observation.ActualResources.Requests["cpu"] != "150m" {
 		t.Fatalf("deferred resize did not converge: %+v", final.Observation.ActualResources)
 	}
-	if got := fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred); got != 1 {
-		t.Fatalf("deferred event count = %d, want exactly one state transition", got)
-	}
+	testkit.Equal(t, fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred), 1, "deferred event count")
 	testkit.Requiref(t, fixture.waitCalls == 1, "wait calls = %d, want 1", fixture.waitCalls)
 }
 
@@ -198,20 +171,17 @@ func TestExecuteManagedPostgresResizeStagesRetriesConclusivePatchConflict(t *tes
 	target := cloneKubeResourceRequirements(fixture.snapshot.Observation.DesiredResources)
 	target.Requests["cpu"] = "150m"
 
-	final, err := executeManagedPostgresResizeStages(
+	final := testkit.Must(executeManagedPostgresResizeStages(
 		context.Background(),
 		target,
 		config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true},
 		5*time.Second,
 		time.Millisecond,
 		fixture.hooks(),
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, fixture.patchCalls == 2, "patch calls = %d, want one rejected conflict and one accepted resize", fixture.patchCalls)
 	testkit.Requiref(t, final.Observation.Generation == fixture.initialGeneration+1, "generation = %d, want exactly one accepted mutation", final.Observation.Generation)
-	if got := fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred); got != 1 {
-		t.Fatalf("resourceVersion conflict evidence count = %d, want 1", got)
-	}
+	testkit.Equal(t, fixture.eventCount(model.OperationEvidenceTypePostgresResizeDeferred), 1, "resourceVersion conflict evidence count")
 	if got := fixture.eventsWithReason("resource_version_conflict_retry"); len(got) != 1 {
 		t.Fatalf("resourceVersion conflict retry events = %d, want 1", len(got))
 	}
@@ -262,19 +232,16 @@ func TestExecuteManagedPostgresResizeStagesNoopNeverPatches(t *testing.T) {
 	fixture := newManagedPostgresResizeExecutorFixture(t)
 	target := cloneKubeResourceRequirements(fixture.snapshot.Observation.DesiredResources)
 
-	final, err := executeManagedPostgresResizeStages(
+	final := testkit.Must(executeManagedPostgresResizeStages(
 		context.Background(),
 		target,
 		config.ManagedPostgresInPlaceResizeConfig{Enabled: true},
 		time.Second,
 		time.Millisecond,
 		fixture.hooks(),
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(fixture.patchCalls != 0 || fixture.probeCalls != 1), "no-op calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
-	if final.Observation.PodUID != fixture.initialPodUID || fixture.lastEvent().State != managedPostgresResizeStateNoop {
-		t.Fatalf("unexpected no-op result: final=%+v event=%+v", final.Observation, fixture.lastEvent())
-	}
+	testkit.Requiref(t, !(final.Observation.PodUID != fixture.initialPodUID || fixture.lastEvent().State != managedPostgresResizeStateNoop), "unexpected no-op result: final=%+v event=%+v", final.Observation, fixture.lastEvent())
 }
 
 type managedPostgresResizeExecutorFixture struct {
@@ -301,14 +268,8 @@ type managedPostgresResizeExecutorFixture struct {
 func newManagedPostgresResizeExecutorFixture(t *testing.T) *managedPostgresResizeExecutorFixture {
 	t.Helper()
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
-	observation.ResizePolicy = []kubeResizePolicy{
-		{ResourceName: "cpu", RestartPolicy: "NotRequired"},
-		{ResourceName: "memory", RestartPolicy: "NotRequired"},
-	}
-	observation.Containers = []kubeResizeContainerSpec{{
-		Name:      managedPostgresMainContainerName,
-		Resources: cloneKubeResourceRequirements(observation.DesiredResources),
-	}}
+	observation.ResizePolicy = []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "NotRequired"}, {ResourceName: "memory", RestartPolicy: "NotRequired"}}
+	observation.Containers = []kubeResizeContainerSpec{{Name: managedPostgresMainContainerName, Resources: cloneKubeResourceRequirements(observation.DesiredResources)}}
 	fixture := &managedPostgresResizeExecutorFixture{
 		t:                        t,
 		snapshot:                 managedPostgresResizeSnapshot{Cluster: cluster, Observation: observation},
@@ -350,12 +311,7 @@ func (f *managedPostgresResizeExecutorFixture) hooks() managedPostgresResizeExec
 			f.snapshot.Observation.ResourceVersion = fmt.Sprintf("%d", 200+f.patchCalls)
 			f.snapshot.Observation.Containers[0].Resources = cloneKubeResourceRequirements(resources)
 			if f.patchPendingReason != "" {
-				f.snapshot.Observation.Conditions = []managedPostgresResizeCondition{{
-					Type:    "PodResizePending",
-					Status:  "True",
-					Reason:  f.patchPendingReason,
-					Message: f.patchPendingMessage,
-				}}
+				f.snapshot.Observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: f.patchPendingReason, Message: f.patchPendingMessage}}
 			}
 			return cloneManagedPostgresResizeSnapshot(f.snapshot).Observation, nil
 		},
@@ -450,23 +406,15 @@ func TestExecuteManagedPostgresResizeFromUnlimitedCPU(t *testing.T) {
 			fixture := newManagedPostgresResizeExecutorFixture(t)
 			delete(fixture.snapshot.Observation.DesiredResources.Limits, "cpu")
 			delete(fixture.snapshot.Observation.ActualResources.Limits, "cpu")
-			target := kubeResourceRequirements{
-				Requests: map[string]string{"cpu": "100m", "memory": "1280Mi"},
-				Limits:   map[string]string{"cpu": "2000m", "memory": "1792Mi"},
-			}
-			gates := config.ManagedPostgresInPlaceResizeConfig{
-				Enabled: true, MemoryRequestUpscaleEnabled: true,
-				MemoryLimitUpscaleEnabled: true, CPULimitDownscaleEnabled: allowDownscale,
-			}
+			target := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1280Mi"}, Limits: map[string]string{"cpu": "2000m", "memory": "1792Mi"}}
+			gates := config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestUpscaleEnabled: true, MemoryLimitUpscaleEnabled: true, CPULimitDownscaleEnabled: allowDownscale}
 			final, err := executeManagedPostgresResizeStages(context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks())
 			if !allowDownscale {
 				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "limits_cpu_downscale_disabled") || fixture.patchCalls != 0), "CPU limit introduction bypassed its downscale gate: patches=%d err=%v", fixture.patchCalls, err)
 				return
 			}
 			mustNoErr(t, err)
-			if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != "limit_upscale,request_upscale,limit_downscale" {
-				t.Fatalf("unsafe stage ordering: %s", got)
-			}
+			testkit.Equal(t, strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","), "limit_upscale,request_upscale,limit_downscale", "unsafe stage ordering")
 			testkit.Requiref(t, !(final.Observation.RestartCount != fixture.initialRestartCount || final.Observation.PodUID != fixture.initialPodUID ||
 				!managedPostgresResizeResourcesEqual(*final.Observation.ActualResources, target)), "resize did not preserve identity and reach exact resources: %+v", final.Observation)
 		})
@@ -477,12 +425,10 @@ func TestExecuteManagedPostgresResizePreservesUnlimitedCPU(t *testing.T) {
 	fixture := newManagedPostgresResizeExecutorFixture(t)
 	delete(fixture.snapshot.Observation.DesiredResources.Limits, "cpu")
 	delete(fixture.snapshot.Observation.ActualResources.Limits, "cpu")
-	target, err := managedPostgresKubeResources(model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1280, MemoryLimitMebibytes: 1792})
-	mustNoErr(t, err)
-	final, err := executeManagedPostgresResizeStages(context.Background(), target,
+	target := testkit.Must(managedPostgresKubeResources(model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1280, MemoryLimitMebibytes: 1792}))(t)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target,
 		config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestUpscaleEnabled: true, MemoryLimitUpscaleEnabled: true},
-		5*time.Second, time.Millisecond, fixture.hooks())
-	mustNoErr(t, err)
+		5*time.Second, time.Millisecond, fixture.hooks()))(t)
 	if _, present := final.Observation.DesiredResources.Limits["cpu"]; present {
 		t.Fatal("memory resize introduced an unsolicited CPU limit")
 	}

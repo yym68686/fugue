@@ -35,8 +35,7 @@ func TestNetworkV2UnknownOptionalMetricsDoNotPermanentlyExclude(t *testing.T) {
 		testkit.Require(t, !(!candidate.Ready || len(candidate.Missing) != 4 || candidate.Metrics["download_bps"].State != "unknown"), "optional unknowns became measured or permanently excluded", candidate)
 		testkit.Require(t, candidate.Upper-candidate.Lower <= snapshot.Policy.UnknownCostMS+4*snapshot.Policy.UncertaintyMS, "missing metrics multiplied uncertainty without bound", candidate)
 	}
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	raw, _ := json.Marshal(receipt)
 	var decoded Receipt
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
@@ -74,8 +73,7 @@ func TestBoundedNetworkV3ComparesMissingClientWithoutInventingAPath(t *testing.T
 			snapshot.Observations[index].ClientCohort = ""
 		}
 	}
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	result := receipt.Result
 	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets ||
 		len(result.Comparisons) != 1 || result.Comparisons[0].Cohort != ""), "unknown client path permanently excluded a service-network winner", result)
@@ -89,8 +87,7 @@ func TestBoundedNetworkV3ComparesMissingClientWithoutInventingAPath(t *testing.T
 
 func TestBoundedNetworkV3UsesSharedCohortsAndPreservesV2Receipts(t *testing.T) {
 	snapshot := networkFixture()
-	v2Receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	v2Receipt := testkit.Must(Capture(snapshot))(t)
 	v3Snapshot := networkFixture()
 	v3Snapshot.Policy.Version = BoundedNetworkPolicyVersion
 	for index := range v3Snapshot.Observations {

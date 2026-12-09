@@ -55,9 +55,7 @@ func TestDNSSyncObservationBoundsConcurrentCompletion(t *testing.T) {
 	}
 	workers.Wait()
 	finish(nil)
-	if lines := bytes.Count(output.Bytes(), []byte{'\n'}); lines != 64 {
-		t.Fatal("trace output is not bounded", lines)
-	}
+	testkit.Equal(t, bytes.Count(output.Bytes(), []byte{'\n'}), 64)
 	plain := context.Background()
 	withoutLogger, end := startDNSSyncTrace(plain, nil, "serving")
 	end(nil)

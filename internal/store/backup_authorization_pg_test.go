@@ -16,8 +16,7 @@ import (
 func TestPGMarkBackupArtifactDeletedFiltersTenantAtomically(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -35,8 +34,7 @@ func TestPGMarkBackupArtifactDeletedFiltersTenantAtomically(t *testing.T) {
 func TestPGBackupTenantVisibilityExcludesPlatformRows(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -96,8 +94,7 @@ func TestPGBackupTenantVisibilityExcludesPlatformRows(t *testing.T) {
 func TestPGBackupBackendMutationsRequireTenantOwnership(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	query := `(?s)FROM fugue_backup_backends.*\(id = \$1 OR name = \$1 OR slug = \$2\) AND tenant_id = \$3`

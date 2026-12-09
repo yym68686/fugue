@@ -49,11 +49,9 @@ func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {
 
 func TestObservationApplyIgnoresOptionalWitnessAtSizeLimit(t *testing.T) {
 	pass := Observation{
-		At:          time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
-		Attribution: evidence.Attribution{Mapping: "signed", Lookup: func(netip.Prefix) uint32 { return 0 }},
-		Classification: evidence.ClosedClassification{
-			Witness: &evidence.ClassificationWitness{Output: string(bytes.Repeat([]byte("x"), maxCheckpointBytes))},
-		},
+		At:             time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
+		Attribution:    evidence.Attribution{Mapping: "signed", Lookup: func(netip.Prefix) uint32 { return 0 }},
+		Classification: evidence.ClosedClassification{Witness: &evidence.ClassificationWitness{Output: string(bytes.Repeat([]byte("x"), maxCheckpointBytes))}},
 	}
 	encoded, _, err := pass.Apply(nil)
 	testkit.Requiref(t, !(err != nil || len(encoded) == 0 || bytes.Contains(encoded, []byte("classification_witness"))), "oversized optional witness blocked the checkpoint: %v", err)
@@ -69,8 +67,7 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
 	a := edgequality.PassiveEndpoint{EdgeID: "a", GroupID: "east", Address: "192.0.2.10"}
 	b := edgequality.PassiveEndpoint{EdgeID: "b", GroupID: "west", Address: "192.0.2.11"}
-	pair := edgequality.PassiveASNComparison{ASN: 64496, Family: 4, Left: a, Right: b,
-		Preferred: a.EdgeID, ObservedAt: now.Add(-time.Minute), Prefixes: []netip.Prefix{prefix}}
+	pair := edgequality.PassiveASNComparison{ASN: 64496, Family: 4, Left: a, Right: b, Preferred: a.EdgeID, ObservedAt: now.Add(-time.Minute), Prefixes: []netip.Prefix{prefix}}
 	second, third := netip.MustParsePrefix("203.0.113.0/24"), netip.MustParsePrefix("192.0.2.0/24")
 	mapping := map[netip.Prefix]uint32{prefix: 64496, second: 64497, third: 64498}
 	resolve := func(p netip.Prefix) uint32 { return mapping[p] }
@@ -84,11 +81,8 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 	testkit.Require(t, !legacy.At.IsZero(), "fixture must contain a usable historical fleet")
 	pass := Observation{At: now.Add(time.Minute), Windows: evidence.ClosedWindows{CurrentEnd: now},
 		Classification: evidence.ClosedClassification{Current: pairs},
-		Identities: map[string]edgequality.PassiveEdgeIdentity{
-			a.EdgeID: {GroupID: a.GroupID, IPv4: a.Address},
-			b.EdgeID: {GroupID: b.GroupID, IPv4: b.Address},
-		},
-		Attribution: evidence.Attribution{Mapping: "signed", Lookup: resolve}}
+		Identities:     map[string]edgequality.PassiveEdgeIdentity{a.EdgeID: {GroupID: a.GroupID, IPv4: a.Address}, b.EdgeID: {GroupID: b.GroupID, IPv4: b.Address}},
+		Attribution:    evidence.Attribution{Mapping: "signed", Lookup: resolve}}
 	for _, tc := range []struct {
 		name string
 		last State

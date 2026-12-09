@@ -53,13 +53,9 @@ func TestEdgeSelectionBackoffIsBoundedAndConfigurationChangeBypassesIt(t *testin
 		return true, result, nil
 	})
 	runtime := &KubernetesRuntime{client: client}
-	if _, err := runtime.edgePod(t.Context(), edge); err == nil {
-		t.Fatal("partial inventory authorized an executor")
-	}
+	testkit.WantErr(t, testkit.Err(runtime.edgePod(t.Context(), edge)), "partial inventory authorized an executor")
 	for i := 0; i < 5; i++ {
-		if _, err := runtime.edgePod(t.Context(), edge); err == nil {
-			t.Fatal("negative cache authorized an executor")
-		}
+		testkit.WantErr(t, testkit.Err(runtime.edgePod(t.Context(), edge)), "negative cache authorized an executor")
 	}
 	testkit.Require(t, requests == 1, "stable failure retried without backoff", requests)
 	raw, _ := json.Marshal(edge)
@@ -76,7 +72,5 @@ func TestEdgeSelectionBackoffIsBoundedAndConfigurationChangeBypassesIt(t *testin
 		t.Fatal("configuration change did not bypass old failure", err)
 	}
 	present = false
-	if _, err := runtime.edgePod(t.Context(), edge); err == nil {
-		t.Fatal("positive selection was cached after executor disappeared")
-	}
+	testkit.WantErr(t, testkit.Err(runtime.edgePod(t.Context(), edge)), "positive selection was cached after executor disappeared")
 }

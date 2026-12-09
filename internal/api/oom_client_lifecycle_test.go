@@ -31,14 +31,12 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 				namespace := fugueruntime.NamespaceForTenant(tenant.ID)
 				expected[namespace] = map[string]bool{}
 				for appIndex := 0; appIndex < 10; appIndex++ {
-					app, err := stateStore.CreateApp(tenant.ID, project.ID, fmt.Sprintf("app-%d", appIndex), "", model.AppSpec{
+					app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, fmt.Sprintf("app-%d", appIndex), "", model.AppSpec{
 						Image: "registry.example.test/workload:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080},
 						Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 64},
-					})
-					mustNoErr(t, err)
+					}))(t)
 					mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
-					selector, _, err := runtimeLogTarget(app, "app")
-					mustNoErr(t, err)
+					selector, _ := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 					expected[namespace][selector] = true
 				}
 			}

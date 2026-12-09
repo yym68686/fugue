@@ -76,9 +76,7 @@ func TestObjectStoragePostgresIntegration(t *testing.T) {
 	if err = s.SaveObjectStore(duplicate); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate name not rejected", err)
 	}
-	if _, err = s.DeleteTenant(tenant.ID); err == nil {
-		t.Fatal("deleted owner while object store exists")
-	}
+	testkit.WantErr(t, testkit.Err(s.DeleteTenant(tenant.ID)), "deleted owner while object store exists")
 	if err = s.DeleteObjectStore(v.ID); !errors.Is(err, ErrConflict) {
 		t.Fatal("deleted active metadata", err)
 	}

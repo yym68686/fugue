@@ -17,9 +17,7 @@ import (
 
 func TestPostgresCollectorRejectsAmbiguousAndUnboundedTargets(t *testing.T) {
 	for _, req := range []livediagnostics.ProbeRequest{{}, {Target: livediagnostics.Target{Type: livediagnostics.TargetNode}}} {
-		if _, err := postgresMemoryWindow(context.Background(), req, Collector{}); err == nil {
-			t.Fatal("ambiguous target accepted")
-		}
+		testkit.WantErr(t, testkit.Err(postgresMemoryWindow(context.Background(), req, Collector{})), "ambiguous target accepted")
 	}
 	// The fixed SQL must never export query text or data arguments.
 	for _, forbidden := range []string{"SELECT *", "AS query,", "pg_terminate", "pg_cancel", "pg_log_backend", "UPDATE ", "INSERT ", "DELETE "} {
@@ -33,17 +31,14 @@ func TestRawProfileChunksPreserveAllBytesAndStayLogBounded(t *testing.T) {
 	var decoded []byte
 	for _, chunk := range chunks {
 		testkit.Require(t, len(chunk) <= 32<<10, "unbounded log line")
-		b, err := base64.StdEncoding.DecodeString(chunk)
-		testkit.NoErr(t, err)
+		b := testkit.Must(base64.StdEncoding.DecodeString(chunk))(t)
 		decoded = append(decoded, b...)
 	}
 	testkit.Require(t, string(decoded) == string(raw), "profile corrupted")
 }
 func TestRawProfileRejectsOtherEndpoints(t *testing.T) {
 	for _, path := range []string{"/v1/status", "/v1/profile/heap?gc=1", "/v1/profile/goroutine"} {
-		if _, err := rawRuntimeProfile(context.Background(), livediagnostics.ProbeRequest{}, Collector{Path: path}); err == nil {
-			t.Fatal("unexpected runtime endpoint accepted")
-		}
+		testkit.WantErr(t, testkit.Err(rawRuntimeProfile(context.Background(), livediagnostics.ProbeRequest{}, Collector{Path: path})), "unexpected runtime endpoint accepted")
 	}
 }
 func TestMemoryCheckpointHasIndependentCaptureWithoutClaimingAnalysis(t *testing.T) {
@@ -70,9 +65,7 @@ func TestPostgresCgroupResolvesNamespaceRelativePathByIdentity(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "memory.current"), []byte("100"), 0600)
 	got, err := postgresCgroupAt(root, 42, id)
 	testkit.Requiref(t, !(err != nil || got != dir), "cgroup not resolved %s %v", got, err)
-	if _, err := postgresCgroupAt(root, 43, id); err == nil {
-		t.Fatal("accepted wrong PID membership")
-	}
+	testkit.WantErr(t, testkit.Err(postgresCgroupAt(root, 43, id)), "accepted wrong PID membership")
 }
 
 func TestPostgresObservationKeepsFailureClassesAndLifecycle(t *testing.T) {
@@ -108,8 +101,6 @@ func TestPostgresMemoryStatSeparatesBytesFromEventCounters(t *testing.T) {
 	values, err := postgresMemoryStat("anon 100\nfile 200\nshmem 20\npgfault 900\nfile_dirty 0\n")
 	testkit.Requiref(t, !(err != nil || values["anon"] != 100 || values["file"] != 200 || len(values) != 4), "incorrect byte accounting: %+v %v", values, err)
 	for _, raw := range []string{"anon 0\n", "file 0\n", "anon invalid\nfile 0\n"} {
-		if _, err := postgresMemoryStat(raw); err == nil {
-			t.Fatal("incomplete memory breakdown accepted")
-		}
+		testkit.WantErr(t, testkit.Err(postgresMemoryStat(raw)), "incomplete memory breakdown accepted")
 	}
 }

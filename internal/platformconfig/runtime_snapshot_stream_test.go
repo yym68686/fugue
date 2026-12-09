@@ -55,9 +55,7 @@ func TestRuntimeSnapshotStreamRejectsWriteAndEncodingFailures(t *testing.T) {
 		testkit.Require(t, WriteRuntimeSnapshot(io.Discard, s) != nil, "invalid value accepted")
 	}
 	for _, raw := range []string{`{"unexpected":true}`, `{"origins":[{"unknown":true}]}`, `{"origins":1}`, `{"intent_generation":"a","intent_generation":"b"}`, `{} {}`, `[]`, `{"origins":[`} {
-		if _, err := DecodeRuntimeSnapshotReader(strings.NewReader(raw)); err == nil {
-			t.Fatal("invalid streamed snapshot accepted", raw)
-		}
+		testkit.WantErr(t, testkit.Err(DecodeRuntimeSnapshotReader(strings.NewReader(raw))), "invalid streamed snapshot accepted", raw)
 	}
 }
 
@@ -90,12 +88,9 @@ func BenchmarkRuntimeSnapshotDigestStreaming(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				if streaming {
-					if _, err := RuntimeSnapshotDigest(s); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(RuntimeSnapshotDigest(s)))
 				} else {
-					raw, err := EncodeRuntimeSnapshot(s)
-					testkit.NoErr(b, err)
+					raw := testkit.Must(EncodeRuntimeSnapshot(s))(b)
 					_ = sha256.Sum256(raw)
 				}
 			}

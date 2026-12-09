@@ -39,10 +39,7 @@ func TestConsumerUnavailableCorrelatesOnlyFinalAuthenticatedDNSFailure(t *testin
 	for _, test := range []struct {
 		ctx context.Context
 		err error
-	}{
-		{withConsumerFailureCorrelation(base, model.PlatformConsumerComponentEdgeWorker), busy},
-		{ctx, errors.Join(store.ErrConflict, busy)},
-	} {
+	}{{withConsumerFailureCorrelation(base, model.PlatformConsumerComponentEdgeWorker), busy}, {ctx, errors.Join(store.ErrConflict, busy)}} {
 		w = httptest.NewRecorder()
 		writeTrustedPlatformConsumerHeartbeatError(w, test.err, test.ctx)
 		testkit.Require(t, w.Header().Get(platformconsumer.FailureIDHeader) == "", "correlation exposed for a non-target response")
@@ -61,18 +58,14 @@ func TestConsumerInputSelectionFailureKeepsOnlyAllowedFieldNames(t *testing.T) {
 	)
 	observeConsumerInputReadFailure(ctx, "serving_not_selected", store.PlatformInputReadFailure{}, nil, nil)
 	detail := consumerInputReadFailureFromContext(ctx)
-	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
-		"selection.release_id", "selection.fencing_token", "selection.projection_missing",
-	})), "selection diagnostics were not bounded and deduplicated", detail)
+	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{"selection.release_id", "selection.fencing_token", "selection.projection_missing"})), "selection diagnostics were not bounded and deduplicated", detail)
 	testkit.Require(t, reflect.DeepEqual(detail.Selection, &comparison), "comparison missing from retained observation", detail)
 	detail.Selection.Expected.FencingToken = 999
 	detail.Selection.Observed.FencingToken = 999
 	comparison.Observed.FencingToken = 998
 	observeConsumerInputSelectionFailure(ctx, &comparison, "selection.parent_id")
 	detail = consumerInputReadFailureFromContext(ctx)
-	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{
-		"selection.release_id", "selection.fencing_token", "selection.projection_missing",
-	})), "selection diagnostics changed after the terminal stage", detail)
+	testkit.Require(t, !(detail == nil || !reflect.DeepEqual(detail.ChangedFields, []string{"selection.release_id", "selection.fencing_token", "selection.projection_missing"})), "selection diagnostics changed after the terminal stage", detail)
 	testkit.Require(t, reflect.DeepEqual(detail.Selection, &capturePublicationPair{Expected: expected, Observed: &observed}), "comparison changed after the terminal stage", detail)
 	raw, err := json.Marshal(detail)
 	testkit.Require(t, !(err != nil || strings.Contains(string(raw), "private") || !strings.Contains(string(raw), captureIdentityHash("private-release"))), "comparison exported private input or lost the fingerprint", string(raw), err)
@@ -142,10 +135,9 @@ func TestConsumerFailureHeartbeatHandlerRetainsOriginalFailure(t *testing.T) {
 	for _, shadow := range []bool{false, true} {
 		_, s, _, _, _, _ := setupAppDomainTestServer(t)
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-consumer-credential"}}
-		token, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
+		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
 			CredentialID: "test", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "test-node", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
-		}, time.Now(), time.Minute)
-		mustNoErr(t, err)
+		}, time.Now(), time.Minute))(t)
 		handler := (&auth.Authenticator{PlatformComponentIdentityKeyring: keys}).RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			s.handleVerifiedPlatformConsumerHeartbeat(w, r, shadow)
 		}))

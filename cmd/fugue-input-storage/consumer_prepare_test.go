@@ -36,9 +36,7 @@ func TestConsumerPreparationStrictRequestAndPurpose(t *testing.T) {
 	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"guard":{}}`,
 		strings.Replace(string(raw), `"heartbeat":{`, `"heartbeat":{"allow_initial_lkg":true,`, 1),
 		strings.Replace(string(raw), `"sequence":0`, `"sequence":true`, 1), strings.Repeat(" ", (128<<10)+1) + string(raw)} {
-		if _, err := decodeConsumerPreparationContract(strings.NewReader(bad)); err == nil {
-			t.Fatal("untyped, unknown authority or oversized request accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeConsumerPreparationContract(strings.NewReader(bad))), "untyped, unknown authority or oversized request accepted")
 	}
 	for _, change := range []func(*store.ConsumerInputPreparationContract){
 		func(c *store.ConsumerInputPreparationContract) { c.Mode = "retire" },
@@ -52,9 +50,7 @@ func TestConsumerPreparationStrictRequestAndPurpose(t *testing.T) {
 		bad := consumerTestContract()
 		change(&bad)
 		encoded, _ := json.Marshal(bad)
-		if _, err := decodeConsumerPreparationContract(bytes.NewReader(encoded)); err == nil {
-			t.Fatal("ambiguous purpose or weakened bounds accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeConsumerPreparationContract(bytes.NewReader(encoded))), "ambiguous purpose or weakened bounds accepted")
 	}
 }
 
@@ -73,18 +69,12 @@ func TestConsumerPreparationPublicTicketPinnedKeyAndStrictDecode(t *testing.T) {
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, raw))
 	plan := store.ConsumerInputPreparationPlan{Ticket: ticket, VerificationKey: key}
 	raw, _ = json.Marshal(plan)
-	if _, err := decodeConsumerPreparationPlan(bytes.NewReader(raw), now); err != nil {
-		t.Fatal("valid public plan", err)
-	}
+	testkit.NoErr(t, testkit.Err(decodeConsumerPreparationPlan(bytes.NewReader(raw), now)), "valid public plan")
 	for _, bad := range []string{string(raw) + `{}`, strings.TrimSuffix(string(raw), "}") + `,"private_key":"invented"}`,
 		strings.Replace(string(raw), `"epoch":0`, `"epoch":1`, 1), strings.Repeat(" ", (513<<10)+1) + string(raw)} {
-		if _, err := decodeConsumerPreparationPlan(strings.NewReader(bad), now); err == nil {
-			t.Fatal("untrusted plan accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeConsumerPreparationPlan(strings.NewReader(bad), now)), "untrusted plan accepted")
 	}
-	if _, err := decodeConsumerPreparationPlan(bytes.NewReader(raw), now.Add(10*time.Minute)); err == nil {
-		t.Fatal("expired ticket accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeConsumerPreparationPlan(bytes.NewReader(raw), now.Add(10*time.Minute))), "expired ticket accepted")
 	path := filepath.Join(t.TempDir(), "consumer-plan.json")
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 	for _, anchor := range []string{"", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{11}, 32))} {

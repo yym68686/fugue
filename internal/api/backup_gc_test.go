@@ -20,17 +20,14 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Cleanup")
 	project := mustCreateProject(t, stateStore, tenant.ID, "backup-cleanup", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "backup-cleanup", "", model.AppSpec{
-		Image: "registry.invalid/example:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
-	})
+	app, err := stateStore.CreateApp(tenant.ID, project.ID, "backup-cleanup", "", model.AppSpec{Image: "registry.invalid/example:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1})
 	mustNoErr(t, err)
 	newArtifact := func(id string) model.BackupArtifact {
 		t.Helper()
 		target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}
-		run, err := stateStore.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target})
-		mustNoErr(t, err)
+		run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target}))(t)
 		objectDir := "apps/" + tenant.ID + "/" + project.ID + "/" + app.ID + "/" + run.ID
-		artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
 			ID:                id,
 			RunID:             run.ID,
 			TenantID:          tenant.ID,
@@ -39,55 +36,39 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 			ObjectKey:         objectDir + "/database.dump",
 			ManifestObjectKey: objectDir + "/manifest.json",
 			Status:            model.BackupArtifactStatusActive,
-		})
-		mustNoErr(t, err)
+		}))(t)
 		return artifact
 	}
 
 	protectedByPlan := newArtifact("with-plan")
-	if _, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
 		ID:         "plan-with-artifact",
 		ArtifactID: protectedByPlan.ID,
 		TenantID:   protectedByPlan.TenantID,
 		Target:     protectedByPlan.Target,
 		Mode:       model.BackupRestoreModePlanOnly,
 		Status:     model.BackupRestoreStatusPlanned,
-	}); err != nil {
-		t.Fatalf("create restore plan: %v", err)
-	}
+	})), "create restore plan")
 	if _, err := stateStore.MarkBackupArtifactDeleted(protectedByPlan.ID, protectedByPlan.TenantID, false); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("delete artifact with restore plan error = %v, want conflict", err)
 	}
-	stillActive, err := stateStore.GetBackupArtifact(protectedByPlan.ID, protectedByPlan.TenantID, false)
-	mustNoErr(t, err)
+	stillActive := testkit.Must(stateStore.GetBackupArtifact(protectedByPlan.ID, protectedByPlan.TenantID, false))(t)
 	testkit.Requiref(t, !(stillActive.Status != model.BackupArtifactStatusActive || stillActive.DeletedAt != nil), "restore-protected artifact changed: %+v", stillActive)
 
 	collectable := newArtifact("collectable")
-	if _, err := stateStore.MarkBackupArtifactDeleted(collectable.ID, collectable.TenantID, false); err != nil {
-		t.Fatalf("delete collectable artifact: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.MarkBackupArtifactDeleted(collectable.ID, collectable.TenantID, false)), "delete collectable artifact")
 
-	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
-		Before: time.Now().UTC().Add(time.Minute),
-		Limit:  10,
-	})
-	mustNoErr(t, err)
+	candidates := testkit.Must(stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{Before: time.Now().UTC().Add(time.Minute), Limit: 10}))(t)
 	testkit.Requiref(t, !(len(candidates) != 1 || candidates[0].ID != collectable.ID), "unexpected candidates: %#v", candidates)
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(collectable.ID, time.Now().UTC()))
-	candidates, err = stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
-		Before: time.Now().UTC().Add(time.Minute),
-		Limit:  10,
-	})
-	mustNoErr(t, err)
+	candidates = testkit.Must(stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{Before: time.Now().UTC().Add(time.Minute), Limit: 10}))(t)
 	testkit.Requiref(t, len(candidates) == 0, "marked artifact remained a candidate: %#v", candidates)
 	if err := stateStore.MarkBackupArtifactPhysicalDeleted("missing", time.Now().UTC()); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing marker error = %v, want not found", err)
 	}
 
 	alreadyDeleted := newArtifact("deleted-cannot-plan")
-	if _, err := stateStore.MarkBackupArtifactDeleted(alreadyDeleted.ID, alreadyDeleted.TenantID, false); err != nil {
-		t.Fatalf("delete artifact before restore plan: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.MarkBackupArtifactDeleted(alreadyDeleted.ID, alreadyDeleted.TenantID, false)), "delete artifact before restore plan")
 	if _, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
 		ID:         "plan-after-delete",
 		ArtifactID: alreadyDeleted.ID,
@@ -121,27 +102,22 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "gc-test",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: s3Server.URL,
-		Region:   "us-east-1",
-		Prefix:   "backup-root",
-		Status:   "active",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
+		Name:         "gc-test",
+		Provider:     model.DataBackendProviderS3,
+		Bucket:       "bucket",
+		Endpoint:     s3Server.URL,
+		Region:       "us-east-1",
+		Prefix:       "backup-root",
+		Status:       "active",
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	})
-	mustNoErr(t, err)
+	}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}
-	run, err := stateStore.CreateBackupRun(model.BackupRun{Target: target, BackendID: backend.ID})
-	mustNoErr(t, err)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: target, BackendID: backend.ID}))(t)
 	objectDir := "control-plane/2026/07/29/" + run.ID
 	deletedAt := time.Now().UTC().Add(-2 * backupArtifactGCGrace)
-	artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
 		ID:                "artifact-gc",
 		RunID:             run.ID,
 		Target:            target,
@@ -151,21 +127,13 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 		ManifestObjectKey: objectDir + "/manifest.json",
 		Status:            model.BackupArtifactStatusDeleted,
 		DeletedAt:         &deletedAt,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := &Server{store: stateStore}
 	server.sweepDeletedBackupArtifacts(t.Context())
-	for _, key := range []string{
-		"backup-root/" + artifact.ObjectKey,
-		"backup-root/" + artifact.ManifestObjectKey,
-	} {
+	for _, key := range []string{"backup-root/" + artifact.ObjectKey, "backup-root/" + artifact.ManifestObjectKey} {
 		testkit.Requiref(t, strings.Contains(deleteBody, "<Key>"+key+"</Key>"), "delete request missing %s: %s", key, deleteBody)
 	}
-	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
-		Before: time.Now().UTC(),
-		Limit:  10,
-	})
-	mustNoErr(t, err)
+	candidates := testkit.Must(stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{Before: time.Now().UTC(), Limit: 10}))(t)
 	testkit.Requiref(t, len(candidates) == 0, "sweep did not persist the physical deletion marker: %#v", candidates)
 }

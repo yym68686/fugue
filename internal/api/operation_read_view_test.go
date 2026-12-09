@@ -24,25 +24,18 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			testkit.Require(t, !(err != nil || !claimed || first.StartedAt == nil), "first claim", claimed, err)
 			persistedFirst, err := st.GetOperation(op.ID)
 			testkit.Require(t, !(err != nil || persistedFirst.StartedAt == nil), "first claim was not persisted", err)
-			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID,
-				TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
+			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
 			mustNoErr(t, err)
-			if _, err := st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
+			testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
 				OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply,
-				Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := st.RequeueManagedOperationGuarded(first, tc.wait); err != nil {
-				t.Fatal(err)
-			}
+				Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt})))
+			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)))
 			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)
 			if _, err := st.RequeueManagedOperationGuarded(first, tc.wait); !errors.Is(err, store.ErrConflict) {
 				t.Fatalf("stale claim could change operation: %v", err)
 			}
-			if _, err := st.RequeueManagedOperationGuarded(latest, tc.wait); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(latest, tc.wait)))
 			path := "/v1/operations/" + op.ID
 			rec := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 			var detail struct{ Operation model.Operation }

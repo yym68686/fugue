@@ -23,8 +23,7 @@ func TestProjectedNativeCommandReportsLostWriteWithoutRepeatingCutover(t *testin
 	now := time.Now().UTC()
 	canonical := func(v any) []byte {
 		t.Helper()
-		b, err := dr.CanonicalJSON(v)
-		testkit.NoErr(t, err)
+		b := testkit.Must(dr.CanonicalJSON(v))(t)
 		return b
 	}
 	digest := func(b []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(b)) }
@@ -34,9 +33,7 @@ func TestProjectedNativeCommandReportsLostWriteWithoutRepeatingCutover(t *testin
 	}
 	a, b := release("a"), release("b")
 	init := st.ActivationCASRequest{GroupID: group, ExpectedSlot: "a", TargetSlot: "a", BundleGeneration: a.BundleGeneration, WorkerSourceCommit: a.WorkerSourceCommit, WorkerImageDigest: a.WorkerImageDigest, Operation: st.ActivationOperationInit, Reason: "fixture initial Front"}
-	if _, err := st.ApplyActivationCAS(state, init, now.Add(-2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.ApplyActivationCAS(state, init, now.Add(-2*time.Second))))
 	promote := init
 	promote.TargetSlot, promote.Operation, promote.ExpectedGeneration = "b", st.ActivationOperationPromote, 1
 	promote.BundleGeneration, promote.WorkerImageDigest, promote.WorkerSourceCommit = b.BundleGeneration, b.WorkerImageDigest, b.WorkerSourceCommit
@@ -122,8 +119,7 @@ func TestNodeWorkerCommandBindsFixedProjectionAndRecipient(t *testing.T) {
 	}
 	encode := func(v any) []byte {
 		t.Helper()
-		b, err := json.Marshal(v)
-		testkit.NoErr(t, err)
+		b := testkit.Must(json.Marshal(v))(t)
 		return b
 	}
 	var out bytes.Buffer

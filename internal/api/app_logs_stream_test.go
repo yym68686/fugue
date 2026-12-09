@@ -33,31 +33,20 @@ func TestLogStreamResumeIsIndependentOfLiveCursor(t *testing.T) {
 func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	selector, containerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-abc12", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
-	fake.setLogLines(namespace, "demo-6b9c9d7d8f-abc12", containerName, false,
-		"2026-03-26T01:00:00Z first line",
-		"2026-03-26T01:00:01Z second line",
-	)
+	fake.setLogLines(namespace, "demo-6b9c9d7d8f-abc12", containerName, false, "2026-03-26T01:00:00Z first line", "2026-03-26T01:00:01Z second line")
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
 
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
 	mustStatus(t, recorder, http.StatusOK)
-	if contentType := recorder.Header().Get("Content-Type"); contentType != "text/event-stream" {
-		t.Fatalf("expected text/event-stream content type, got %q", contentType)
-	}
+	testkit.Equal(t, recorder.Header().Get("Content-Type"), "text/event-stream", "expected text/event-stream content type, got")
 
 	events := parseSSEEvents(t, recorder.Body.String())
 	testkit.Requiref(t, len(events) == 5, "expected 5 SSE events, got %d body=%s", len(events), recorder.Body.String())
@@ -84,15 +73,9 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	selector, containerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-long", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
@@ -122,30 +105,19 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	if !strings.Contains(logs[0].Line, "[truncated: log line exceeded") {
 		t.Fatalf("expected first log line to be marked truncated, got %q", logs[0].Line[len(logs[0].Line)-128:])
 	}
-	if logs[1].Line != "after oversized line" {
-		t.Fatalf("expected stream to continue after oversized record, got %+v", logs[1])
-	}
+	testkit.Requiref(t, logs[1].Line == "after oversized line", "expected stream to continue after oversized record, got %+v", logs[1])
 }
 
 func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	selector, containerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-def34", "Running", time.Date(2026, 3, 26, 2, 0, 0, 0, time.UTC), containerName)})
-	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false,
-		"2026-03-26T02:00:00Z line one",
-		"2026-03-26T02:00:01Z line two",
-	)
+	fake.setLogLines(namespace, "demo-6b9c9d7d8f-def34", containerName, false, "2026-03-26T02:00:00Z line one", "2026-03-26T02:00:01Z line two")
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
@@ -199,13 +171,11 @@ func TestDiscoverRuntimeLogSourcesCurrentOnlyUsesNewestOwnerGroup(t *testing.T) 
 	}{{Kind: "ReplicaSet", Name: "demo-new"}}
 	fake.setPods(selector, []kubePodInfo{oldPod, newPod})
 
-	sources, pods, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, true)
-	mustNoErr(t, err)
+	sources, pods := testkit.Must2(discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, true))(t)
 	testkit.Requiref(t, !(len(sources) != 1 || sources[0].Pod != "demo-new-def34"), "expected only newest owner group source, got %+v", sources)
 	testkit.Requiref(t, !(len(pods) != 1 || pods[0] != "demo-new-def34"), "expected current pod inventory to include only newest pod, got %+v", pods)
 
-	allSources, _, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, false)
-	mustNoErr(t, err)
+	allSources, _ := testkit.Must2(discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, false))(t)
 	testkit.Requiref(t, len(allSources) == 2, "expected non-current-only discovery to keep both pods, got %+v", allSources)
 }
 
@@ -215,10 +185,7 @@ func TestPruneInactiveLogSourcesCancelsDroppedSources(t *testing.T) {
 	oldSource := logStreamSourceSpec{Stream: "runtime", Namespace: "tenant-123", Pod: "demo-old", Container: "app"}
 	newSource := logStreamSourceSpec{Stream: "runtime", Namespace: "tenant-123", Pod: "demo-new", Container: "app"}
 	canceled := map[string]bool{}
-	active := map[string]context.CancelFunc{
-		oldSource.ID(): func() { canceled[oldSource.ID()] = true },
-		newSource.ID(): func() { canceled[newSource.ID()] = true },
-	}
+	active := map[string]context.CancelFunc{oldSource.ID(): func() { canceled[oldSource.ID()] = true }, newSource.ID(): func() { canceled[newSource.ID()] = true }}
 
 	pruneInactiveLogSources(active, []logStreamSourceSpec{newSource})
 	testkit.Require(t, canceled[oldSource.ID()], "expected dropped source to be canceled")
@@ -239,19 +206,13 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-			User:     "demo",
-			Password: "secret",
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
 	})
-	app, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil), "expected one managed postgres backing service, got %#v", app.BackingServices)
 
 	serviceName := strings.TrimSpace(app.BackingServices[0].Spec.Postgres.ServiceName)
-	selector, containerName, err := runtimeLogTarget(app, "postgres")
-	mustNoErr(t, err)
+	selector, containerName := testkit.Must2(runtimeLogTarget(app, "postgres"))(t)
 
 	wantSelector := "cnpg.io/cluster=" + serviceName + ",app.kubernetes.io/managed-by=cloudnative-pg"
 	testkit.Requiref(t, selector == wantSelector, "expected selector %q, got %q", wantSelector, selector)
@@ -261,13 +222,8 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	t.Parallel()
 
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	op, err := s.CreateOperation(model.Operation{
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
+	op := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:        app.TenantID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeAPIKey,
@@ -280,21 +236,16 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 			RepoBranch:    "main",
 			BuildStrategy: model.AppBuildStrategyNixpacks,
 		},
-	})
-	mustNoErr(t, err)
-	claimed, found, err := s.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	}))(t)
+	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Requiref(t, !(!found || claimed.ID != op.ID), "expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
-	op, err = s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished")
-	mustNoErr(t, err)
+	op = testkit.Must(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished"))(t)
 
 	fake := newFakeAppLogsClient()
 	jobName := "build-demo-42"
 	fake.setJobs("fugue.pro/operation-id="+op.ID, []kubeJobInfo{fakeJob(jobName, time.Date(2026, 3, 26, 3, 0, 0, 0, time.UTC), 0, 1, 0)})
 	fake.setPods("job-name="+jobName, []kubePodInfo{fakePod("build-demo-42-abcd", "Succeeded", time.Date(2026, 3, 26, 3, 0, 1, 0, time.UTC), "builder")})
-	fake.setLogLines("", "build-demo-42-abcd", "builder", false,
-		"2026-03-26T03:00:00Z build step",
-	)
+	fake.setLogLines("", "build-demo-42-abcd", "builder", false, "2026-03-26T03:00:00Z build step")
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}

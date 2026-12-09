@@ -61,9 +61,7 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 			var patch map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			m := pgretire.Meta(patch)
-			if len(patch) != 1 || len(m) != 3 || m["uid"] != meta["uid"] || m["resourceVersion"] != meta["resourceVersion"] {
-				t.Fatalf("unexpected Cluster mutation: %v", patch)
-			}
+			testkit.Requiref(t, !(len(patch) != 1 || len(m) != 3 || m["uid"] != meta["uid"] || m["resourceVersion"] != meta["resourceVersion"]), "unexpected Cluster mutation: %v", patch)
 			for k, v := range pgretire.Object(m["annotations"]) {
 				testkit.Requiref(t, !(k != postgresTenantHold && k != runtime.CloudNativePGHibernationAnno), "unexpected annotation %s", k)
 				a := pgretire.Object(meta["annotations"])

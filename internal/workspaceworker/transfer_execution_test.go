@@ -74,10 +74,7 @@ func TestTransferExpiryRetriesOriginalMultipartBeforeClearing(t *testing.T) {
 		idle: []IdleTransfer{old},
 		prepare: func(_ context.Context, item IdleTransfer) (TransferCleanup, error) {
 			testkit.Requiref(t, !((calls.Load() == 0 && item != old) || (calls.Load() != 0 && item != canceled)), "unexpected observed transfer: %+v", item)
-			return TransferCleanup{
-				Transfer: canceled, ClearPlan: true, Backend: backend,
-				Multipart: []MultipartHandle{{ObjectKey: "blob", UploadID: "original-upload"}},
-			}, nil
+			return TransferCleanup{Transfer: canceled, ClearPlan: true, Backend: backend, Multipart: []MultipartHandle{{ObjectKey: "blob", UploadID: "original-upload"}}}, nil
 		},
 		clear: func(_ context.Context, item IdleTransfer) error {
 			testkit.Requiref(t, !(item != canceled || calls.Load() != 2), "plan cleared before the exact cancellation and provider result: %+v", item)
@@ -109,9 +106,7 @@ func TestTransferExpiryDoesNotClearUnresolvedOrStalePlans(t *testing.T) {
 		{"foreground wins", TransferCleanup{}, contract.ErrConflict, nil},
 		{"lease lost", TransferCleanup{}, ErrClaimLost, ErrClaimLost},
 		{"wrong transfer", TransferCleanup{Transfer: IdleTransfer{ID: "different", UpdatedAt: item.UpdatedAt}, ClearPlan: true}, nil, ErrIncomplete},
-		{"unknown backend", TransferCleanup{
-			Transfer: item, ClearPlan: true, Multipart: []MultipartHandle{{ObjectKey: "blob", UploadID: "upload"}},
-		}, nil, ErrIncomplete},
+		{"unknown backend", TransferCleanup{Transfer: item, ClearPlan: true, Multipart: []MultipartHandle{{ObjectKey: "blob", UploadID: "upload"}}}, nil, ErrIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := ExecuteTransferExpiry(transferExpiryFixture{

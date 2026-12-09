@@ -32,26 +32,19 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("readiness"))
 	id, group := "edge-"+suffix, "edge-group-"+suffix
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: id, EdgeGroupID: group, Healthy: true, Status: model.EdgeHealthHealthy}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: id, EdgeGroupID: group, Healthy: true, Status: model.EdgeHealthHealthy})))
 	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, s, group) })
 	instance := healthyEdgeTestInstance(id, group, model.EdgeSlotA, "pod-a", "release-a")
 	instance.Node.TLSLastMessage = strings.Repeat("x", 32<<10)
-	if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(instance)))
 	cache := edgeactivationpg.NewReader(1<<20, 100)
 	read := func() ([]model.EdgeNodeInstance, int) {
 		t.Helper()
-		tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		mustNoErr(t, err)
+		tx := testkit.Must(s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}))(t)
 		defer tx.Rollback()
-		want, err := edgeactivationpg.ReadInstances(t.Context(), tx, "")
-		mustNoErr(t, err)
+		want := testkit.Must(edgeactivationpg.ReadInstances(t.Context(), tx, ""))(t)
 		reader := &edgeReadinessCountingReader{sqlQueryer: tx}
-		got, err := cache.ReadInstances(t.Context(), reader)
-		mustNoErr(t, err)
+		got := testkit.Must(cache.ReadInstances(t.Context(), reader))(t)
 		testkit.Require(t, reflect.DeepEqual(got, want), "cached readiness changed full inventory")
 		mustNoErr(t, tx.Commit())
 		return got, reader.bodyQueries
@@ -67,15 +60,11 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	}
 	// Keep version/timestamp columns unchanged: only the actual body digest may
 	// authorize reuse. Mutable metadata must also be read on a warm cache hit.
-	if _, err := s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json=jsonb_set(node_json,'{tls_last_message}','"changed without timestamp"'::jsonb) WHERE edge_id=$1 AND slot='a'`, id); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json=jsonb_set(node_json,'{tls_last_message}','"changed without timestamp"'::jsonb) WHERE edge_id=$1 AND slot='a'`, id)))
 	if _, queries := read(); queries != 1 {
 		t.Fatal("body mutation reused old cache")
 	}
-	if _, err := s.db.Exec(`UPDATE fugue_edge_node_instances SET effective_healthy=false,consecutive_healthy=0,failure_class=$2 WHERE edge_id=$1 AND slot='a'`, id, model.EdgeInstanceFailureSignatureInvalid); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_edge_node_instances SET effective_healthy=false,consecutive_healthy=0,failure_class=$2 WHERE edge_id=$1 AND slot='a'`, id, model.EdgeInstanceFailureSignatureInvalid)))
 	got, queries := read()
 	testkit.Require(t, queries == 0, "unchanged body retransferred for fresh metadata")
 	for _, i := range got {
@@ -88,31 +77,19 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	defer tx.Rollback()
 	before, err := edgeactivationpg.ReadInstances(t.Context(), tx, "")
 	mustNoErr(t, err)
-	if _, err := s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json=jsonb_set(node_json,'{tls_last_message}','"newer snapshot"'::jsonb) WHERE edge_id=$1 AND slot='a'`, id); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json=jsonb_set(node_json,'{tls_last_message}','"newer snapshot"'::jsonb) WHERE edge_id=$1 AND slot='a'`, id)))
 	frozen, err := edgeactivationpg.NewReader(1<<20, 1).ReadInstances(t.Context(), tx)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, frozen)), "body read mixed database snapshots", err)
 	mustNoErr(t, tx.Commit())
 	read()
-	if _, err := s.db.Exec(`DELETE FROM fugue_edge_node_instances WHERE edge_id=$1 AND slot='a'`, id); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_edge_node_instances WHERE edge_id=$1 AND slot='a'`, id)))
 	got, _ = read()
 	for _, i := range got {
 		testkit.Require(t, !(i.EdgeID == id && i.Slot == "a"), "deleted instance retained by cache")
 	}
 	// Invalid nested types still fail even when identity/timestamps are valid.
-	if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json='{"healthy":"invalid"}'::jsonb WHERE edge_id=$1`, id); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := edgeactivationpg.ReadInstances(t.Context(), s.db, ""); err == nil {
-		t.Fatal("baseline accepted invalid JSON field")
-	}
-	if _, err := cache.ReadInstances(t.Context(), s.db); err == nil {
-		t.Fatal("cached reader accepted invalid JSON field")
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(instance)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json='{"healthy":"invalid"}'::jsonb WHERE edge_id=$1`, id)))
+	testkit.WantErr(t, testkit.Err(edgeactivationpg.ReadInstances(t.Context(), s.db, "")), "baseline accepted invalid JSON field")
+	testkit.WantErr(t, testkit.Err(cache.ReadInstances(t.Context(), s.db)), "cached reader accepted invalid JSON field")
 }

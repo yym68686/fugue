@@ -10,13 +10,9 @@ import (
 
 func TestSourceVerificationContractRejectsUnrelatedAuthority(t *testing.T) {
 	valid := `{"schema":"` + store.CompilerInputSourceVerificationSchema + `","artifact_id":"neutral-parent","expected_content_hash":"sha256:` + strings.Repeat("a", 64) + `"}`
-	if _, err := decodeSourceVerificationContract(strings.NewReader(valid)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(decodeSourceVerificationContract(strings.NewReader(valid))))
 	for _, value := range []string{valid + ` {}`, strings.TrimSuffix(valid, "}") + `,"key":"caller-key"}`, strings.TrimSuffix(valid, "}") + `,"apply":true}`, strings.Repeat(" ", 16<<10) + valid, strings.Replace(valid, "neutral-parent", " ", 1)} {
-		if _, err := decodeSourceVerificationContract(strings.NewReader(value)); err == nil {
-			t.Fatal("unrelated authority or malformed contract accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeSourceVerificationContract(strings.NewReader(value))), "unrelated authority or malformed contract accepted")
 	}
 }
 

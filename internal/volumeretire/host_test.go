@@ -38,9 +38,7 @@ func TestInventoryFiltersStreamWithoutLosingReferences(t *testing.T) {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("inventory: %v %s", err, stderr.String())
-	}
+	testkit.Requiref(t, err == nil, "inventory: %v %s", err, stderr.String())
 	var result struct {
 		Items []map[string]any `json:"items"`
 	}

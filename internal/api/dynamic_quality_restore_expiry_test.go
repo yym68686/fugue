@@ -14,8 +14,7 @@ func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
 	route.BusinessExploration = nil
 	route.PathPrefix = ""
 	at := receipt.Snapshot.CapturedAt
-	selection, err := compileBoundPhysicalQualitySelection(receipt, at)
-	mustNoErr(t, err)
+	selection := testkit.Must(compileBoundPhysicalQualitySelection(receipt, at))(t)
 	raw, _ := json.Marshal(receipt)
 	projection, _, _, _ := physicalQueryProjectionFixture(t)
 	projection.Intent.Generation = "intent-a"
@@ -26,8 +25,7 @@ func TestDynamicQualityRestoreRetainsHistoricalProofLifetime(t *testing.T) {
 	job := dynamicQualityJob{NodeID: fact.NodeID, Key: fact.NodeID + "\x00" + fact.Hostname, EvidenceHostname: route.Hostname, Route: route}
 	s, parent, _ := qualityRestoreInputFixture(t, snapshot)
 	s.restorePublishedQualityEvidenceAt(projection, []dynamicQualityJob{job}, parent, func() time.Time { return at.Add(time.Minute) })
-	digest, err := newDynamicQualityContextReader(projection, []dynamicQualityJob{job})(job)
-	mustNoErr(t, err)
+	digest := testkit.Must(newDynamicQualityContextReader(projection, []dynamicQualityJob{job})(job))(t)
 	compiled, _, why := s.dynamicQuality.UsableSelection(job.Key, digest, nil, route.Policy, at.Add(time.Minute))
 	testkit.Require(t, why == "", "historical route lease incorrectly limited restored quality evidence", why)
 	if compiled.Selection == nil || !compiled.ProofFreshUntil.Equal(at.Add(599*time.Second)) {

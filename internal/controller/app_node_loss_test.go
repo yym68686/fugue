@@ -73,8 +73,7 @@ func TestDisconnectedPodCleanupRequiresTerminalStateAndUID(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			err := (&Service{}).cleanupStrandedPodsBySelector(t.Context(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant-example", "app=example", "app")
-			mustNoErr(t, err)
+			testkit.NoErr(t, (&Service{}).cleanupStrandedPodsBySelector(t.Context(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant-example", "app=example", "app"))
 			want := 0 // API terminal phase alone also cannot fence an unavailable node.
 			testkit.Requiref(t, deletes == want, "%s deletion count %d, want %d", phase, deletes, want)
 		})

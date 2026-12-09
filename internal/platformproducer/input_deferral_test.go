@@ -33,14 +33,10 @@ func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 		got, err := decoded.Defers(p.Request.RequestedAt.Add(offset), b.Scope, b.Policy)
 		testkit.Require(t, !(err != nil || got != (offset < 30*time.Minute)), "absolute deadline changed on observation/restart", offset, got, err)
 	}
-	if _, err := p.Defers(p.Request.RequestedAt.Add(-time.Second), b.Scope, b.Policy); err == nil {
-		t.Fatal("clock uncertainty granted admission")
-	}
+	testkit.WantErr(t, testkit.Err(p.Defers(p.Request.RequestedAt.Add(-time.Second), b.Scope, b.Policy)), "clock uncertainty granted admission")
 	changed := b.Policy
 	changed.FencingToken++
-	if _, err := p.Defers(p.Request.RequestedAt, b.Scope, changed); err == nil {
-		t.Fatal("authority drift granted admission")
-	}
+	testkit.WantErr(t, testkit.Err(p.Defers(p.Request.RequestedAt, b.Scope, changed)), "authority drift granted admission")
 	if got, err := p.Defers(p.Request.RequestedAt, Scope+":cell-other", b.Policy); err != nil || got {
 		t.Fatal("control spread to another scope", err)
 	}
@@ -50,18 +46,14 @@ func TestInputDeferralAbsoluteBoundAndTerminalRelease(t *testing.T) {
 	if got, err := released.Defers(p.Request.RequestedAt.Add(time.Minute), b.Scope, b.Policy); err != nil || got {
 		t.Fatal("release retained restriction", err)
 	}
-	if err := ValidateInputDeferralTransition(released, &p, p.Request.RequestedAt.Add(-time.Hour)); err != nil {
-		t.Fatal("clock uncertainty prevented exact terminal release", err)
-	}
+	testkit.NoErr(t, ValidateInputDeferralTransition(released, &p, p.Request.RequestedAt.Add(-time.Hour)), "clock uncertainty prevented exact terminal release")
 	if got, err := released.Defers(p.Request.RequestedAt.Add(-time.Hour), b.Scope, b.Policy); err != nil || got {
 		t.Fatal("clock uncertainty reactivated released restriction", err)
 	}
 	testkit.Require(t, ValidateInputDeferralTransition(p, &released, p.Request.RequestedAt.Add(time.Minute)) != nil, "early release was reactivated")
 	extended := p
 	extended.Request.ExpiresAt = extended.Request.ExpiresAt.Add(time.Second)
-	if _, err := extended.Request.Digest(); err == nil {
-		t.Fatal("1800 second limit was relaxed")
-	}
+	testkit.WantErr(t, testkit.Err(extended.Request.Digest()), "1800 second limit was relaxed")
 	changedRequest := p
 	changedRequest.RequestDigest = "sha256:" + strings.Repeat("b", 64)
 	testkit.Require(t, ValidateInputDeferralTransition(changedRequest, &p, p.Request.RequestedAt) != nil, "same operation was rebound")
@@ -91,9 +83,7 @@ func TestInputDeferralStrictSignedIdentity(t *testing.T) {
 			case "oversize":
 				a.Content["unused"] = strings.Repeat("x", MaxInputDeferralBytes)
 			}
-			if _, err := DecodeInputDeferral(a); err == nil {
-				t.Fatal("invalid control accepted")
-			}
+			testkit.WantErr(t, testkit.Err(DecodeInputDeferral(a)), "invalid control accepted")
 		})
 	}
 }

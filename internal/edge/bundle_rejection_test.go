@@ -43,13 +43,11 @@ func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
 			defer server.Close()
 			source := newTestEdgeControlRouteSource(t, server.URL, testCacheEdgeGroupID)
 			if failure == "revoked-key" {
-				raw, err := os.ReadFile(source.VerifierKeyringFile)
-				mustNoErr(t, err)
+				raw := testkit.Must(os.ReadFile(source.VerifierKeyringFile))(t)
 				var keyring edgeRouteVerifierKeyringFile
 				mustNoErr(t, json.Unmarshal(raw, &keyring))
 				keyring.Group.RevokedKeyIDs = []string{"retired-key"}
-				raw, err = json.Marshal(keyring)
-				mustNoErr(t, err)
+				raw = testkit.Must(json.Marshal(keyring))(t)
 				mustNoErr(t, os.WriteFile(source.VerifierKeyringFile, raw, 0o600))
 			}
 			cfg := config.EdgeConfig{APIURL: server.URL, EdgeToken: "synthetic-token", EdgeGroupID: testCacheEdgeGroupID, CachePath: filepath.Join(t.TempDir(), "cache.json"), CacheArchiveLimit: 3, MaxStale: time.Hour}
@@ -66,9 +64,7 @@ func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
 				t.Fatalf("want candidate verification rejection, got %v", err)
 			}
 			gotPublication, gotBundle := s.currentRoutePublicationAndBundle()
-			if gotPublication != publication || gotBundle.Generation != bundle.Generation || s.Status().ServingGeneration != "current" || s.Status().LastError == "" {
-				t.Fatalf("rejection changed serving LKG or lost failure: publication=%+v status=%+v", gotPublication, s.Status())
-			}
+			testkit.Requiref(t, !(gotPublication != publication || gotBundle.Generation != bundle.Generation || s.Status().ServingGeneration != "current" || s.Status().LastError == ""), "rejection changed serving LKG or lost failure: publication=%+v status=%+v", gotPublication, s.Status())
 			after, err := os.ReadFile(cfg.CachePath)
 			testkit.Requiref(t, !(err != nil || !bytes.Equal(before, after)), "rejection changed durable LKG: %v", err)
 			restarted := newService()

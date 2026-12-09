@@ -14,9 +14,7 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 	for _, mode := range []string{"absent", "present", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _, _ := inputActivationFixture(t, 1)
-			if _, err := s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}})))
 			reads := []PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "global"}}
 			if mode != "absent" {
 				insertTaskConfigurationLKG(t, s, "activation-root")
@@ -31,10 +29,8 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 			defer cancel()
 			prepare := func() (*compilerInputActivationProof, []compilerInputPinBinding) {
 				t.Helper()
-				proof, err := s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, reads)
-				mustNoErr(t, err)
-				proof, pins, err := s.prepareCompilerInputActivationPins(ctx, proof)
-				mustNoErr(t, err)
+				proof := testkit.Must(s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, reads))(t)
+				proof, pins := testkit.Must2(s.prepareCompilerInputActivationPins(ctx, proof))(t)
 				return proof, pins
 			}
 			first, pins := prepare()

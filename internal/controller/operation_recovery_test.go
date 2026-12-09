@@ -29,8 +29,7 @@ func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
 	mustNoErr(t, err)
 	op, ok, err := state.TryClaimPendingOperation(op.ID)
 	testkit.Require(t, !(err != nil || !ok), err)
-	app, err = state.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(state.GetApp(app.ID))(t)
 	svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
 	return svc, app, op
 }
@@ -43,10 +42,8 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 			model.SetAppSourceState(&expected, op.DesiredOriginSource, op.DesiredSource)
 			expected.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, app, expected)
 			expected = s.Renderer.PrepareApp(expected)
-			scheduling, err := s.managedSchedulingConstraints(expected.Spec.RuntimeID)
-			mustNoErr(t, err)
-			managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(expected, scheduling))
-			mustNoErr(t, err)
+			scheduling := testkit.Must(s.managedSchedulingConstraints(expected.Spec.RuntimeID))(t)
+			managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(expected, scheduling)))(t)
 			managed.Metadata.UID = "original-object"
 			managed.Metadata.Generation = 1
 			managed.Status.Phase = runtime.ManagedAppPhaseError
@@ -105,10 +102,8 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 				return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: namespace}, nil
 			}
 			testkit.NoErr(t, s.recoverCompletedManagedDeploys(context.Background()))
-			current, err := s.Store.GetOperation(op.ID)
-			mustNoErr(t, err)
-			actual, err := s.Store.GetApp(app.ID)
-			mustNoErr(t, err)
+			current := testkit.Must(s.Store.GetOperation(op.ID))(t)
+			actual := testkit.Must(s.Store.GetApp(app.ID))(t)
 			if scenario == "ready" {
 				testkit.Requiref(t, !(current.Status != model.OperationStatusCompleted || actual.Spec.Image != expected.Spec.Image || model.AppOriginSource(actual).ImageRef != expected.Spec.Image), "not recovered: status=%s image=%s", current.Status, actual.Spec.Image)
 				testkit.Require(t, actual.Spec.Env["FUGUE_APP_ID"] == "", "runtime-only injected env persisted as configuration")

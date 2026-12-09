@@ -18,20 +18,14 @@ func TestDeliveryLearningPreservesOnlyProvenCurrentEndpoint(t *testing.T) {
 	selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
 	testkit.Require(t, !(err != nil || selection.QualityState != "learning" || selection.PrimaryEdgeID != snapshot.CurrentEdgeID || selection.PrimarySince == nil), selection, err)
 	snapshot.Policy.Version = model.PhysicalBoundedNetworkPolicyVersion
-	receipt, err = Capture(snapshot)
-	testkit.NoErr(t, err)
-	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
-		t.Fatal("learning changed historical policy authority")
-	}
+	receipt = testkit.Must(Capture(snapshot))(t)
+	testkit.WantErr(t, testkit.Err(CompileSelection(receipt, binding, snapshot.CapturedAt)), "learning changed historical policy authority")
 	snapshot.Policy.Version = DeliveryNetworkPolicyVersion
 	for index := range snapshot.Candidates {
 		if snapshot.Candidates[index].EdgeID == snapshot.CurrentEdgeID {
 			snapshot.Candidates[index].RouteProofVerified = false
 		}
 	}
-	receipt, err = Capture(snapshot)
-	testkit.NoErr(t, err)
-	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
-		t.Fatal("learning bypassed current route proof")
-	}
+	receipt = testkit.Must(Capture(snapshot))(t)
+	testkit.WantErr(t, testkit.Err(CompileSelection(receipt, binding, snapshot.CapturedAt)), "learning bypassed current route proof")
 }

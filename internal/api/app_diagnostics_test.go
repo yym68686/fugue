@@ -26,21 +26,18 @@ func TestDatabaseDiagnosticsAcceptPoolDSNWithoutForwardingPoolParameters(t *test
 	if dsn == "" {
 		t.Skip("FUGUE_TEST_DATABASE_URL is not configured")
 	}
-	u, err := url.Parse(dsn)
-	mustNoErr(t, err)
+	u := testkit.Must(url.Parse(dsn))(t)
 	q := u.Query()
 	q.Set("pool_max_conns", "20")
 	q.Set("pool_min_conns", "2")
 	q.Set("pool_max_conn_lifetime", "1h")
 	q.Set("application_name", "diagnostic-pool-parser")
 	u.RawQuery = q.Encode()
-	db, err := openAppDiagnosticDatabase("pgx", u.String())
-	mustNoErr(t, err)
+	db := testkit.Must(openAppDiagnosticDatabase("pgx", u.String()))(t)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	result, err := queryAppDatabase(ctx, db, appDatabaseConnection{}, `select current_setting('application_name') as application_name,current_setting('transaction_read_only') as read_only`, 10)
-	mustNoErr(t, err)
+	result := testkit.Must(queryAppDatabase(ctx, db, appDatabaseConnection{}, `select current_setting('application_name') as application_name,current_setting('transaction_read_only') as read_only`, 10))(t)
 	testkit.Requiref(t, !(len(result.Rows) != 1 || result.Rows[0]["application_name"] != "diagnostic-pool-parser" || result.Rows[0]["read_only"] != "on"), "server parameters or read-only safety changed: %+v", result)
 	// Exercise NewServer's default opener as well: a helper-only test would
 	// miss initialization still wiring the old sql.Open path in production.
@@ -81,8 +78,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 		Env:       map[string]string{"DATABASE_URL": "postgresql://demo:secret@db.internal:5432/demo"},
 	})
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
@@ -99,10 +95,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 		WillReturnRows(rows)
 	mock.ExpectCommit()
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
-		"sql":      "select id, status from gateway_request_logs order by id",
-		"max_rows": 10,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select id, status from gateway_request_logs order by id", "max_rows": 10})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -159,9 +152,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 			mock.ExpectQuery("select missing_column").WillReturnError(tc.err)
 			mock.ExpectRollback()
 
-			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
-				"sql": "select missing_column from diagnostic_table",
-			})
+			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select missing_column from diagnostic_table"})
 			testkit.Requiref(t, recorder.Code == tc.want, "unexpected status: got=%d want=%d body=%s", recorder.Code, tc.want, recorder.Body.String())
 			var apiError struct {
 				Code string `json:"code"`
@@ -181,19 +172,13 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-			User:     "demo",
-			Password: "secret",
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
 	})
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
-	storedApp, err := stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	storedApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	bound, ok := firstManagedPostgresBinding(storedApp)
 	testkit.Requiref(t, !(!ok || bound.Service.Spec.Postgres == nil), "expected managed postgres binding, got app=%+v", storedApp)
 	expectedHost := bound.Service.Spec.Postgres.ServiceName + "." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -208,9 +193,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	mock.ExpectQuery("select 1").WillReturnRows(sqlmock.NewRows([]string{"one"}).AddRow(1))
 	mock.ExpectCommit()
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
-		"sql": "select 1",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select 1"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -229,19 +212,11 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			Database:    "demo",
-			User:        "demo",
-			Password:    "secret",
-			ServiceName: "demo-postgres",
-		},
-		Env: map[string]string{
-			"DATABASE_URL": "postgresql+asyncpg://demo:secret@demo-postgres-rw:5432/demo",
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"},
+		Env:       map[string]string{"DATABASE_URL": "postgresql+asyncpg://demo:secret@demo-postgres-rw:5432/demo"},
 	})
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -256,9 +231,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	mock.ExpectQuery("select 1").WillReturnRows(sqlmock.NewRows([]string{"one"}).AddRow(1))
 	mock.ExpectCommit()
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
-		"sql": "select 1",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select 1"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -277,19 +250,11 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{
-			Database:    "demo",
-			User:        "demo",
-			Password:    "secret",
-			ServiceName: "demo-postgres",
-		},
-		Env: map[string]string{
-			"DATABASE_URL": "postgresql://demo:secret@demo-postgres:5432/demo",
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres"},
+		Env:       map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-postgres:5432/demo"},
 	})
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -304,9 +269,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 	mock.ExpectQuery("select 1").WillReturnRows(sqlmock.NewRows([]string{"one"}).AddRow(1))
 	mock.ExpectCommit()
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
-		"sql": "select 1",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select 1"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -325,30 +288,21 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-		Env: map[string]string{
-			"SERVICE_KEY": "svc-secret-123",
-		},
+		Env:       map[string]string{"SERVICE_KEY": "svc-secret-123"},
 	})
 
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodGet, "unexpected method %s", r.Method)
 		testkit.Requiref(t, r.URL.Path == "/admin/requests", "unexpected path %s", r.URL.Path)
-		if got := r.URL.Query().Get("page"); got != "2" {
-			t.Fatalf("expected page=2, got %q", got)
-		}
-		if got := r.URL.Query().Get("status"); got != "500" {
-			t.Fatalf("expected status=500, got %q", got)
-		}
-		if got := r.Header.Get("X-Service-Key"); got != "svc-secret-123" {
-			t.Fatalf("expected X-Service-Key from env, got %q", got)
-		}
+		testkit.Equal(t, r.URL.Query().Get("page"), "2", "expected page=2, got")
+		testkit.Equal(t, r.URL.Query().Get("status"), "500", "expected status=500, got")
+		testkit.Equal(t, r.Header.Get("X-Service-Key"), "svc-secret-123", "expected X-Service-Key from env, got")
 		w.Header().Set("Server-Timing", "admin;dur=7")
 		_, _ = io.WriteString(w, `{"items":[{"id":"req_123"}]}`)
 	}))
 	defer backend.Close()
 
-	backendURL, err := url.Parse(backend.URL)
-	mustNoErr(t, err)
+	backendURL := testkit.Must(url.Parse(backend.URL))(t)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {

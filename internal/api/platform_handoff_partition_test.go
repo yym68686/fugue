@@ -62,8 +62,7 @@ func persistHandoffBusiness(t *testing.T, db *sql.DB, b store.RouteBusinessSnaps
 	}
 	encode := func(value any) []byte {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		return raw
 	}
 	for _, app := range b.Apps {
@@ -177,8 +176,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	next.RuntimeSnapshot.Releases[0].StatusReason = ""
 	next.Policy.TrafficConstraints[0].StableReleaseID = "release-next"
 	testkit.NoErr(t, projectReadyReleaseOrigins(&next, []releaseRuntimeReadiness{{ReleaseID: "release-next", Ready: true}}))
-	ready, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: next.Intent, Policy: next.Policy, RuntimeSnapshot: next.RuntimeSnapshot})
-	mustNoErr(t, err)
+	ready := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: next.Intent, Policy: next.Policy, RuntimeSnapshot: next.RuntimeSnapshot}))(t)
 	raw, _ = json.Marshal(ready.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)
 	for _, route := range routes {
@@ -254,8 +252,7 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 			}
 			s.captureManagedHandoffPartitions(context.Background(), &p, business, budget)
 			if scenario == "other origin failure" {
-				compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-				mustNoErr(t, err)
+				compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 				var routes []platformconfig.CompiledRoute
 				data, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(data, &routes)
@@ -272,8 +269,7 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 func TestManagedHandoffAdmissionRechecksDurableOperationAndExactSource(t *testing.T) {
 	s, p, b, db := handoffPartitionFixture(t)
 	s.captureManagedHandoffPartitions(context.Background(), &p, b)
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 	testkit.NoErr(t, s.validateRetainedTrafficCompilation(context.Background(), compiled))
 	for _, scenario := range []string{"finished", "replaced operation", "failed", "explicit selection", "forged route", "extended expiry", "forged input digest", "forged fact", "revoked source"} {
 		t.Run(scenario, func(t *testing.T) {

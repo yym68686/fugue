@@ -122,9 +122,7 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	testkit.Requiref(t, !(err != nil || !released), "current execution release: released=%v err=%v", released, err)
 	lease, found, err := client.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read released lease: found=%v err=%v", found, err)
-	if holder := leaseHolder(lease); holder != "" {
-		t.Fatalf("expected an empty holder after release, got %q", holder)
-	}
+	testkit.Equal(t, leaseHolder(lease), "", "expected an empty holder after release, got")
 	if lease.Spec.LeaseDurationSeconds == nil || *lease.Spec.LeaseDurationSeconds != 120 {
 		t.Fatalf("expected schema-valid duration after release, got %+v", lease.Spec.LeaseDurationSeconds)
 	}
@@ -149,9 +147,7 @@ func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.
 	testkit.Requiref(t, !(err != nil || released), "release must observe replacement owner after conflict: released=%v err=%v", released, err)
 	lease, found, err := base.Get(context.Background(), "control-plane", "backup")
 	testkit.Requiref(t, !(err != nil || !found), "read replacement Lease: found=%v err=%v", found, err)
-	if holder := leaseHolder(lease); holder != "backup/replacement" {
-		t.Fatalf("replacement holder was overwritten: %q", holder)
-	}
+	testkit.Equal(t, leaseHolder(lease), "backup/replacement", "replacement holder was overwritten")
 	if got := lease.Annotations["fugue.pro/coordination-token"]; got != "replacement-token" {
 		t.Fatalf("replacement token was overwritten: %q", got)
 	}

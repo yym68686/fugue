@@ -52,14 +52,10 @@ func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 				}
 			case "invalid":
 				db, err := sql.Open("pgx", testpostgres.Database(t, fixture))
-				if err != nil {
-					t.Fatal(err)
-				}
+				testkit.Require(t, err == nil, err)
 				defer db.Close()
 				key := fmt.Sprintf("observation/v1/%x", sha256.Sum256([]byte(store.EdgeQualityRollupWriterCheckpoint)))
-				if _, err := db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES ($1,$2)`, key, tc.owner); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES ($1,$2)`, key, tc.owner)))
 			}
 			restarted := fixtureBuilder(rolluptest.Store(t, fixture), store.EdgeQualityRollupAPIWriter)
 			restarted.runOnce(ctx, time.Now().UTC())

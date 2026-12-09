@@ -132,8 +132,7 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 			for i := 0; i < 2; i++ {
 				mustNoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 			}
-			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
-			mustNoErr(t, err)
+			got := testkit.Must(s.Store.GetAppRelease(app.TenantID, true, old.ID))(t)
 			if scenario == "idle" {
 				testkit.Requiref(t, !(patches != 1 || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls != 0), "never-started candidate not retired: patches=%d status=%s deletes=%d proxies=%d", patches, got.Status, f.deleteCalls, f.proxyCalls)
 			} else if got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0 {

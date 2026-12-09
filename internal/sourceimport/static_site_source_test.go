@@ -40,8 +40,7 @@ func TestPlanStaticSiteImportBuildsFrontendSource(t *testing.T) {
 }`)
 	writeTestFile(t, filepath.Join(repoDir, "vite.config.ts"), `export default {}`)
 
-	plan, err := planStaticSiteImport(repoDir, ".")
-	mustNoErr(t, err)
+	plan := testkit.Must(planStaticSiteImport(repoDir, "."))(t)
 	testkit.Requiref(t, plan.SourceDir == "", "expected root source dir to normalize to empty string, got %q", plan.SourceDir)
 	testkit.Requiref(t, plan.DetectedProvider == "nodejs", "expected nodejs provider, got %q", plan.DetectedProvider)
 	testkit.Requiref(t, plan.DetectedStack == "react", "expected react stack, got %q", plan.DetectedStack)
@@ -57,8 +56,7 @@ func TestPlanStaticSiteImportLeavesReadyOutputUnbuilt(t *testing.T) {
 	repoDir := t.TempDir()
 	writeTestFile(t, filepath.Join(repoDir, "dist", "index.html"), `<!doctype html>`)
 
-	plan, err := planStaticSiteImport(repoDir, "dist")
-	mustNoErr(t, err)
+	plan := testkit.Must(planStaticSiteImport(repoDir, "dist"))(t)
 	testkit.Requiref(t, plan.SourceDir == "dist", "expected dist source dir, got %q", plan.SourceDir)
 	testkit.Requiref(t, plan.DetectedProvider == "", "expected no detected provider for ready static output, got %q", plan.DetectedProvider)
 	testkit.Requiref(t, !(plan.DockerfilePath != "" || plan.BuildContextDir != "" || len(plan.SourceOverlay) != 0), "expected direct static packaging plan, got dockerfile=%q context=%q overlays=%d", plan.DockerfilePath, plan.BuildContextDir, len(plan.SourceOverlay))

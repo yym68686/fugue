@@ -27,10 +27,7 @@ func TestRealEtcdScrapeWithoutAPIAccess(t *testing.T) {
 	testkit.Require(t, !(err != nil || !roots.AppendCertsFromPEM(trust)), "fixture CA unavailable")
 	clientCert, err := tls.LoadX509KeyPair("/fixture/client/tls.crt", "/fixture/client/tls.key")
 	testkit.NoErr(t, err)
-	transport := &http.Transport{TLSClientConfig: &tls.Config{
-		MinVersion: tls.VersionTLS13, ServerName: "relay.fixture.invalid",
-		RootCAs: roots, Certificates: []tls.Certificate{clientCert},
-	}}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, ServerName: "relay.fixture.invalid", RootCAs: roots, Certificates: []tls.Certificate{clientCert}}}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	scrape := "https://" + net.JoinHostPort(ip.String(), "19443") + "/metrics"
@@ -87,8 +84,7 @@ func metricValue(t *testing.T, body []byte, name string) float64 {
 	t.Helper()
 	for line := range strings.SplitSeq(string(body), "\n") {
 		if sample, ok := strings.CutPrefix(line, name+" "); ok {
-			value, err := strconv.ParseFloat(strings.TrimSpace(sample), 64)
-			testkit.NoErr(t, err)
+			value := testkit.Must(strconv.ParseFloat(strings.TrimSpace(sample), 64))(t)
 			return value
 		}
 	}

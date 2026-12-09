@@ -83,8 +83,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 		NodeName:    "runtime-node-1",
 	}
 	req := diagnosticStartRequest{Kind: "cpu-profile", DurationSeconds: 60, FrequencyHz: 19}
-	job, err := buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64))
-	mustNoErr(t, err)
+	job := testkit.Must(buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64)))(t)
 
 	testkit.Requiref(t, !(job.Namespace != "fugue-system" || job.Namespace == target.Namespace), "diagnostic job escaped the control-plane namespace: %q", job.Namespace)
 	testkit.Requiref(t, job.Annotations[diagnosticTargetNamespaceAnnotation] == target.Namespace, "target namespace was not retained as audit metadata: %+v", job.Annotations)
@@ -102,12 +101,8 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	if container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation || len(container.SecurityContext.Capabilities.Drop) != 1 || len(container.SecurityContext.Capabilities.Add) != 4 {
 		t.Fatalf("diagnostic capabilities are not narrowly bounded: %+v", container.SecurityContext)
 	}
-	if got := fmt.Sprint(container.SecurityContext.Capabilities.Add); got != "[PERFMON SYS_PTRACE SYS_ADMIN SYSLOG]" {
-		t.Fatalf("unexpected diagnostic capabilities %s", got)
-	}
-	if got := container.Resources.Limits.Cpu().MilliValue(); got != 250 {
-		t.Fatalf("expected 250m CPU limit, got %dm", got)
-	}
+	testkit.Equal(t, fmt.Sprint(container.SecurityContext.Capabilities.Add), "[PERFMON SYS_PTRACE SYS_ADMIN SYSLOG]", "unexpected diagnostic capabilities")
+	testkit.Equal(t, container.Resources.Limits.Cpu().MilliValue(), 250, "expected 250m CPU limit, got")
 	if got := container.Resources.Limits.Memory().Value(); got != 256<<20 {
 		t.Fatalf("expected 256Mi memory limit, got %d", got)
 	}
@@ -116,9 +111,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 
 func TestDiagnosticStartRequiresPlatformAdministrator(t *testing.T) {
 	_, server, tenantKey, app := setupAppConfigTestServer(t, appObservabilityTestSpec())
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", tenantKey, map[string]any{
-		"kind": "cpu-profile",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", tenantKey, map[string]any{"kind": "cpu-profile"})
 	testkit.Requiref(t, !(recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "platform administrator")), "expected platform-admin rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 }
 
@@ -128,8 +121,7 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	backend := &fakeDiagnosticSessionBackend{namespace: "fugue-system"}
 	server.diagnosticSessionBackend = backend
 
-	selector, container, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, container := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	logs := newFakeAppLogsClient()
 	var pod kubePodInfo
 	pod.Metadata.Name = "demo-7fcb6d9cc9-a1b2c"
@@ -140,9 +132,7 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	logs.setPods(selector, []kubePodInfo{pod})
 	server.newLogsClient = func(string) (appLogsClient, error) { return logs, nil }
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", "bootstrap-secret", map[string]any{
-		"kind": "cpu-profile", "duration_seconds": 15, "frequency_hz": 17,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", "bootstrap-secret", map[string]any{"kind": "cpu-profile", "duration_seconds": 15, "frequency_hz": 17})
 	mustStatus(t, recorder, http.StatusAccepted)
 	testkit.Requiref(t, !(backend.created.Namespace != "fugue-system" || backend.created.Annotations[diagnosticTargetNamespaceAnnotation] == "fugue-system"), "diagnostic execution escaped namespace boundary: %+v", backend.created.ObjectMeta)
 	args := strings.Join(backend.created.Spec.Template.Spec.Containers[0].Args, " ")
@@ -150,28 +140,20 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 }
 
 func TestDecodeDiagnosticReportIsStrictlyBounded(t *testing.T) {
-	report, err := decodeDiagnosticReport("runtime prefix\n{\"schema\":\"fugue.diagnostic.cpu_profile.v1\",\"samples\":12}\n")
-	mustNoErr(t, err)
+	report := testkit.Must(decodeDiagnosticReport("runtime prefix\n{\"schema\":\"fugue.diagnostic.cpu_profile.v1\",\"samples\":12}\n"))(t)
 	value, ok := report.(map[string]any)
 	testkit.Requiref(t, !(!ok || value["samples"] != json.Number("12")), "unexpected report: %#v", report)
-	if _, err := decodeDiagnosticReport(strings.Repeat("x", diagnosticMaxReportBytes+1)); err == nil {
-		t.Fatal("expected oversized report to be rejected")
-	}
-	if _, err := decodeDiagnosticReport(fmt.Sprintf("not-json-%d", diagnosticMaxReportBytes)); err == nil {
-		t.Fatal("expected invalid report to be rejected")
-	}
+	testkit.WantErr(t, testkit.Err(decodeDiagnosticReport(strings.Repeat("x", diagnosticMaxReportBytes+1))), "expected oversized report to be rejected")
+	testkit.WantErr(t, testkit.Err(decodeDiagnosticReport(fmt.Sprintf("not-json-%d", diagnosticMaxReportBytes))), "expected invalid report to be rejected")
 }
 
 func TestCountActiveDiagnosticJobsIgnoresCompletedJobs(t *testing.T) {
 	target := diagnosticTarget{Namespace: "tenant-runtime", PodName: "app-1", PodUID: "pod-uid-1", Container: "app", ContainerID: "containerd://abcdef1234567890", NodeName: "node-1"}
 	image := "registry.example/fugue-api@sha256:" + strings.Repeat("a", 64)
 	request := diagnosticStartRequest{Kind: "cpu-profile", DurationSeconds: 60, FrequencyHz: 19}
-	active, err := buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-active", "fugue-system", target, request, image)
-	mustNoErr(t, err)
-	other, err := buildDiagnosticJob(model.App{ID: "app-b"}, "diagnostic-other", "fugue-system", target, request, image)
-	mustNoErr(t, err)
-	completed, err := buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-completed", "fugue-system", target, request, image)
-	mustNoErr(t, err)
+	active := testkit.Must(buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-active", "fugue-system", target, request, image))(t)
+	other := testkit.Must(buildDiagnosticJob(model.App{ID: "app-b"}, "diagnostic-other", "fugue-system", target, request, image))(t)
+	completed := testkit.Must(buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-completed", "fugue-system", target, request, image))(t)
 	completed.Status.Succeeded = 1
 	global, app := countActiveDiagnosticJobs([]batchv1.Job{active, other, completed}, "app-a")
 	testkit.Requiref(t, !(global != 2 || app != 1), "unexpected active counts global=%d app=%d", global, app)

@@ -76,9 +76,7 @@ func TestScanTreatsMissingDistributionRootAsEmptyRegistry(t *testing.T) {
 func TestScanFailsForMissingNonDistributionRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "missing")
 
-	if _, err := Scan(root, nil); err == nil {
-		t.Fatalf("expected missing non-distribution root to fail")
-	}
+	testkit.WantErrf(t, testkit.Err(Scan(root, nil)), "expected missing non-distribution root to fail")
 }
 
 func writeBlob(t *testing.T, root, digest string, data []byte) {

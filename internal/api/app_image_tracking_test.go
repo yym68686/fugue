@@ -17,15 +17,14 @@ func TestSyncAppImageReturnsActiveOperationWhenTrackedDigestMatchesDesiredSource
 
 	stateStore, server, apiKey, app, digest := setupAppImageSyncTestServer(t)
 	desiredSpec := cloneAppSpec(app.Spec)
-	deployOp, err := stateStore.CreateOperation(model.Operation{
+	deployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeBootstrap,
 		RequestedByID:   model.OperationRequestedByImageTracking,
 		DesiredSpec:     &desiredSpec,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/image-sync", apiKey, nil, http.StatusAccepted)
 
@@ -44,9 +43,8 @@ func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
 	t.Parallel()
 
 	stateStore, server, apiKey, app, _ := setupAppImageSyncTestServer(t)
-	tracking, err := stateStore.ImageTracking().GetAppImageTracking(app.TenantID, true, app.ID)
-	mustNoErr(t, err)
-	recorded, err := stateStore.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
+	tracking := testkit.Must(stateStore.ImageTracking().GetAppImageTracking(app.TenantID, true, app.ID))(t)
+	recorded := testkit.Must(stateStore.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
 		TenantID:         app.TenantID,
 		AppID:            app.ID,
 		TrackingID:       tracking.ID,
@@ -55,8 +53,7 @@ func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
 		CurrentAppDigest: "sha256:old",
 		Decision:         model.AppImageTrackingDecisionActiveOperation,
 		SkipReason:       "app has an active operation",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/image-tracking/history?limit=5", apiKey, nil, http.StatusOK)
 	var response appImageTrackingHistoryResponse
@@ -99,21 +96,8 @@ func setupAppImageSyncTestServer(t *testing.T) (*store.Store, *Server, string, m
 		ComposeService:   "api",
 		DetectedProvider: "docker-image",
 	}
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "api", "", model.AppSpec{
-		Image:     source.ResolvedImageRef,
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, source)
-	mustNoErr(t, err)
-	if _, err := stateStore.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		ImageRef: imageRef,
-		Enabled:  true,
-	}); err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "api", "", model.AppSpec{Image: source.ResolvedImageRef, Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: imageRef, Enabled: true})), "upsert tracking")
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	server.resolveRemoteImageDigest = func(context.Context, string) (string, error) {

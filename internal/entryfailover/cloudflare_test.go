@@ -56,14 +56,11 @@ func TestCloudflareBatchChangesOnlyAllowlistedAddressRecords(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{}})
 	}))
 	defer srv.Close()
-	cf, err := NewCloudflare(srv.URL, "zone", "test-token", 2*time.Second)
-	testkit.NoErr(t, err)
+	cf := testkit.Must(NewCloudflare(srv.URL, "zone", "test-token", 2*time.Second))(t)
 	hosts := []string{"example.test", "api.example.test"}
-	before, err := cf.Snapshot(context.Background(), hosts)
-	testkit.NoErr(t, err)
+	before := testkit.Must(cf.Snapshot(context.Background(), hosts))(t)
 	testkit.NoErr(t, cf.Batch(context.Background(), before, testPolicy().Targets[1]))
-	after, err := cf.Snapshot(context.Background(), hosts)
-	testkit.NoErr(t, err)
+	after := testkit.Must(cf.Snapshot(context.Background(), hosts))(t)
 	for _, host := range hosts {
 		testkit.Checkf(t, recordMatches(after[host], targetRecord(before[host], testPolicy().Targets[1])), "record drift: %s", host)
 	}
@@ -81,8 +78,7 @@ func TestRecordComparisonCatchesSettingsDrift(t *testing.T) {
 }
 
 func TestOnlyApexTypeSpecificFlatteningIsAllowed(t *testing.T) {
-	baseline := Record{ID: "record", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1,
-		Settings: json.RawMessage(`{}`)}
+	baseline := Record{ID: "record", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1, Settings: json.RawMessage(`{}`)}
 	current := targetRecord(baseline, Target{Kind: "fugue-domain", Address: "d-canonical.dns.fugue.test"})
 	current.Settings = json.RawMessage(`{"flatten_cname":true,"ipv4_only":false}`)
 	testkit.Require(t, allowedSettings(current, baseline, "example.test"), "mandatory apex flattening rejected")

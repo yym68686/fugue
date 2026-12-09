@@ -37,9 +37,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	session, err := s.CreateSourceUploadSession(model.SourceUploadSession{TenantID: tenant.ID, RequestID: suffix, Filename: "source.tgz", SizeBytes: int64(len(data)), SHA256: hash})
 	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_source_upload_sessions WHERE id=$1`, session.ID)
-	if _, err = s.PutSourceUploadChunk(session.ID, 0, hash, data); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.PutSourceUploadChunk(session.ID, 0, hash, data)))
 	session, err = s.CompleteSourceUploadSession(session.ID)
 	mustNoErr(t, err)
 	if _, started, err := s.BeginSourceUploadSubmission(session.ID, hash); err != nil || !started {
@@ -50,9 +48,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	session, err = s.GetSourceUploadRequest(tenant.ID, suffix)
 	testkit.Require(t, !(err != nil || len(session.OperationIDs) != 1 || session.OperationIDs[0] != op.ID), session, err)
-	if _, err = s.FinishSourceUploadSubmission(session.ID, 202); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.FinishSourceUploadSubmission(session.ID, 202)))
 	testkit.NoErr(t, s.CleanupSourceUploadChunks())
 	ws, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset", ProjectID: project.ID})
 	mustNoErr(t, err)
@@ -72,9 +68,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	blockers, err := s.InspectDataDeletion(ws, nil)
 	testkit.Require(t, !(err != nil || len(blockers) == 0), blockers, err)
 	canceled.Cache.State = "removed"
-	if _, err = s.UpdateDataTransfer(canceled); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateDataTransfer(canceled)))
 	refs, err := s.ListDataPrewarmsForReconcile(100)
 	mustNoErr(t, err)
 	for _, ref := range refs {
@@ -82,9 +76,7 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	}
 	images, err := s.ListImages(model.ImageFilter{TenantID: tenant.ID, ProjectID: project.ID})
 	testkit.Require(t, !(err != nil || len(images) != 0), images, err)
-	if _, err = s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{TenantID: tenant.ID, ProjectID: project.ID}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{TenantID: tenant.ID, ProjectID: project.ID})))
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)
 	desired := app.Spec
@@ -110,10 +102,6 @@ func TestCLIWorkflowPostgresIntegration(t *testing.T) {
 	if e := <-deleted; !errors.Is(e, ErrConflict) {
 		t.Fatalf("committed reference did not block waiting deletion: %v", e)
 	}
-	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=spec_json-'data' WHERE id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.DeleteDataWorkspace(ws.ID, tenant.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=spec_json-'data' WHERE id=$1`, app.ID)))
+	testkit.NoErr(t, testkit.Err(s.DeleteDataWorkspace(ws.ID, tenant.ID, false)))
 }

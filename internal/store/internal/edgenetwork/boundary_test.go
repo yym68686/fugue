@@ -24,7 +24,7 @@ func TestEdgeNetworkWritesStayOnCollectionPorts(t *testing.T) {
 		"RecordEdgeClientProbeReport":      {"internal/api/client_probe.go": true},
 	}
 	for _, sourceTree := range []string{"internal", "cmd"} {
-		if err := filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -68,8 +68,6 @@ func TestEdgeNetworkWritesStayOnCollectionPorts(t *testing.T) {
 				return true
 			})
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 }

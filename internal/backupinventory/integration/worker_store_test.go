@@ -34,9 +34,7 @@ func TestPostgresInventoryWorkerPreservesCheckpointAndCredentialBinding(t *testi
 	defer admin.Close()
 	execSQL := func(query string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query)))
 	}
 	execSQL(`REVOKE CREATE ON SCHEMA public FROM PUBLIC`)
 	var systemID, database string
@@ -79,16 +77,14 @@ print(activation_sql(provision, uid))
 	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))
 	testkit.NoErr(t, api.ConfigureBackupCredentials(key))
 	backend, err := api.CreateBackupBackend(model.BackupBackend{Name: "archive", Provider: model.DataBackendProviderCloudflareR2,
-		Bucket: "archive", Endpoint: "https://archive.example.test", Credentials: model.DataBackendCredentials{
-			AccessKeyID: "archive-user", SecretAccessKey: "archive-secret"}})
+		Bucket: "archive", Endpoint: "https://archive.example.test", Credentials: model.DataBackendCredentials{AccessKeyID: "archive-user", SecretAccessKey: "archive-secret"}})
 	testkit.NoErr(t, err)
 	workerURL, err := url.Parse(dsn)
 	testkit.NoErr(t, err)
 	workerURL.User = url.UserPassword("fugue_backup_inventory_worker", password)
 	open := func() *backupinventory.WorkerStore {
 		t.Helper()
-		worker, err := backupinventory.OpenWorkerStore(ctx, workerURL.String(), key)
-		testkit.NoErr(t, err)
+		worker := testkit.Must(backupinventory.OpenWorkerStore(ctx, workerURL.String(), key))(t)
 		return worker
 	}
 	worker := open()
@@ -97,36 +93,22 @@ print(activation_sql(provision, uid))
 	testkit.NoErr(t, err)
 	defer workerDB.Close()
 	testkit.NoErr(t, workerDB.PingContext(ctx), "open dedicated worker login")
-	if _, err := workerDB.ExecContext(ctx, `SELECT ciphertext FROM public.fugue_backup_backend_secrets`); err == nil {
-		t.Fatal("worker can read shared credential storage")
-	}
-	if _, err := workerDB.ExecContext(ctx, `SELECT * FROM fugue_backup_inventory.progress`); err == nil {
-		t.Fatal("worker can access the durable progress ledger directly")
-	}
+	testkit.WantErr(t, testkit.Err(workerDB.ExecContext(ctx, `SELECT ciphertext FROM public.fugue_backup_backend_secrets`)), "worker can read shared credential storage")
+	testkit.WantErr(t, testkit.Err(workerDB.ExecContext(ctx, `SELECT * FROM fugue_backup_inventory.progress`)), "worker can access the durable progress ledger directly")
 	checkBackend := func(reader *backupinventory.WorkerStore) {
 		t.Helper()
-		prior, err := api.GetBackupBackendForUse(backend.ID, "", true)
-		testkit.NoErr(t, err)
-		got, err := reader.BackendForInventory(backend.ID)
-		testkit.NoErr(t, err)
+		prior := testkit.Must(api.GetBackupBackendForUse(backend.ID, "", true))(t)
+		got := testkit.Must(reader.BackendForInventory(backend.ID))(t)
 		oldJSON, _ := json.Marshal(prior)
 		newJSON, _ := json.Marshal(got)
 		testkit.Require(t, bytes.Equal(oldJSON, newJSON), "backend projection changed the existing checkpoint identity")
 	}
 	checkBackend(worker)
-	if _, err := admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID)))
 	checkBackend(worker)
-	if _, err := admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='mismatched' WHERE id=$1`, backend.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := worker.BackendForInventory(backend.ID); err == nil {
-		t.Fatal("worker accepted a mismatched credential reference")
-	}
-	if _, err := admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='mismatched' WHERE id=$1`, backend.ID)))
+	testkit.WantErr(t, testkit.Err(worker.BackendForInventory(backend.ID)), "worker accepted a mismatched credential reference")
+	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID)))
 
 	namespace := sha256.Sum256([]byte("archive"))
 	replace := func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error) {
@@ -144,9 +126,7 @@ print(activation_sql(provision, uid))
 	inFlight, err := admin.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer inFlight.Rollback()
-	if _, err := inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('backup-inventory-writer/v1',0))`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended('backup-inventory-writer/v1',0))`)))
 	activation := make(chan error, 1)
 	go func() { activation <- apply(activationSQL) }()
 	deadline := time.Now().Add(5 * time.Second)
@@ -210,13 +190,8 @@ SELECT EXISTS (SELECT FROM pg_locks l CROSS JOIN k WHERE l.locktype='advisory' A
 	oldAPI := store.New(dsn)
 	defer oldAPI.Close()
 	testkit.NoErr(t, oldAPI.BootstrapSchema())
-	if _, err := oldAPI.RotateBackupBackendCredentials(backend.ID, "", true,
-		model.DataBackendCredentials{AccessKeyID: "rotated-user", SecretAccessKey: "rotated-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := replacement.BackendForInventory(backend.ID); err == nil {
-		t.Fatal("worker accepted stale credentials following a legacy rotation")
-	}
+	testkit.NoErr(t, testkit.Err(oldAPI.RotateBackupBackendCredentials(backend.ID, "", true, model.DataBackendCredentials{AccessKeyID: "rotated-user", SecretAccessKey: "rotated-secret"})))
+	testkit.WantErr(t, testkit.Err(replacement.BackendForInventory(backend.ID)), "worker accepted stale credentials following a legacy rotation")
 	if count, err := api.BackfillBackupWorkerCredentials(ctx, 10); count != 1 || err != nil {
 		t.Fatalf("could not recover the rotation: count=%d, err=%v", count, err)
 	}

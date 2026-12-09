@@ -50,15 +50,14 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, parsed.ManifestPath == "fugue.yaml", "unexpected manifest path: %q", parsed.ManifestPath)
 	testkit.Requiref(t, parsed.PrimaryService == "web", "unexpected primary service: %q", parsed.PrimaryService)
 	testkit.Requiref(t, len(parsed.Services) == 3, "expected 3 services, got %d", len(parsed.Services))
@@ -130,13 +129,10 @@ intent:
   budget_monthly_usd: 20
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{RepoDir: repoDir, RepoOwner: "example", RepoName: "demo", Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"})
-	mustNoErr(t, err)
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{RepoDir: repoDir, RepoOwner: "example", RepoName: "demo", Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, !(parsed.Version != 2 || parsed.Project == nil || parsed.Project.Name != "demo" || parsed.Observability == nil || parsed.Release == nil || parsed.Intent == nil), "unexpected v2 metadata: %+v", parsed)
-	plan, err := AnalyzeNormalizedTopology(parsed.Topology(), "")
-	mustNoErr(t, err)
-	env, _, err := ResolveTopologyServiceEnvironment(plan, "api", TopologyDeployment{ServicePublicHosts: map[string]string{"web": "demo.fugue.pro"}})
-	mustNoErr(t, err)
+	plan := testkit.Must(AnalyzeNormalizedTopology(parsed.Topology(), ""))(t)
+	env, _ := testkit.Must2(ResolveTopologyServiceEnvironment(plan, "api", TopologyDeployment{ServicePublicHosts: map[string]string{"web": "demo.fugue.pro"}}))(t)
 	testkit.Requiref(t, !(env["APP_PUBLIC_URL"] != "https://demo.fugue.pro" || env["PASSKEY_RP_ID"] != "demo.fugue.pro" || env["PASSKEY_ORIGINS"] != "https://demo.fugue.pro"), "unexpected v2 runtime references: %#v", env)
 }
 
@@ -161,15 +157,14 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	generated := parsed.Services[0].GeneratedEnv
 	if got := generated["APP_SECRET"]; got.Generate != "random" || got.Encoding != "hex" || got.Length != 16 {
@@ -212,15 +207,14 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Domains) == 1, "expected one domain, got %+v", parsed.Domains)
 	domain := parsed.Domains[0]
 	testkit.Requiref(t, !(domain.Name != "app" || domain.Host != "app.example.com" || domain.TLS != "managed" || domain.OwnerService != "api"), "unexpected domain: %+v", domain)
@@ -259,24 +253,19 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Entrypoints) == 1, "expected one entrypoint, got %+v", parsed.Entrypoints)
 	entrypoint := parsed.Entrypoints[0]
 	testkit.Requiref(t, len(entrypoint.Routes) == 2, "expected two nested routes, got %+v", entrypoint.Routes)
-	if entrypoint.Routes[0].PathPrefix != "/api" || entrypoint.Routes[0].Service != "api" {
-		t.Fatalf("unexpected first nested route: %+v", entrypoint.Routes[0])
-	}
-	if entrypoint.Routes[1].PathPrefix != "/metrics" || entrypoint.Routes[1].Service != "metrics" {
-		t.Fatalf("unexpected second nested route: %+v", entrypoint.Routes[1])
-	}
+	testkit.Requiref(t, !(entrypoint.Routes[0].PathPrefix != "/api" || entrypoint.Routes[0].Service != "api"), "unexpected first nested route: %+v", entrypoint.Routes[0])
+	testkit.Requiref(t, !(entrypoint.Routes[1].PathPrefix != "/metrics" || entrypoint.Routes[1].Service != "metrics"), "unexpected second nested route: %+v", entrypoint.Routes[1])
 }
 
 func TestInspectFugueManifestRejectsMultiplePublicServicesWithoutPrimary(t *testing.T) {
@@ -325,15 +314,14 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, parsed.PrimaryService == "web", "expected inferred primary service web, got %q", parsed.PrimaryService)
 }
 
@@ -356,15 +344,14 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	var workerService ComposeService
 	for _, service := range parsed.Services {
@@ -438,27 +425,22 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "storefront",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "storefront",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Require(t, parsed.Template != nil, "expected template metadata to be parsed")
 	testkit.Requiref(t, parsed.Template.Slug == "starter-storefront", "unexpected template slug: %q", parsed.Template.Slug)
 	testkit.Requiref(t, parsed.Template.Name == "Starter storefront", "unexpected template name: %q", parsed.Template.Name)
 	testkit.Requiref(t, parsed.Template.DefaultRuntime == "runtime_edge_hk", "unexpected default runtime: %q", parsed.Template.DefaultRuntime)
 	testkit.Requiref(t, parsed.Template.SourceMode == "github", "unexpected source mode: %q", parsed.Template.SourceMode)
 	testkit.Requiref(t, len(parsed.Template.Variables) == 2, "expected 2 template variables, got %d", len(parsed.Template.Variables))
-	if parsed.Template.Variables[0].Key != "NEXT_PUBLIC_API_BASE_URL" || parsed.Template.Variables[0].DefaultValue != "https://api.example.com" || !parsed.Template.Variables[0].Required {
-		t.Fatalf("unexpected first template variable: %+v", parsed.Template.Variables[0])
-	}
-	if parsed.Template.Variables[1].Key != "SESSION_SECRET" || parsed.Template.Variables[1].Generate != "password" || !parsed.Template.Variables[1].Secret {
-		t.Fatalf("unexpected second template variable: %+v", parsed.Template.Variables[1])
-	}
+	testkit.Requiref(t, !(parsed.Template.Variables[0].Key != "NEXT_PUBLIC_API_BASE_URL" || parsed.Template.Variables[0].DefaultValue != "https://api.example.com" || !parsed.Template.Variables[0].Required), "unexpected first template variable: %+v", parsed.Template.Variables[0])
+	testkit.Requiref(t, !(parsed.Template.Variables[1].Key != "SESSION_SECRET" || parsed.Template.Variables[1].Generate != "password" || !parsed.Template.Variables[1].Secret), "unexpected second template variable: %+v", parsed.Template.Variables[1])
 }
 
 func TestInspectFugueManifestParsesBackingServicesAndBindings(t *testing.T) {
@@ -487,15 +469,14 @@ backing_services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Services) == 3, "expected 3 services, got %d", len(parsed.Services))
 
 	var apiService, dbService, cacheService ComposeService
@@ -536,24 +517,19 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	service := parsed.Services[0]
 	testkit.Require(t, service.PersistentStorage != nil, "expected persistent storage to be present")
-	if got := service.PersistentStorage.StorageSize; got != "512Mi" {
-		t.Fatalf("expected storage size 512Mi, got %q", got)
-	}
-	if got := service.PersistentStorage.StorageClassName; got != "fast-rwo" {
-		t.Fatalf("expected storage class fast-rwo, got %q", got)
-	}
+	testkit.Equal(t, service.PersistentStorage.StorageSize, "512Mi", "expected storage size 512Mi, got")
+	testkit.Equal(t, service.PersistentStorage.StorageClassName, "fast-rwo", "expected storage class fast-rwo, got")
 	testkit.Requiref(t, !(len(service.PersistentStorage.Mounts) != 1 || service.PersistentStorage.Mounts[0].Path != "/data/argus"), "expected imported volume mount to remain attached, got %+v", service.PersistentStorage.Mounts)
 }
 
@@ -584,21 +560,18 @@ services:
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
-	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
+	parsed := testkit.Must(inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(parsed.Services) == 1, "expected 1 service, got %d", len(parsed.Services))
 	policy := parsed.Services[0].NetworkPolicy
 	testkit.Requiref(t, !(policy == nil || policy.Egress == nil || policy.Ingress == nil), "expected network policy to be parsed, got %+v", policy)
-	if got := policy.Egress.Mode; got != "restricted" {
-		t.Fatalf("expected egress mode restricted, got %q", got)
-	}
+	testkit.Equal(t, policy.Egress.Mode, "restricted", "expected egress mode restricted, got")
 	if !policy.Egress.AllowDNS || !policy.Egress.AllowPublicInternet {
 		t.Fatalf("expected DNS and public internet egress, got %+v", *policy.Egress)
 	}

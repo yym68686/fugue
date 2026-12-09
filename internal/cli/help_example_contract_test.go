@@ -26,8 +26,7 @@ func TestDocumentedCommandExamplesParseWithoutExecution(t *testing.T) {
 					words[i] = strings.Trim(words[i], "\"'")
 				}
 				commandRoot := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
-				cmd, remaining, err := commandRoot.Find(words)
-				mustNoErr(t, err)
+				cmd, remaining := testkit.Must2(commandRoot.Find(words))(t)
 				testkit.NoErr(t, cmd.ParseFlags(remaining))
 				testkit.NoErr(t, cmd.ValidateArgs(cmd.Flags().Args()))
 				testkit.NoErr(t, cmd.ValidateRequiredFlags())

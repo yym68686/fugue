@@ -31,18 +31,14 @@ func TestChartRangeGrowsWithObservedHistory(t *testing.T) {
 				series.Points = append(series.Points, chartSample(now.Add(age), 42))
 			}
 			start, end := chartRange(series, now.Add(tc.clock), 15*time.Minute)
-			if !start.Equal(now.Add(tc.start)) || !end.Equal(now.Add(tc.end)) {
-				t.Fatalf("range %s..%s, want %s..%s", start, end, now.Add(tc.start), now.Add(tc.end))
-			}
+			testkit.Requiref(t, !(!start.Equal(now.Add(tc.start)) || !end.Equal(now.Add(tc.end))), "range %s..%s, want %s..%s", start, end, now.Add(tc.start), now.Add(tc.end))
 		})
 	}
 }
 
 func TestChartJoinsNormalSamplesAtAnyWidth(t *testing.T) {
 	now := time.Now()
-	series := Series{Interval: 30 * time.Second, Points: []Point{
-		chartSample(now.Add(-time.Minute), 10), chartSample(now.Add(-30*time.Second), 90), chartSample(now, 30),
-	}}
+	series := Series{Interval: 30 * time.Second, Points: []Point{chartSample(now.Add(-time.Minute), 10), chartSample(now.Add(-30*time.Second), 90), chartSample(now, 30)}}
 	for _, width := range []int{1, 2, 20, 48, 200} {
 		buckets := plotBuckets(series, now.Add(-time.Minute), now, width)
 		for i, bucket := range buckets {
@@ -88,9 +84,7 @@ func TestChartPreservesMissingData(t *testing.T) {
 
 func TestChartInterpolationKeepsSpikesAndWindowBoundary(t *testing.T) {
 	now := time.Now()
-	series := Series{Interval: time.Second, Points: []Point{
-		chartSample(now.Add(-time.Second), 0), chartSample(now, 100), chartSample(now.Add(time.Second), 0),
-	}}
+	series := Series{Interval: time.Second, Points: []Point{chartSample(now.Add(-time.Second), 0), chartSample(now, 100), chartSample(now.Add(time.Second), 0)}}
 	b := plotBuckets(series, now.Add(-time.Second), now.Add(time.Second), 1)[0]
 	testkit.Require(t, !(*b.Low != 0 || *b.High != 100 || *b.First != 0 || *b.Last != 0), "downsampling hid a spike")
 	b = plotBuckets(series, now.Add(-500*time.Millisecond), now.Add(time.Second), 30)[0]
@@ -100,9 +94,7 @@ func TestChartInterpolationKeepsSpikesAndWindowBoundary(t *testing.T) {
 func TestChartShowsActualSpanAndHonestCursor(t *testing.T) {
 	m := testModel()
 	m.prefs.Graph = "braille"
-	series := Series{Label: "CPU", Unit: "%", State: "available", Interval: 30 * time.Second, Points: []Point{
-		chartSample(m.now.Add(-30*time.Second), 10), chartSample(m.now, 90),
-	}}
+	series := Series{Label: "CPU", Unit: "%", State: "available", Interval: 30 * time.Second, Points: []Point{chartSample(m.now.Add(-30*time.Second), 10), chartSample(m.now, 90)}}
 	m.graphIndex, m.graphCursor = 0, 20
 	view := m.renderChart(series, 60, 10, 0)
 	testkit.Requiref(t, !(!strings.Contains(view, "30s / 15m") || !strings.Contains(view, "(interpolated)")), "startup axis/cursor missing: %s", view)

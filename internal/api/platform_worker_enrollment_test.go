@@ -56,8 +56,7 @@ func TestReplacementWorkerBindsPhysicalNodeAndFreshWorkload(t *testing.T) {
 func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 	s, _, legacy, input := offlineRecoveryFixture(t)
 	at := time.Now().UTC()
-	node, _, err := s.store.GetEdgeNode(legacy.EdgeID)
-	mustNoErr(t, err)
+	node, _ := testkit.Must2(s.store.GetEdgeNode(legacy.EdgeID))(t)
 	nodes := []model.EdgeNode{node, {ID: "edge-b", EdgeGroupID: legacy.EdgeGroupID, PublicIPv4: "9.9.9.9"}}
 	replacement := legacy
 	replacement.WorkerEnrollment = testWorkerEnrollment(at.Add(-time.Hour))
@@ -82,9 +81,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 		if tc.hasCode {
 			o.RouteCode, o.LastResult = &code, "route_code_verified"
 		}
-		if _, err := s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(edge), func([]byte) ([]byte, error) { return json.Marshal(o) }); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(edge), func([]byte) ([]byte, error) { return json.Marshal(o) })))
 		projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
 		mustNoErr(t, s.projectDNSReadinessWithRecovery(t.Context(), &projection, nodes, at, &input))
 		testkit.Require(t, len(projection.RuntimeSnapshot.DNSEdgeEndpoints) == tc.want, "candidate membership did not require the exact fresh enrollment proof", edge, projection.RuntimeSnapshot.DNSEdgeEndpoints)
@@ -191,8 +188,7 @@ func TestIndependentWorkerPreparationRequiresExactLiveSingletonOwners(t *testing
 
 func TestIndependentWorkerCannotReportAfterItsPinnedFrontIsRemoved(t *testing.T) {
 	const pin = "11111111-1111-1111-1111-111111111111"
-	who := platformcontrol.PlatformComponentIdentityClaims{NodeID: "edge-a", ScopeKey: "global", Component: model.PlatformConsumerComponentEdgeWorker,
-		WorkerFrontServiceUID: pin}
+	who := platformcontrol.PlatformComponentIdentityClaims{NodeID: "edge-a", ScopeKey: "global", Component: model.PlatformConsumerComponentEdgeWorker, WorkerFrontServiceUID: pin}
 	for _, pins := range []WorkerFrontBindings{nil, {"edge-a": {uid: "22222222-2222-2222-2222-222222222222"}}} {
 		s := &Server{workerFrontBindings: pins}
 		w := httptest.NewRecorder()

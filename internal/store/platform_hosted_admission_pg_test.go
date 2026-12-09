@@ -185,11 +185,9 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	check(0, 0)
 	exec(`UPDATE fugue_platform_expected_consumer_sets SET consumers_json=$1 WHERE id=$2`, originalTLSSet, "set-"+kinds[1])
 	t.Run("new-domain-encoding-uses-every-physical-receiver", func(t *testing.T) {
-		tx, err := db.BeginTx(t.Context(), nil)
-		mustNoErr(t, err)
+		tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 		defer tx.Rollback() // test capabilities never affect the real admission fixture
-		unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")
-		mustNoErr(t, err)
+		unit := testkit.Must(routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare"))(t)
 		want := func(expected string) {
 			t.Helper()
 			got, e := pgHostedNewDraftEncoding(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, unit, time.Now().UTC())

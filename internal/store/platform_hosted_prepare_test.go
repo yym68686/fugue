@@ -26,19 +26,15 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 	}
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test") || u.Query().Get("host") != "" && !strings.HasPrefix(u.Query().Get("host"), "/")), "local test database required")
-	db, err := sql.Open("pgx", dsn)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
-	tx, err := db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	for _, q := range []string{
 		`CREATE TEMP TABLE fugue_platform_artifacts(id text,content_hash text,artifact_kind text,scope_key text,status text,updated_at timestamptz) ON COMMIT DROP`,
 		`SET LOCAL search_path TO pg_temp`, schemamigrate.HostedPrepareOffersSQL, schemamigrate.HostedProgramImagesSQL,
 	} {
-		if _, err = tx.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(q)))
 	}
 	d := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	at := time.Now().UTC().Round(time.Microsecond)

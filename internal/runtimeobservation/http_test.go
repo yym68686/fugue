@@ -32,8 +32,7 @@ func BenchmarkObservedHTTPNoBody(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				resp, err := test.rt.RoundTrip(req)
-				testkit.NoErr(b, err)
+				resp := testkit.Must(test.rt.RoundTrip(req))(b)
 				resp.Body.Close()
 			}
 		})

@@ -32,7 +32,7 @@ func TestLocalPVInventoryWritesStayOnTheirDomainPorts(t *testing.T) {
 	}
 	root := filepath.Join("..", "..", "..")
 	for _, sourceTree := range []string{"internal", "cmd"} {
-		if err := filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, info fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, sourceTree), func(path string, info fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -77,8 +77,6 @@ func TestLocalPVInventoryWritesStayOnTheirDomainPorts(t *testing.T) {
 				return true
 			})
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 }

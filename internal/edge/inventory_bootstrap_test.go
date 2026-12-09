@@ -71,9 +71,7 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 				case "/v1/platform-state/consumers/identity":
 					json.NewEncoder(w).Encode(map[string]any{"token": "token", "expires_at": time.Now().Add(time.Minute), "component": "edge-worker", "node_id": cfg.EdgeID, "scope_key": cfg.PlatformScopeKey, "authority_id": cfg.EdgeGroupID, "consumer_id": "edge-worker:cell-a:node-a", "artifact_kinds": []string{route.Artifact.ArtifactKind}})
 				case "/v1/platform-state/consumers/assignment":
-					if r.URL.Query().Get("serving_only") != "true" {
-						t.Error("bootstrap consulted non-serving permission")
-					}
+					testkit.Check(t, r.URL.Query().Get("serving_only") == "true", "bootstrap consulted non-serving permission")
 					json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{route.Assignment}})
 				case "/v1/platform-state/consumers/artifacts/" + route.Artifact.ID:
 					json.NewEncoder(w).Encode(route)
@@ -136,6 +134,5 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 
 func writeInventoryActivationAt(t *testing.T, path string, cfg config.EdgeConfig, now time.Time) {
 	t.Helper()
-	_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: cfg.EdgeGroupID, ExpectedSlot: cfg.EdgeSlot, TargetSlot: cfg.EdgeSlot, BundleGeneration: "real-observed-bundle", WorkerSourceCommit: cfg.EdgeReleaseEpoch, WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Reason: "verified initial bundle fixture"}, now)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: cfg.EdgeGroupID, ExpectedSlot: cfg.EdgeSlot, TargetSlot: cfg.EdgeSlot, BundleGeneration: "real-observed-bundle", WorkerSourceCommit: cfg.EdgeReleaseEpoch, WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Reason: "verified initial bundle fixture"}, now)))
 }

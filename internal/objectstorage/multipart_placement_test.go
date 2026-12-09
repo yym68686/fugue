@@ -8,10 +8,7 @@ import (
 )
 
 func TestMultipartPlacementCommitment(t *testing.T) {
-	backend := model.DataBackend{
-		ID: "storage-fixture", Provider: "r2", Endpoint: "https://storage.example.test/root/",
-		Bucket: "fixture-bucket", Prefix: "/workspace/",
-	}
+	backend := model.DataBackend{ID: "storage-fixture", Provider: "r2", Endpoint: "https://storage.example.test/root/", Bucket: "fixture-bucket", Prefix: "/workspace/"}
 	const key = "blobs/fixture"
 	want, err := MultipartPlacementCommitment(backend, key)
 	testkit.Requiref(t, !(err != nil || len(want) != 64), "invalid commitment length=%d: %v", len(want), err)

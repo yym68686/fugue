@@ -35,18 +35,15 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	spec := model.AppSpec{Image: "registry.example/app@sha256:" + strings.Repeat("a", 64), RuntimeID: model.DefaultManagedRuntimeID, Ports: []int{8080}, Replicas: 1}
 	st, server, key, app := setupAppConfigTestServer(t, spec)
 	create := func(appID, role, status string) model.AppRelease {
-		r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: spec.Image, Replicas: 1, Env: map[string]string{"PROBE": "release-value"}, Files: []model.AppFile{{Path: "/config", Content: "private-config-marker", Secret: true}}}})
-		mustNoErr(t, err)
+		r := testkit.Must(st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: spec.Image, Replicas: 1, Env: map[string]string{"PROBE": "release-value"}, Files: []model.AppFile{{Path: "/config", Content: "private-config-marker", Secret: true}}}}))(t)
 		return r
 	}
 	current := create(app.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	retired := create(app.ID, model.AppReleaseRoleRetired, model.AppReleaseStatusRetired)
-	other, err := st.CreateApp(app.TenantID, app.ProjectID, "other-app", "", spec)
-	mustNoErr(t, err)
+	other := testkit.Must(st.CreateApp(app.TenantID, app.ProjectID, "other-app", "", spec))(t)
 	foreign := create(other.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	create(app.ID, model.AppReleaseRolePrevious, model.AppReleaseStatusServing)
-	selector, container, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, container := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	pods := []kubePodInfo{}
 	for i, id := range []string{current.ID, current.ID, retired.ID, foreign.ID, "missing-release", "", current.ID} {
 		pod := fakePod(fmt.Sprintf("pod-%02d", i), "Running", time.Now().UTC(), container)

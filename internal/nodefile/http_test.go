@@ -23,12 +23,10 @@ func TestFileHTTPRequiresVerifiedExactPeerAndTypedEnvelope(t *testing.T) {
 		return []byte("authorized"), nil
 	})
 	handler := fileHandler(peer, d, make(chan struct{}, 1))
-	payload, err := json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request})
-	testkit.NoErr(t, err)
+	payload := testkit.Must(json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request}))(t)
 	verified := func(san string) *tls.ConnectionState {
 		cert := &x509.Certificate{DNSNames: []string{san}}
-		return &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert},
-			VerifiedChains: [][]*x509.Certificate{{cert}}}
+		return &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
 	}
 	for _, tc := range []struct {
 		name, method, path string
@@ -77,14 +75,12 @@ func TestFileHTTPNeverPresentsUnknownMutationAsSuccessfulOrRetryable(t *testing.
 	cfg := &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()}
 	server, err := FileHTTPServer(cfg, peer, d, 1)
 	testkit.Require(t, !(err != nil || server.TLSConfig.MinVersion != tls.VersionTLS13 || !server.TLSConfig.SessionTicketsDisabled), "missing hardened mTLS configuration", err)
-	payload, err := json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request})
-	testkit.NoErr(t, err)
+	payload := testkit.Must(json.Marshal(FileEnvelope{Grant: []byte("fixture credential"), Request: request}))(t)
 	cert := &x509.Certificate{DNSNames: []string{peer}}
 	for range 2 {
 		r := httptest.NewRequest(http.MethodPost, FileRoute, bytes.NewReader(payload))
 		r.Header.Set("Content-Type", "application/json")
-		r.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert},
-			VerifiedChains: [][]*x509.Certificate{{cert}}}
+		r.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}}
 		w := httptest.NewRecorder()
 		server.Handler.ServeHTTP(w, r)
 		testkit.Require(t, !(w.Code != http.StatusConflict || strings.Contains(w.Body.String(), "partial")), "unknown result was not fenced")
@@ -94,8 +90,7 @@ func TestFileHTTPNeverPresentsUnknownMutationAsSuccessfulOrRetryable(t *testing.
 
 func TestFileEnvelopePreservesEmptyWriteAndAbsentPayload(t *testing.T) {
 	for _, data := range [][]byte{nil, {}, {0, 1, 2}} {
-		raw, err := json.Marshal(FileEnvelope{Data: data})
-		testkit.NoErr(t, err)
+		raw := testkit.Must(json.Marshal(FileEnvelope{Data: data}))(t)
 		var decoded FileEnvelope
 		testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 		testkit.Requiref(t, !((data == nil) != (decoded.Data == nil) || !bytes.Equal(data, decoded.Data)), "payload presence changed: %q", raw)

@@ -126,8 +126,7 @@ func TestDispatchReadDoesNotRequireMutationClaim(t *testing.T) {
 func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 	a, request, d := dispatchFixture(Write)
 	data := []byte("confirmed bytes")
-	expected, err := DescribeWrite(data, 0640, true)
-	testkit.NoErr(t, err)
+	expected := testkit.Must(DescribeWrite(data, 0640, true))(t)
 	request.Options.Write = expected
 	a.binding.Request = request
 	var claims int
@@ -146,12 +145,7 @@ func TestDispatchBindsExactWritePayloadBeforeClaim(t *testing.T) {
 	for _, candidate := range []struct {
 		request Request
 		data    []byte
-	}{
-		{request, []byte("modified bytes")},
-		{request, nil},
-		{modeChanged, data},
-		{parentChanged, data},
-	} {
+	}{{request, []byte("modified bytes")}, {request, nil}, {modeChanged, data}, {parentChanged, data}} {
 		if _, err := d.ExecutePayload(t.Context(), []byte("fixture credential"), candidate.request, candidate.data); !errors.Is(err, ErrUnauthorized) {
 			t.Fatalf("changed write was not denied: %v", err)
 		}
@@ -166,11 +160,7 @@ func TestDispatchDoesNotElevateFileMutationOptions(t *testing.T) {
 	for _, test := range []struct {
 		operation Operation
 		options   Options
-	}{
-		{Remove, Options{Recursive: true}},
-		{Mkdir, Options{Parents: true}},
-		{Mkdir, Options{Mode: 0777}},
-	} {
+	}{{Remove, Options{Recursive: true}}, {Mkdir, Options{Parents: true}}, {Mkdir, Options{Mode: 0777}}} {
 		_, request, d := dispatchFixture(test.operation)
 		request.Options = test.options
 		d.Claims = claimFunc(func(context.Context, Binding) (bool, error) {

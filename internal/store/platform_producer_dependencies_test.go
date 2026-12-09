@@ -21,8 +21,7 @@ import (
 func dependencyFixture(t *testing.T, address string) reconfigurationFixture {
 	t.Helper()
 	f := continuousFixture(t, address)
-	r, err := f.release()
-	mustNoErr(t, err)
+	r := testkit.Must(f.release())(t)
 	f.old = f.next
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.seedCompletedPublication(t, r.ID, platformproducer.Actor)
@@ -101,12 +100,9 @@ func testProducerDependencyRefresh(t *testing.T, address string) {
 		}
 		policy.EdgeGroupID = "cell-a"
 		if f.s.db != nil {
-			tenant, err := f.s.CreateTenant("route mutation fixture")
-			mustNoErr(t, err)
-			project, err := f.s.CreateProject(tenant.ID, "route mutation fixture", "")
-			mustNoErr(t, err)
-			app, err := f.s.CreateAppWithRoute(tenant.ID, project.ID, "route mutation fixture", "", model.AppSpec{Image: "registry.example.test/app:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppRoute{Hostname: policy.Hostname, BaseDomain: "example.test", ServicePort: 8080})
-			mustNoErr(t, err)
+			tenant := testkit.Must(f.s.CreateTenant("route mutation fixture"))(t)
+			project := testkit.Must(f.s.CreateProject(tenant.ID, "route mutation fixture", ""))(t)
+			app := testkit.Must(f.s.CreateAppWithRoute(tenant.ID, project.ID, "route mutation fixture", "", model.AppSpec{Image: "registry.example.test/app:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppRoute{Hostname: policy.Hostname, BaseDomain: "example.test", ServicePort: 8080}))(t)
 			policy.AppID, policy.TenantID = app.ID, tenant.ID
 		}
 		if _, err := f.s.PutEdgeRoutePolicy(policy); err != nil {
@@ -188,8 +184,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 			previous.Generation += "-previous"
 			previous.Content["generation"] = previous.Generation
 			previous = celldns.Sign(t, previous, "previous-approved-policy", 1)
-			previous, _, err := f.s.EnsurePlatformArtifact(previous)
-			mustNoErr(t, err)
+			previous, _ = testkit.Must2(f.s.EnsurePlatformArtifact(previous))(t)
 			r := releases[i]
 			r.ID, r.ArtifactID, r.Generation = "previous-approved-release", previous.ID, previous.Generation
 			r.Status, r.Version = model.PlatformArtifactReleaseStatusSuperseded, 1

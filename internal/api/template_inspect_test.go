@@ -45,13 +45,9 @@ services:
 	tenant := mustCreateTenant(t, s, "Template Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ImportWorkDir: t.TempDir(),
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{
-		"repo_url": fixture.repoURL,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{"repo_url": fixture.repoURL})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -125,13 +121,9 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Template Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ImportWorkDir: t.TempDir(),
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{
-		"repo_url": fixture.repoURL,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{"repo_url": fixture.repoURL})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -218,9 +210,7 @@ func newGitHubTemplateFixture(t *testing.T, files map[string]string) gitHubTempl
 	repoURL := "https://github.com/example/next-template"
 	runGit(t, "", "config", "--global", "url."+fmt.Sprintf("file://%s", remoteDir)+".insteadOf", repoURL)
 
-	return gitHubTemplateFixture{
-		repoURL: repoURL,
-	}
+	return gitHubTemplateFixture{repoURL: repoURL}
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
@@ -230,6 +220,5 @@ func runGit(t *testing.T, dir string, args ...string) {
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	_, err := cmd.CombinedOutput()
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(cmd.CombinedOutput()))
 }

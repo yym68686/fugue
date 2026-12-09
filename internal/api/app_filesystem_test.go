@@ -101,9 +101,7 @@ func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			response := performJSONRequest(t, server, tc.method, "/v1/apps/"+app.ID+tc.suffix, apiKey, tc.body)
-			if response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), filesystemIsolationUnavailableMessage) {
-				t.Fatalf("unsafe filesystem request was not rejected: %d %s", response.Code, response.Body.String())
-			}
+			testkit.Requiref(t, !(response.Code != http.StatusServiceUnavailable || !strings.Contains(response.Body.String(), filesystemIsolationUnavailableMessage)), "unsafe filesystem request was not rejected: %d %s", response.Code, response.Body.String())
 			requestID := response.Header().Get("X-Request-ID")
 			testkit.Require(t, validAuditRequestID(requestID), "rejected request did not include a valid audit request ID")
 			testkit.Require(t, !strings.Contains(response.Body.String(), "private-request-content"), "filesystem response disclosed request file content")
@@ -140,12 +138,7 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 		encodeFilesystemTreeLine("dir", "/workspace/dir", "dir", 0, 0o755, time.Unix(1700000000, 0).UTC(), true),
 		encodeFilesystemTreeLine("file.txt", "/workspace/file.txt", "file", 5, 0o644, time.Unix(1700000001, 0).UTC(), false),
 	}, "\n")
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte(treeOutput),
-			[]byte("5\t644\t1700000001\nhello"),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte(treeOutput), []byte("5\t644\t1700000001\nhello")}}
 	server.filesystemExecRunner = runner
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree?path=/workspace", apiKey, nil, http.StatusOK)
@@ -159,12 +152,8 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 	testkit.Requiref(t, treeResponse.Pod == "demo-pod", "expected pod demo-pod, got %q", treeResponse.Pod)
 	testkit.Requiref(t, treeResponse.Path == "/workspace", "expected workspace root path, got %q", treeResponse.Path)
 	testkit.Requiref(t, len(treeResponse.Entries) == 2, "expected 2 filesystem entries, got %d", len(treeResponse.Entries))
-	if treeResponse.Entries[0].Kind != "dir" || treeResponse.Entries[0].Path != "/workspace/dir" {
-		t.Fatalf("unexpected first tree entry: %+v", treeResponse.Entries[0])
-	}
-	if treeResponse.Entries[1].Kind != "file" || treeResponse.Entries[1].Path != "/workspace/file.txt" {
-		t.Fatalf("unexpected second tree entry: %+v", treeResponse.Entries[1])
-	}
+	testkit.Requiref(t, !(treeResponse.Entries[0].Kind != "dir" || treeResponse.Entries[0].Path != "/workspace/dir"), "unexpected first tree entry: %+v", treeResponse.Entries[0])
+	testkit.Requiref(t, !(treeResponse.Entries[1].Kind != "file" || treeResponse.Entries[1].Path != "/workspace/file.txt"), "unexpected second tree entry: %+v", treeResponse.Entries[1])
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 
@@ -181,9 +170,7 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 	testkit.Requiref(t, fileResponse.Size == 5, "expected file size 5, got %d", fileResponse.Size)
 	testkit.Requiref(t, fileResponse.Mode == 0o644, "expected file mode 0644, got %o", fileResponse.Mode)
 	testkit.Requiref(t, len(runner.calls) == 2, "expected 2 filesystem exec calls, got %d", len(runner.calls))
-	if runner.calls[0].container != runtime.AppWorkspaceContainerName {
-		t.Fatalf("expected workspace sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
-	}
+	testkit.Requiref(t, runner.calls[0].container == runtime.AppWorkspaceContainerName, "expected workspace sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
 }
 
 func TestAppFilesystemAllowsWorkspaceOnManagedSharedRuntime(t *testing.T) {
@@ -199,18 +186,12 @@ func TestAppFilesystemAllowsWorkspaceOnManagedSharedRuntime(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte("4\t644\t1700000001\ntest"),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("4\t644\t1700000001\ntest")}}
 	server.filesystemExecRunner = runner
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected 1 filesystem exec call, got %d", len(runner.calls))
-	if runner.calls[0].container != runtime.AppWorkspaceContainerName {
-		t.Fatalf("expected workspace sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
-	}
+	testkit.Requiref(t, runner.calls[0].container == runtime.AppWorkspaceContainerName, "expected workspace sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
 }
 
 func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
@@ -226,13 +207,7 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte("2\t640\t1700000002"),
-			[]byte("0\t755\t1700000003"),
-			[]byte(""),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2\t640\t1700000002"), []byte("0\t755\t1700000003"), []byte("")}}
 	server.filesystemExecRunner = runner
 
 	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
@@ -252,19 +227,13 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 	testkit.Requiref(t, writeResponse.Path == "/workspace/notes/hello.txt", "unexpected written path %q", writeResponse.Path)
 	testkit.Requiref(t, writeResponse.Mode == 0o640, "expected written file mode 0640, got %o", writeResponse.Mode)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{
-		"path":    "/workspace/assets",
-		"parents": true,
-		"mode":    0o755,
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{"path": "/workspace/assets", "parents": true, "mode": 0o755})
 	mustStatus(t, recorder, http.StatusCreated)
 
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/assets&recursive=true", apiKey, nil, http.StatusOK)
 
 	testkit.Requiref(t, len(runner.calls) == 3, "expected 3 filesystem exec calls, got %d", len(runner.calls))
-	if string(runner.calls[0].stdin) != "hi" {
-		t.Fatalf("expected write stdin hi, got %q", string(runner.calls[0].stdin))
-	}
+	testkit.Requiref(t, string(runner.calls[0].stdin) == "hi", "expected write stdin hi, got %q", string(runner.calls[0].stdin))
 	if got := runner.calls[0].command[len(runner.calls[0].command)-3:]; strings.Join(got, ",") != "/workspace/notes/hello.txt,true,640" {
 		t.Fatalf("unexpected write command args: %v", got)
 	}
@@ -346,11 +315,7 @@ func TestAppFilesystemUsesAppContainerOutsideWorkspace(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte("10\t644\t1700000004\nroot-entry"),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("10\t644\t1700000004\nroot-entry")}}
 	server.filesystemExecRunner = runner
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/etc/passwd", apiKey, nil, http.StatusOK)
@@ -365,11 +330,8 @@ func TestAppFilesystemUsesAppContainerOutsideWorkspace(t *testing.T) {
 	testkit.Requiref(t, response.WorkspaceRoot == "/", "expected filesystem root /, got %q", response.WorkspaceRoot)
 	testkit.Requiref(t, response.Content == "root-entry", "unexpected file content %q", response.Content)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected 1 filesystem exec call, got %d", len(runner.calls))
-	_, appContainerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
-	if runner.calls[0].container != appContainerName {
-		t.Fatalf("expected app container %q, got %q", appContainerName, runner.calls[0].container)
-	}
+	_, appContainerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
+	testkit.Requiref(t, runner.calls[0].container == appContainerName, "expected app container %q, got %q", appContainerName, runner.calls[0].container)
 }
 
 func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
@@ -385,11 +347,7 @@ func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 0, 0o755, time.Unix(1700000005, 0).UTC(), true)),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 0, 0o755, time.Unix(1700000005, 0).UTC(), true))}}
 	server.filesystemExecRunner = runner
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree", apiKey, nil, http.StatusOK)
@@ -404,11 +362,8 @@ func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
 	testkit.Requiref(t, response.WorkspaceRoot == "/", "expected filesystem root /, got %q", response.WorkspaceRoot)
 	testkit.Requiref(t, !(len(response.Entries) != 1 || response.Entries[0].Path != "/app"), "unexpected filesystem entries %#v", response.Entries)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected 1 filesystem exec call, got %d", len(runner.calls))
-	_, appContainerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
-	if runner.calls[0].container != appContainerName {
-		t.Fatalf("expected app container %q, got %q", appContainerName, runner.calls[0].container)
-	}
+	_, appContainerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
+	testkit.Requiref(t, runner.calls[0].container == appContainerName, "expected app container %q, got %q", appContainerName, runner.calls[0].container)
 }
 
 func TestAppFilesystemRejectsReservedWorkspaceMetadata(t *testing.T) {
@@ -444,9 +399,7 @@ func TestAppFilesystemExecUnavailableReturnsServiceUnavailable(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	server.filesystemExecRunner = &fakeFilesystemExecRunner{
-		errs: []error{errKubeFilesystemExecUnavailable},
-	}
+	server.filesystemExecRunner = &fakeFilesystemExecRunner{errs: []error{errKubeFilesystemExecUnavailable}}
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusServiceUnavailable)
 
@@ -466,11 +419,7 @@ func TestAppFilesystemPrefersReadyFilesystemContainer(t *testing.T) {
 	olderPod.Metadata.Name = "older-ready"
 	olderPod.Metadata.CreationTimestamp = time.Now().UTC().Add(-2 * time.Minute)
 	olderPod.Status.Phase = "Running"
-	olderPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  runtime.AppWorkspaceContainerName,
-		Ready: true,
-		State: kubeRuntimeState{Running: &struct{}{}},
-	}}
+	olderPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 
 	newerPod := kubePodInfo{}
 	newerPod.Metadata.Name = "newer-pending"
@@ -485,18 +434,12 @@ func TestAppFilesystemPrefersReadyFilesystemContainer(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{olderPod, newerPod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte("4\t644\t1700000001\ntest"),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("4\t644\t1700000001\ntest")}}
 	server.filesystemExecRunner = runner
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected 1 filesystem exec call, got %d", len(runner.calls))
-	if runner.calls[0].podName != olderPod.Metadata.Name {
-		t.Fatalf("expected ready pod %q, got %q", olderPod.Metadata.Name, runner.calls[0].podName)
-	}
+	testkit.Requiref(t, runner.calls[0].podName == olderPod.Metadata.Name, "expected ready pod %q, got %q", olderPod.Metadata.Name, runner.calls[0].podName)
 }
 
 func TestAppFilesystemReturnsConflictWhenFilesystemContainerIsNotReady(t *testing.T) {
@@ -533,11 +476,7 @@ func TestRunAppFilesystemMutationDoesNotReplay(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		data []byte
-	}{
-		{name: "write", data: []byte("content")},
-		{name: "mkdir"},
-		{name: "recursive delete"},
-	} {
+	}{{name: "write", data: []byte("content")}, {name: "mkdir"}, {name: "recursive delete"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			lost := filesystemOutcomeUnknown{cause: errors.New("execution acknowledgement lost")}
 			runner := &fakeFilesystemExecRunner{errs: []error{lost}, outputs: [][]byte{[]byte("would run twice")}}
@@ -568,14 +507,10 @@ func TestFilesystemMutationTransportDoesNotFollowRedirect(t *testing.T) {
 		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	dest, err := url.Parse(server.URL)
-	mustNoErr(t, err)
-	stream, err := newKubeFilesystemExecExecutor(&rest.Config{Host: server.URL}, dest, true)
-	mustNoErr(t, err)
+	dest := testkit.Must(url.Parse(server.URL))(t)
+	stream := testkit.Must(newKubeFilesystemExecExecutor(&rest.Config{Host: server.URL}, dest, true))(t)
 	testkit.Require(t, stream.StreamWithContext(t.Context(), remotecommand.StreamOptions{}) != nil, "redirect must not be accepted")
-	if source.Load() != 1 || redirect.Load() != 0 {
-		t.Fatalf("want a single POST and no redirect, got %d POST and %d redirects", source.Load(), redirect.Load())
-	}
+	testkit.Requiref(t, !(source.Load() != 1 || redirect.Load() != 0), "want a single POST and no redirect, got %d POST and %d redirects", source.Load(), redirect.Load())
 }
 
 func TestRunAppFilesystemCommandRetriesTransientErrors(t *testing.T) {
@@ -586,25 +521,18 @@ func TestRunAppFilesystemCommandRetriesTransientErrors(t *testing.T) {
 			errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: unexpected EOF"),
 			errors.New("kubernetes exec pod demo-pod container fugue-workspace failed: apiserver not ready"),
 		},
-		outputs: [][]byte{
-			[]byte("ok"),
-		},
+		outputs: [][]byte{[]byte("ok")},
 	}
 	server := &Server{filesystemExecRunner: runner}
 
-	out, err := server.runAppFilesystemCommand(
+	out := testkit.Must(server.runAppFilesystemCommand(
 		context.Background(),
-		appFilesystemTarget{
-			namespace:     "tenant-demo",
-			podName:       "demo-pod",
-			containerName: runtime.AppWorkspaceContainerName,
-		},
+		appFilesystemTarget{namespace: "tenant-demo", podName: "demo-pod", containerName: runtime.AppWorkspaceContainerName},
 		nil,
 		"sh",
 		"-lc",
 		"echo ok",
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, string(out) == "ok", "expected output ok, got %q", string(out))
 	testkit.Requiref(t, len(runner.calls) == 3, "expected 3 filesystem exec attempts, got %d", len(runner.calls))
 }
@@ -654,11 +582,7 @@ func TestAppFilesystemReadsPersistentStorageFileMountViaSidecar(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-	runner := &fakeFilesystemExecRunner{
-		outputs: [][]byte{
-			[]byte("12\t644\t1700000001\nproviders: []"),
-		},
-	}
+	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("12\t644\t1700000001\nproviders: []")}}
 	server.filesystemExecRunner = runner
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/home/api.yaml", apiKey, nil, http.StatusOK)
@@ -673,9 +597,7 @@ func TestAppFilesystemReadsPersistentStorageFileMountViaSidecar(t *testing.T) {
 	testkit.Requiref(t, response.WorkspaceRoot == "/home/api.yaml", "expected persistent storage root /home/api.yaml, got %q", response.WorkspaceRoot)
 	testkit.Requiref(t, response.Content == "providers: []", "unexpected file content %q", response.Content)
 	testkit.Requiref(t, len(runner.calls) == 1, "expected 1 filesystem exec call, got %d", len(runner.calls))
-	if runner.calls[0].container != runtime.AppWorkspaceContainerName {
-		t.Fatalf("expected persistent storage sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
-	}
+	testkit.Requiref(t, runner.calls[0].container == runtime.AppWorkspaceContainerName, "expected persistent storage sidecar container %q, got %q", runtime.AppWorkspaceContainerName, runner.calls[0].container)
 	if got := runner.calls[0].command[len(runner.calls[0].command)-2:]; strings.Join(got, ",") != "/home/api.yaml,262144" {
 		t.Fatalf("unexpected read command args: %v", got)
 	}
@@ -697,12 +619,7 @@ func TestCreateAppRejectsDirectSharedPersistentStorage(t *testing.T) {
 		PersistentStorage: &model.AppPersistentStorageSpec{
 			Mode:          model.AppPersistentStorageModeSharedProjectRWX,
 			SharedSubPath: "sessions/session-123",
-			Mounts: []model.AppPersistentStorageMount{
-				{
-					Kind: model.AppPersistentStorageMountKindDirectory,
-					Path: "/workspace",
-				},
-			},
+			Mounts:        []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 		},
 	})
 	testkit.Requiref(t, errors.Is(err, store.ErrInvalidInput), "expected invalid input for disabled shared_project_rwx, got %v", err)
@@ -719,25 +636,17 @@ func setupAppFilesystemPersistentStorageTestServer(t *testing.T) (*store.Store, 
 
 	tenant := mustCreateTenant(t, s, "Filesystem Persistent Storage Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-	mustNoErr(t, err)
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: runtimeObj.ID,
 		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mounts: []model.AppPersistentStorageMount{
-				{
-					Kind:        model.AppPersistentStorageMountKindFile,
-					Path:        "/home/api.yaml",
-					SeedContent: "providers: []\n",
-				},
-			},
+			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}},
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, app
@@ -751,22 +660,15 @@ func setupAppFilesystemTestServerForRuntime(t *testing.T, withWorkspace bool, ru
 	tenant := mustCreateTenant(t, s, "Filesystem Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	if strings.TrimSpace(runtimeID) == "" {
-		runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-		mustNoErr(t, err)
+		runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil))(t)
 		runtimeID = runtimeObj.ID
 	}
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	spec := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: runtimeID,
-	}
+	spec := model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: runtimeID}
 	if withWorkspace {
 		spec.Workspace = &model.AppWorkspaceSpec{}
 	}
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", spec)
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", spec))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, app

@@ -27,12 +27,9 @@ func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {
 			{Hostname: "extra.example", PathPrefix: "/", RouteKind: "custom", RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamKind: "runtime", UpstreamURL: "http://extra", TLSPolicy: "custom"},
 		},
 	}
-	result, err := comparePlatformRouteSnapshots(source, artifact)
-	mustNoErr(t, err)
+	result := testkit.Must(comparePlatformRouteSnapshots(source, artifact))(t)
 	testkit.Requiref(t, !(result.Equivalent || result.MatchingRouteCount != 0 || len(result.Differences) != 3), "unexpected comparison: %+v", result)
-	if result.Differences[2].Kind != "changed" || !reflect.DeepEqual(result.Differences[2].Fields, []string{"upstream_url"}) {
-		t.Fatalf("changed route was not reported precisely: %+v", result.Differences[2])
-	}
+	testkit.Requiref(t, !(result.Differences[2].Kind != "changed" || !reflect.DeepEqual(result.Differences[2].Fields, []string{"upstream_url"})), "changed route was not reported precisely: %+v", result.Differences[2])
 }
 
 func TestComparePlatformRouteSnapshotsIgnoresIdentityTimestamps(t *testing.T) {
@@ -60,13 +57,8 @@ func TestComparePlatformRouteSnapshotsPreservesPathsAndNestedSemantics(t *testin
 	source.CachePolicies = []model.CachePolicy{{ID: "test-cache"}}
 	result, err = comparePlatformRouteSnapshots(source, model.EdgeRouteIntentSnapshot{Routes: source.Routes})
 	testkit.Requiref(t, !(err != nil || result.Equivalent || result.MatchingRouteCount != 2 || !reflect.DeepEqual(result.SnapshotDifferences, []string{"tls_allowlist", "cache_policies"})), "non-route drift was hidden: %+v %v", result, err)
-	for _, duplicate := range []model.EdgeRouteIntentSnapshot{
-		{Routes: []model.EdgeRouteIntent{base, base}},
-		{Routes: []model.EdgeRouteIntent{{Hostname: ""}}},
-	} {
-		if _, err := comparePlatformRouteSnapshots(source, duplicate); err == nil {
-			t.Fatal("ambiguous route identity accepted")
-		}
+	for _, duplicate := range []model.EdgeRouteIntentSnapshot{{Routes: []model.EdgeRouteIntent{base, base}}, {Routes: []model.EdgeRouteIntent{{Hostname: ""}}}} {
+		testkit.WantErr(t, testkit.Err(comparePlatformRouteSnapshots(source, duplicate)), "ambiguous route identity accepted")
 	}
 }
 
@@ -105,9 +97,7 @@ func TestRouteMigrationCachePolicyIdentityAndNestedSemantics(t *testing.T) {
 			} else {
 				b.CachePolicies = policies
 			}
-			if _, err := comparePlatformRouteSnapshots(a, b); err == nil {
-				t.Fatal("ambiguous cache policy collection accepted")
-			}
+			testkit.WantErr(t, testkit.Err(comparePlatformRouteSnapshots(a, b)), "ambiguous cache policy collection accepted")
 		}
 	}
 	// Static routes implicitly try HTML policies in bundle order. A reorder

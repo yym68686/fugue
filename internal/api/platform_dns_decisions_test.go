@@ -24,9 +24,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	state := newStoreTestDatabase(t, fixtureName)
 	server := NewServer(state, auth.New(state, "decision-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-key", BundleSigningKeyID: "key"})
 	fixture := newDNSBackendFixture(t)
-	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: fixture.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.10"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: fixture.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.10"})))
 	seedVerifiedDNSDelegationFixture(t, server, "example.test")
 	parent, release, found, err := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "gray")
 	testkit.Require(t, !(err != nil || !found), err)
@@ -49,9 +47,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	heartbeat := trustedPlatformHeartbeatRequest(t, claims, expected, now, 20, child.GenerationSequence, release.FencingToken, "decision-receipt")
 	heartbeat.LKGGeneration = child.Generation
 	heartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if _, err := state.AcceptTrustedPlatformConsumerHeartbeat(claims, expected.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, expected.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 	fixture.pod.Spec.Containers = []corev1.Container{{Name: "resolver", Ports: []corev1.ContainerPort{{ContainerPort: 53, Protocol: corev1.ProtocolTCP}, {ContainerPort: 53, Protocol: corev1.ProtocolUDP}, {Name: "observation", ContainerPort: 8081, Protocol: corev1.ProtocolTCP}}, ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Port: intstr.FromString("observation")}}}}}
 	snapshot := dnsserver.DNSDecisionSnapshot{NodeID: fixture.claims.NodeID, ProcessID: "process-a", CapturedAt: now, Receipts: []dnsserver.DNSDecisionReceipt{}, Publication: dnsserver.DNSDecisionPublicationState{ObservedAt: now, DesiredKnown: true, Desired: &dnsserver.DNSDecisionPublication{Digest: "desired"}, Loaded: &dnsserver.DNSDecisionPublication{Digest: "loaded-lkg"}, LKG: &dnsserver.DNSDecisionPublication{Digest: "loaded-lkg"}, ServingLKG: true, Rejected: true}}
 	reads := 0
@@ -107,18 +103,11 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 }
 
 func TestPhysicalQualityBatchSnapshotReusesDNSBackendIdentityAndEvictsOnChange(t *testing.T) {
-	snap := &physicalQualityBatchSnapshot{
-		dnsClaims: make(map[string]platformcontrol.PlatformComponentIdentityClaims),
-	}
+	snap := &physicalQualityBatchSnapshot{dnsClaims: make(map[string]platformcontrol.PlatformComponentIdentityClaims)}
 	resolves := 0
 	resolve := func(_ context.Context, node string) (platformcontrol.PlatformComponentIdentityClaims, error) {
 		resolves++
-		return platformcontrol.PlatformComponentIdentityClaims{
-			CredentialID: "kubernetes:ns:sa:uid",
-			Component:    model.PlatformConsumerComponentDNSServer,
-			NodeID:       node,
-			ScopeKey:     "global",
-		}, nil
+		return platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:ns:sa:uid", Component: model.PlatformConsumerComponentDNSServer, NodeID: node, ScopeKey: "global"}, nil
 	}
 	first, err := snap.readDNSBackendIdentity(context.Background(), "dns-a", resolve)
 	testkit.Requiref(t, !(err != nil || first.NodeID != "dns-a" || resolves != 1), "first resolve failed: claims=%+v err=%v resolves=%d", first, err, resolves)

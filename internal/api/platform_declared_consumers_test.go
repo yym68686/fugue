@@ -18,12 +18,8 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 	state, s, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	// The retained inventory has the same stable physical ID under its old
 	// authority. Preparation must neither relabel it nor borrow its evidence.
-	if _, _, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "node-a", EdgeGroupID: "edge-group-old"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-old", Zone: "example.test"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "node-a", EdgeGroupID: "edge-group-old"})))
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-old", Zone: "example.test"})))
 	oldEdges, _, _ := state.ListEdgeNodes("")
 	oldDNS, _ := state.ListDNSNodes("")
 	intent := platformconfig.PlatformIntent{AuthorityCellID: "cell-a", SchemaVersion: platformconfig.SchemaVersion, Generation: "cell-intent", Scope: platformconfig.AuthorityCellScope("cell-a"), EdgeTopology: &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}, {ID: "node-b", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-b"}}}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "cell-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}, Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: false}}}
@@ -94,9 +90,7 @@ func TestDeclaredCellPreparationIgnoresLegacyInventoryAndRequiresEveryMember(t *
 	bad.Revision += 100
 	bad.Consumers = bad.Consumers[:1]
 	bad.RequiredCardinality = 1
-	if _, err = state.CreatePlatformExpectedConsumerSet(bad); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(bad)))
 	claims := platformcontrol.PlatformComponentIdentityClaims{Component: model.PlatformConsumerComponentEdgeWorker, NodeID: bad.Consumers[0].NodeID, AuthorityID: "cell-a", ScopeKey: intent.Scope, ArtifactKinds: []string{bad.ArtifactKind}}
 	if _, err = s.resolvePlatformConsumerAssignments(claims); err == nil {
 		b, _ := json.Marshal(bad)

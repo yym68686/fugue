@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -17,9 +18,7 @@ func TestAppPostgresRuntimeIDFallsBackToBackingServiceProjection(t *testing.T) {
 			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}},
 		}},
 	}
-	if got := appPostgresRuntimeID(app); got != "runtime-db" {
-		t.Fatalf("appPostgresRuntimeID() = %q, want runtime-db", got)
-	}
+	testkit.Equal(t, appPostgresRuntimeID(app), "runtime-db", "appPostgresRuntimeID()")
 }
 
 func TestAppPostgresRuntimeIDPrefersDesiredSpec(t *testing.T) {
@@ -32,9 +31,7 @@ func TestAppPostgresRuntimeIDPrefersDesiredSpec(t *testing.T) {
 			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}},
 		}},
 	}
-	if got := appPostgresRuntimeID(app); got != "runtime-spec" {
-		t.Fatalf("appPostgresRuntimeID() = %q, want runtime-spec", got)
-	}
+	testkit.Equal(t, appPostgresRuntimeID(app), "runtime-spec", "appPostgresRuntimeID()")
 }
 
 func TestPostgresStatusDoesNotChooseUnrelatedService(t *testing.T) {
@@ -42,11 +39,7 @@ func TestPostgresStatusDoesNotChooseUnrelatedService(t *testing.T) {
 		{ID: "unrelated", OwnerAppID: "app-b", Type: "postgres", Provisioner: "managed", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "wrong"}}},
 		{ID: "owned", OwnerAppID: "app-a", Type: "postgres", Provisioner: "managed", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}}},
 	}}
-	if got := appPostgresRuntimeID(app); got != "runtime-db" {
-		t.Fatal(got)
-	}
+	testkit.Equal(t, appPostgresRuntimeID(app), "runtime-db")
 	app.BackingServices = app.BackingServices[:1]
-	if got := appPostgresRuntimeID(app); got != "" {
-		t.Fatal("unrelated database selected", got)
-	}
+	testkit.Equal(t, appPostgresRuntimeID(app), "")
 }

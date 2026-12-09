@@ -16,10 +16,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 
 	s, server, apiKey, app := setupAppSSHTestServer(t)
 
-	createKey := performJSONRequest(t, server, http.MethodPost, "/v1/ssh/keys", apiKey, map[string]any{
-		"label":      "laptop",
-		"public_key": testAPISSHPublicKey,
-	})
+	createKey := performJSONRequest(t, server, http.MethodPost, "/v1/ssh/keys", apiKey, map[string]any{"label": "laptop", "public_key": testAPISSHPublicKey})
 	mustStatus(t, createKey, http.StatusCreated)
 	var createKeyResp struct {
 		SSHKey model.SSHKey `json:"ssh_key"`
@@ -34,11 +31,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 	mustDecodeJSON(t, listKeys, &listKeysResp)
 	testkit.Requiref(t, !(len(listKeysResp.SSHKeys) != 1 || listKeysResp.SSHKeys[0].ID != createKeyResp.SSHKey.ID), "expected created key in list, got %+v", listKeysResp.SSHKeys)
 
-	enable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{
-		"enabled":            true,
-		"target_port":        2222,
-		"authorized_key_ids": []string{createKeyResp.SSHKey.ID},
-	})
+	enable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{"enabled": true, "target_port": 2222, "authorized_key_ids": []string{createKeyResp.SSHKey.ID}})
 	mustStatus(t, enable, http.StatusAccepted)
 	var enableResp struct {
 		SSH       model.AppSSHStatus   `json:"ssh"`
@@ -51,8 +44,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(enableResp.SSH.User != model.DefaultAppSSHUser || enableResp.Endpoint.User != model.DefaultAppSSHUser), "expected default SSH user %q, got status=%q endpoint=%q", model.DefaultAppSSHUser, enableResp.SSH.User, enableResp.Endpoint.User)
 	testkit.Requiref(t, enableResp.Operation.ID != "", "expected deploy operation after enabling SSH, got %+v", enableResp.Operation)
 
-	storedApp, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if storedApp.Spec.SSH == nil || len(storedApp.Spec.SSH.AuthorizedKeys) != 1 {
 		t.Fatalf("expected app spec to include resolved SSH keys, got %+v", storedApp.Spec.SSH)
 	}
@@ -71,9 +63,7 @@ func TestAppSSHKeyAndEndpointLifecycle(t *testing.T) {
 	mustDecodeJSON(t, rotate, &rotateResp)
 	testkit.Requiref(t, rotateResp.SSH.PublicPort != enableResp.SSH.PublicPort, "expected rotated port to change from %d, got %+v", enableResp.SSH.PublicPort, rotateResp.SSH)
 
-	disable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{
-		"enabled": false,
-	})
+	disable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{"enabled": false})
 	mustStatus(t, disable, http.StatusAccepted)
 	var disableResp struct {
 		SSH model.AppSSHStatus `json:"ssh"`
@@ -88,10 +78,7 @@ func TestEdgeSSHRoutesPublishesFilteredBundle(t *testing.T) {
 	t.Parallel()
 
 	_, server, apiKey, app := setupAppSSHTestServer(t)
-	enable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{
-		"enabled":         true,
-		"authorized_keys": []string{testAPISSHPublicKey},
-	})
+	enable := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/ssh", apiKey, map[string]any{"enabled": true, "authorized_keys": []string{testAPISSHPublicKey}})
 	mustStatus(t, enable, http.StatusAccepted)
 
 	routes := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/ssh/routes?token=edge-secret&edge_group_id=edge-group-country-us", "", nil, http.StatusOK)
@@ -113,17 +100,8 @@ func setupAppSSHTestServer(t *testing.T) (*store.Store, *Server, string, model.A
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Acme")
 	project := mustCreateProject(t, s, tenant.ID, "Apps", "")
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "us-runtime", model.RuntimeTypeManagedOwned, "", map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-		runtimepkg.EdgeGroupIDLabelKey:         "edge-group-country-us",
-	})
-	mustNoErr(t, err)
-	app, err := s.CreateApp(tenant.ID, project.ID, "agent", "", model.AppSpec{
-		Image:     "ghcr.io/example/agent:ssh",
-		RuntimeID: runtimeObj.ID,
-		Replicas:  1,
-	})
-	mustNoErr(t, err)
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "us-runtime", model.RuntimeTypeManagedOwned, "", map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "agent", "", model.AppSpec{Image: "ghcr.io/example/agent:ssh", RuntimeID: runtimeObj.ID, Replicas: 1}))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "ssh-admin", []string{"ssh.key.read", "ssh.key.write", "app.ssh.read", "app.ssh.write"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:      "fugue.pro",

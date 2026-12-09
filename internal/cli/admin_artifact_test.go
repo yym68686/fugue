@@ -85,7 +85,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"-o", "json",
@@ -93,8 +93,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 		"--channel", "shadow",
 		"--soft-override",
 		"--reason", "legacy compatibility",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, !(!got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil), "legacy force publish was not normalized to canonical soft override: %+v", got)
 }
 
@@ -113,11 +112,7 @@ func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 		args []string
 		want string
 	}{
-		{
-			name: "missing-confirmations",
-			args: []string{"--kernel-break-glass"},
-			want: "--confirm-kernel-bypass and --confirm-target are required",
-		},
+		{name: "missing-confirmations", args: []string{"--kernel-break-glass"}, want: "--confirm-kernel-bypass and --confirm-target are required"},
 		{
 			name: "ttl-too-long",
 			args: []string{
@@ -130,20 +125,12 @@ func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 		},
 		{
 			name: "wrong-safety-confirmation",
-			args: []string{
-				"--kernel-break-glass",
-				"--confirm-kernel-bypass", "BYPASS",
-				"--confirm-target", "artifact-1",
-			},
+			args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", "BYPASS", "--confirm-target", "artifact-1"},
 			want: "--confirm-kernel-bypass must exactly equal",
 		},
 		{
 			name: "wrong-target-confirmation",
-			args: []string{
-				"--kernel-break-glass",
-				"--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation,
-				"--confirm-target", "artifact-2",
-			},
+			args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation, "--confirm-target", "artifact-2"},
 			want: "--confirm-target must exactly match",
 		},
 	}
@@ -163,7 +150,5 @@ func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), test.want)), "expected local error containing %q, got %v", test.want, err)
 		})
 	}
-	if requests.Load() != 0 {
-		t.Fatalf("invalid break-glass commands sent %d HTTP requests", requests.Load())
-	}
+	testkit.Requiref(t, requests.Load() == 0, "invalid break-glass commands sent %d HTTP requests", requests.Load())
 }

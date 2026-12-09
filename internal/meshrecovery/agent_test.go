@@ -53,12 +53,7 @@ func TestMeshAgentSyncPersistsSignedBundles(t *testing.T) {
 		StatePath:      filepath.Join(dir, "state.json"),
 		DirectoryPath:  filepath.Join(dir, "directory.json"),
 		GenerationPath: filepath.Join(dir, "generation.json"),
-		Node: MeshNode{
-			NodeID:   "node-a",
-			Hostname: "node-a",
-			Roles:    []string{"agent"},
-			MeshIP:   "100.64.0.10",
-		},
+		Node:           MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"},
 	}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
@@ -102,12 +97,7 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 		SigningKey:   "signing-key",
 		SigningKeyID: "key-1",
 		StatePath:    filepath.Join(t.TempDir(), "state.json"),
-		Node: MeshNode{
-			NodeID:   "node-a",
-			Hostname: "node-a",
-			Roles:    []string{"agent"},
-			MeshIP:   "100.64.0.10",
-		},
+		Node:         MeshNode{NodeID: "node-a", Hostname: "node-a", Roles: []string{"agent"}, MeshIP: "100.64.0.10"},
 	}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
@@ -166,10 +156,7 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 		GenerationPath: filepath.Join(dir, "generation.json"),
 		RejoinEnabled:  true,
 		TailscaleBin:   "tailscale",
-		Node: MeshNode{
-			NodeID:   "node-a",
-			Hostname: "node-a",
-		},
+		Node:           MeshNode{NodeID: "node-a", Hostname: "node-a"},
 	}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
@@ -186,9 +173,7 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 	wantArgs := []string{"up", "--login-server=https://mesh.example.test", "--authkey=tskey-auth-secret", "--hostname=node-a", "--reset"}
 	testkit.Requiref(t, len(up.args) == len(wantArgs), "unexpected up args: %#v", up.args)
 	for i, want := range wantArgs {
-		if up.args[i] != want {
-			t.Fatalf("up arg %d: got %q want %q", i, up.args[i], want)
-		}
+		testkit.Requiref(t, up.args[i] == want, "up arg %d: got %q want %q", i, up.args[i], want)
 	}
 	var state agentState
 	testkit.NoErr(t, readJSONFile(filepath.Join(dir, "state.json"), &state), "read agent state")

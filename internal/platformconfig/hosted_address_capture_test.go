@@ -70,13 +70,9 @@ func TestHostedAddressCompileKeepsDefaultAndScopedAdmissionIndependent(t *testin
 	}
 	testkit.Require(t, !(len(got.InputSnapshot.HostedAddressReservations) != 1 || !reflect.DeepEqual(out.Records, p.Records) || !reflect.DeepEqual(out.QueryViews, eff.QueryViews) || !reflect.DeepEqual(out.ReadinessPlan, eff.ReadinessPlan)), "did not separate physical declaration from the effective selector")
 	req.RuntimeSnapshot = got.InputSnapshot
-	if _, err = Compile(req); err == nil {
-		t.Fatal("unverified public compiler input was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(req)), "unverified public compiler input was accepted")
 	replay, err := CompileWithHostedAddressSource(req, source)
 	testkit.Require(t, !(err != nil || replay.Lineage != got.Lineage), "exact replay changed lineage", err)
 	req.RuntimeSnapshot.HostedAddressReservations[0].Source.FencingToken++
-	if _, err = CompileWithHostedAddressSource(req, source); err == nil {
-		t.Fatal("foreign predecessor fence accepted")
-	}
+	testkit.WantErr(t, testkit.Err(CompileWithHostedAddressSource(req, source)), "foreign predecessor fence accepted")
 }

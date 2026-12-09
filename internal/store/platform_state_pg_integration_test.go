@@ -40,21 +40,13 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 	scope := model.PlatformArtifactScope{ScopeType: "test", Key: scopeKey}
 	createValidated := func(generation string) model.PlatformArtifact {
 		t.Helper()
-		artifact, err := s.CreatePlatformArtifact(model.PlatformArtifact{
+		artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{
 			ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
 			Scope:        scope,
 			Generation:   generation,
-			Content: map[string]any{
-				"records": []any{map[string]any{"name": generation + ".example.test"}},
-			},
-		})
-		mustNoErr(t, err)
-		artifact, err = s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
-			Name:     "schema",
-			Pass:     true,
-			Severity: model.RobustnessSeverityInfo,
-		}})
-		mustNoErr(t, err)
+			Content:      map[string]any{"records": []any{map[string]any{"name": generation + ".example.test"}}},
+		}))(t)
+		artifact = testkit.Must(s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}))(t)
 		return artifact
 	}
 
@@ -77,10 +69,7 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			releasedArtifact, release, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-				ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-				IdempotencyKey: "concurrent-" + artifact.Generation,
-			}, testPlatformPrincipal())
+			releasedArtifact, release, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "concurrent-" + artifact.Generation}, testPlatformPrincipal())
 			results <- releaseResult{artifact: releasedArtifact, release: release, err: err}
 		}()
 	}
@@ -103,11 +92,7 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 	testkit.Requiref(t, !(len(releases) < 1 || len(releases) > 2 || len(releases)+conflicts != 2), "expected monotonic serialization to accept one or two releases, releases=%d conflicts=%d", len(releases), conflicts)
 	testkit.Requiref(t, !(len(releases) == 2 && releases[0].release.FencingToken == releases[1].release.FencingToken), "concurrent releases reused fencing token: %+v", releases)
 
-	activeArtifact, activeRelease, found, err := s.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	activeArtifact, activeRelease, found, err := s.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelFull)
 	mustNoErr(t, err)
 	testkit.Require(t, found, "expected one active release")
 	testkit.Requiref(t, activeArtifact.ID == second.ID, "monotonic release lane must end on the highest sequence, active=%+v second=%+v", activeArtifact, second)
@@ -132,11 +117,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND release_channel = $3 AND status 
 			}
 		}
 		testkit.Requiref(t, staleRelease.ID != "", "could not identify stale release: active=%+v releases=%+v", activeRelease, releases)
-		if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(
-			staleRelease.ID,
-			completePlatformVerificationRequest(staleRelease.FencingToken, false),
-			testPlatformPrincipal(),
-		); !errors.Is(err, ErrConflict) {
+		if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(staleRelease.ID, completePlatformVerificationRequest(staleRelease.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 			t.Fatalf("stale fenced release verification must fail, got %v", err)
 		}
 	}
@@ -163,16 +144,9 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		t.Fatalf("simulate mixed-version current-only LKG write: %v", err)
 	}
 	mixedVersionCandidate := createValidated("mixed-version-" + model.NewID("gen"))
-	_, mixedVersionRelease, _, _, err := s.ReleasePlatformArtifact(mixedVersionCandidate.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		IdempotencyKey: "mixed-version-history-recovery",
-	}, testPlatformPrincipal())
+	_, mixedVersionRelease, _, _, err := s.ReleasePlatformArtifact(mixedVersionCandidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "mixed-version-history-recovery"}, testPlatformPrincipal())
 	mustNoErr(t, err)
-	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(
-		mixedVersionRelease.ID,
-		completePlatformVerificationRequest(mixedVersionRelease.FencingToken, false),
-		testPlatformPrincipal(),
-	); err != nil {
+	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(mixedVersionRelease.ID, completePlatformVerificationRequest(mixedVersionRelease.FencingToken, false), testPlatformPrincipal()); err != nil {
 		t.Fatalf("verify mixed-version history recovery candidate: %v", err)
 	}
 	var recoveredPrevious int
@@ -189,11 +163,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(rollbackLKG == nil || rollbackLKG.Generation != mixedVersionCandidate.Generation), "rollback must preserve current LKG until re-verification: %+v", rollbackLKG)
-	_, rollbackRelease, _, rollbackLKG, err = s.VerifyPlatformArtifactReleaseLKG(
-		rollbackRelease.ID,
-		completePlatformVerificationRequest(rollbackRelease.FencingToken, false),
-		testPlatformPrincipal(),
-	)
+	_, rollbackRelease, _, rollbackLKG, err = s.VerifyPlatformArtifactReleaseLKG(rollbackRelease.ID, completePlatformVerificationRequest(rollbackRelease.FencingToken, false), testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(rollbackLKG == nil || rollbackLKG.Generation != verifiedLKG.Generation), "rollback generation did not become current after re-verification: %+v", rollbackLKG)
 	currentAfterRollback, err := s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
@@ -204,10 +174,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 	testkit.Requiref(t, !(len(rollbackHistory) < 3 || rollbackHistory[0].ID != rollbackLKG.ID), "rollback verification event must lead retained history: %+v", rollbackHistory)
 
 	retryArtifact := createValidated("retry-" + model.NewID("gen"))
-	retryRequest := model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		IdempotencyKey: "retry-same-release",
-	}
+	retryRequest := model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "retry-same-release"}
 	_, firstRetry, _, _, err := s.ReleasePlatformArtifact(retryArtifact.ID, retryRequest, testPlatformPrincipal())
 	mustNoErr(t, err)
 	_, secondRetry, _, _, err := s.ReleasePlatformArtifact(retryArtifact.ID, retryRequest, testPlatformPrincipal())
@@ -216,10 +183,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 
 	for iteration := 0; iteration < 5; iteration++ {
 		verifyCandidate := createValidated("verify-race-" + model.NewID("gen"))
-		_, releaseToVerify, _, _, err := s.ReleasePlatformArtifact(verifyCandidate.ID, model.PlatformArtifactReleaseRequest{
-			ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-			IdempotencyKey: "verify-race-release-" + verifyCandidate.Generation,
-		}, testPlatformPrincipal())
+		_, releaseToVerify, _, _, err := s.ReleasePlatformArtifact(verifyCandidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "verify-race-release-" + verifyCandidate.Generation}, testPlatformPrincipal())
 		mustNoErr(t, err)
 		nextCandidate := createValidated("next-race-" + model.NewID("gen"))
 
@@ -228,19 +192,12 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		nextReleaseResult := make(chan releaseResult, 1)
 		go func() {
 			<-startRace
-			_, _, _, _, verifyErr := s.VerifyPlatformArtifactReleaseLKG(
-				releaseToVerify.ID,
-				completePlatformVerificationRequest(releaseToVerify.FencingToken, false),
-				testPlatformPrincipal(),
-			)
+			_, _, _, _, verifyErr := s.VerifyPlatformArtifactReleaseLKG(releaseToVerify.ID, completePlatformVerificationRequest(releaseToVerify.FencingToken, false), testPlatformPrincipal())
 			verifyResult <- verifyErr
 		}()
 		go func() {
 			<-startRace
-			releasedArtifact, nextRelease, _, _, releaseErr := s.ReleasePlatformArtifact(nextCandidate.ID, model.PlatformArtifactReleaseRequest{
-				ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-				IdempotencyKey: "next-race-release-" + nextCandidate.Generation,
-			}, testPlatformPrincipal())
+			releasedArtifact, nextRelease, _, _, releaseErr := s.ReleasePlatformArtifact(nextCandidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "next-race-release-" + nextCandidate.Generation}, testPlatformPrincipal())
 			nextReleaseResult <- releaseResult{artifact: releasedArtifact, release: nextRelease, err: releaseErr}
 		}()
 		close(startRace)
@@ -253,26 +210,17 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 			// The verifier replaced the exact LKG selected by the concurrent
 			// publication. Refusing that stale proof is required; a fresh,
 			// explicit attempt may use the new independently prepared baseline.
-			_, nextResult.release, _, _, nextResult.err = s.ReleasePlatformArtifact(nextCandidate.ID, model.PlatformArtifactReleaseRequest{
-				ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-				IdempotencyKey: "next-race-release-" + nextCandidate.Generation,
-			}, testPlatformPrincipal())
+			_, nextResult.release, _, _, nextResult.err = s.ReleasePlatformArtifact(nextCandidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "next-race-release-" + nextCandidate.Generation}, testPlatformPrincipal())
 			if nextResult.err != nil {
 				t.Fatalf("iteration %d fresh baseline publication failed: %v", iteration, nextResult.err)
 			}
 		}
-		_, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(
-			nextResult.release.ID,
-			completePlatformVerificationRequest(nextResult.release.FencingToken, false),
-			testPlatformPrincipal(),
-		)
+		_, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(nextResult.release.ID, completePlatformVerificationRequest(nextResult.release.FencingToken, false), testPlatformPrincipal())
 		mustNoErr(t, err)
 	}
 
-	currentLKG, err := s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
-	mustNoErr(t, err)
-	history, err := s.ListPlatformLKGHistory(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, 100)
-	mustNoErr(t, err)
+	currentLKG := testkit.Must(s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey))(t)
+	history := testkit.Must(s.ListPlatformLKGHistory(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, 100))(t)
 	testkit.Requiref(t, len(history) >= platformLKGHistoryDefaultLimit, "expected at least %d retained PostgreSQL LKG generations, got %+v", platformLKGHistoryDefaultLimit, history)
 	testkit.Requiref(t, !(currentLKG == nil || history[0].ID != currentLKG.ID), "current PostgreSQL LKG must be the newest retained generation: current=%+v history=%+v", currentLKG, history)
 }
@@ -290,28 +238,19 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 	scope := model.PlatformArtifactScope{ScopeType: "test", Key: scopeKey}
 	createValidated := func(generation string, revision int) model.PlatformArtifact {
 		t.Helper()
-		artifact, err := s.CreatePlatformArtifact(model.PlatformArtifact{
+		artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{
 			ArtifactKind: model.PlatformArtifactKindNodeDesiredState,
 			Scope:        scope,
 			Generation:   generation,
 			Content:      map[string]any{"revision": revision},
-		})
-		mustNoErr(t, err)
-		artifact, err = s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
-			Name:     "schema",
-			Pass:     true,
-			Severity: model.RobustnessSeverityInfo,
-		}})
-		mustNoErr(t, err)
+		}))(t)
+		artifact = testkit.Must(s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}))(t)
 		return artifact
 	}
 	stable := createValidated("pg-crash-stable-"+model.NewID("gen"), 1)
 	candidate := createValidated("pg-crash-candidate-"+model.NewID("gen"), 2)
 	stableLKG := seedVerifiedPlatformLKG(t, s, stable)
-	_, candidateRelease, _, retainedLKG, err := s.ReleasePlatformArtifact(candidate.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		IdempotencyKey: "pg-crash-before-verification",
-	}, testPlatformPrincipal())
+	_, candidateRelease, _, retainedLKG, err := s.ReleasePlatformArtifact(candidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "pg-crash-before-verification"}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(retainedLKG == nil || retainedLKG.ID != stableLKG.ID), "PostgreSQL candidate release did not retain stable LKG: %+v", retainedLKG)
 
@@ -319,11 +258,7 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = restarted.db.Close() })
 	configureTestPlatformArtifactSigning(restarted)
 	mustNoErr(t, restarted.Init())
-	activeArtifact, activeRelease, found, err := restarted.GetActivePlatformArtifact(
-		model.PlatformArtifactKindNodeDesiredState,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	activeArtifact, activeRelease, found, err := restarted.GetActivePlatformArtifact(model.PlatformArtifactKindNodeDesiredState, scopeKey, model.PlatformArtifactReleaseChannelFull)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!found || activeArtifact.ID != candidate.ID || activeRelease.ID != candidateRelease.ID ||
 		activeRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
@@ -344,23 +279,14 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = restartedAgain.db.Close() })
 	configureTestPlatformArtifactSigning(restartedAgain)
 	mustNoErr(t, restartedAgain.Init())
-	_, recoveredRelease, found, err := restartedAgain.GetActivePlatformArtifact(
-		model.PlatformArtifactKindNodeDesiredState,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	_, recoveredRelease, found, err := restartedAgain.GetActivePlatformArtifact(model.PlatformArtifactKindNodeDesiredState, scopeKey, model.PlatformArtifactReleaseChannelFull)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!found || recoveredRelease.ID != rollbackRelease.ID ||
 		recoveredRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified), "PostgreSQL rollback state did not survive second restart: %+v", recoveredRelease)
-	_, _, _, verifiedRollbackLKG, err := restartedAgain.VerifyPlatformArtifactReleaseLKG(
-		recoveredRelease.ID,
-		completePlatformVerificationRequest(recoveredRelease.FencingToken, false),
-		testPlatformPrincipal(),
-	)
+	_, _, _, verifiedRollbackLKG, err := restartedAgain.VerifyPlatformArtifactReleaseLKG(recoveredRelease.ID, completePlatformVerificationRequest(recoveredRelease.FencingToken, false), testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(verifiedRollbackLKG == nil || verifiedRollbackLKG.Generation != stable.Generation), "PostgreSQL rollback verification did not restore stable generation: %+v", verifiedRollbackLKG)
-	history, err := restartedAgain.ListPlatformLKGHistory(model.PlatformArtifactKindNodeDesiredState, scopeKey, 10)
-	mustNoErr(t, err)
+	history := testkit.Must(restartedAgain.ListPlatformLKGHistory(model.PlatformArtifactKindNodeDesiredState, scopeKey, 10))(t)
 	testkit.Requiref(t, !(len(history) != 2 || history[0].ID != verifiedRollbackLKG.ID || history[1].ID != stableLKG.ID), "PostgreSQL crash recovery history lost an immutable verification event: %+v", history)
 }
 
@@ -376,42 +302,32 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 	scope := model.PlatformArtifactScope{ScopeType: "test", Key: scopeKey}
 	createDraft := func(generation string) model.PlatformArtifact {
 		t.Helper()
-		artifact, err := s.CreatePlatformArtifact(model.PlatformArtifact{
+		artifact := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{
 			ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
 			Scope:        scope,
 			Generation:   generation,
 			Content:      map[string]any{"min_healthy_edges": 1},
-		})
-		mustNoErr(t, err)
+		}))(t)
 		return artifact
 	}
 
 	softArtifact := createDraft("soft-" + model.NewID("generation"))
-	_, softRelease, _, _, err := s.ReleasePlatformArtifact(softArtifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-		SoftOverride:   true,
-		Reason:         "postgres soft override transaction",
-	}, testPlatformSoftOverridePrincipal())
+	_, softRelease, _, _, err := s.ReleasePlatformArtifact(softArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "postgres soft override transaction"}, testPlatformSoftOverridePrincipal())
 	mustNoErr(t, err)
 
 	kernelArtifact := createDraft("kernel-" + model.NewID("generation"))
 	expiresAt := time.Now().UTC().Add(5 * time.Minute)
 	_, kernelRelease, _, _, err := s.ReleasePlatformArtifact(kernelArtifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          expiresAt,
-			Confirmation:       platformsafety.KernelBreakGlassConfirmation,
-			TargetConfirmation: kernelArtifact.ID,
-		},
-		Reason: "postgres kernel break-glass transaction",
+		ReleaseChannel:   model.PlatformArtifactReleaseChannelFull,
+		KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{ExpiresAt: expiresAt, Confirmation: platformsafety.KernelBreakGlassConfirmation, TargetConfirmation: kernelArtifact.ID},
+		Reason:           "postgres kernel break-glass transaction",
 	}, testPlatformKernelBreakGlassPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(kernelRelease.OverrideExpiresAt == nil ||
 		!kernelRelease.OverrideExpiresAt.Equal(expiresAt) ||
 		!stringSliceContains(kernelRelease.BypassedInvariants, platformsafety.InvariantFullPinnedRollback)), "unexpected persisted kernel release: %+v", kernelRelease)
 
-	events, err := s.ListAuditEvents("", true, 0)
-	mustNoErr(t, err)
+	events := testkit.Must(s.ListAuditEvents("", true, 0))(t)
 	foundTargets := map[string]bool{}
 	for _, event := range events {
 		if event.ChainID == platformsafety.PlatformSafetyAuditChainID {
@@ -419,20 +335,10 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, !(!foundTargets[softRelease.ID] || !foundTargets[kernelRelease.ID]), "override release audit events missing: soft=%s kernel=%s events=%+v", softRelease.ID, kernelRelease.ID, events)
-	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditChain(
-		events,
-		platformsafety.PlatformSafetyAuditChainID,
-		s.platformArtifactSigningKeyring(),
-	), "postgres platform safety audit chain did not verify")
+	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditChain(events, platformsafety.PlatformSafetyAuditChainID, s.platformArtifactSigningKeyring()), "postgres platform safety audit chain did not verify")
 
 	failedArtifact := createDraft("audit-failure-" + model.NewID("generation"))
-	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring(
-		"",
-		"",
-		"platform-artifact-test-signing-key",
-		"platform-artifact-test",
-		nil,
-	))
+	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("", "", "platform-artifact-test-signing-key", "platform-artifact-test", nil))
 	if _, _, _, _, err := s.ReleasePlatformArtifact(failedArtifact.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelGray,
 		CanaryRuleRef:  "edge=test",
@@ -441,11 +347,7 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 	}, testPlatformSoftOverridePrincipal()); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
 		t.Fatalf("expected postgres audit signing failure, got %v", err)
 	}
-	if _, _, found, err := s.GetActivePlatformArtifact(
-		failedArtifact.ArtifactKind,
-		failedArtifact.ScopeKey,
-		model.PlatformArtifactReleaseChannelGray,
-	); err != nil {
+	if _, _, found, err := s.GetActivePlatformArtifact(failedArtifact.ArtifactKind, failedArtifact.ScopeKey, model.PlatformArtifactReleaseChannelGray); err != nil {
 		t.Fatalf("get postgres active artifact after failed release: %v", err)
 	} else if found {
 		t.Fatal("postgres release committed despite audit signing failure")

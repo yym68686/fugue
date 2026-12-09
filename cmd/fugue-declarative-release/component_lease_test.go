@@ -31,15 +31,11 @@ func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {
 	config, err := loadComponentLeaseClientConfig()
 	testkit.Requiref(t, !(err != nil || config.Host != "https://127.0.0.1:6443"), "default kubeconfig loading rules did not select the explicit runner config: host=%q err=%v", config.Host, err)
 	t.Setenv("KUBECONFIG", filepath.Join(directory, "missing"))
-	if _, err := loadComponentLeaseClientConfig(); err == nil {
-		t.Fatal("missing explicit kubeconfig was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(loadComponentLeaseClientConfig()), "missing explicit kubeconfig was accepted")
 	invalid := filepath.Join(directory, "invalid")
 	testkit.NoErr(t, os.WriteFile(invalid, []byte("not: [valid"), 0o600))
 	t.Setenv("KUBECONFIG", invalid)
-	if _, err := loadComponentLeaseClientConfig(); err == nil {
-		t.Fatal("invalid explicit kubeconfig was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(loadComponentLeaseClientConfig()), "invalid explicit kubeconfig was accepted")
 }
 
 func TestComponentLeaseNamesRemainComponentScoped(t *testing.T) {
@@ -51,9 +47,7 @@ func TestComponentLeaseNamesRemainComponentScoped(t *testing.T) {
 	for component, leaseName := range want {
 		release := declarativerelease.PlanRelease{ComponentID: component, Concurrency: leaseName, Workload: declarativerelease.Workload{Namespace: "fugue-system"}}
 		lease := newComponentLease(release, "holder", time.Unix(1, 0))
-		if lease.GetName() != leaseName || lease.GetLabels()["fugue.pro/component"] != component || seen[lease.GetName()] {
-			t.Fatalf("component lease identity collided or drifted: component=%s lease=%s labels=%v", component, lease.GetName(), lease.GetLabels())
-		}
+		testkit.Requiref(t, !(lease.GetName() != leaseName || lease.GetLabels()["fugue.pro/component"] != component || seen[lease.GetName()]), "component lease identity collided or drifted: component=%s lease=%s labels=%v", component, lease.GetName(), lease.GetLabels())
 		seen[lease.GetName()] = true
 	}
 }
@@ -135,9 +129,7 @@ func TestComponentLeaseIdentityIsStrict(t *testing.T) {
 	t.Setenv("GITHUB_REPOSITORY", "example/fugue")
 	t.Setenv("GITHUB_RUN_ID", "0042")
 	t.Setenv("GITHUB_RUN_ATTEMPT", "1")
-	if _, err := componentLeaseHolder(release, strings.Repeat("a", 40)); err == nil {
-		t.Fatal("non-canonical run id was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(componentLeaseHolder(release, strings.Repeat("a", 40))), "non-canonical run id was accepted")
 	t.Setenv("GITHUB_RUN_ID", "42")
 	if holder, err := componentLeaseHolder(release, strings.Repeat("a", 40)); err != nil || holder != "github:example/fugue:42:1:"+strings.Repeat("a", 40)+":controller" {
 		t.Fatalf("canonical holder was rejected: holder=%q err=%v", holder, err)
@@ -153,9 +145,7 @@ func TestComponentLeaseGuardianIdentityIsPodAndRecordScoped(t *testing.T) {
 	want := "guardian:a6b0d605-0bf1-4e18-94c8-937dfd6209cf:" + strings.Repeat("b", 16) + ":controller"
 	testkit.Requiref(t, !(err != nil || holder != want), "Guardian holder=%q want=%q err=%v", holder, want, err)
 	t.Setenv("FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST", "sha256:bad")
-	if _, err := componentLeaseHolder(release, strings.Repeat("a", 40)); err == nil {
-		t.Fatal("invalid Guardian record digest was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(componentLeaseHolder(release, strings.Repeat("a", 40))), "invalid Guardian record digest was accepted")
 }
 
 func TestComponentLeaseReclaimsOnlyAnAbsentGuardianPodWithExactCAS(t *testing.T) {

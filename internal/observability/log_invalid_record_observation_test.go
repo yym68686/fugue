@@ -30,8 +30,7 @@ func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing
 				fmt.Fprintln(w, trial.line)
 			}))
 			defer server.Close()
-			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 			p := NewPipeline(Config{Enabled: true, QueueSize: 32}, nil)
 			c := newKubernetesLogCollectorWithClient(p, client)
 			target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -41,8 +40,7 @@ func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing
 			var budget atomic.Int64
 			budget.Store(5)
 			c.collectCursorTarget(t.Context(), target, &budget)
-			value, err := p.DiagnosticSources(t.Context())
-			mustNoErr(t, err)
+			value := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 			result := value.(map[string]any)
 			row := result["sources"].([]logSourceObservation)[0]
 			fact := row.InvalidRecord
@@ -53,9 +51,7 @@ func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing
 			fact.Class = "changed"
 			history := result["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 			testkit.Require(t, !(len(history) != 1 || history[0].InvalidRecord == nil || history[0].InvalidRecord.Class != trial.class), "gap lost rejection evidence or aliases the source projection")
-			if history[0].Reason != trial.gapReason {
-				t.Fatalf("retained gap reason %q, want %q", history[0].Reason, trial.gapReason)
-			}
+			testkit.Requiref(t, history[0].Reason == trial.gapReason, "retained gap reason %q, want %q", history[0].Reason, trial.gapReason)
 			history[0].InvalidRecord.Read.Phase = "changed"
 			value, _ = p.DiagnosticSources(t.Context())
 			history = value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)

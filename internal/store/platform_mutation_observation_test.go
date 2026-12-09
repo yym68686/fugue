@@ -32,9 +32,7 @@ func TestPlatformMutationObservationStagesAndOriginalErrors(t *testing.T) {
 	got := r.snapshot()["receipts"].([]platformMutationReceipt)
 	testkit.Require(t, !(len(got) != 1 || !got[0].Failed || got[0].Failure.ErrorClass != "conflict" || got[0].Operation != runtimeobservation.DatabaseOperationFromContext(ctx)), "missing original operation or classified failure", got)
 	want := []platformMutationStage{{"setup", 0}, {"read-artifact", 20}, {"verify-members", 30}}
-	if !reflect.DeepEqual(got[0].Stages, want) || got[0].Stage != "read-artifact" {
-		t.Fatal("repeated and final stages lost their duration", got[0].Stages)
-	}
+	testkit.Require(t, !(!reflect.DeepEqual(got[0].Stages, want) || got[0].Stage != "read-artifact"), "repeated and final stages lost their duration", got[0].Stages)
 	for _, original := range []error{nil, ErrConflict, ErrNotFound, errors.New("private-error-content")} {
 		_, tr := startPlatformMutationTrace(context.Background(), "platform-release")
 		testkit.Require(t, tr.finish(original) == original, "diagnostic changed original ordinary error identity")
@@ -286,9 +284,7 @@ func TestPlatformMutationObservationNonblockingAndConcurrent(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if r.recorded+r.dropped.Load() != 801 {
-		t.Fatal("concurrent completion coverage lost", r.recorded, r.dropped.Load())
-	}
+	testkit.Require(t, r.recorded+r.dropped.Load() == 801, "concurrent completion coverage lost", r.recorded, r.dropped.Load())
 }
 
 func TestPlatformMutationObservationPostgresPublicationDriverAndStages(t *testing.T) {

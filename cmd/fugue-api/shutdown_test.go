@@ -68,18 +68,14 @@ func TestServeUntilShutdownCompletesDrainsActiveRequest(t *testing.T) {
 	release <- struct{}{}
 	select {
 	case got := <-response:
-		if got != "completed" {
-			t.Fatalf("active response was truncated: %q", got)
-		}
+		testkit.Requiref(t, got == "completed", "active response was truncated: %q", got)
 	case <-time.After(3 * time.Second):
 		t.Fatal("active request did not finish")
 	}
 	testkit.NoErr(t, <-shutdownResult)
 	select {
 	case err := <-runDone:
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.Require(t, err == nil, err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("API lifetime did not end after shutdown")
 	}
@@ -93,9 +89,7 @@ func TestServeUntilShutdownCompletesReturnsStartupFailure(t *testing.T) {
 	}()
 	select {
 	case got := <-done:
-		if !errors.Is(got, want) {
-			t.Fatalf("startup error = %v", got)
-		}
+		testkit.Requiref(t, errors.Is(got, want), "startup error = %v", got)
 	case <-time.After(time.Second):
 		t.Fatal("startup failure waited for a shutdown that cannot occur")
 	}

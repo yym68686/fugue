@@ -54,16 +54,13 @@ func comparePreviousDecode(t testing.TB, a model.PlatformArtifact) {
 	t.Helper()
 	want, oldErr := fullPreviousPublicationDecode(a)
 	got, newErr := platformconfig.DecodePreviousTrafficPublication(a)
-	if fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got) {
-		t.Fatalf("previous publication decode changed: old=%v new=%v equal=%t", oldErr, newErr, reflect.DeepEqual(want, got))
-	}
+	testkit.Requiref(t, !(fmt.Sprint(oldErr) != fmt.Sprint(newErr) || !reflect.DeepEqual(want, got)), "previous publication decode changed: old=%v new=%v equal=%t", oldErr, newErr, reflect.DeepEqual(want, got))
 }
 
 func TestPreviousPublicationDecodeMatchesFullEnvelope(t *testing.T) {
 	for _, transition := range []bool{false, true} {
 		original := previousDecodeFixture(t, transition, 256<<10)
-		encoded, err := json.Marshal(original)
-		testkit.NoErr(t, err)
+		encoded := testkit.Must(json.Marshal(original))(t)
 		changes := []func(map[string]any){
 			func(map[string]any) {},
 			func(c map[string]any) { c["ignored"] = math.NaN() },
@@ -106,10 +103,7 @@ func (c countedPreviousJSON) MarshalJSON() ([]byte, error) { (*c.calls)++; retur
 func TestPreviousPublicationDecodeKeepsIgnoredEncoderEffects(t *testing.T) {
 	for _, raw := range []string{`true`, `invalid`} {
 		calls := 0
-		a := model.PlatformArtifact{Content: map[string]any{
-			"ignored": countedPreviousJSON{raw: json.RawMessage(raw), calls: &calls},
-			"padding": strings.Repeat("x", 256<<10),
-		}}
+		a := model.PlatformArtifact{Content: map[string]any{"ignored": countedPreviousJSON{raw: json.RawMessage(raw), calls: &calls}, "padding": strings.Repeat("x", 256<<10)}}
 		_, err := platformconfig.DecodePreviousTrafficPublication(a)
 		testkit.Requiref(t, !(calls != 1 || (err != nil) != (raw == "invalid")), "ignored custom encoder changed: calls=%d err=%v", calls, err)
 	}
@@ -149,8 +143,7 @@ func TestPreviousPublicationDecodeOwnsReturnedContent(t *testing.T) {
 	a := previousDecodeFixture(t, true, 256<<10)
 	got, err := platformconfig.DecodePreviousTrafficPublication(a)
 	testkit.Require(t, !(err != nil || got == nil), "valid transition fixture required", err)
-	before, err := json.Marshal(got)
-	testkit.NoErr(t, err)
+	before := testkit.Must(json.Marshal(got))(t)
 	a.Content["previous_traffic_publication"].(map[string]any)["route"].(map[string]any)["content"].(map[string]any)["caller_change"] = true
 	after, _ := json.Marshal(got)
 	testkit.Require(t, string(before) == string(after), "caller mutation changed returned predecessor")
@@ -179,9 +172,7 @@ func BenchmarkPreviousPublicationLargeNativeEnvelope(b *testing.B) {
 		b.Run(variant.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
-				if _, err := variant.run(a); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(variant.run(a)))
 			}
 		})
 	}
@@ -196,15 +187,11 @@ func BenchmarkPreviousPublicationEnvelope(b *testing.B) {
 				run  func(model.PlatformArtifact) (*platformconfig.PreviousTrafficPublicationInput, error)
 			}{{"full", fullPreviousPublicationDecode}, {"current", platformconfig.DecodePreviousTrafficPublication}} {
 				b.Run(fmt.Sprintf("transition-%t/padding-%d/%s", transition, padding, variant.name), func(b *testing.B) {
-					if _, err := variant.run(a); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(variant.run(a)))
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
-						if _, err := variant.run(a); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err(variant.run(a)))
 					}
 				})
 			}

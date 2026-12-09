@@ -26,8 +26,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 			mustNoErr(t, err)
 			var updaters []model.NodeUpdater
 			for i, node := range []string{"worker-a", "worker-b"} {
-				updater, _, err := state.EnrollNodeUpdater(secret, node, []string{"https://203.0.113.10:9443", "https://203.0.113.20:9443"}[i], nil, node, "machine-"+node, "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-				mustNoErr(t, err)
+				updater, _ := testkit.Must2(state.EnrollNodeUpdater(secret, node, []string{"https://203.0.113.10:9443", "https://203.0.113.20:9443"}[i], nil, node, "machine-"+node, "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}))(t)
 				updaters = append(updaters, updater)
 			}
 			const ref = "registry.fugue.internal:5000/fugue-apps/demo:build-example"
@@ -42,8 +41,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 			_, err = state.UpsertImage(model.Image{TenantID: imageTenant, AppID: "template", ImageRef: ref, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})
 			mustNoErr(t, err)
 			for i := 0; i < 2; i++ { // Duplicate physical evidence must not repeat graph hashing.
-				_, err := state.UpsertImageLocation(model.ImageLocation{TenantID: imageTenant, ImageRef: ref, Digest: digest, NodeID: []string{"", "machine-worker-a"}[i], RuntimeID: updaters[0].RuntimeID, ClusterNodeName: "worker-a", CacheEndpoint: sourceEndpoint, Status: model.ImageLocationStatusPresent})
-				mustNoErr(t, err)
+				testkit.NoErr(t, testkit.Err(state.UpsertImageLocation(model.ImageLocation{TenantID: imageTenant, ImageRef: ref, Digest: digest, NodeID: []string{"", "machine-worker-a"}[i], RuntimeID: updaters[0].RuntimeID, ClusterNodeName: "worker-a", CacheEndpoint: sourceEndpoint, Status: model.ImageLocationStatusPresent})))
 			}
 			queuedRef, pullBase := ref, "registry.fugue.internal:5000"
 			if scenario == "pull-base" {

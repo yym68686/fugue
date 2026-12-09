@@ -26,12 +26,9 @@ func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing
 			spec.Files = []model.AppFile{{Path: "/config", Content: strings.Repeat("private", 200000), Secret: true}}
 			spec.Command, spec.Args = []string{"run"}, []string{"--serve"}
 			spec.GeneratedEnv = map[string]model.AppGeneratedEnvSpec{"GENERATED": {Generate: "random", Length: 32}}
-			app, err := s.CreateAppWithRoute(fixture.TenantID, fixture.ProjectID, "projection", "", spec, model.AppRoute{Hostname: "projection.example.test", ServicePort: 8080})
-			mustNoErr(t, err)
-			full, err := s.GetApp(app.ID)
-			mustNoErr(t, err)
-			snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
-			mustNoErr(t, err)
+			app := testkit.Must(s.CreateAppWithRoute(fixture.TenantID, fixture.ProjectID, "projection", "", spec, model.AppRoute{Hostname: "projection.example.test", ServicePort: 8080}))(t)
+			full := testkit.Must(s.GetApp(app.ID))(t)
+			snapshot := testkit.Must(s.CaptureRouteBusinessSnapshot(context.Background()))(t)
 			var projected model.App
 			for _, candidate := range snapshot.Apps {
 				if candidate.ID == app.ID {

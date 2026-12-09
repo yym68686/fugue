@@ -13,49 +13,25 @@ import (
 )
 
 func TestResolveCompanionLauncherOverrideUsesSiblingLauncher(t *testing.T) {
-	configFile := &v1.ConfigFile{
-		Config: v1.Config{
-			Entrypoint: []string{"/opt/runtime/process/web"},
-		},
-	}
+	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/opt/runtime/process/web"}}}
 
-	command, args, ok := resolveCompanionLauncherOverride(
-		configFile,
-		[]string{"sh", "-lc", "run-service --port 8080"},
-		[]string{"--graceful"},
-	)
+	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"sh", "-lc", "run-service --port 8080"}, []string{"--graceful"})
 	testkit.Require(t, ok, "expected companion launcher override")
 	testkit.Requiref(t, !(len(command) != 1 || command[0] != "/opt/runtime/lifecycle/launcher"), "unexpected companion launcher command: %#v", command)
 	testkit.Requiref(t, !(len(args) != 4 || args[0] != "sh" || args[1] != "-lc" || args[2] != "run-service --port 8080" || args[3] != "--graceful"), "unexpected companion launcher args: %#v", args)
 }
 
 func TestResolveCompanionLauncherOverrideSkipsNonProcessEntrypoint(t *testing.T) {
-	configFile := &v1.ConfigFile{
-		Config: v1.Config{
-			Entrypoint: []string{"/usr/local/bin/entrypoint"},
-		},
-	}
+	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/usr/local/bin/entrypoint"}}}
 
-	command, args, ok := resolveCompanionLauncherOverride(
-		configFile,
-		[]string{"sh", "-lc", "run-service --port 8080"},
-		nil,
-	)
+	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"sh", "-lc", "run-service --port 8080"}, nil)
 	testkit.Requiref(t, !ok, "expected override to be skipped, got command=%#v args=%#v", command, args)
 }
 
 func TestResolveCompanionLauncherOverrideSkipsAlreadyWrappedCommand(t *testing.T) {
-	configFile := &v1.ConfigFile{
-		Config: v1.Config{
-			Entrypoint: []string{"/cnb/process/web"},
-		},
-	}
+	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}
 
-	command, args, ok := resolveCompanionLauncherOverride(
-		configFile,
-		[]string{"/cnb/lifecycle/launcher", "sh", "-lc", "python app.py"},
-		nil,
-	)
+	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"/cnb/lifecycle/launcher", "sh", "-lc", "python app.py"}, nil)
 	testkit.Requiref(t, !ok, "expected already wrapped command to be skipped, got command=%#v args=%#v", command, args)
 }
 
@@ -77,20 +53,11 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 		inspectManagedImageConfig: func(ctx context.Context, imageRef string) (*v1.ConfigFile, error) {
 			inspected = append(inspected, imageRef)
 			testkit.Requiref(t, imageRef == pushRef, "expected inspect ref %q, got %q", pushRef, imageRef)
-			return &v1.ConfigFile{
-				Config: v1.Config{
-					Entrypoint: []string{"/cnb/process/web"},
-				},
-			}, nil
+			return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}, nil
 		},
 	}
 
-	app := model.App{
-		Spec: model.AppSpec{
-			Image:   runtimeRef,
-			Command: []string{"sh", "-lc", "python app.py"},
-		},
-	}
+	app := model.App{Spec: model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}}}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected managed registry ref to be inspected first, got %#v", inspected)
@@ -114,11 +81,7 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 			case sourceRef:
 				return nil, errors.New("dial tcp: i/o timeout")
 			case runtimeRef:
-				return &v1.ConfigFile{
-					Config: v1.Config{
-						Entrypoint: []string{"/cnb/process/web"},
-					},
-				}, nil
+				return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}, nil
 			default:
 				t.Fatalf("unexpected inspect ref %q", imageRef)
 				return nil, nil
@@ -127,13 +90,8 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 	}
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:   runtimeRef,
-			Command: []string{"sh", "-lc", "python app.py"},
-		},
-		Source: &model.AppSource{
-			ResolvedImageRef: sourceRef,
-		},
+		Spec:   model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}},
+		Source: &model.AppSource{ResolvedImageRef: sourceRef},
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
@@ -165,12 +123,7 @@ func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T)
 		},
 	}
 
-	app := model.App{
-		Spec: model.AppSpec{
-			Image:   runtimeRef,
-			Command: []string{"sh", "-lc", "python app.py"},
-		},
-	}
+	app := model.App{Spec: model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}}}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected only managed registry ref to be inspected, got %#v", inspected)
@@ -186,14 +139,8 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenInspectionFails(
 	}
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:   "registry.internal.example/fugue-apps/demo:upload-abc123",
-			Command: []string{"sh", "-lc", "node server.js"},
-		},
-		BuildSource: &model.AppSource{
-			Type:          model.AppSourceTypeUpload,
-			BuildStrategy: model.AppBuildStrategyBuildpacks,
-		},
+		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
+		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
@@ -205,23 +152,13 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenEntrypointIsNotP
 	svc := &Service{
 		registryPushBase: "registry.internal.example",
 		inspectManagedImageConfig: func(ctx context.Context, imageRef string) (*v1.ConfigFile, error) {
-			return &v1.ConfigFile{
-				Config: v1.Config{
-					Entrypoint: []string{"/usr/local/bin/entrypoint"},
-				},
-			}, nil
+			return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/usr/local/bin/entrypoint"}}}, nil
 		},
 	}
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:   "registry.internal.example/fugue-apps/demo:upload-abc123",
-			Command: []string{"sh", "-lc", "node server.js"},
-		},
-		BuildSource: &model.AppSource{
-			Type:          model.AppSourceTypeUpload,
-			BuildStrategy: model.AppBuildStrategyBuildpacks,
-		},
+		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
+		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
@@ -237,13 +174,8 @@ func TestAppWithResolvedLaunchOverrideDoesNotUseFallbackForDockerImageSource(t *
 	}
 
 	app := model.App{
-		Spec: model.AppSpec{
-			Image:   "registry.internal.example/fugue-apps/demo:image-abc123",
-			Command: []string{"sh", "-lc", "node server.js"},
-		},
-		BuildSource: &model.AppSource{
-			Type: model.AppSourceTypeDockerImage,
-		},
+		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:image-abc123", Command: []string{"sh", "-lc", "node server.js"}},
+		BuildSource: &model.AppSource{Type: model.AppSourceTypeDockerImage},
 	}
 
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
@@ -267,8 +199,7 @@ func TestLaunchOverrideUsesDistributedCacheWithoutLogicalDNSFallback(t *testing.
 			tenant := mustCreateTenant(t, state, "launch-override")
 			app := model.App{ID: "app-demo", TenantID: tenant.ID, Spec: model.AppSpec{Image: "logical.example:5000/apps/demo:tag", Command: []string{"sh", "-lc", "run-service"}}, BuildSource: &model.AppSource{BuildStrategy: model.AppBuildStrategyBuildpacks}}
 			if tc.cached {
-				_, err := state.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image, RuntimeID: "runtime-demo", CacheEndpoint: "http://192.0.2.10:5000", Status: model.ImageLocationStatusPresent})
-				mustNoErr(t, err)
+				testkit.NoErr(t, testkit.Err(state.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image, RuntimeID: "runtime-demo", CacheEndpoint: "http://192.0.2.10:5000", Status: model.ImageLocationStatusPresent})))
 			}
 			svc := &Service{Store: state, Config: config.ControllerConfig{ImageStoreMode: tc.mode}, registryPushBase: "logical.example:5000", registryPullBase: "logical.example:5000"}
 			got := svc.launchOverrideInspectionImageRefs(app)

@@ -72,9 +72,7 @@ func TestContentHashCacheDoesNotCacheIntegrityAuthority(t *testing.T) {
 				keys = bundleauth.NewKeyring("platform-safety-test-key", "platform-safety-test", "", "", []string{"platform-safety-test"})
 			case "status":
 				artifact.Status = model.PlatformArtifactStatusDraft
-				if EvaluateArtifactRelease(artifact, model.PlatformArtifactReleaseChannelFull, "stable", "", 0, keys).Pass {
-					t.Fatal("cached content authorized a draft release")
-				}
+				testkit.Require(t, !(EvaluateArtifactRelease(artifact, model.PlatformArtifactReleaseChannelFull, "stable", "", 0, keys).Pass), "cached content authorized a draft release")
 				return
 			}
 			testkit.Require(t, !EvaluateArtifactIntegrity(artifact, keys).Pass, "cached content bypassed fresh integrity/trust checks")

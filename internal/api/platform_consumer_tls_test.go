@@ -18,17 +18,11 @@ func TestCellCertificateReferenceAllowsSharedHostnamePlatformPaths(t *testing.T)
 		{Hostname: host, PathPrefix: "/api", TLSPolicy: "platform", RoutePolicy: model.EdgeRoutePolicyEnabled},
 		{Hostname: host, PathPrefix: "/", TLSPolicy: "custom-domain", AppID: "app-one", TenantID: "tenant-one", RoutePolicy: model.EdgeRoutePolicyEnabled},
 	}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{{Hostname: host, Status: model.AppDomainStatusVerified, AppID: "app-one", TenantID: "tenant-one"}}}
-	if _, err := certificateReferenceForRoutes(artifact, bundle, host); err != nil {
-		t.Fatal("unrelated platform path invalidated the signed custom-domain owner", err)
-	}
+	testkit.NoErr(t, testkit.Err(certificateReferenceForRoutes(artifact, bundle, host)), "unrelated platform path invalidated the signed custom-domain owner")
 	artifact.Content["certificates"] = []any{map[string]any{"hostname": host, "policy": "platform"}}
-	if _, err := certificateReferenceForRoutes(artifact, bundle, host); err != nil {
-		t.Fatal("shared hostname reference lost the signed custom-domain owner", err)
-	}
+	testkit.NoErr(t, testkit.Err(certificateReferenceForRoutes(artifact, bundle, host)), "shared hostname reference lost the signed custom-domain owner")
 	bundle.Routes[1].TenantID = "foreign"
-	if _, err := certificateReferenceForRoutes(artifact, bundle, host); err == nil {
-		t.Fatal("foreign custom-domain route owner accepted")
-	}
+	testkit.WantErr(t, testkit.Err(certificateReferenceForRoutes(artifact, bundle, host)), "foreign custom-domain route owner accepted")
 }
 
 func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent model.PlatformArtifact, release model.PlatformArtifactRelease, allowed bool) {
@@ -36,14 +30,12 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 	s.auth.PlatformComponentIdentityKeyring = edgeRouteIntentTestKeyring()
 	sets, err := s.store.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig})
 	testkit.Require(t, !(err != nil || len(sets) != 1), "TLS expectation", err)
-	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindCaddyRouteConfig)
-	mustNoErr(t, err)
+	child := testkit.Must(s.consumerAssignmentChild(parent, model.PlatformArtifactKindCaddyRouteConfig))(t)
 	base := "/v1/platform-state/consumers/artifacts/" + child.ID + "/tls/"
 	path := base + "private.example.net?expected_consumer_set_id=" + sets[0].ID
 	issue := func(component, node, cell string) string {
 		t.Helper()
-		token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-certificate-worker", Component: component, NodeID: node, AuthorityID: cell, ScopeKey: "authority-cell:" + cell, ArtifactKinds: []string{model.PlatformArtifactKindCaddyRouteConfig}}, time.Now().UTC(), time.Minute)
-		mustNoErr(t, err)
+		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-certificate-worker", Component: component, NodeID: node, AuthorityID: cell, ScopeKey: "authority-cell:" + cell, ArtifactKinds: []string{model.PlatformArtifactKindCaddyRouteConfig}}, time.Now().UTC(), time.Minute))(t)
 		return token
 	}
 	token := issue(model.PlatformConsumerComponentEdgeWorker, "edge-a", "cell-a")
@@ -66,27 +58,17 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 	read(token, base+"private.example.net?expected_consumer_set_id=foreign", http.StatusNotFound)
 	read(issue(model.PlatformConsumerComponentEdgeWorker, "edge-other", "cell-a"), path, http.StatusNotFound)
 	read(issue(model.PlatformConsumerComponentEdgeWorker, "edge-a", "cell-other"), path, http.StatusNotFound)
-	domain, err := s.store.GetAppDomain("private.example.net")
-	mustNoErr(t, err)
+	domain := testkit.Must(s.store.GetAppDomain("private.example.net"))(t)
 	changed := domain
 	changed.Status = model.AppDomainStatusPending
-	if _, err := s.store.PutAppDomain(changed); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.store.PutAppDomain(changed)))
 	read(token, path, http.StatusNotFound)
-	if _, err := s.store.PutAppDomain(domain); err != nil {
-		t.Fatal(err)
-	}
-	cert, err := s.store.GetEdgeTLSCertificate(domain.Hostname)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.store.PutAppDomain(domain)))
+	cert := testkit.Must(s.store.GetEdgeTLSCertificate(domain.Hostname))(t)
 	changedCert := cert
 	changedCert.TenantID = "foreign-tenant"
-	if _, err := s.store.PutEdgeTLSCertificate(changedCert); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.store.PutEdgeTLSCertificate(changedCert)))
 	read(token, path, http.StatusNotFound)
-	if _, err := s.store.PutEdgeTLSCertificate(cert); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.store.PutEdgeTLSCertificate(cert)))
 	read(token, path, http.StatusOK)
 }

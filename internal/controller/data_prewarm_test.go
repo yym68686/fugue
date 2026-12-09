@@ -17,13 +17,11 @@ import (
 func TestPrewarmCompletionRequiresOwnedSuccessfulPodAndExactReceipt(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
 	tenant, _ := st.CreateTenant("Prewarm tenant")
-	ws, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	mustNoErr(t, err)
+	ws := testkit.Must(st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"}))(t)
 	now := time.Now().UTC()
 	digest := strings.Repeat("a", 64)
 	expires := now.Add(time.Hour)
-	tr, err := st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "running", Target: "runtime_test", BytesTotal: 4, FilesTotal: 1, Manifest: model.DataManifest{Digest: digest}, ExpiresAt: &expires, Cache: &model.DataPrewarmCache{Namespace: "system", Job: "prewarm-job", Claim: "prewarm-claim", Node: "node-test", State: "downloading", ManifestDigest: digest}})
-	mustNoErr(t, err)
+	tr := testkit.Must(st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "running", Target: "runtime_test", BytesTotal: 4, FilesTotal: 1, Manifest: model.DataManifest{Digest: digest}, ExpiresAt: &expires, Cache: &model.DataPrewarmCache{Namespace: "system", Job: "prewarm-job", Claim: "prewarm-claim", Node: "node-test", State: "downloading", ManifestDigest: digest}}))(t)
 	correctNode := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == "GET", "unexpected mutation before completion: %s", r.Method)
@@ -69,10 +67,8 @@ func TestPrewarmCleanupRefusesUnrelatedResources(t *testing.T) {
 func TestCanceledPrewarmCanCleanUpAfterRuntimeDisappears(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
 	tenant, _ := st.CreateTenant("Canceled cache tenant")
-	ws, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	mustNoErr(t, err)
-	tr, err := st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "canceled", Target: "runtime_no_longer_exists", Cache: &model.DataPrewarmCache{Node: "former-node", State: "planned"}})
-	mustNoErr(t, err)
+	ws := testkit.Must(st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"}))(t)
+	tr := testkit.Must(st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "canceled", Target: "runtime_no_longer_exists", Cache: &model.DataPrewarmCache{Node: "former-node", State: "planned"}}))(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Checkf(t, r.Method == "GET", "unexpected mutation %s", r.Method)
 		w.WriteHeader(404)

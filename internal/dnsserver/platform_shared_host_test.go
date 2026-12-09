@@ -75,8 +75,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 		s.platformServingBound.Store(true)
 		for _, transport := range []struct{ network, target string }{{"udp", udp.LocalAddr().String()}, {"tcp", tcp.Addr().String()}} {
 			q := new(dns.Msg).SetQuestion(dns.Fqdn(host), dns.TypeA)
-			answer, _, err := (&dns.Client{Net: transport.network, Timeout: time.Second}).Exchange(q, transport.target)
-			mustNoErr(t, err)
+			answer, _ := testkit.Must2((&dns.Client{Net: transport.network, Timeout: time.Second}).Exchange(q, transport.target))(t)
 			if missing != "" {
 				if answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 {
 					t.Fatal("missing API proof became an answer", transport.network, answer)
@@ -87,9 +86,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 				t.Fatal("no verified authoritative answer", transport.network, answer)
 			}
 			a, ok := answer.Answer[0].(*dns.A)
-			if !ok || a.A.String() != address || a.Hdr.Ttl > 60 || a.Hdr.Ttl == 0 {
-				t.Fatal("address or TTL policy changed", transport.network, answer)
-			}
+			testkit.Require(t, !(!ok || a.A.String() != address || a.Hdr.Ttl > 60 || a.Hdr.Ttl == 0), "address or TTL policy changed", transport.network, answer)
 		}
 	}
 }

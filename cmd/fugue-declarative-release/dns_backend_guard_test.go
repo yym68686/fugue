@@ -97,8 +97,7 @@ func TestIndependentFrontReplacementRequiresPublicTransportHandoff(t *testing.T)
 
 func backendGuardTestCluster(t *testing.T, objects []runtime.Object, services map[string]any, namespace string, unavailable bool) *kubectlCluster {
 	t.Helper()
-	raw, err := json.Marshal(services)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(services))(t)
 	return &kubectlCluster{
 		kubectl: "kubectl", resources: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...), readAttempts: 1,
 		readCommand: func(_ context.Context, input []byte, binary string, args ...string) ([]byte, error) {

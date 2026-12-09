@@ -31,9 +31,7 @@ func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 	for i := range snapshot.Facts {
 		snapshot.Facts[i].Ready = false
 	}
-	if _, err := VerifiedObservationPolicy(service.Config, raw, snapshot, queries, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(VerifiedObservationPolicy(service.Config, raw, snapshot, queries, now)))
 	snapshot, _ = dnsRuntimeFacts(state, now)
 	for _, scenario := range []string{"signature", "key", "node", "fence", "parent", "plan", "future", "stale", "lease", "expired", "queries"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -62,9 +60,7 @@ func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 			case "queries":
 				qs = append(qs, qs[0])
 			}
-			if _, err := VerifiedObservationPolicy(configuration, encoded, changed, qs, at); err == nil {
-				t.Fatal("untrusted policy accepted")
-			}
+			testkit.WantErr(t, testkit.Err(VerifiedObservationPolicy(configuration, encoded, changed, qs, at)), "untrusted policy accepted")
 		})
 	}
 	after, _ := json.Marshal([]any{state.record, snapshot})
@@ -220,9 +216,7 @@ func TestObservationPolicyStaticExpirationsAndAddressFamilies(t *testing.T) {
 	values, err := observationRecordAddresses(record, now)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.2"})), values, err)
 	record.Values = []string{"2001:db8::1"}
-	if _, err := observationRecordAddresses(record, now); err == nil {
-		t.Fatal("wrong family accepted")
-	}
+	testkit.WantErr(t, testkit.Err(observationRecordAddresses(record, now)), "wrong family accepted")
 }
 
 func TestObservationPolicyQualityAndRedundantMembershipStayWithinTheirPools(t *testing.T) {

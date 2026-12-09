@@ -83,9 +83,7 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 	testkit.Require(t, deletes == 1, "source snapshot still present but Error CR was deleted")
 	deleted = false
 	snapshotPresent = false
-	if _, err := db.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot})))
 	reconcile()
 	testkit.Require(t, deletes == 1, "artifact reference did not block Error CR deletion")
 	stored, err := db.GetBackupRun(run.ID, "", true)

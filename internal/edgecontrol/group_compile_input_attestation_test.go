@@ -107,16 +107,13 @@ func TestGroupCompileInputAttestationLegacyPrefixNeverBackfilled(t *testing.T) {
 }
 
 func TestGroupCompileInputAttestationMissingPolicyRefusesWholeCAS(t *testing.T) {
-	if _, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: true}); err == nil {
-		t.Fatal("capture enabled without trusted policy location")
-	}
+	testkit.WantErr(t, testkit.Err(OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: true})), "capture enabled without trusted policy location")
 	s, group, now, intent := compileInputFixture(t, true)
 	compileInputRun(t, s, group, now, intent)
 	path := s.groupStatePath(group)
 	before, _ := os.ReadFile(path)
 	// Option false cannot append an unsigned source to a sealed group.
-	reopened, err := OpenPersistentGroupStore(s.root)
-	mustNoErr(t, err)
+	reopened := testkit.Must(OpenPersistentGroupStore(s.root))(t)
 	intent.Generation = "new-without-policy"
 	if b := compileInputRun(t, reopened, group, now, intent); b.Succeeded != 0 || b.Failed != 1 {
 		t.Fatal("missing policy admitted successful generation", b)

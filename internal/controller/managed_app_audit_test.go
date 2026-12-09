@@ -90,9 +90,7 @@ func TestManagedAppAuditPacesAndPrioritizesHints(t *testing.T) {
 	for i, expected := range want {
 		select {
 		case got := <-calls:
-			if got != expected {
-				t.Fatalf("call %d: got %+v, want %+v", i, got, expected)
-			}
+			testkit.Requiref(t, got == expected, "call %d: got %+v, want %+v", i, got, expected)
 		case <-ctx.Done():
 			t.Fatalf("only received %d calls", i)
 		}
@@ -134,9 +132,7 @@ func TestManagedAppAuditRestartsExpiredCursorAndStopsAtLeadershipLoss(t *testing
 	defer func() { cancel(); <-done }()
 	select {
 	case got := <-reconciling:
-		if got != live {
-			t.Fatalf("reconciled expired inventory key: %+v", got)
-		}
+		testkit.Requiref(t, got == live, "reconciled expired inventory key: %+v", got)
 	case <-ctx.Done():
 		t.Fatal("did not recover cursor")
 	}
@@ -171,11 +167,9 @@ func TestManagedAppQueueBoundsAndAllowsRequeueWhileInFlight(t *testing.T) {
 
 func TestManagedAppAuditListRequestsBoundedMetadata(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/apis/fugue.pro/v1alpha1/managedapps" ||
+		testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Path != "/apis/fugue.pro/v1alpha1/managedapps" ||
 			r.URL.Query().Get("limit") != "64" || r.URL.Query().Get("continue") != "token:1" ||
-			r.Header.Get("Accept") != metadataListAccept {
-			t.Errorf("unexpected list request: %s %s %s", r.Method, r.URL, r.Header.Get("Accept"))
-		}
+			r.Header.Get("Accept") != metadataListAccept), "unexpected list request: %s %s %s", r.Method, r.URL, r.Header.Get("Accept"))
 		fmt.Fprint(w, `{"metadata":{"continue":"token:2"},"items":[{"metadata":{"namespace":"sandbox","name":"one"}}]}`)
 	}))
 	defer server.Close()

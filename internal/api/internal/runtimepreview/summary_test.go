@@ -46,9 +46,7 @@ func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testin
 func TestSummarizeCannotHideInvalidEvidence(t *testing.T) {
 	const invalid = `{"broken":`
 	original := platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(invalid)}}}
-	if _, _, err := Summarize(original); err == nil {
-		t.Fatal("invalid replay evidence hidden")
-	}
+	testkit.WantErr(t, testkit.Err2(Summarize(original)), "invalid replay evidence hidden")
 	if got := string(original.DNSSelections[0].PhysicalEvidence); got != invalid {
 		t.Fatal("failed digest mutated evidence", got)
 	}

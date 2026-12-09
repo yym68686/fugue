@@ -10,13 +10,9 @@ import (
 func boundAPIPlan(t *testing.T) Plan {
 	t.Helper()
 	registry := testRegistry()
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"cmd/fugue-api/main.go", "deploy/releases/api/intent.json",
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"}))(t)
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
-	bound, err := BindIntents(registry, plan, map[string]Intent{"api": intent}, nil, nil)
-	mustNoErr(t, err)
+	bound := testkit.Must(BindIntents(registry, plan, map[string]Intent{"api": intent}, nil, nil))(t)
 	return bound
 }
 
@@ -30,18 +26,12 @@ func TestArtifactReceiptRequiresCompleteImmutableVerification(t *testing.T) {
 		OCIRevision:    testSHA2, Platform: "linux/amd64",
 		Verification: "registry_manifest_config_and_layer_get", BlobCount: 3, LayerProbeCount: 2, RequestCount: 8, TotalLayerBytes: 100,
 	}
-	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
-	mustNoErr(t, err)
+	receipt := testkit.Must(MaterializeArtifactReceipt(plan, "api", verification))(t)
 	testkit.Requiref(t, !(!digestPattern.MatchString(receipt.ReceiptDigest) || receipt.ImmutableRef != verification.Image), "invalid artifact receipt: %+v", receipt)
-	encoded, err := CanonicalJSON(receipt)
-	mustNoErr(t, err)
-	if _, err := DecodeArtifactReceipt(bytes.NewReader(encoded)); err != nil {
-		t.Fatalf("decode materialized receipt: %v", err)
-	}
+	encoded := testkit.Must(CanonicalJSON(receipt))(t)
+	testkit.NoErr(t, testkit.Err(DecodeArtifactReceipt(bytes.NewReader(encoded))), "decode materialized receipt")
 	verification.Verification = "registry_manifest_config_get"
-	if _, err := MaterializeArtifactReceipt(plan, "api", verification); err == nil {
-		t.Fatal("metadata-only verification was accepted for a new build")
-	}
+	testkit.WantErr(t, testkit.Err(MaterializeArtifactReceipt(plan, "api", verification)), "metadata-only verification was accepted for a new build")
 }
 
 func TestArtifactReceiptRejectsWrongRevisionAndRepository(t *testing.T) {
@@ -53,14 +43,10 @@ func TestArtifactReceiptRejectsWrongRevisionAndRepository(t *testing.T) {
 		OCIRevision:    testSHA2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
 	}
-	if _, err := MaterializeArtifactReceipt(plan, "api", verification); err == nil {
-		t.Fatal("wrong repository was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(MaterializeArtifactReceipt(plan, "api", verification)), "wrong repository was accepted")
 	verification.Image = "ghcr.io/example/fugue-api@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	verification.OCIRevision = testSHA1
-	if _, err := MaterializeArtifactReceipt(plan, "api", verification); err == nil {
-		t.Fatal("wrong OCI revision was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(MaterializeArtifactReceipt(plan, "api", verification)), "wrong OCI revision was accepted")
 }
 
 func TestBoundPlanRejectsRepeatedComponent(t *testing.T) {
@@ -82,16 +68,14 @@ func TestBoundPlanAllowsIndependentlyBuiltComponentArtifacts(t *testing.T) {
 	second.Workload.FieldManager = "fugue-api-secondary-declarative"
 	plan.Releases = append(plan.Releases, second)
 	plan.PlanDigest = ""
-	raw, err := CanonicalJSON(plan)
-	mustNoErr(t, err)
+	raw := testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(raw)
 	mustNoErr(t, plan.ValidateBound())
 	plan.Releases[1].Artifact.Repository = "ghcr.io/example/other"
 	plan.Releases[1].Artifact.BuildPackage = "./cmd/other"
 	plan.Releases[1].Artifact.Dockerfile = "Dockerfile.other"
 	plan.PlanDigest = ""
-	raw, err = CanonicalJSON(plan)
-	mustNoErr(t, err)
+	raw = testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(raw)
 	mustNoErr(t, plan.ValidateBound())
 }

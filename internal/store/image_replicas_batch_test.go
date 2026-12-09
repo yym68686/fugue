@@ -67,16 +67,13 @@ func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 }
 
 func TestImageReplicaBatchUsesOneScopedQueryAndPropagatesFailure(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual), sqlmock.ValueConverterOption(performanceArrayConverter{}))
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual), sqlmock.ValueConverterOption(performanceArrayConverter{})))(t)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 	query := "SELECT " + imageReplicaColumns() + " FROM fugue_image_replicas WHERE tenant_id = $1 AND status = $2 AND image_id = ANY($3::text[]) ORDER BY COALESCE(last_verified_at, updated_at) DESC, updated_at DESC"
 	columns := strings.Split(strings.ReplaceAll(imageReplicaColumns(), " ", ""), ",")
 	mock.ExpectQuery(query).WithArgs("tenant", model.ImageReplicaStatusPresent, `["one","two"]`).WillReturnRows(sqlmock.NewRows(columns))
-	if _, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two", "two"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two", "two"})))
 	wantErr := errors.New("replica query unavailable")
 	mock.ExpectQuery(query).WithArgs("tenant", model.ImageReplicaStatusPresent, `["one","two"]`).WillReturnError(wantErr)
 	if _, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two"}); !errors.Is(err, wantErr) {
@@ -93,12 +90,10 @@ func replicaBatchPostgresStore(tb testing.TB) *Store {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(tb, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback fugue_test database")
-	db, err := sql.Open("pgx", address)
-	testkit.NoErr(tb, err)
+	db := testkit.Must(sql.Open("pgx", address))(tb)
 	db.SetMaxOpenConns(1)
 	tb.Cleanup(func() { db.Close() })
-	_, err = db.Exec(`CREATE TEMPORARY TABLE fugue_image_replicas(id text,image_id text,tenant_id text,app_id text,digest text,node_id text,runtime_id text,cluster_node_name text,cache_endpoint text,failure_domain text,status text,source_replica_id text,last_verified_at timestamptz,lease_expires_at timestamptz,size_bytes bigint,last_error text,created_at timestamptz,updated_at timestamptz)`)
-	testkit.NoErr(tb, err)
+	testkit.NoErr(tb, testkit.Err(db.Exec(`CREATE TEMPORARY TABLE fugue_image_replicas(id text,image_id text,tenant_id text,app_id text,digest text,node_id text,runtime_id text,cluster_node_name text,cache_endpoint text,failure_domain text,status text,source_replica_id text,last_verified_at timestamptz,lease_expires_at timestamptz,size_bytes bigint,last_error text,created_at timestamptz,updated_at timestamptz)`)))
 	if _, err := db.Exec(`CREATE INDEX ON fugue_image_replicas(image_id)`); err != nil {
 		tb.Fatal(err)
 	}
@@ -108,8 +103,7 @@ func replicaBatchPostgresStore(tb testing.TB) *Store {
 func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 	s := replicaBatchPostgresStore(t)
 	for _, x := range replicaBatchRows() {
-		_, err := s.db.Exec(`INSERT INTO fugue_image_replicas VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, x.ID, x.ImageID, nullIfEmpty(x.TenantID), x.AppID, x.Digest, x.NodeID, x.RuntimeID, x.ClusterNodeName, x.CacheEndpoint, x.FailureDomain, x.Status, x.SourceReplicaID, x.LastVerifiedAt, x.LeaseExpiresAt, x.SizeBytes, x.LastError, x.CreatedAt, x.UpdatedAt)
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_image_replicas VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, x.ID, x.ImageID, nullIfEmpty(x.TenantID), x.AppID, x.Digest, x.NodeID, x.RuntimeID, x.ClusterNodeName, x.CacheEndpoint, x.FailureDomain, x.Status, x.SourceReplicaID, x.LastVerifiedAt, x.LeaseExpiresAt, x.SizeBytes, x.LastError, x.CreatedAt, x.UpdatedAt)))
 	}
 	checkReplicaBatchMatchesIndividualReads(t, s)
 	// A single array also works beyond the SQL bind-parameter count limit.
@@ -121,12 +115,8 @@ func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(got) != 3), "large batch failed: groups=%d err=%v", len(got), err)
 	// Keep the temporary table shadowing any public table in the disposable
 	// database; dropping it would accidentally expose that unrelated table.
-	if _, err := s.db.Exec(`ALTER TABLE fugue_image_replicas RENAME COLUMN id TO unavailable_id`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, []string{"image-0"}); err == nil {
-		t.Fatal("query failure became empty success")
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_image_replicas RENAME COLUMN id TO unavailable_id`)))
+	testkit.WantErr(t, testkit.Err(s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, []string{"image-0"})), "query failure became empty success")
 	if got, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, nil); err != nil || len(got) != 0 {
 		t.Fatal("empty batch queried invalid table")
 	}
@@ -134,8 +124,7 @@ func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 
 func BenchmarkImageReplicaBatchPostgres(b *testing.B) {
 	s := replicaBatchPostgresStore(b)
-	_, err := s.db.Exec(`INSERT INTO fugue_image_replicas SELECT 'replica-'||i,'image-'||(i/2),'tenant','app','sha256:'||repeat('a',64),'node','runtime','worker','','','present','',NULL,NULL,128,'',now(),now() FROM generate_series(0,2047) i`)
-	testkit.NoErr(b, err)
+	testkit.NoErr(b, testkit.Err(s.db.Exec(`INSERT INTO fugue_image_replicas SELECT 'replica-'||i,'image-'||(i/2),'tenant','app','sha256:'||repeat('a',64),'node','runtime','worker','','','present','',NULL,NULL,128,'',now(),now() FROM generate_series(0,2047) i`)))
 	ids := make([]string, 1024)
 	for i := range ids {
 		ids[i] = fmt.Sprintf("image-%d", i)
@@ -151,15 +140,13 @@ func BenchmarkImageReplicaBatchPostgres(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				count := 0
 				if batch {
-					rows, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, ids)
-					testkit.NoErr(b, err)
+					rows := testkit.Must(s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{PlatformAdmin: true}, ids))(b)
 					for _, v := range rows {
 						count += len(v)
 					}
 				} else {
 					for _, id := range ids {
-						rows, err := s.ListImageReplicas(model.ImageReplicaFilter{PlatformAdmin: true, ImageID: id})
-						testkit.NoErr(b, err)
+						rows := testkit.Must(s.ListImageReplicas(model.ImageReplicaFilter{PlatformAdmin: true, ImageID: id}))(b)
 						count += len(rows)
 					}
 				}

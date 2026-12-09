@@ -35,9 +35,7 @@ func TestRuntimeCacheRequiresActualContentDigestAndCleansFailure(t *testing.T) {
 	var progress Progress
 	testkit.NoErr(t, Run(context.Background(), plan, cache, func(p Progress) { progress = p }))
 	testkit.Require(t, !(calls != 1 || progress.State != "ready" || progress.BytesDone != manifest.TotalBytes || progress.FilesDone != 2), calls, progress)
-	if _, err := os.Stat(filepath.Join(cache, "ready.json")); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(filepath.Join(cache, "ready.json"))))
 	if _, err := os.Stat(filepath.Join(filepath.Dir(cache), "untrusted-path")); !os.IsNotExist(err) {
 		t.Fatal("manifest path was interpreted")
 	}

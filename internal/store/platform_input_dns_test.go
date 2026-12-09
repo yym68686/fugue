@@ -27,8 +27,7 @@ func compilerDNSFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {
 			s.DNSSelections[i].RetainedPhysicalEvidence = append(json.RawMessage(nil), raw...)
 		}
 	}
-	d, err := platformconfig.RuntimeSnapshotDigest(s)
-	mustNoErr(t, err)
+	d := testkit.Must(platformconfig.RuntimeSnapshotDigest(s))(t)
 	return s, d
 }
 func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
@@ -36,8 +35,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 	snapshot, digest := compilerDNSFixture(t)
 	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
-	full, err := state.GetPlatformCompilerInput(digest)
-	mustNoErr(t, err)
+	full := testkit.Must(state.GetPlatformCompilerInput(digest))(t)
 	for _, cold := range []bool{false, true} {
 		if cold {
 			state.compilerDNSInputs = compilerdnsindex.Cache{}
@@ -46,8 +44,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 			selectFact := func(s CompilerDNSSelectionSummary) bool {
 				return wanted == 99 || s.Hostname == fmt.Sprintf("service-%d.example.test", wanted)
 			}
-			got, err := state.GetPlatformCompilerInputDNSSelections(digest, selectFact)
-			mustNoErr(t, err)
+			got := testkit.Must(state.GetPlatformCompilerInputDNSSelections(digest, selectFact))(t)
 			var expected []platformconfig.DNSSelectionObservation
 			for _, f := range full.DNSSelections {
 				if selectFact(compilerdnsindex.Summarize(f)) {
@@ -107,9 +104,7 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 				sql = `UPDATE fugue_platform_input_manifests SET size_bytes=size_bytes-1 WHERE content_hash=$1 AND chunk_count=$2`
 				last = c.Manifest().Count
 			}
-			if _, err := state.db.Exec(sql, digest, last); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.db.Exec(sql, digest, last)))
 			got, err := state.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-0.example.test" })
 			testkit.Require(t, !(err == nil || len(got.DNSSelections) != 0), "corrupt unused input authorized partial result", err)
 		})
@@ -152,14 +147,11 @@ func BenchmarkCompilerDNSInputRestore(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				if mode == "full_snapshot" {
-					if _, err := state.GetPlatformCompilerInput(digest); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(state.GetPlatformCompilerInput(digest)))
 				} else {
-					_, err := state.GetPlatformCompilerInputDNSSelections(digest, func(s CompilerDNSSelectionSummary) bool {
+					testkit.NoErr(b, testkit.Err(state.GetPlatformCompilerInputDNSSelections(digest, func(s CompilerDNSSelectionSummary) bool {
 						return mode == "one_selection" && s.Hostname == "service-2.example.test"
-					})
-					testkit.NoErr(b, err)
+					})))
 				}
 			}
 			b.ReportMetric(float64(bodyBytes), "body_bytes/op")
@@ -180,14 +172,11 @@ func TestCompilerDNSInputInvalidUTF8KeepsCanonicalFallback(t *testing.T) {
 			case "node":
 				snapshot.DNSSelections[0].NodeID += "\xff"
 			}
-			digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-			mustNoErr(t, err)
+			digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 			testkit.Require(t, state.compilerDNSInputs.Get(digest) == nil, "noncanonical original strings indexed")
-			full, err := state.GetPlatformCompilerInput(digest)
-			mustNoErr(t, err)
-			got, err := state.GetPlatformCompilerInputDNSSelections(digest, nil)
-			mustNoErr(t, err)
+			full := testkit.Must(state.GetPlatformCompilerInput(digest))(t)
+			got := testkit.Must(state.GetPlatformCompilerInputDNSSelections(digest, nil))(t)
 			testkit.Require(t, !(got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections)), "canonical decoded value changed")
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 		})

@@ -18,26 +18,13 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Workload Tenant")
 	projectA := mustCreateProject(t, s, tenant.ID, "Project A", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "Project B", "")
-	gatewayApp, err := s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{
-		Image:     "ghcr.io/example/gateway:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	gatewayApp, err := s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{Image: "ghcr.io/example/gateway:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
-	if _, err := s.CreateApp(tenant.ID, projectB.ID, "other-project-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/other:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}); err != nil {
-		t.Fatalf("create other project app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, projectB.ID, "other-project-app", "", model.AppSpec{Image: "ghcr.io/example/other:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})), "create other project app")
 
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
-	server := NewServer(s, authenticator, nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	token := setAndIssueWorkloadToken(t, server, gatewayApp, workloadidentity.ModeChildManager)
 	sibling, err := s.CreateApp(tenant.ID, projectA.ID, "sibling-service", "", model.AppSpec{Image: "ghcr.io/example/service:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
@@ -52,20 +39,17 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	} {
 		t.Run(label, func(t *testing.T) {
 			fields["mounts"] = []map[string]any{{"kind": "directory", "path": "/data"}}
-			response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
-				"name": "rejected-child", "image_ref": "ghcr.io/example/runtime:1.2.3", "persistent_storage": fields,
-			})
+			response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{"name": "rejected-child", "image_ref": "ghcr.io/example/runtime:1.2.3", "persistent_storage": fields})
 			mustStatus(t, response, http.StatusForbidden)
 		})
 	}
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
-		"image_ref":    "ghcr.io/example/runtime:1.2.3",
-		"name":         "session-runtime",
-		"service_port": 7777,
-		"network_mode": model.AppNetworkModeInternal,
-		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC,
-			"mounts": []map[string]any{{"kind": "directory", "path": "/data"}}},
+		"image_ref":          "ghcr.io/example/runtime:1.2.3",
+		"name":               "session-runtime",
+		"service_port":       7777,
+		"network_mode":       model.AppNetworkModeInternal,
+		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/data"}}},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 
@@ -104,10 +88,8 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	}
 	// Model the completed image-import operation so the restart test exercises
 	// the authorized lifecycle path rather than an incomplete import fixture.
-	if _, err := openStoreTestSQL(t, "workload-identity").ExecContext(t.Context(), `
-UPDATE fugue_apps SET spec_json = jsonb_set(spec_json, '{image}', to_jsonb($2::text)) WHERE id=$1`, importResponse.App.ID, "ghcr.io/example/session-runtime:1.2.3"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(openStoreTestSQL(t, "workload-identity").ExecContext(t.Context(), `
+UPDATE fugue_apps SET spec_json = jsonb_set(spec_json, '{image}', to_jsonb($2::text)) WHERE id=$1`, importResponse.App.ID, "ghcr.io/example/session-runtime:1.2.3")))
 	if response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+importResponse.App.ID+"/restart", token, nil); response.Code != http.StatusAccepted {
 		t.Fatalf("manager could not restart its child: %d %s", response.Code, response.Body.String())
 	}
@@ -160,19 +142,11 @@ func TestWorkloadTokenRejectsOtherProjectAndForbiddenEndpoint(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Workload Tenant")
 	projectA := mustCreateProject(t, s, tenant.ID, "Project A", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "Project B", "")
-	gatewayApp, err := s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{
-		Image:     "ghcr.io/example/gateway:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	gatewayApp := testkit.Must(s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{Image: "ghcr.io/example/gateway:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
-	server := NewServer(s, authenticator, nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	token := setAndIssueWorkloadToken(t, server, gatewayApp, workloadidentity.ModeChildManager)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{

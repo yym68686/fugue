@@ -21,9 +21,7 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 			fmt.Fprintf(w, `{"schema_version":1,"app_id":"app-a","desired_spec_hash":%q}`, strings.Repeat("a", 64))
 		case "/v1/apps/app-a/restart":
 			writes.Add(1)
-			if r.Header.Get("Idempotency-Key") != "plan-a" || r.Header.Get("If-Match") != `"`+strings.Repeat("a", 64)+`"` {
-				t.Error("missing atomic request headers")
-			}
+			testkit.Check(t, !(r.Header.Get("Idempotency-Key") != "plan-a" || r.Header.Get("If-Match") != `"`+strings.Repeat("a", 64)+`"`), "missing atomic request headers")
 			conn, _, err := w.(http.Hijacker).Hijack()
 			if err != nil {
 				t.Error(err)
@@ -31,9 +29,7 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 			}
 			conn.Close()
 		case "/v1/apps/app-a/action-requests/plan-a":
-			if r.Method != http.MethodGet {
-				t.Error("receipt lookup repeated a write")
-			}
+			testkit.Check(t, r.Method == http.MethodGet, "receipt lookup repeated a write")
 			fmt.Fprint(w, `{"operation":{"id":"op-a","type":"deploy","status":"running"}}`)
 		default:
 			t.Errorf("unexpected endpoint %s", r.URL)
@@ -45,12 +41,8 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 	p := &tuiProvider{client: &Client{baseURL: server.URL, httpClient: server.Client()}, plans: map[string]tui.Plan{plan.ID: plan}}
 	journal := t.TempDir()
 	mustNoErr(t, p.loadReceipts(journal))
-	if _, err := p.Execute(context.Background(), plan); err == nil {
-		t.Fatal("disconnected response treated as success")
-	}
-	if _, err := p.Plan(context.Background(), plan.Request); err == nil {
-		t.Fatal("new mutation allowed while previous result unknown")
-	}
+	testkit.WantErr(t, testkit.Err(p.Execute(context.Background(), plan)), "disconnected response treated as success")
+	testkit.WantErr(t, testkit.Err(p.Plan(context.Background(), plan.Request)), "new mutation allowed while previous result unknown")
 	reopened := &tuiProvider{client: p.client}
 	mustNoErr(t, reopened.loadReceipts(journal))
 	p = reopened
@@ -84,8 +76,6 @@ func TestTUICapabilitiesUseSmallAuthContextOnly(t *testing.T) {
 	}))
 	defer server.Close()
 	p := &tuiProvider{client: &Client{baseURL: server.URL, httpClient: server.Client()}}
-	if _, err := p.auth(p.client); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(p.auth(p.client)))
 	testkit.Requiref(t, !(!p.supportsActionReceipts(p.client) || !p.supportsActionReceipts(p.client) || calls != 1), "capability negotiation duplicated requests: %d", calls)
 }

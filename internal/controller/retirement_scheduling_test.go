@@ -39,9 +39,7 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 		mustNoErr(t, s.retryDrainingAppReleaseRetirement(t.Context(), app))
 	}
 	run()
-	if missing.Load() != 1 {
-		t.Fatal("missing workload was not observed", missing.Load())
-	}
+	testkit.Require(t, missing.Load() == 1, "missing workload was not observed", missing.Load())
 	before := lists.Load()
 	run()
 	testkit.Require(t, !(missing.Load() != 1 || lists.Load() != before), "no-progress retry repeated expensive discovery")
@@ -50,9 +48,7 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 	testkit.Require(t, missing.Load() == 2, "retry did not resume after deadline")
 	// A changed durable release bypasses the scheduling hint immediately.
 	release.StatusReason = "updated lifecycle evidence"
-	if _, err := s.Store.UpdateAppRelease(release); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Store.UpdateAppRelease(release)))
 	run()
 	testkit.Require(t, missing.Load() == 3, "state change did not bypass backoff")
 	got, err := s.Store.GetAppRelease(app.TenantID, true, release.ID)

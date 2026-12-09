@@ -57,21 +57,15 @@ func TestRegisteredDiagnosticCatalogRemainsAdminOnly(t *testing.T) {
 	server, backend, tenantKey := registeredDiagnosticFixture(t)
 	response := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/diagnostics/probes", tenantKey, nil, http.StatusForbidden)
 	response = performJSONRequest(t, server, http.MethodGet, "/v1/admin/diagnostics/probes", "bootstrap-secret", nil)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), backend.catalog.Probes[0].Digest()) {
-		t.Fatalf("catalog unavailable: %d %s", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusOK || !strings.Contains(response.Body.String(), backend.catalog.Probes[0].Digest())), "catalog unavailable: %d %s", response.Code, response.Body.String())
 	response = mustJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "kind": "cpu-profile", "target": map[string]any{"type": "platform_component", "pod": "operator-test"}}, http.StatusBadRequest)
 	response = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "target": map[string]any{"type": "platform_component", "namespace": "tenant-other", "pod": "operator-test"}})
-	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "not authorized") {
-		t.Fatalf("namespace policy bypassed: %d %s", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "not authorized")), "namespace policy bypassed: %d %s", response.Code, response.Body.String())
 }
 
 func TestDiagnosticEvidencePreservesLargeIntegerCounters(t *testing.T) {
-	report, err := decodeDiagnosticReport(`{"counter":9007199254740993}`)
-	mustNoErr(t, err)
-	encoded, err := json.Marshal(report)
-	mustNoErr(t, err)
+	report := testkit.Must(decodeDiagnosticReport(`{"counter":9007199254740993}`))(t)
+	encoded := testkit.Must(json.Marshal(report))(t)
 	testkit.Requiref(t, string(encoded) == `{"counter":9007199254740993}`, "diagnostic counter was rounded: %s", encoded)
 }
 
@@ -82,7 +76,5 @@ func TestDiagnosticReportReadBoundsTheTransportBeforeDecode(t *testing.T) {
 	}))
 	defer source.Close()
 	backend := kubeDiagnosticSessionBackend{cluster: &clusterNodeClient{baseURL: source.URL, client: source.Client()}}
-	if _, err := backend.ReadPodLogs(context.Background(), "system-test", "diagnostic-test", "diagnostic-agent"); err == nil {
-		t.Fatal("oversized source was read without a bound")
-	}
+	testkit.WantErr(t, testkit.Err(backend.ReadPodLogs(context.Background(), "system-test", "diagnostic-test", "diagnostic-agent")), "oversized source was read without a bound")
 }

@@ -10,14 +10,9 @@ import (
 
 func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
 	const authority = "policy-release"
-	input := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Scope: "global"},
-		Policy: platformconfig.PolicySnapshot{Scope: "global"},
-	}
+	input := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global"}, Policy: platformconfig.PolicySnapshot{Scope: "global"}}
 	dnsInput := input
-	dnsInput.PreviousTrafficPublication = &platformconfig.PreviousTrafficPublicationInput{
-		Reference: platformconfig.PreviousTrafficPublicationReference{ReleaseID: "previous-release", FencingToken: 7},
-	}
+	dnsInput.PreviousTrafficPublication = &platformconfig.PreviousTrafficPublicationInput{Reference: platformconfig.PreviousTrafficPublicationReference{ReleaseID: "previous-release", FencingToken: 7}}
 	for _, tc := range []struct {
 		name, source, mode, version string
 		compact                     bool
@@ -60,8 +55,7 @@ func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 		Policy:          platformconfig.PolicySnapshot{Scope: "global"},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"other": "preserved"}},
 	}
-	got, err := BindCompilationInput(policy, authority, source, captured)
-	testkit.NoErr(t, err)
+	got := testkit.Must(BindCompilationInput(policy, authority, source, captured))(t)
 	want := map[string]any{"other": "preserved", "configuration_producer": map[string]any{
 		"policy_release_id": authority, "source_digest": source,
 		"static_intent_artifact_id": "static-id", "static_intent_digest": "static-digest",
@@ -69,7 +63,5 @@ func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 	}}
 	testkit.Requiref(t, !(!reflect.DeepEqual(want, got.RuntimeSnapshot.Facts) || len(captured.RuntimeSnapshot.Facts) != 1), "bound facts = %v, original facts = %v", got.RuntimeSnapshot.Facts, captured.RuntimeSnapshot.Facts)
 	captured.Intent.Scope = "other"
-	if _, err := BindCompilationInput(policy, authority, source, captured); err == nil {
-		t.Fatal("accepted a capture for a different target")
-	}
+	testkit.WantErr(t, testkit.Err(BindCompilationInput(policy, authority, source, captured)), "accepted a capture for a different target")
 }

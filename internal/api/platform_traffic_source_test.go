@@ -21,14 +21,11 @@ func TestTrafficRouteEndpointNeverBootstrapsFromBusinessOrStandaloneLKG(t *testi
 	testkit.Require(t, !(app.Route == nil || app.Route.Hostname == ""), "fixture must contain a routable business application")
 	server.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example.test", UpstreamURL: "http://ambient:8080"}}
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
-	mustNoErr(t, err)
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute))(t)
 	check := func() {
 		t.Helper()
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil)
-		if r.Code != http.StatusServiceUnavailable || strings.Contains(r.Body.String(), app.Route.Hostname) || strings.Contains(r.Body.String(), "ambient.example.test") || r.Header().Get("X-Fugue-Route-Intent-Generation") != "" {
-			t.Fatal("serving endpoint synthesized fallback routes", r.Code, r.Body.String())
-		}
+		testkit.Require(t, !(r.Code != http.StatusServiceUnavailable || strings.Contains(r.Body.String(), app.Route.Hostname) || strings.Contains(r.Body.String(), "ambient.example.test") || r.Header().Get("X-Fugue-Route-Intent-Generation") != ""), "serving endpoint synthesized fallback routes", r.Code, r.Body.String())
 	}
 	check()
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
@@ -88,9 +85,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 			revision++
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology})
 			mustNoErr(t, err)
-			if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 			if !report {
 				continue
 			}
@@ -105,9 +100,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: revision, IssuedAt: now, Nonce: fmt.Sprintf("%032d", revision), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}
 				h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 				mustNoErr(t, err)
-				if _, err = state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 			}
 		}
 	}
@@ -140,8 +133,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		testkit.Require(t, !(err != nil || head.Bundle == nil || trafficbinding.ValidateGroup(head.Bundle.TrafficRelease, "edge-group-test-a", true) != nil), "group lost authorized provenance")
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "dns", Keys: map[string]string{"dns": "synthetic-dns-serving-selection"}}
 		server.auth.PlatformComponentIdentityKeyring = keys
-		dnsToken, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "dns-reader", Component: model.PlatformConsumerComponentDNSServer, NodeID: "dns-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}, time.Now().UTC(), time.Minute)
-		mustNoErr(t, err)
+		dnsToken := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "dns-reader", Component: model.PlatformConsumerComponentDNSServer, NodeID: "dns-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}, time.Now().UTC(), time.Minute))(t)
 		response := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/assignment?serving_only=true", dnsToken, nil)
 		var serving model.PlatformConsumerAssignmentResponse
 		mustDecodeJSON(t, response, &serving)

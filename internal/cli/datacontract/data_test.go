@@ -84,10 +84,7 @@ func TestDataWorkspaceShowRendersLatestAssetSizes(t *testing.T) {
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID: tenant.ID,
 		Name:     "training-project",
-		Assets: []model.DataAsset{
-			{Name: "checkpoints", Path: "./checkpoints"},
-			{Name: "data", Path: "./data"},
-		},
+		Assets:   []model.DataAsset{{Name: "checkpoints", Path: "./checkpoints"}, {Name: "data", Path: "./data"}},
 	})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
@@ -132,18 +129,14 @@ func TestDataEvictFreesAndRestoresTrackedAssets(t *testing.T) {
 
 	planOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "evict", "--no-progress")
 	testkit.Requiref(t, !(!strings.Contains(planOut, "dry-run") || !strings.Contains(planOut, "fugue data evict --confirm")), "expected dry-run evict plan, got %s", planOut)
-	if _, err := os.Stat(sourceFile); err != nil {
-		t.Fatalf("dry-run evict removed source file: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(sourceFile)), "dry-run evict removed source file")
 
 	evictOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "evict", "--confirm", "--no-progress")
 	testkit.Requiref(t, !(!strings.Contains(evictOut, "Evicted assets") || !strings.Contains(evictOut, "safe-to-evict")), "expected evict output, got %s", evictOut)
 	if _, err := os.Stat(filepath.Join(sourceDir, "data")); !os.IsNotExist(err) {
 		t.Fatalf("expected data directory to be removed, stat err=%v", err)
 	}
-	if _, err := os.Stat(filepath.Join(sourceDir, ".fugue/data.yaml")); err != nil {
-		t.Fatalf("evict should preserve local data config: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(filepath.Join(sourceDir, ".fugue/data.yaml"))), "evict should preserve local data config")
 
 	statusOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "status", "--no-progress")
 	testkit.Requiref(t, strings.Contains(statusOut, "evicted"), "expected status to show evicted asset, got %s", statusOut)
@@ -207,23 +200,14 @@ func TestDataStatusWithoutLocalBindingShowsAccountOverview(t *testing.T) {
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read"})
 	testkit.NoErrf(t, err, "create api key: %v", err)
-	backend, err := stateStore.CreateDataBackend(model.DataBackend{
-		TenantID: tenant.ID,
-		Name:     "prod-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-	})
+	backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "prod-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket"})
 	testkit.NoErrf(t, err, "create backend: %v", err)
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "lanyun-tmp",
-		StorageBackendID: backend.ID,
-	})
+	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "lanyun-tmp", StorageBackendID: backend.ID})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
 	backendName := backend.Name
 	workspace, err = stateStore.UpdateDataWorkspace(workspace.ID, tenant.ID, false, store.DataWorkspaceUpdate{StorageBackendID: &backendName})
 	testkit.NoErrf(t, err, "update workspace backend: %v", err)
-	if _, err := stateStore.CreateDataSnapshot(model.DataSnapshot{
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "before-provider-move",
 		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
@@ -233,9 +217,7 @@ func TestDataStatusWithoutLocalBindingShowsAccountOverview(t *testing.T) {
 			Size:         42,
 			SHA256:       strings.Repeat("a", 64),
 		}}},
-	}); err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	})), "create snapshot")
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
@@ -310,16 +292,13 @@ func TestS3CompatibleDataWorkspacePushPullIntegration(t *testing.T) {
 			_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.delete", "data.grant", "data.admin"})
 			testkit.NoErrf(t, err, "create api key: %v", err)
 			backend, err := stateStore.CreateDataBackend(model.DataBackend{
-				TenantID: tenant.ID,
-				Name:     provider + "-backend",
-				Provider: provider,
-				Bucket:   "bucket",
-				Endpoint: objectServer.URL,
-				Region:   "us-east-1",
-				Credentials: model.DataBackendCredentials{
-					AccessKeyID:     "access",
-					SecretAccessKey: "secret",
-				},
+				TenantID:     tenant.ID,
+				Name:         provider + "-backend",
+				Provider:     provider,
+				Bucket:       "bucket",
+				Endpoint:     objectServer.URL,
+				Region:       "us-east-1",
+				Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 				Capabilities: model.DataBackendCapabilitiesForProvider(provider),
 			})
 			testkit.NoErrf(t, err, "create backend: %v", err)
@@ -378,16 +357,13 @@ func TestDataPullRefreshesExpiredPresignedURL(t *testing.T) {
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write"})
 	testkit.NoErrf(t, err, "create api key: %v", err)
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
-		TenantID: tenant.ID,
-		Name:     "s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: objectServer.URL,
-		Region:   "us-east-1",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
+		TenantID:     tenant.ID,
+		Name:         "s3",
+		Provider:     model.DataBackendProviderS3,
+		Bucket:       "bucket",
+		Endpoint:     objectServer.URL,
+		Region:       "us-east-1",
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
 	testkit.NoErrf(t, err, "create backend: %v", err)

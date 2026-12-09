@@ -27,10 +27,7 @@ func TestPostActivationRouteRequiresConsecutiveExactAttestations(t *testing.T) {
 	body := []byte("ok")
 	bodyDigest := shaDigest(body)
 	record := "sha256:" + strings.Repeat("1", 64)
-	matching := http.Header{
-		"X-Fugue-Candidate-Record-Digest": []string{record},
-		"X-Fugue-Candidate-Worker-Slot":   []string{"a"},
-	}
+	matching := http.Header{"X-Fugue-Candidate-Record-Digest": []string{record}, "X-Fugue-Candidate-Worker-Slot": []string{"a"}}
 	responses := []struct {
 		status  int
 		headers http.Header
@@ -58,10 +55,7 @@ func TestPostActivationRouteFailsClosedWithoutExactAttestation(t *testing.T) {
 	body := []byte("ok")
 	bodyDigest := shaDigest(body)
 	record := "sha256:" + strings.Repeat("1", 64)
-	wrong := http.Header{
-		"X-Fugue-Candidate-Record-Digest": []string{"sha256:" + strings.Repeat("2", 64)},
-		"X-Fugue-Candidate-Worker-Slot":   []string{"a"},
-	}
+	wrong := http.Header{"X-Fugue-Candidate-Record-Digest": []string{"sha256:" + strings.Repeat("2", 64)}, "X-Fugue-Candidate-Worker-Slot": []string{"a"}}
 	calls := 0
 	err := waitForAuthorityRoute(context.Background(), canaryProbe{}, bodyDigest, record, releaseguardian.AuthoritySlotA,
 		false, 4, 2, 0, func(context.Context, canaryProbe) (int, []byte, http.Header, error) {
@@ -73,8 +67,7 @@ func TestPostActivationRouteFailsClosedWithoutExactAttestation(t *testing.T) {
 		})
 	testkit.Requiref(t, !(err == nil || calls != 4), "wrong route attestation was accepted: calls=%d err=%v", calls, err)
 	message := err.Error()
-	for _, want := range []string{"attempts=4", "status=200", "bodyDigest=" + bodyDigest,
-		"recordDigest=sha256:" + strings.Repeat("2", 64), "slot=a", "transport=none"} {
+	for _, want := range []string{"attempts=4", "status=200", "bodyDigest=" + bodyDigest, "recordDigest=sha256:" + strings.Repeat("2", 64), "slot=a", "transport=none"} {
 		testkit.Requiref(t, strings.Contains(message, want), "typed route failure omits %q: %s", want, message)
 	}
 }
@@ -159,12 +152,7 @@ func TestFrontRestoreGenerationAcceptsOnlyExactRetryChain(t *testing.T) {
 
 func TestRollbackReplayBundleAcceptsOnlyMonotonicSignedPublication(t *testing.T) {
 	committed := "edgegroupbundle_old.p41138.r175"
-	for _, observed := range []string{
-		committed,
-		"edgegroupbundle_old.p41139.r176",
-		"edgegroupbundle_new.p41672.r175",
-		"edgegroupbundle_standby.p41672.r0",
-	} {
+	for _, observed := range []string{committed, "edgegroupbundle_old.p41139.r176", "edgegroupbundle_new.p41672.r175", "edgegroupbundle_standby.p41672.r0"} {
 		testkit.Requiref(t, authorityBundleAtOrAfter(observed, committed), "valid rollback replay bundle %q was rejected", observed)
 	}
 	for _, observed := range []string{
@@ -193,12 +181,10 @@ func TestAuthorityRuntimeRequiresExactWorkerAndFrontIdentity(t *testing.T) {
 	source := strings.Repeat("1", 40)
 	digest := "sha256:" + strings.Repeat("2", 64)
 	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true,
-			ImageID: "ghcr.io/example/edge@" + digest}}}}
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
 	workers := map[string]corev1.Pod{"node-a": worker}
 	cohort := releaseguardian.CandidateWorkerCohort{WorkerSourceSHA: source, WorkerImageDigest: digest}
-	fronts := map[string]observedFront{"node-a": {Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1",
-		WorkerSourceCommit: source, WorkerImageDigest: digest}}
+	fronts := map[string]observedFront{"node-a": {Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1", WorkerSourceCommit: source, WorkerImageDigest: digest}}
 	testkit.Require(t, authorityRuntimeMatches(workers, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "exact current authority runtime was rejected")
 	testkit.Require(t, authorityRuntimeMatches(workers, cohort, nil, releaseguardian.AuthoritySlotA, source, digest, 0, "bundle-a.p8.r1", false), "exact inactive LKG Worker was rejected")
 	oldSource := strings.Repeat("3", 40)
@@ -207,9 +193,7 @@ func TestAuthorityRuntimeRequiresExactWorkerAndFrontIdentity(t *testing.T) {
 	oldWorker.Annotations = map[string]string{"fugue.pro/source-commit": oldSource}
 	oldWorker.Status.ContainerStatuses[0].ImageID = "ghcr.io/example/edge@" + oldDigest
 	testkit.Require(t, !authorityRuntimeMatches(map[string]corev1.Pod{"node-a": oldWorker}, cohort, fronts, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "candidate pointer accepted a compensated LKG Worker runtime")
-	testkit.Require(t, !authorityRuntimeMatches(workers, cohort, map[string]observedFront{"node-a": {
-		Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1", WorkerSourceCommit: oldSource, WorkerImageDigest: oldDigest,
-	}}, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "candidate pointer accepted a compensated LKG Front runtime")
+	testkit.Require(t, !authorityRuntimeMatches(workers, cohort, map[string]observedFront{"node-a": {Generation: 12, ActiveSlot: "a", BundleGeneration: "bundle-a.p8.r1", WorkerSourceCommit: oldSource, WorkerImageDigest: oldDigest}}, releaseguardian.AuthoritySlotA, source, digest, 12, "bundle-a.p8.r1", true), "candidate pointer accepted a compensated LKG Front runtime")
 }
 
 func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
@@ -218,17 +202,14 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("2", 64)
 	bundle := "routes.p39713.r124"
 	worker := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Annotations: map[string]string{"fugue.pro/source-commit": source}},
-		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true,
-			ImageID: "ghcr.io/example/edge@" + digest}}}}
+		Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: "ghcr.io/example/edge@" + digest}}}}
 	workers := map[string]corev1.Pod{"node-a": worker}
 	cohort := releaseguardian.CandidateWorkerCohort{WorkerSourceSHA: source, WorkerImageDigest: digest}
-	fronts := map[string]observedFront{"node-a": {Generation: 79, ActiveSlot: "a", BundleGeneration: bundle,
-		WorkerSourceCommit: source, WorkerImageDigest: digest}}
+	fronts := map[string]observedFront{"node-a": {Generation: 79, ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest}}
 	state := edgegroupfront.ActivationState{Schema: edgegroupfront.ActivationStateSchemaV1, GroupID: group, Generation: 79,
 		ActiveSlot: "a", BundleGeneration: bundle, WorkerSourceCommit: source, WorkerImageDigest: digest,
 		Authority: edgegroupfront.ActivationAuthority, Operation: edgegroupfront.ActivationOperationRollback, RollbackOfGeneration: 78}
-	raw, err := json.Marshal(state)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(state))(t)
 	activator := &frontAuthorityActivator{executor: activationFixtureExecutor{raw: raw}, config: frontAuthorityConfig{GroupID: group, Namespace: "fugue-system"}}
 	testkit.Require(t, activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
 		source, digest, 29, bundle), "production compensation chain 29 -> 79 was rejected")

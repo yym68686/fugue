@@ -131,9 +131,7 @@ func TestPhysicalBarmanDisablePreservesHistoryAndUnrelatedSettings(t *testing.T)
 	testkit.Require(t, !(physicalString(physicalMap(physicalMap(f.base.cluster, "spec"), "storage"), "size") != beforeStorage || physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["target"] != "prefer-standby"), "changed unrelated database settings")
 	_, _, policy, err := loadPhysicalBackup(context.Background(), f.kube, opts)
 	testkit.Requiref(t, !(err != nil || !policy.BarmanDisabled || policy.Enabled), "disable intent is unreadable: %+v %v", policy, err)
-	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err == nil {
-		t.Fatal("retention configure unexpectedly re-enabled Barman")
-	}
+	testkit.WantErr(t, testkit.Err(configurePhysicalBackup(context.Background(), f.kube, opts, 3)), "retention configure unexpectedly re-enabled Barman")
 	writes := len(f.writes)
 	state, err = disablePhysicalBarman(context.Background(), f.kube, opts, false)
 	testkit.Requiref(t, !(err != nil || !state.Completed || len(f.writes) != writes), "disable is not idempotent: %+v %v %v", state, err, f.writes)
@@ -161,9 +159,7 @@ func TestPhysicalBarmanDisableConflictIsResumableWithoutFalseSuccess(t *testing.
 		t.Run(resource, func(t *testing.T) {
 			f, opts := physicalDisableFixture()
 			f.failResource = resource
-			if _, err := disablePhysicalBarman(context.Background(), f.kube, opts, false); err == nil {
-				t.Fatal("conflict reported success")
-			}
+			testkit.WantErr(t, testkit.Err(disablePhysicalBarman(context.Background(), f.kube, opts, false)), "conflict reported success")
 			testkit.Require(t, physicalMap(physicalMap(f.base.cluster, "spec"), "backup")["barmanObjectStore"] != nil, "removed archive after partial shutdown")
 			f.failResource = ""
 			if state, err := disablePhysicalBarman(context.Background(), f.kube, opts, false); err != nil || !state.Completed {

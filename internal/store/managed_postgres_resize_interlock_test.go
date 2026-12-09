@@ -12,15 +12,9 @@ import (
 func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 	t.Parallel()
 	f := newManagedPostgresResizeFixture(t)
-	consumer, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "resize-consumer", "", model.AppSpec{
-		Image:     "ghcr.io/example/consumer:1",
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
+	consumer, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "resize-consumer", "", model.AppSpec{Image: "ghcr.io/example/consumer:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
 	mustNoErr(t, err)
-	if _, err := f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget())); err != nil {
-		t.Fatalf("create active resize: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget()))), "create active resize")
 
 	baselineApp, err := f.store.GetApp(f.app.ID)
 	mustNoErr(t, err)
@@ -34,9 +28,7 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 		{
 			name: "app scale operation",
 			call: func() error {
-				_, err := f.store.CreateOperation(model.Operation{
-					TenantID: f.tenant.ID, Type: model.OperationTypeScale, AppID: f.app.ID, DesiredReplicas: &zero,
-				})
+				_, err := f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, Type: model.OperationTypeScale, AppID: f.app.ID, DesiredReplicas: &zero})
 				return err
 			},
 		},
@@ -91,13 +83,10 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 		})
 	}
 
-	afterApp, err := f.store.GetApp(f.app.ID)
-	mustNoErr(t, err)
-	afterService, err := f.store.GetBackingService(f.service.ID)
-	mustNoErr(t, err)
+	afterApp := testkit.Must(f.store.GetApp(f.app.ID))(t)
+	afterService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec)), "rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v", baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
-	operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-	mustNoErr(t, err)
+	operations := testkit.Must(f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID))(t)
 	testkit.Requiref(t, !(len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize ||
 		!isActiveOperationStatus(operations[0].Status)), "rejected mutations changed active operation set: %+v", operations)
 }
@@ -108,9 +97,7 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 	t.Run("resize first rejects restore without mutating plan", func(t *testing.T) {
 		f := newManagedPostgresResizeFixture(t)
 		plan := seedResizeRestorePlan(t, f)
-		if _, err := f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget())); err != nil {
-			t.Fatalf("create active resize: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget()))), "create active resize")
 		if _, err := f.store.CreateBackupRestoreRun(model.BackupRestoreRun{PlanID: plan.ID}); !errors.Is(err, ErrManagedPostgresRestoreMutationConflict) {
 			t.Fatalf("restore during resize error = %v, want exact mutation conflict", err)
 		}
@@ -151,9 +138,7 @@ func TestBackupRestorePlanTargetScopeCannotBypassAppFence(t *testing.T) {
 	t.Parallel()
 	plan := model.BackupRestorePlan{
 		TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-exact",
-		Target: model.BackupTarget{
-			Type: model.BackupTargetAppDatabase, TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-bypass",
-		},
+		Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-bypass"},
 	}
 	if err := reconcileBackupRestorePlanTargetScope(&plan); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("mismatched restore target app error = %v, want invalid input", err)
@@ -169,9 +154,7 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 		{
 			name: "database backup",
 			prepare: func(t *testing.T, f managedPostgresResizeFixture) (func() error, func() bool) {
-				backend, err := f.store.CreateBackupBackend(model.BackupBackend{
-					Name: "race-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "race", Endpoint: "https://example.invalid",
-				})
+				backend, err := f.store.CreateBackupBackend(model.BackupBackend{Name: "race-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "race", Endpoint: "https://example.invalid"})
 				mustNoErr(t, err)
 				return func() error {
 						_, err := f.store.CreateBackupRun(managedPostgresInterlockBackupRun(f.app, f.service, backend, model.BackupRunTriggerManual))
@@ -241,17 +224,14 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 				testkit.Requiref(t, errors.Is(err, ErrConflict), "unexpected race error: %v", err)
 			}
 			testkit.Requiref(t, succeeded == 1, "race admitted %d successful sides, want exactly one: first=%v second=%v", succeeded, first, second)
-			operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-			mustNoErr(t, err)
+			operations := testkit.Must(f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID))(t)
 			resizeActive := false
 			for _, operation := range operations {
 				if operation.Type == model.OperationTypeDatabaseResize && isActiveOperationStatus(operation.Status) {
 					resizeActive = true
 				}
 			}
-			if resizeActive == dependencyActive() {
-				t.Fatalf("exclusive race invariant violated: resize_active=%t dependency_active=%t", resizeActive, dependencyActive())
-			}
+			testkit.Requiref(t, resizeActive != dependencyActive(), "exclusive race invariant violated: resize_active=%t dependency_active=%t", resizeActive, dependencyActive())
 		})
 	}
 }

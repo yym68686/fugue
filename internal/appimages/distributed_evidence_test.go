@@ -25,10 +25,7 @@ func TestDistributedEvidenceIndexesOnlyAuthorizedApps(t *testing.T) {
 			{AppID: "own", ImageRef: ref, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &stale},
 			{AppID: "foreign", ImageRef: foreignRef, Digest: digest, Status: model.ImageLocationStatusPresent, LastSeenAt: &foreignFresh},
 		},
-		[]model.ImageCacheManifest{{
-			ImageRef: ref, Digest: digest, GraphStatus: "complete", LastSeenAt: manifestTime,
-			ManifestSizeBytes: 10, TotalBlobBytes: 100,
-		}},
+		[]model.ImageCacheManifest{{ImageRef: ref, Digest: digest, GraphStatus: "complete", LastSeenAt: manifestTime, ManifestSizeBytes: 10, TotalBlobBytes: 100}},
 		now.Add(-10*time.Minute),
 	)
 	if got := evidence.ObservedAt(); !got.Equal(fresh) {
@@ -51,11 +48,7 @@ func TestMergeProjectImageMeasurementReasonsIsStableAndUnique(t *testing.T) {
 		[]string{ProjectImageUsageReasonSizeConflict, ProjectImageUsageReasonDigestConflict},
 		[]string{ProjectImageUsageReasonStaleInventory, ProjectImageUsageReasonSizeConflict, ""},
 	)
-	want := []string{
-		ProjectImageUsageReasonDigestConflict,
-		ProjectImageUsageReasonSizeConflict,
-		ProjectImageUsageReasonStaleInventory,
-	}
+	want := []string{ProjectImageUsageReasonDigestConflict, ProjectImageUsageReasonSizeConflict, ProjectImageUsageReasonStaleInventory}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "measurement reasons = %#v, want stable unique order %#v", got, want)
 }
 
@@ -82,14 +75,7 @@ func TestDistributedImageCandidateMeasurementReportsKnownDigestLocationConflict(
 		manifestsByKey[key] = append(manifestsByKey[key], manifest)
 	}
 	evidence := DistributedEvidence{
-		imagesByAppID: map[string][]model.Image{
-			appID: {{
-				AppID:           appID,
-				ImageRef:        imageRef,
-				CanonicalDigest: canonicalDigest,
-				LifecycleState:  model.ImageLifecycleAvailable,
-			}},
-		},
+		imagesByAppID: map[string][]model.Image{appID: {{AppID: appID, ImageRef: imageRef, CanonicalDigest: canonicalDigest, LifecycleState: model.ImageLifecycleAvailable}}},
 		locationsByAppID: map[string][]model.ImageLocation{
 			appID: {
 				{AppID: appID, ImageRef: imageRef, Digest: canonicalDigest, Status: model.ImageLocationStatusPresent},
@@ -149,11 +135,7 @@ func TestDistributedImageCandidateMeasurementIgnoresMismatchedRuntimeGeneration(
 		manifestsByKey:        manifestsByKey,
 		staleManifestsByKey:   map[string][]model.ImageCacheManifest{},
 	}
-	candidate := Candidate{
-		ImageRef:        imageRef,
-		RuntimeImageRef: runtimeRef,
-		Current:         true,
-	}
+	candidate := Candidate{ImageRef: imageRef, RuntimeImageRef: runtimeRef, Current: true}
 
 	measurement := distributedImageCandidateMeasurementFor(model.App{ID: appID}, candidate, evidence)
 	testkit.Requiref(t, !(measurement.digest != sourceDigest || measurement.sizeBytes != 110 || !measurement.hasSize || !measurement.complete), "expected only the source generation's complete measurement, got %#v", measurement)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -28,9 +29,7 @@ func TestNodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate(t *testing.T) {
 		t.Fatalf("retained worker listener = %q, %v", got, err)
 	}
 	j.FixedTransport, j.OverlapPredecessor = true, true
-	if _, err := nodeWorkerLocalCanaryListener(j, worker); err == nil {
-		t.Fatal("accepted a fixed listener as the retained overlap worker")
-	}
+	testkit.WantErr(t, testkit.Err(nodeWorkerLocalCanaryListener(j, worker)), "accepted a fixed listener as the retained overlap worker")
 	worker.target = "192.0.2.7:38443"
 	if got, err := nodeWorkerLocalCanaryListener(j, worker); err != nil || got != "10.0.0.5:38443" {
 		t.Fatalf("isolated retained listener = %q, %v", got, err)
@@ -44,12 +43,8 @@ func TestNodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate(t *testing.T) {
 		}
 	}
 	worker.pod.Status.PodIP, worker.pod.Spec.HostNetwork = "10.0.0.5", true
-	if _, err := nodeWorkerLocalCanaryListener(j, worker); err == nil {
-		t.Fatal("accepted host-network candidate")
-	}
+	testkit.WantErr(t, testkit.Err(nodeWorkerLocalCanaryListener(j, worker)), "accepted host-network candidate")
 	worker.pod.Spec.HostNetwork = false
 	worker.pod.Status.PodIP, worker.pod.Status.HostIP = "fd00::1", "fd00:0:0:0:0:0:1"
-	if _, err := nodeWorkerLocalCanaryListener(j, worker); err == nil {
-		t.Fatal("accepted a differently formatted host address as the isolated listener")
-	}
+	testkit.WantErr(t, testkit.Err(nodeWorkerLocalCanaryListener(j, worker)), "accepted a differently formatted host address as the isolated listener")
 }

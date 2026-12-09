@@ -132,8 +132,7 @@ func newFixture(t *testing.T, dns bool) *fixture {
 	} else {
 		svc.Annotations["transport.fugue.dev/phase"] = "serving"
 	}
-	digest, err := platformconfig.Digest(projection)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(platformconfig.Digest(projection))(t)
 	svc.Annotations["transport.fugue.dev/digest"] = digest
 	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName, UID: "node-uid", ResourceVersion: "14"},
 		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: publicIP}}}}
@@ -215,8 +214,7 @@ func dnsCandidate(now time.Time) evidence.DNSCandidate {
 	id := claims.ConsumerID()
 	return evidence.DNSCandidate{Consumer: model.PlatformConsumerInstance{ConsumerID: id, CredentialID: claims.CredentialID, Component: claims.Component,
 		NodeID: nodeName, ScopeKey: claims.ScopeKey, SupportedKinds: claims.ArtifactKinds, IdentityVerified: true, LastHeartbeatAt: now, ExpectedConsumerSetID: "expected"},
-		Expected: &model.PlatformExpectedConsumerSet{ID: "expected", ArtifactKind: kind, Consumers: []model.PlatformExpectedConsumer{{
-			ConsumerID: id, Component: claims.Component, NodeID: nodeName, ScopeKey: claims.ScopeKey, HeartbeatFreshnessSeconds: 60}}}}
+		Expected: &model.PlatformExpectedConsumerSet{ID: "expected", ArtifactKind: kind, Consumers: []model.PlatformExpectedConsumer{{ConsumerID: id, Component: claims.Component, NodeID: nodeName, ScopeKey: claims.ScopeKey, HeartbeatFreshnessSeconds: 60}}}}
 }
 
 func TestReadDNSRequiresFreshConsumerAndStableServingMetadata(t *testing.T) {

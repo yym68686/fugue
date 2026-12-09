@@ -42,10 +42,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 	}
 	signed := unsigned
 	signed.Signature = signInstallerDiscoveryFixture(t, unsigned, "active", primary)
-	signed.Signatures = []model.BundleSignature{{
-		KeyID: "retiring", Signature: signInstallerDiscoveryFixture(t, unsigned, "retiring", previous),
-		ValidUntil: unsigned.ValidUntil,
-	}}
+	signed.Signatures = []model.BundleSignature{{KeyID: "retiring", Signature: signInstallerDiscoveryFixture(t, unsigned, "retiring", previous), ValidUntil: unsigned.ValidUntil}}
 	tampered := signed
 	tampered.Generation = "tampered"
 	for _, installer := range installers {
@@ -107,11 +104,8 @@ func signInstallerDiscoveryFixture(t *testing.T, b model.DiscoveryBundle, keyID,
 		KeyID         string                              `json:"key_id"`
 		APIEndpoints  []model.DiscoveryEndpoint           `json:"api_endpoints"`
 		Kubernetes    []model.DiscoveryKubernetesEndpoint `json:"kubernetes"`
-	}{
-		b.SchemaVersion, b.Generation, b.GeneratedAt, b.ValidUntil, b.Issuer, keyID, b.APIEndpoints, b.Kubernetes,
-	}
-	data, err := json.Marshal(payload)
-	mustNoErr(t, err)
+	}{b.SchemaVersion, b.Generation, b.GeneratedAt, b.ValidUntil, b.Issuer, keyID, b.APIEndpoints, b.Kubernetes}
+	data := testkit.Must(json.Marshal(payload))(t)
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write(data)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))

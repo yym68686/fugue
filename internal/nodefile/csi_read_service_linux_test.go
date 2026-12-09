@@ -67,19 +67,15 @@ func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 	do := func(req Request, wantPolicyReads, wantSourceReads int) {
 		t.Helper()
 		b := Binding{Target: e.Target, MountID: e.MountID, Request: req}
-		grant, err := SignGrant(private, s.SigningKeyID, s.Identity, b, time.Now().Add(-time.Second), 10*time.Second)
-		testkit.NoErr(t, err)
-		raw, err := json.Marshal(FileEnvelope{Request: req, Grant: grant})
-		testkit.NoErr(t, err)
+		grant := testkit.Must(SignGrant(private, s.SigningKeyID, s.Identity, b, time.Now().Add(-time.Second), 10*time.Second))(t)
+		raw := testkit.Must(json.Marshal(FileEnvelope{Request: req, Grant: grant}))(t)
 		policyReads, sourceReads = 0, 0
 		r := httptest.NewRequest(http.MethodPost, FileRoute, bytes.NewReader(raw))
 		r.Header.Set("Content-Type", "application/json")
 		r.TLS = &tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{peer}, VerifiedChains: [][]*x509.Certificate{{peer}}}
 		w := httptest.NewRecorder()
 		server.Handler.ServeHTTP(w, r)
-		if w.Code != http.StatusForbidden || policyReads != wantPolicyReads || sourceReads != wantSourceReads {
-			t.Fatalf("%s: status=%d policy=%d mount=%d", req.Operation, w.Code, policyReads, sourceReads)
-		}
+		testkit.Requiref(t, !(w.Code != http.StatusForbidden || policyReads != wantPolicyReads || sourceReads != wantSourceReads), "%s: status=%d policy=%d mount=%d", req.Operation, w.Code, policyReads, sourceReads)
 	}
 	do(Request{Operation: Remove, Path: "file"}, 0, 0)
 	do(Request{Operation: List, Path: ".", Options: Options{Depth: 2}}, 0, 0)

@@ -28,11 +28,9 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 		a.Scope = model.PlatformArtifactScope{ScopeType: "global"}
 		a.Status = model.PlatformArtifactStatusValidated
 		a.CreatedAt = at
-		a, err := normalizePlatformArtifactForStore(a)
-		mustNoErr(t, err)
+		a = testkit.Must(normalizePlatformArtifactForStore(a))(t)
 		a.GenerationSequence = 1
-		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		mustNoErr(t, err)
+		a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 		return a
 	}
 	for _, scenario := range []string{"signed", "missing_grant", "foreign_group", "foreign_enrollment", "foreign_creator", "tampered_policy", "recovered"} {
@@ -45,8 +43,7 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 			metadata := map[string]string{platformproducer.DNSPolicyIDMetadata: policy.ID, platformproducer.DNSPolicyDigestMetadata: policy.ContentHash}
 			if scenario == "recovered" {
 				o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Minute), Successes: 3, Admitted: true}
-				raw, err := json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{o}})
-				mustNoErr(t, err)
+				raw := testkit.Must(json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{o}}))(t)
 				metadata[platformproducer.OfflineRecoveryMetadata] = string(raw)
 			}
 			actor := platformproducer.Actor
@@ -78,24 +75,15 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
 	set := expectedConsumerSetFixture(t, 1)
-	created, err := s.CreatePlatformExpectedConsumerSet(set)
-	mustNoErr(t, err)
+	created := testkit.Must(s.CreatePlatformExpectedConsumerSet(set))(t)
 	testkit.Requiref(t, !(created.ScopeKey != "global" || created.Scope.Key != "global" || len(created.Consumers) != 1), "unexpected normalized expected consumer set: %+v", created)
 
 	created.Consumers[0].AcceptedProtocolVersions[0] = "mutated"
-	got, err := s.GetPlatformExpectedConsumerSet(set.ID)
-	mustNoErr(t, err)
-	if got.Consumers[0].AcceptedProtocolVersions[0] != model.PlatformConsumerProtocolVersionV1 {
-		t.Fatalf("stored expected consumer set was mutated through returned data: %+v", got.Consumers[0])
-	}
+	got := testkit.Must(s.GetPlatformExpectedConsumerSet(set.ID))(t)
+	testkit.Requiref(t, got.Consumers[0].AcceptedProtocolVersions[0] == model.PlatformConsumerProtocolVersionV1, "stored expected consumer set was mutated through returned data: %+v", got.Consumers[0])
 
 	reopened := newStoreTestDatabase(t, path)
-	listed, err := reopened.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{
-		ReleaseSetID: set.ReleaseSetID,
-		ArtifactKind: set.ArtifactKind,
-		ScopeKey:     "GLOBAL",
-	})
-	mustNoErr(t, err)
+	listed := testkit.Must(reopened.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: set.ReleaseSetID, ArtifactKind: set.ArtifactKind, ScopeKey: "GLOBAL"}))(t)
 	testkit.Requiref(t, !(len(listed) != 1 || !reflect.DeepEqual(listed[0], got)), "unexpected persisted expected consumer sets: %+v", listed)
 
 	if _, err := reopened.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrConflict) {
@@ -122,7 +110,7 @@ func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
 func expectedConsumerSetFixture(t *testing.T, revision int64) model.PlatformExpectedConsumerSet {
 	t.Helper()
 	preparedAt := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
 		ReleaseSetID:      "release-set-test",
 		ArtifactReleaseID: "artifact-release-test",
 		ArtifactKind:      model.PlatformArtifactKindCaddyRouteConfig,
@@ -131,14 +119,7 @@ func expectedConsumerSetFixture(t *testing.T, revision int64) model.PlatformExpe
 		Generation:        "generation-test",
 		Revision:          revision,
 		PreparedAt:        preparedAt.Add(time.Duration(revision-1) * time.Minute),
-		Topology: platformcontrol.ExpectedConsumerTopology{
-			EdgeNodes: []model.EdgeNode{{
-				ID:          "edge-test",
-				EdgeGroupID: "edge-group-test",
-				Country:     "US",
-			}},
-		},
-	})
-	mustNoErr(t, err)
+		Topology:          platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-test", EdgeGroupID: "edge-group-test", Country: "US"}}},
+	}))(t)
 	return set
 }

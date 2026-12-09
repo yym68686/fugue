@@ -16,8 +16,7 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	s.Bundle.Prepared.ConfigSHA, s.Bundle.Prepared.PlanDigest = s.Record.ConfigSHA, testDigest
 	store := &fakeStore{snapshot: s}
 	exec := &fakeExecutor{rollout: &ExecutionReceipt{Status: "failed-no-write", Reason: "inactive-worker-before-write", RecordDigest: s.Record.RecordDigest, ReceiptDigest: testDigest, WorkerDrainPlanDigest: testDigest}}
-	c, err := NewController(ModeWrite, store, exec)
-	mustNoErr(t, err)
+	c := testkit.Must(NewController(ModeWrite, store, exec))(t)
 	c.now = func() time.Time { return now }
 	mustNoErr(t, c.Reconcile(context.Background(), s.Key))
 	wait := store.status
@@ -25,8 +24,7 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	testkit.Requiref(t, !(!WaitingForWorkerDrain(s) || store.status.State != StateRolloutPending || exec.rollouts != 1 || exec.rollbacks != 0), "wait=%+v", wait)
 	store.snapshot = s
 	// A new controller process must recover the wait from stored state.
-	c, err = NewController(ModeWrite, store, exec)
-	mustNoErr(t, err)
+	c = testkit.Must(NewController(ModeWrite, store, exec))(t)
 	c.now = func() time.Time { return now }
 	if err := c.Reconcile(context.Background(), s.Key); err != nil || exec.rollouts != 1 {
 		t.Fatalf("extra rollout before readiness interval, %v", err)

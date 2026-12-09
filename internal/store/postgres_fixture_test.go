@@ -25,8 +25,6 @@ func newStoreTestDatabase(t testing.TB, fixture string) *Store {
 	} else {
 		s.ConfigureDataBlobDir(filepath.Join(filepath.Dir(fixture), "data-blobs"))
 	}
-	if err := s.Init(); err != nil {
-		t.Fatal("init isolated PostgreSQL store: ", err)
-	}
+	testkit.NoErr(t, s.Init(), "init isolated PostgreSQL store")
 	return s
 }

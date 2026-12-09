@@ -15,10 +15,7 @@ func TestCanarySmallSampleRemainsInconclusiveUnlessAbsoluteGateFails(t *testing.
 		if hardFailure {
 			candidate["error_5xx_rate"] = 1.0 / 3
 		}
-		svc := &Service{releaseGateMetricsQuerier: releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
-			"candidate": candidate,
-			"stable":    {"request_count": 200, "status_2xx_rate": .85, "has_status_class_counts": true},
-		}}}
+		svc := &Service{releaseGateMetricsQuerier: releaseMetricsByIDQuerier{metrics: map[string]map[string]any{"candidate": candidate, "stable": {"request_count": 200, "status_2xx_rate": .85, "has_status_class_counts": true}}}}
 		state := &safeRolloutState{Candidate: model.AppRelease{ID: "candidate"}, StableRelease: model.AppRelease{ID: "stable"}}
 		gate := svc.evaluateSafeRolloutCandidateCanaryGate(context.Background(), state, policy)
 		testkit.Requiref(t, !(gate.Status != model.AppReleaseGateStatusFail || safeRolloutCanaryGateOnlySampleDeficit(gate, policy) == hardFailure), "hardFailure=%v: wrong canary classification: %+v", hardFailure, gate)

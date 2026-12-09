@@ -58,10 +58,7 @@ PY
 	scriptPath := filepath.Join(tmpDir, "node-updater-localpv-decision-test.sh")
 	testkit.NoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700), "write LocalPV decision harness")
 	cmd := exec.Command("bash", scriptPath)
-	cmd.Env = append(os.Environ(),
-		"TEST_INVENTORY_PATH="+inventoryPath,
-		"TEST_DECISION_PATH="+decisionPath,
-	)
+	cmd.Env = append(os.Environ(), "TEST_INVENTORY_PATH="+inventoryPath, "TEST_DECISION_PATH="+decisionPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("LocalPV decision harness failed: %v\n%s", err, output)
 	}

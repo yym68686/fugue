@@ -74,9 +74,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 	}
 	// Both changes happen after the only startup reconciliation, while LISTEN
 	// remains unavailable. No notification or leader restart can hide the gap.
-	if _, err := state.SyncManagedOwnedClusterRuntimeStatuses(map[string]bool{source.ClusterNodeName: false, target.ClusterNodeName: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.SyncManagedOwnedClusterRuntimeStatuses(map[string]bool{source.ClusterNodeName: false, target.ClusterNodeName: true})))
 	updater, _, err := state.EnrollNodeUpdater(key, "updater-"+suffix, "https://updater.example.test", nil, "updater-"+suffix, "updater-"+suffix, "v1", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeUpgradeUpdater})
 	mustNoErr(t, err)
 	failovers, upgrades := 0, 0
@@ -84,8 +82,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 	for time.Now().Before(deadline) {
 		failovers, upgrades = 0, 0
 		activeFailovers := 0
-		ops, err := state.ListOperations(tenant.ID, false)
-		mustNoErr(t, err)
+		ops := testkit.Must(state.ListOperations(tenant.ID, false))(t)
 		for _, op := range ops {
 			if op.AppID == app.ID && op.Type == model.OperationTypeFailover && op.TargetRuntimeID == target.ID {
 				failovers++
@@ -94,8 +91,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 				}
 			}
 		}
-		tasks, err := state.ListNodeUpdateTasks(tenant.ID, false, updater.ID, model.NodeUpdateTaskStatusPending)
-		mustNoErr(t, err)
+		tasks := testkit.Must(state.ListNodeUpdateTasks(tenant.ID, false, updater.ID, model.NodeUpdateTaskStatusPending))(t)
 		for _, task := range tasks {
 			if task.Type == model.NodeUpdateTaskTypeUpgradeUpdater && task.Payload["target_version"] == model.NodeUpdaterCurrentVersion {
 				upgrades++

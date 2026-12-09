@@ -28,10 +28,7 @@ func TestRecentOOMEvidenceKeepsExistingKeys(t *testing.T) {
 
 func TestSweepReleasesFailedClaimsAndClosesEachObserver(t *testing.T) {
 	var service Service
-	app := model.App{ID: "app", TenantID: "tenant", BackingServices: []model.BackingService{{
-		ID: "db", OwnerAppID: "app", Type: model.BackingServiceTypePostgres,
-		Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}},
-	}}}
+	app := model.App{ID: "app", TenantID: "tenant", BackingServices: []model.BackingService{{ID: "db", OwnerAppID: "app", Type: model.BackingServiceTypePostgres, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{}}}}}
 	opened, closed, attempts := 0, 0, 0
 	seen := time.Now().UTC()
 	ports := SweepPorts{

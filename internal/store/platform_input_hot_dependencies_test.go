@@ -25,8 +25,7 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 		raw, err := json.Marshal(policy)
 		var content map[string]any
 		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)
-		scope, err := platformproducer.PolicyScopeForTarget(policy.TargetScope)
-		mustNoErr(t, err)
+		scope := testkit.Must(platformproducer.PolicyScopeForTarget(policy.TargetScope))(t)
 		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: policy.Generation, Content: content}, "typed-producer-source", 1)
 	}
@@ -52,9 +51,7 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 	node, err = compilerInputArtifactHotNode(makeArtifact(static))
 	testkit.Require(t, !(err != nil || len(node.References) != 1 || node.References[0].ID != static.StaticIntentArtifactID), "optional absent projection hid valid static source", node, err)
 	p.DNSSource.ProducerPolicy.ContentHash = "invalid"
-	if _, err := compilerInputArtifactHotNode(makeArtifact(p)); err == nil {
-		t.Fatal("malformed nested source was ignored")
-	}
+	testkit.WantErr(t, testkit.Err(compilerInputArtifactHotNode(makeArtifact(p))), "malformed nested source was ignored")
 }
 
 func TestCompilerInputHotDependenciesRetainDNSPublicationAndProducerAncestors(t *testing.T) {
@@ -92,10 +89,7 @@ func TestCompilerInputHotDependenciesRetainDNSPublicationAndProducerAncestors(t 
 
 func TestCompilerInputHotTaskReferencesInspectNestedActivitiesAndRefuseInvalidReferences(t *testing.T) {
 	input := "sha256:" + strings.Repeat("d", 64)
-	refs, err := compilerInputHotTaskReferences(map[string]any{"nested": []any{
-		map[string]any{"artifact_id": "artifact-neutral"},
-		map[string]any{"deeper": map[string]any{"input_snapshot_digest": input}},
-	}})
+	refs, err := compilerInputHotTaskReferences(map[string]any{"nested": []any{map[string]any{"artifact_id": "artifact-neutral"}, map[string]any{"deeper": map[string]any{"input_snapshot_digest": input}}}})
 	testkit.Require(t, !(err != nil || len(refs) != 2), "nested task dependencies disappeared", refs, err)
 	want := map[inputarchive.HotReference]bool{{Kind: "artifact", ID: "artifact-neutral"}: true, {Kind: "input", ID: input}: true}
 	got := map[inputarchive.HotReference]bool{}
@@ -108,17 +102,13 @@ func TestCompilerInputHotTaskReferencesInspectNestedActivitiesAndRefuseInvalidRe
 		map[string]any{"input_snapshot_digest": "generation-is-not-a-digest"},
 		map[string]any{"release_id": strings.Repeat("x", 513)},
 	} {
-		if _, err := compilerInputHotTaskReferences(payload); err == nil {
-			t.Fatal("uninterpretable reference was silently omitted", payload)
-		}
+		testkit.WantErr(t, testkit.Err(compilerInputHotTaskReferences(payload)), "uninterpretable reference was silently omitted", payload)
 	}
 	var deep any = map[string]any{"artifact_id": "artifact-neutral"}
 	for i := 0; i < 33; i++ {
 		deep = []any{deep}
 	}
-	if _, err := compilerInputHotTaskReferences(deep); err == nil {
-		t.Fatal("excessive payload depth was treated as a complete scan")
-	}
+	testkit.WantErr(t, testkit.Err(compilerInputHotTaskReferences(deep)), "excessive payload depth was treated as a complete scan")
 }
 
 func TestCompilerInputHotDependenciesBindCompositionAndRejectConflictingLineage(t *testing.T) {
@@ -129,19 +119,13 @@ func TestCompilerInputHotDependenciesBindCompositionAndRejectConflictingLineage(
 	node, err := compilerInputArtifactHotNode(artifact)
 	testkit.Require(t, !(err != nil || len(node.References) != 3), "release composition/input edges missing", node, err)
 	artifact.Content["lineage"] = platformconfig.Lineage{InputSnapshotDigest: "sha256:" + strings.Repeat("c", 64)}
-	if _, err = compilerInputArtifactHotNode(artifact); err == nil {
-		t.Fatal("conflicting content/metadata lineage accepted")
-	}
+	testkit.WantErr(t, testkit.Err(compilerInputArtifactHotNode(artifact)), "conflicting content/metadata lineage accepted")
 	artifact.Content["lineage"] = nil
-	if _, err = compilerInputArtifactHotNode(artifact); err == nil {
-		t.Fatal("explicit null lineage treated as no lineage")
-	}
+	testkit.WantErr(t, testkit.Err(compilerInputArtifactHotNode(artifact)), "explicit null lineage treated as no lineage")
 	delete(artifact.Content, "lineage")
 	for _, children := range []any{nil, []string{}, []string{"child", "child"}, []string{artifact.ID}, []any{5}, strings.Repeat("x", 100)} {
 		artifact.Content["artifact_ids"] = children
-		if _, err = compilerInputArtifactHotNode(artifact); err == nil {
-			t.Fatal("invalid composition accepted", children)
-		}
+		testkit.WantErr(t, testkit.Err(compilerInputArtifactHotNode(artifact)), "invalid composition accepted", children)
 	}
 }
 
@@ -169,23 +153,18 @@ func TestCompilerInputHotRetentionKeepsExactCompilerSources(t *testing.T) {
 	for _, compact := range []bool{false, true} {
 		compiled := compilerInputHotLineageFixture(t, compact)
 		for _, artifact := range []model.PlatformArtifact{compiled.ReleaseArtifact, compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-			node, err := compilerInputArtifactHotNode(artifact)
-			mustNoErr(t, err)
+			node := testkit.Must(compilerInputArtifactHotNode(artifact))(t)
 			for _, source := range []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact} {
-				want := inputarchive.HotReference{Kind: "generation", ID: source.Generation,
-					ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
+				want := inputarchive.HotReference{Kind: "generation", ID: source.Generation, ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
 				found := false
 				for _, ref := range node.References {
 					found = found || ref == want
 				}
-				if !found {
-					t.Fatal("retention lost the exact original source", compact, artifact.ArtifactKind, want)
-				}
+				testkit.Require(t, found, "retention lost the exact original source", compact, artifact.ArtifactKind, want)
 			}
 			// Operational admission keeps its established dependency contract;
 			// historical provenance is not a new serving dependency.
-			runtime, err := compilerInputArtifactRuntimeNode(artifact)
-			mustNoErr(t, err)
+			runtime := testkit.Must(compilerInputArtifactRuntimeNode(artifact))(t)
 			for _, ref := range runtime.References {
 				testkit.Require(t, !(ref.Kind == "generation" && ref.ArtifactKind == model.PlatformArtifactKindPlatformIntent), "retained source became an operational dependency")
 			}
@@ -210,8 +189,6 @@ func TestCompilerInputHotRetentionRefusesIncompleteOrChangedCompilerSources(t *t
 		var artifact model.PlatformArtifact
 		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &artifact) != nil), "fixture copy failed")
 		change(&artifact)
-		if _, err := compilerInputArtifactHotNode(artifact); err == nil {
-			t.Fatal("incomplete or changed compiler source was treated as a complete graph")
-		}
+		testkit.WantErr(t, testkit.Err(compilerInputArtifactHotNode(artifact)), "incomplete or changed compiler source was treated as a complete graph")
 	}
 }

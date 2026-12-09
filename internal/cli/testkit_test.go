@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fugue/internal/testkit"
 	"testing"
 )
 
@@ -22,7 +23,5 @@ func runCLICapture(args ...string) (string, string, error) {
 
 func mustNoErr(t testing.TB, err error) {
 	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 }

@@ -11,14 +11,7 @@ import (
 
 func TestGitCloneArgsIncludesRecursiveSubmodules(t *testing.T) {
 	got := gitCloneArgs("https://github.com/yym68686/Cerebr", "/tmp/repo", "")
-	want := []string{
-		"clone",
-		"--depth", "1",
-		"--recurse-submodules",
-		"--shallow-submodules",
-		"https://github.com/yym68686/Cerebr",
-		"/tmp/repo",
-	}
+	want := []string{"clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", "https://github.com/yym68686/Cerebr", "/tmp/repo"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
 }
 
@@ -41,8 +34,7 @@ func TestDetectDockerBuildInputs(t *testing.T) {
 	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "deploy"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "deploy", "Dockerfile.api"), []byte("FROM scratch\n"), 0o644))
 
-	dockerfilePath, contextDir, err := detectDockerBuildInputs(repoDir, "deploy/Dockerfile.api", ".")
-	mustNoErr(t, err)
+	dockerfilePath, contextDir := testkit.Must2(detectDockerBuildInputs(repoDir, "deploy/Dockerfile.api", "."))(t)
 	testkit.Requiref(t, dockerfilePath == "deploy/Dockerfile.api", "unexpected dockerfile path: %s", dockerfilePath)
 	testkit.Requiref(t, contextDir == ".", "unexpected context dir: %s", contextDir)
 }
@@ -50,11 +42,7 @@ func TestDetectDockerBuildInputs(t *testing.T) {
 func TestDefaultImportedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 	t.Parallel()
 
-	got := defaultImportedImageRef("registry.push.example", "fugue-apps", clonedGitHubRepo{
-		RepoOwner: "Example",
-		RepoName:  "Demo",
-		CommitSHA: "abcdef1234567890",
-	}, "", nil)
+	got := defaultImportedImageRef("registry.push.example", "fugue-apps", clonedGitHubRepo{RepoOwner: "Example", RepoName: "Demo", CommitSHA: "abcdef1234567890"}, "", nil)
 	want := "registry.push.example/fugue-apps/example-demo:git-abcdef123456"
 	testkit.Requiref(t, got == want, "unexpected imported image ref:\nwant: %s\ngot:  %s", want, got)
 }
@@ -72,11 +60,7 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 
 	labelsA := map[string]string{"fugue.pro/operation-id": "op_1784803448_7194c4c59000"}
 	labelsB := map[string]string{"fugue.pro/operation-id": "op_1784803917_1778733cf6fd"}
-	repo := clonedGitHubRepo{
-		RepoOwner: "Example",
-		RepoName:  "Demo",
-		CommitSHA: "abcdef1234567890",
-	}
+	repo := clonedGitHubRepo{RepoOwner: "Example", RepoName: "Demo", CommitSHA: "abcdef1234567890"}
 
 	githubA := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA)
 	githubB := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsB)
@@ -99,9 +83,7 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) {
 	t.Parallel()
 
-	tag := operationScopedBuildTag("git-abcdef123456", map[string]string{
-		builderOperationIDLabel: strings.Repeat("invalid/operation/", 32),
-	})
+	tag := operationScopedBuildTag("git-abcdef123456", map[string]string{builderOperationIDLabel: strings.Repeat("invalid/operation/", 32)})
 	testkit.Requiref(t, len(tag) <= maximumImageTagLength, "operation-scoped tag length = %d, want <= %d: %q", len(tag), maximumImageTagLength, tag)
 	testkit.Requiref(t, validImageTag(tag), "operation-scoped fallback tag is invalid: %q", tag)
 }
@@ -168,15 +150,14 @@ func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.
 func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T) {
 	t.Parallel()
 
-	jobObject, err := buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
+	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
 		RepoURL:         "https://github.com/yym68686/sample-api-web",
 		Branch:          "main",
 		CommitSHA:       "2251810595260b7ffbdbb1e45bbc875cb13ff631",
 		DockerfilePath:  "apps/api/Dockerfile",
 		BuildContextDir: "apps/api",
 		ImageRef:        "10.128.0.2:30500/fugue-apps/yym68686-sample-api-web-api:git-225181059526",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	spec := jobObject["spec"].(map[string]any)
 	template := spec["template"].(map[string]any)

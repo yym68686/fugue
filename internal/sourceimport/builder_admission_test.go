@@ -132,9 +132,7 @@ func TestPlacementWaitIsBoundedAndDoesNotRestartJobRetry(t *testing.T) {
 	started := time.Now()
 	_, _, err := s.reservePlacement(admissionTestContext(), "build-a")
 	var placement *builderPlacementError
-	if !errors.As(err, &placement) || errors.Is(err, context.DeadlineExceeded) || reads.Load() < 2 || time.Since(started) < s.selectionTimeout || time.Since(started) > time.Second {
-		t.Fatalf("unbounded or premature wait: %v reads=%d", err, reads.Load())
-	}
+	testkit.Requiref(t, !(!errors.As(err, &placement) || errors.Is(err, context.DeadlineExceeded) || reads.Load() < 2 || time.Since(started) < s.selectionTimeout || time.Since(started) > time.Second), "unbounded or premature wait: %v reads=%d", err, reads.Load())
 	if retry, _ := shouldRetryBuilderJobFailure(err); retry {
 		t.Fatal("exhausted selection window must not restart a job attempt")
 	}
@@ -145,9 +143,7 @@ func TestPlacementPolicyCeilingRefusalDoesNotWaitOrReadNodes(t *testing.T) {
 	ctx := WithBuilderOOMGuard(context.Background(), func(context.Context, string) (int64, error) { return 16 << 30, nil }, nil)
 	_, _, err := s.reservePlacement(ctx, "build-a")
 	var admission *BuilderMemoryAdmissionError
-	if !errors.As(err, &admission) || reads.Load() != 0 {
-		t.Fatalf("policy refusal must remain terminal: %v reads=%d", err, reads.Load())
-	}
+	testkit.Requiref(t, !(!errors.As(err, &admission) || reads.Load() != 0), "policy refusal must remain terminal: %v reads=%d", err, reads.Load())
 }
 
 func TestPlacementRechecksOOMHistoryBeforeReservation(t *testing.T) {
@@ -163,7 +159,5 @@ func TestPlacementRechecksOOMHistoryBeforeReservation(t *testing.T) {
 	}, nil)
 	_, reservation, err := s.reservePlacement(ctx, "build-a")
 	var placement *builderPlacementError
-	if reservation != "" || !errors.As(err, &placement) || historyReads.Load() < 3 || placement.Inspection.Demand.MemoryBytes <= 6<<30 {
-		t.Fatalf("admitted stale OOM floor: reservation=%s reads=%d err=%v", reservation, historyReads.Load(), err)
-	}
+	testkit.Requiref(t, !(reservation != "" || !errors.As(err, &placement) || historyReads.Load() < 3 || placement.Inspection.Demand.MemoryBytes <= 6<<30), "admitted stale OOM floor: reservation=%s reads=%d err=%v", reservation, historyReads.Load(), err)
 }

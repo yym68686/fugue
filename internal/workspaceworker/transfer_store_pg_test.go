@@ -32,9 +32,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	defer cancel()
 	exec := func(stmt string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, stmt, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, stmt, args...)))
 	}
 	// Strip only the new scope from the isolated clone and rehearse upgrading
 	// the old queue installation as well as reapplying the additive migration.
@@ -103,14 +101,10 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	})
 	// Keep the role switched on the sole pooled session. The watchdog ping
 	// and all worker operations below use that same connection.
-	if _, err := worker.ExecContext(ctx, "SET ROLE "+role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(worker.ExecContext(ctx, "SET ROLE "+role)))
 	denied := func(stmt string) {
 		t.Helper()
-		if _, err := worker.ExecContext(ctx, stmt); err == nil {
-			t.Fatal("restricted worker unexpectedly executed " + stmt)
-		}
+		testkit.WantErr(t, testkit.Err(worker.ExecContext(ctx, stmt)), "restricted worker unexpectedly executed "+stmt)
 	}
 	denied("SELECT fugue_workspace_transfer_expiry.list_v1(NULL,NULL,NULL)")
 	exec("GRANT USAGE ON SCHEMA fugue_workspace_maintenance,fugue_workspace_transfer_expiry,fugue_workspace_upload_origin TO " + role)
@@ -129,9 +123,8 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 
 	readTransfer := func() (state, code string, handles int) {
 		t.Helper()
-		err := admin.QueryRowContext(ctx, `SELECT status,error_code,jsonb_array_length(plan_blobs_json)
-			FROM public.fugue_data_transfers WHERE id=$1`, item).Scan(&state, &code, &handles)
-		testkit.NoErr(t, err)
+		testkit.NoErr(t, admin.QueryRowContext(ctx, `SELECT status,error_code,jsonb_array_length(plan_blobs_json)
+			FROM public.fugue_data_transfers WHERE id=$1`, item).Scan(&state, &code, &handles))
 		return
 	}
 	run := func(want error, callback RunTransferExpiry) {
@@ -174,9 +167,7 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 		tx, err := admin.BeginTx(ctx, nil)
 		testkit.NoErr(t, err)
 		defer tx.Rollback()
-		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('fugue-data-references-v1',0))`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('fugue-data-references-v1',0))`)))
 		if _, err = store.PrepareIdleTransfer(ctx, claim, list[0]); !errors.Is(err, ErrIncomplete) {
 			t.Fatalf("busy reference fence returned %v", err)
 		}

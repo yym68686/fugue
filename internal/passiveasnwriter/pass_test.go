@@ -69,8 +69,7 @@ func TestRunPassDoesNotReadBackendsOrWriteWithoutWorkerOwnershipAndMapping(t *te
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			// The zero test ports panic if any backend or writer is called.
-			got, err := RunPass(t.Context(), time.Now(), passTestInputs{value: observationstorage.PassiveASNInputs{Owner: test.owner},
-				ready: test.ready, err: test.inputErr}, passTestBackends{}, passTestCommitter(nil), nil)
+			got, err := RunPass(t.Context(), time.Now(), passTestInputs{value: observationstorage.PassiveASNInputs{Owner: test.owner}, ready: test.ready, err: test.inputErr}, passTestBackends{}, passTestCommitter(nil), nil)
 			testkit.Requiref(t, !(got != test.want || !errors.Is(err, test.inputErr)), "RunPass = %q, %v; want %q, %v", got, err, test.want, test.inputErr)
 		})
 	}
@@ -81,8 +80,7 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 	cutoff := at.Truncate(edgequality.PassiveASNInterval)
 	closed, open := passiveASNFixtureSample(cutoff.Add(-time.Minute)), passiveASNFixtureSample(cutoff)
 	node := func(id, address string, healthy bool) evidence.RouteNode {
-		return evidence.RouteNode{ID: id, GroupID: "group-" + id, IPv4: address, Healthy: healthy,
-			LastSeenAt: &at, RouteBundleVersion: "bundle"}
+		return evidence.RouteNode{ID: id, GroupID: "group-" + id, IPv4: address, Healthy: healthy, LastSeenAt: &at, RouteBundleVersion: "bundle"}
 	}
 	policy := func(id string) platformconfig.DNSClientPolicy {
 		return platformconfig.DNSClientPolicy{NodeID: id, Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}
@@ -93,16 +91,14 @@ func TestRunPassCommitsClosedSamplesAndCarriesOnlyCurrentDNSIdentity(t *testing.
 	proof := checkpoint.DNSProof{Process: "old", PodUID: "pod", ScopeKey: "scope", Publication: dnsserver.DNSDecisionPublication{ArtifactID: "artifact"}}
 	verified := proof
 	verified.Verified = true
-	previous, err := json.Marshal(checkpoint.State{ObservedAt: at.Add(-time.Minute), DNSProofs: map[string]checkpoint.DNSProof{
-		"dns-a": verified, "dns-b": verified, "dns-c": verified}})
+	previous, err := json.Marshal(checkpoint.State{ObservedAt: at.Add(-time.Minute), DNSProofs: map[string]checkpoint.DNSProof{"dns-a": verified, "dns-b": verified, "dns-c": verified}})
 	testkit.NoErr(t, err)
 	backends := passTestBackends{
 		front: func(n model.EdgeNode) (backendreader.FrontResult, error) {
 			if n.ID != "edge-a" {
 				return backendreader.FrontResult{}, errors.New("front unavailable")
 			}
-			return backendreader.FrontResult{Identity: edgequality.PassiveFrontIdentity{Backend: *closed.ClientNetwork.Backend,
-				ProcessStartedAt: at.Add(-time.Hour), IPv4: n.PublicIPv4}, Status: "ready", Stats: &frontnetwork.PassiveStats{},
+			return backendreader.FrontResult{Identity: edgequality.PassiveFrontIdentity{Backend: *closed.ClientNetwork.Backend, ProcessStartedAt: at.Add(-time.Hour), IPv4: n.PublicIPv4}, Status: "ready", Stats: &frontnetwork.PassiveStats{},
 				Samples: []model.EdgeNetworkSample{closed, open}}, nil
 		},
 		dns: func(node string, atRead time.Time) (backendproof.DNSObservation, error) {

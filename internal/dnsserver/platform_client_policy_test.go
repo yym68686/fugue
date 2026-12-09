@@ -58,8 +58,7 @@ func TestDNSClientPacketHintsUseSignedPolicy(t *testing.T) {
 	client := platformconfig.DNSClientPolicy{NodeID: view.NodeID, Rules: rules}
 	c := dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest", Content: map[string]any{"query_views": []platformconfig.DNSQueryView{view}, "readiness_plan": plan, "policy": platformconfig.PolicySnapshot{DNSReadiness: &policy, DNSClientPolicies: []platformconfig.DNSClientPolicy{client}}}}}
 	readiness := dnsReadinessReceipt{ArtifactID: "artifact", ArtifactDigest: "digest", ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: facts}
-	receipt, err := service.evaluatePlatformDNSQueries(c, a, &readiness)
-	mustNoErr(t, err)
+	receipt := testkit.Must(service.evaluatePlatformDNSQueries(c, a, &readiness))(t)
 	digest, _ := platformconfig.Digest(client)
 	testkit.Require(t, !(receipt.Status.ClientPolicyDigest != digest || receipt.Status.ClientPolicyRules != len(rules) || receipt.Status.Serving), "client policy receipt incorrect")
 }

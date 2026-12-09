@@ -15,7 +15,7 @@ func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
 	t.Parallel()
 
 	stateStore, server, apiKey, app := setupSearchTestServer(t)
-	domain, err := stateStore.PutAppDomain(model.AppDomain{
+	domain := testkit.Must(stateStore.PutAppDomain(model.AppDomain{
 		AppID:       app.ID,
 		TenantID:    app.TenantID,
 		Hostname:    "sample-api.example.com",
@@ -23,26 +23,19 @@ func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
 		DNSStatus:   model.AppDomainDNSStatusReady,
 		TLSStatus:   model.AppDomainTLSStatusReady,
 		RouteTarget: "sample-api-web-api.apps.example.com",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/search?q=sample-api&limit=20", apiKey, nil, http.StatusOK)
 
 	var response model.SearchResponse
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-	if !searchResponseHas(response, "project", "sample-api-web") {
-		t.Fatalf("expected project match in %+v", response.Results)
-	}
+	testkit.Requiref(t, searchResponseHas(response, "project", "sample-api-web"), "expected project match in %+v", response.Results)
 	appResult, ok := searchResponseFind(response, "app", app.ID)
-	if !ok {
-		t.Fatalf("expected app match in %+v", response.Results)
-	}
+	testkit.Requiref(t, ok, "expected app match in %+v", response.Results)
 	if want := appInternalURL(app); appResult.InternalURL != want {
 		t.Fatalf("expected app internal_url %q, got %q", want, appResult.InternalURL)
 	}
-	if !searchResponseHas(response, "domain", domain.Hostname) {
-		t.Fatalf("expected domain match in %+v", response.Results)
-	}
+	testkit.Requiref(t, searchResponseHas(response, "domain", domain.Hostname), "expected domain match in %+v", response.Results)
 }
 
 func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
@@ -50,23 +43,11 @@ func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
 
 	stateStore, server, apiKey, app := setupSearchTestServer(t)
 	_, platformKey := mustCreateAPIKey(t, stateStore, app.TenantID, "platform-admin", []string{"platform.admin"})
-	if _, err := stateStore.CreateApp(app.TenantID, app.ProjectID, "billing-worker", "", model.AppSpec{
-		Image:    "ghcr.io/example/billing-worker:latest",
-		Ports:    []int{8080},
-		Replicas: 1,
-	}); err != nil {
-		t.Fatalf("create extra app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateApp(app.TenantID, app.ProjectID, "billing-worker", "", model.AppSpec{Image: "ghcr.io/example/billing-worker:latest", Ports: []int{8080}, Replicas: 1})), "create extra app")
 	otherTenant := mustCreateTenant(t, stateStore, "Other Discovery Tenant")
 	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "sample-api-web", "")
 	raiseManagedTestCap(t, stateStore, otherTenant.ID)
-	if _, err := stateStore.CreateApp(otherTenant.ID, otherProject.ID, "sample-api-web-api", "", model.AppSpec{
-		Image:    "ghcr.io/example/sample-api-web-api:latest",
-		Ports:    []int{8080},
-		Replicas: 1,
-	}); err != nil {
-		t.Fatalf("create other app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateApp(otherTenant.ID, otherProject.ID, "sample-api-web-api", "", model.AppSpec{Image: "ghcr.io/example/sample-api-web-api:latest", Ports: []int{8080}, Replicas: 1})), "create other app")
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?tenant_id="+app.TenantID+"&project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", platformKey, nil, http.StatusOK)
 	var response struct {
@@ -86,12 +67,7 @@ func setupSearchTestServer(t *testing.T) (*store.Store, *Server, string, model.A
 	project := mustCreateProject(t, stateStore, tenant.ID, "sample-api-web", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "viewer", []string{"app.read"})
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "sample-api-web-api", "", model.AppSpec{
-		Image:    "ghcr.io/example/sample-api-web-api:latest",
-		Ports:    []int{8080},
-		Replicas: 1,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "sample-api-web-api", "", model.AppSpec{Image: "ghcr.io/example/sample-api-web-api:latest", Ports: []int{8080}, Replicas: 1}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, apiKey, app
 }

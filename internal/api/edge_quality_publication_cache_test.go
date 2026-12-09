@@ -46,35 +46,28 @@ func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 				"uid":             string(types.UID("ma-uid-1")),
 				"resourceVersion": "10",
 			},
-			"spec": map[string]any{
-				"appId": "app_sample_1",
-			},
+			"spec": map[string]any{"appId": "app_sample_1"},
 		},
 	}
-	first, err := inf.decodeManagedAppCached(obj)
-	mustNoErr(t, err)
+	first := testkit.Must(inf.decodeManagedAppCached(obj))(t)
 	testkit.Requiref(t, !(first.Spec.AppID != "app_sample_1" || first.Metadata.ResourceVersion != "10"), "unexpected first decode: %+v", first)
 
 	// Same UID and ResourceVersion hits cache.
-	second, err := inf.decodeManagedAppCached(obj)
-	mustNoErr(t, err)
+	second := testkit.Must(inf.decodeManagedAppCached(obj))(t)
 	testkit.Requiref(t, second.Metadata.ResourceVersion == "10", "unexpected cached decode: %+v", second)
 
 	// Bumping ResourceVersion invalidates cache and decodes new content.
 	obj.SetResourceVersion("11")
 	obj.Object["spec"].(map[string]any)["appId"] = "app_sample_2"
-	third, err := inf.decodeManagedAppCached(obj)
-	mustNoErr(t, err)
+	third := testkit.Must(inf.decodeManagedAppCached(obj))(t)
 	testkit.Requiref(t, !(third.Spec.AppID != "app_sample_2" || third.Metadata.ResourceVersion != "11"), "expected refreshed decode, got %+v", third)
 }
 
 func TestPrewarmVerifiedPhysicalSelectionAndHistoryMeta(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	now := receipt.Snapshot.CapturedAt
-	selection, deadline, err := compileBoundPhysicalQualitySelectionWithDeadline(receipt, now)
-	mustNoErr(t, err)
-	raw, err := marshalCanonicalPhysicalEvidence(receipt)
-	mustNoErr(t, err)
+	selection, deadline := testkit.Must2(compileBoundPhysicalQualitySelectionWithDeadline(receipt, now))(t)
+	raw := testkit.Must(marshalCanonicalPhysicalEvidence(receipt))(t)
 	prewarmVerifiedPhysicalSelection(raw, receipt, selection, deadline, now)
 	entry, hit := lookupVerifiedPhysicalSelection(raw, now)
 	testkit.Require(t, hit, "expected prewarmed verified physical selection cache hit")

@@ -23,14 +23,13 @@ func TestRichTextRequiresExperimentFlag(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--interactive", "always",
 		"--color", "never",
 		"app", "status", "demo",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	out := stdout.String()
 	testkit.Requiref(t, !strings.Contains(out, "┌ App demo"), "expected rich output to stay disabled without experiment flag, got %q", out)
 	testkit.Requiref(t, strings.Contains(out, "app=demo"), "expected legacy text fallback, got %q", out)

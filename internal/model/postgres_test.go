@@ -14,16 +14,8 @@ func TestDefaultManagedPostgresUser(t *testing.T) {
 		appName string
 		want    string
 	}{
-		{
-			name:    "cnpg uses app scoped user",
-			appName: "fugue-web",
-			want:    "fugue_web",
-		},
-		{
-			name:    "leading digit is prefixed",
-			appName: "123-demo",
-			want:    "app_123_demo",
-		},
+		{name: "cnpg uses app scoped user", appName: "fugue-web", want: "fugue_web"},
+		{name: "leading digit is prefixed", appName: "123-demo", want: "app_123_demo"},
 	}
 
 	for _, tc := range tests {
@@ -41,9 +33,7 @@ func TestDefaultManagedPostgresUser(t *testing.T) {
 func TestValidateManagedPostgresUser(t *testing.T) {
 	t.Parallel()
 
-	err := ValidateManagedPostgresUser("fugue-web", AppPostgresSpec{
-		User: "postgres",
-	})
+	err := ValidateManagedPostgresUser("fugue-web", AppPostgresSpec{User: "postgres"})
 	testkit.Require(t, err != nil, "expected reserved user error")
 	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }
@@ -56,21 +46,9 @@ func TestNormalizeManagedPostgresImage(t *testing.T) {
 		image string
 		want  string
 	}{
-		{
-			name:  "blank stays blank",
-			image: "",
-			want:  "",
-		},
-		{
-			name:  "official postgres image is stripped",
-			image: "postgres:16-alpine",
-			want:  "",
-		},
-		{
-			name:  "docker hub postgres image is stripped",
-			image: "docker.io/library/postgres:17",
-			want:  "",
-		},
+		{name: "blank stays blank", image: "", want: ""},
+		{name: "official postgres image is stripped", image: "postgres:16-alpine", want: ""},
+		{name: "docker hub postgres image is stripped", image: "docker.io/library/postgres:17", want: ""},
 		{
 			name:  "cnpg image is preserved",
 			image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",

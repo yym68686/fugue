@@ -1,6 +1,7 @@
 package model
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestApplyAppSpecDefaultsEnablesRightSizingByDefault(t *testing.T) {
 	t.Parallel()
@@ -16,9 +17,7 @@ func TestApplyAppSpecDefaultsEnablesRightSizingByDefault(t *testing.T) {
 func TestApplyAppSpecDefaultsPreservesExplicitDisabledRightSizing(t *testing.T) {
 	t.Parallel()
 
-	spec := AppSpec{
-		RightSizing: &AppRightSizingSpec{Mode: AppRightSizingModeDisabled},
-	}
+	spec := AppSpec{RightSizing: &AppRightSizingSpec{Mode: AppRightSizingModeDisabled}}
 	ApplyAppSpecDefaults(&spec)
 
 	if spec.RightSizing == nil || spec.RightSizing.Mode != AppRightSizingModeDisabled {
@@ -29,7 +28,5 @@ func TestApplyAppSpecDefaultsPreservesExplicitDisabledRightSizing(t *testing.T) 
 func TestDefaultPostgresMemoryLimitIncludesHeadroom(t *testing.T) {
 	t.Parallel()
 
-	if got := DefaultPostgresMemoryLimitMebibytes(1024); got != 1536 {
-		t.Fatalf("expected 1024Mi request to default to 1536Mi limit, got %dMi", got)
-	}
+	testkit.Equal(t, DefaultPostgresMemoryLimitMebibytes(1024), 1536, "expected 1024Mi request to default to 1536Mi limit, got")
 }

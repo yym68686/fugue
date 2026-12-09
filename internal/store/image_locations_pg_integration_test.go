@@ -32,7 +32,7 @@ func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testin
 	imageRef := "registry.fugue.internal:5000/fugue-apps/" + suffix + "@" + digest
 	expectedUpdatedAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	observedAt := expectedUpdatedAt.Add(30 * time.Second)
-	if _, err := stateStore.db.ExecContext(context.Background(), `
+	testkit.NoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `
 INSERT INTO fugue_image_locations (
 	id, tenant_id, app_id, image_ref, digest, source_operation_id,
 	node_id, runtime_id, cluster_node_name, cache_endpoint, status,
@@ -55,35 +55,17 @@ VALUES
 		model.ImageLocationStatusPresent,
 		expectedUpdatedAt,
 		expectedUpdatedAt.Add(-time.Hour),
-	); err != nil {
-		t.Fatalf("seed Postgres image location collision: %v", err)
-	}
+	)), "seed Postgres image location collision")
 	t.Cleanup(func() {
-		if _, err := stateStore.db.ExecContext(
-			context.Background(),
-			`DELETE FROM fugue_image_locations WHERE id = ANY($1::text[])`,
-			[]string{legacyID, canonicalID},
-		); err != nil {
+		if _, err := stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_image_locations WHERE id = ANY($1::text[])`, []string{legacyID, canonicalID}); err != nil {
 			t.Errorf("delete Postgres image locations: %v", err)
 		}
 	})
 
 	const reason = "superseded by canonical-digest image location"
 	refreshedUpdatedAt := expectedUpdatedAt.Add(time.Second)
-	if _, err := stateStore.db.ExecContext(
-		context.Background(),
-		`UPDATE fugue_image_locations SET updated_at = $2 WHERE id = $1`,
-		legacyID,
-		refreshedUpdatedAt,
-	); err != nil {
-		t.Fatalf("advance Postgres concurrent refresh fence: %v", err)
-	}
-	if _, err := stateStore.DemoteLegacyImageLocationIfUnchanged(
-		legacyID,
-		expectedUpdatedAt,
-		observedAt,
-		reason,
-	); !errors.Is(err, ErrConflict) {
+	testkit.NoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `UPDATE fugue_image_locations SET updated_at = $2 WHERE id = $1`, legacyID, refreshedUpdatedAt)), "advance Postgres concurrent refresh fence")
+	if _, err := stateStore.DemoteLegacyImageLocationIfUnchanged(legacyID, expectedUpdatedAt, observedAt, reason); !errors.Is(err, ErrConflict) {
 		t.Fatalf("concurrent Postgres refresh compare-and-swap error = %v, want conflict", err)
 	}
 	var refreshedDigest, refreshedStatus string
@@ -92,21 +74,11 @@ VALUES
 SELECT digest, status, updated_at
 FROM fugue_image_locations
 WHERE id = $1
-`, legacyID).Scan(
-		&refreshedDigest,
-		&refreshedStatus,
-		&observedRefreshedUpdatedAt,
-	), "read concurrently refreshed Postgres location")
+`, legacyID).Scan(&refreshedDigest, &refreshedStatus, &observedRefreshedUpdatedAt), "read concurrently refreshed Postgres location")
 	testkit.Requiref(t, !(refreshedDigest != "" || refreshedStatus != model.ImageLocationStatusPresent ||
 		!observedRefreshedUpdatedAt.Equal(refreshedUpdatedAt)), "concurrently refreshed Postgres location changed: digest=%q status=%q updated_at=%v", refreshedDigest, refreshedStatus, observedRefreshedUpdatedAt)
 
-	demoted, err := stateStore.DemoteLegacyImageLocationIfUnchanged(
-		legacyID,
-		refreshedUpdatedAt,
-		observedAt,
-		reason,
-	)
-	mustNoErr(t, err)
+	demoted := testkit.Must(stateStore.DemoteLegacyImageLocationIfUnchanged(legacyID, refreshedUpdatedAt, observedAt, reason))(t)
 	testkit.Requiref(t, !(demoted.ID != legacyID || demoted.AppID != legacyAppID || demoted.ImageRef != imageRef || demoted.Digest != "" ||
 		demoted.Status != model.ImageLocationStatusMissing || demoted.LastError != reason), "unexpected Postgres demoted location: %+v", demoted)
 	testkit.Requiref(t, !(demoted.LastSeenAt == nil || !demoted.LastSeenAt.Equal(observedAt) ||
@@ -122,13 +94,7 @@ WHERE id = $1
 SELECT app_id, digest, status, last_error, updated_at
 FROM fugue_image_locations
 WHERE id = $1
-`, canonicalID).Scan(
-		&observedCanonicalAppID,
-		&canonicalDigest,
-		&canonicalStatus,
-		&canonicalLastError,
-		&canonicalUpdatedAt,
-	), "read canonical Postgres location")
+`, canonicalID).Scan(&observedCanonicalAppID, &canonicalDigest, &canonicalStatus, &canonicalLastError, &canonicalUpdatedAt), "read canonical Postgres location")
 	testkit.Requiref(t, !(observedCanonicalAppID != canonicalAppID || canonicalDigest != digest ||
 		canonicalStatus != model.ImageLocationStatusPresent ||
 		canonicalLastError != "" || !canonicalUpdatedAt.Equal(expectedUpdatedAt)), "canonical Postgres location changed: app_id=%q digest=%q status=%q error=%q updated_at=%v", observedCanonicalAppID, canonicalDigest, canonicalStatus, canonicalLastError, canonicalUpdatedAt)

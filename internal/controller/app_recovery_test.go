@@ -20,8 +20,7 @@ func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing
 	st := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, st, "recovery fixture")
 	project := mustCreateProject(t, st, tenant.ID, "recovery", "fixture")
-	app, err := st.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/worker:moving", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}, PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/state"}}}})
-	mustNoErr(t, err)
+	app := testkit.Must(st.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/worker:moving", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}, PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/state"}}}}))(t)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	ns := runtime.NamespaceForTenant(tenant.ID)
 	deployment := runtime.RuntimeAppResourceName(app)
@@ -100,9 +99,7 @@ func TestRecoveryFreezesControllerWithoutDeletingEvidencePod(t *testing.T) {
 		case p == recoveryObjectPath(r.Namespace, "replicasets", "source-rs") && request.Method == http.MethodDelete:
 			var options map[string]any
 			json.NewDecoder(request.Body).Decode(&options)
-			if !paused || nestedObjectString(options, "preconditions", "uid") != "rs-uid" || objectStringField(options, "propagationPolicy") != "Orphan" {
-				t.Error("unsafe source ReplicaSet deletion")
-			}
+			testkit.Check(t, !(!paused || nestedObjectString(options, "preconditions", "uid") != "rs-uid" || objectStringField(options, "propagationPolicy") != "Orphan"), "unsafe source ReplicaSet deletion")
 			sets = false
 			orphaned = true
 			writes++
@@ -135,8 +132,7 @@ func TestRecoveryFilterNeverMutatesBackingServicesOrAliasesBeforeProbe(t *testin
 		{"kind": "Service", "metadata": map[string]any{"name": "compatibility-alias", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}},
 		{"kind": "Service", "metadata": map[string]any{"name": "replacement", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}},
 	}
-	got, err := recoveryReplacementObjects(objects, r)
-	mustNoErr(t, err)
+	got := testkit.Must(recoveryReplacementObjects(objects, r))(t)
 	testkit.Require(t, !(len(got) != 1 || nestedObjectString(got[0], "metadata", "labels", runtime.FugueLabelAppID) != "app_fixture" || nestedObjectString(got[0], "metadata", "labels", recoveryLabel) != r.ID), "lost ownership labels or included unrelated resources", got)
 }
 
@@ -239,17 +235,13 @@ func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testi
 	project := mustCreateProject(t, st, tenant.ID, "recovery", "fixture")
 	app, err := st.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/worker:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}})
 	mustNoErr(t, err)
-	if _, err := st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048})))
 	zero := int64(0)
 	r, err := st.StartAppRecovery(app, model.AppRecoveryStartRequest{AuthorizeOverlap: true, StorageStrategy: "fresh", RetentionSeconds: &zero, Probes: []model.AppReleaseProbe{{Path: "/business", ExpectedBodyContains: "accepted"}}})
 	mustNoErr(t, err)
 	next := r
 	next.Deadline = time.Now().Add(-time.Second)
-	if _, err := st.SaveAppRecovery(r, next, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.SaveAppRecovery(r, next, false)))
 	s := &Service{Store: st}
 	// A nil client makes any accidental Kubernetes call fail the test.
 	if handled, err := s.reconcileAppRecovery(context.Background(), nil, runtime.ManagedAppObject{}, app); err != nil || !handled {
@@ -257,9 +249,7 @@ func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testi
 	}
 	records, err := st.ListAppRecoveries(app.ID)
 	testkit.Require(t, !(err != nil || len(records) != 1 || records[0].Phase != "failed" || !records[0].Active), "expired request lost hold", err)
-	if _, err := st.ReleaseAppRecovery(app.ID, r.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.ReleaseAppRecovery(app.ID, r.ID)))
 	if handled, err := s.reconcileAppRecovery(context.Background(), nil, runtime.ManagedAppObject{}, app); err != nil || !handled {
 		t.Fatal(handled, err)
 	}

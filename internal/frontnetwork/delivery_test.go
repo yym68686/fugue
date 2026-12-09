@@ -14,9 +14,7 @@ func TestDeliveryCountersRequireCompleteNewFrontEvidence(t *testing.T) {
 	sample, err := SampleFromLiveConnections(query, connections, now)
 	testkit.Require(t, !(err != nil || sample.Delivery == nil || sample.Delivery.BytesAcked != 100000 || sample.Delivery.ApplicationLimited || sample.Delivery.DeliveryRateBytesPerSecond != 90000), sample, err)
 	connections.Active[0].TCPInfo["tcp_busy_time_us"] = json.RawMessage(`"invalid"`)
-	if _, err := SampleFromLiveConnections(query, connections, now); err == nil {
-		t.Fatal("accepted malformed kernel evidence")
-	}
+	testkit.WantErr(t, testkit.Err(SampleFromLiveConnections(query, connections, now)), "accepted malformed kernel evidence")
 	delete(connections.Active[0].TCPInfo, "tcp_busy_time_us")
 	sample, err = SampleFromLiveConnections(query, connections, now)
 	testkit.Require(t, !(err != nil || sample.Delivery != nil || sample.RTTMS == nil), "old Front compatibility lost or missing counter invented", sample, err)

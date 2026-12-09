@@ -55,19 +55,13 @@ func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {
 		bytes.Replace(wire, []byte(`"schema":`), []byte(`"schema":"duplicate","schema":`), 1),
 		bytes.Replace(wire, []byte(`9007199254740993`), []byte(`9007199254740994`), 1),
 	} {
-		if _, err = DecodePlatformReleaseBackup(bytes.NewReader(bad), c); err == nil {
-			t.Fatal("corrupt or truncated backup accepted")
-		}
+		testkit.WantErr(t, testkit.Err(DecodePlatformReleaseBackup(bytes.NewReader(bad), c)), "corrupt or truncated backup accepted")
 	}
 	badSelection := c
 	badSelection.ReleaseIDs = []string{"other"}
-	if _, err = DecodePlatformReleaseBackup(bytes.NewReader(wire), badSelection); err == nil {
-		t.Fatal("different selection accepted")
-	}
+	testkit.WantErr(t, testkit.Err(DecodePlatformReleaseBackup(bytes.NewReader(wire), badSelection)), "different selection accepted")
 	c.MaxEncodedBytes = int64(len(wire) - 1)
-	if _, err = DecodePlatformReleaseBackup(bytes.NewReader(wire), c); err == nil {
-		t.Fatal("byte limit exceeded")
-	}
+	testkit.WantErr(t, testkit.Err(DecodePlatformReleaseBackup(bytes.NewReader(wire), c)), "byte limit exceeded")
 }
 
 func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
@@ -75,13 +69,9 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	tx, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if _, err = s.applyPostgresSchemaTx(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.applyPostgresSchemaTx(t.Context(), tx)))
 	testkit.NoErr(t, tx.Commit())
-	if _, err = s.db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(schemamigrate.CompilerInputZeroTempSQL)))
 	now := time.Date(2026, 1, 1, 1, 2, 3, 456789000, time.FixedZone("test", 3600))
 	identity := model.NewID("artifact")
 	a, err := pgInsertPlatformArtifact(t.Context(), s.db, model.PlatformArtifact{ID: identity, ArtifactKind: "neutral", ScopeKey: "global", Generation: "generation-" + identity, Content: map[string]any{}, CreatedAt: now, UpdatedAt: now})
@@ -91,15 +81,11 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	want, err := pgInsertPlatformArtifactRelease(t.Context(), s.db, release)
 	mustNoErr(t, err)
 	// Unknown nested scope fields must be retained by the raw-column backup.
-	if _, err = s.db.Exec(`UPDATE fugue_platform_artifact_releases SET scope_json=scope_json || '{"future_field":"retain-me"}'::jsonb WHERE id=$1`, release.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifact_releases SET scope_json=scope_json || '{"future_field":"retain-me"}'::jsonb WHERE id=$1`, release.ID)))
 	roleName := model.NewID("release_backup_reader")
 	role := quotePostgresIntegrationIdentifier(t, roleName)
 	password := postgresFixturePassword()
-	if _, err = s.db.Exec(`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '` + password + `'; GRANT USAGE ON SCHEMA public TO ` + role + `; GRANT SELECT ON fugue_platform_artifact_releases TO ` + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`CREATE ROLE `+role+` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '`+password+`'; GRANT USAGE ON SCHEMA public TO `+role+`; GRANT SELECT ON fugue_platform_artifact_releases TO `+role)))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`DROP OWNED BY ` + role + `; DROP ROLE ` + role); err != nil {
 			t.Error(err)
@@ -170,23 +156,17 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	cancel()
 	select {
 	case err = <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Error(err)
-		}
+		testkit.Check(t, errors.Is(err, context.Canceled), err)
 	case <-time.After(time.Second):
 		t.Error("blocked output ignored cancellation")
 	}
 	close(blocked.release)
 	<-blocked.exited
-	if _, err = s.db.Exec(`UPDATE fugue_platform_artifact_releases SET reason=$2 WHERE id=$1`, release.ID, strings.Repeat("x", 1<<20)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifact_releases SET reason=$2 WHERE id=$1`, release.ID, strings.Repeat("x", 1<<20))))
 	if r, err = RunPlatformReleaseBackup(t.Context(), u.String(), c, io.Discard); err == nil || r.Complete {
 		t.Fatal("oversized source row accepted")
 	}
-	if _, err = s.db.Exec(`ALTER TABLE fugue_platform_artifact_releases ADD COLUMN backup_future_contract TEXT`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_artifact_releases ADD COLUMN backup_future_contract TEXT`)))
 	t.Cleanup(func() {
 		_, _ = s.db.Exec(`ALTER TABLE fugue_platform_artifact_releases DROP COLUMN backup_future_contract`)
 	})

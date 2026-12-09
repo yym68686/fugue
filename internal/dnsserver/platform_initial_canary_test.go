@@ -20,8 +20,7 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 	previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
 		MaxStaleSeconds: 3600, DNSReadiness: &readiness,
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
-		DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone,
-			Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
+		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: view.NodeID, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "policy-a", AppID: "app-a", TenantID: "tenant-a",
 			Mode: model.AppTrafficModeSingle, StableReleaseID: "stable-a", StableWeight: 100,
 			UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}},
@@ -52,11 +51,8 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 	}
 	checkpoint := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute),
 		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}
-	old, err := buildDNSServingState(checkpoint, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now)
-	mustNoErr(t, err)
-	bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{
-		Artifact: model.PlatformArtifact{ID: "next-artifact"},
-		Release:  model.PlatformArtifactRelease{ID: "next", ReleasedAt: now}}}
+	old := testkit.Must(buildDNSServingState(checkpoint, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now))(t)
+	bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "next-artifact"}, Release: model.PlatformArtifactRelease{ID: "next", ReleasedAt: now}}}
 	return old, bridge, facts, now
 }
 
@@ -72,9 +68,8 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 	makeNext := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
 		view := bridge.payload.Queries[0]
-		next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: checkpoint.AppliedAt, Candidate: bridge.candidate},
-			bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, observations, now)
-		mustNoErr(t, err)
+		next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: checkpoint.AppliedAt, Candidate: bridge.candidate},
+			bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, observations, now))(t)
 		return next
 	}
 	old.transition = &dnsRecordTransition{state: makeNext(facts), hosts: hosts}

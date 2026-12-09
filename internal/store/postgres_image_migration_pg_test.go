@@ -14,8 +14,7 @@ import (
 )
 
 func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Now().UTC()
@@ -26,8 +25,7 @@ func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(row[17].([]byte), &spec))
 	svc := model.BackingService{ID: "service", TenantID: "tenant", ProjectID: "project", Name: "demo-postgres", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: spec}
 	app := model.App{ID: "app", TenantID: "tenant", ProjectID: "project", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/original:1", RuntimeID: "runtime_us"}, BackingServices: []model.BackingService{svc}, Bindings: []model.ServiceBinding{{ID: "binding_service", TenantID: "tenant", AppID: "app", ServiceID: "service", Alias: "postgres", CreatedAt: now, UpdatedAt: now}}}
-	image, err := pgimage.Target("")
-	mustNoErr(t, err)
+	image := testkit.Must(pgimage.Target(""))(t)
 	hash := PostgresImageMigrationConfigHash(app, svc, image)
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, app.TenantID, app.ProjectID, app.ID, 0, row)
@@ -60,8 +58,7 @@ func TestPGIndependentImageMigrationAdmissionPreservesConsumer(t *testing.T) {
 		sqlmock.AnyArg(), now, now).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`SELECT pg_notify\(\$1, \$2\)`).WithArgs(PostgresOperationChannel, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	op, result, err := s.CreateOperationWithResult(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: svc.ID, Type: pgimage.OperationType, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "requester", DesiredSpec: &model.AppSpec{Image: "untrusted", Replicas: 99, Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: hash}}})
-	mustNoErr(t, err)
+	op, result := testkit.Must2(s.CreateOperationWithResult(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: svc.ID, Type: pgimage.OperationType, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "requester", DesiredSpec: &model.AppSpec{Image: "untrusted", Replicas: 99, Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: hash}}}))(t)
 	testkit.Requiref(t, !(!result.Created || op.AppID != app.ID || op.ServiceID != svc.ID || op.DesiredSpec.Image != app.Spec.Image), "incorrect independent migration intent: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -83,21 +80,18 @@ func TestPGPostgresImageMigrationCompletesOnlyServiceImageWithDurableProof(t *te
 }
 
 func testPGPostgresImageMigrationCompletion(t *testing.T, owner string, resized bool) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectBegin()
-	tx, err := db.Begin()
-	mustNoErr(t, err)
+	tx := testkit.Must(db.Begin())(t)
 	now := time.Now().UTC()
 	resources := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
 	target := resources
 	if resized {
 		target.MemoryMebibytes, target.MemoryLimitMebibytes = 256, 640
 	}
-	image, err := pgimage.Target("")
-	mustNoErr(t, err)
+	image := testkit.Must(pgimage.Target(""))(t)
 	row := pgResizeBoundServiceRow(now, "tenant", "project", owner, "service", resources, &target)
 	var serviceSpec model.BackingServiceSpec
 	testkit.NoErr(t, json.Unmarshal(row[17].([]byte), &serviceSpec))

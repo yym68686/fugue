@@ -20,8 +20,7 @@ func compileInputFixture(t *testing.T, retain bool) (*PersistentGroupStore, stri
 	t.Helper()
 	group := "edge-group-neutral"
 	now := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
-	s, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: retain, CompileInputKeyringDir: compileInputTestKeys(t, group)})
-	mustNoErr(t, err)
+	s := testkit.Must(OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: retain, CompileInputKeyringDir: compileInputTestKeys(t, group)}))(t)
 	inventory := groupInventoryFixture(group, "a", "epoch-a", "inventory-original", false)
 	inventory.ObservedAt = now
 	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, 0, inventory))
@@ -35,8 +34,7 @@ func compileInputTestKeys(t *testing.T, group string) string {
 
 func compileInputRun(t *testing.T, s *PersistentGroupStore, group string, now time.Time, intent model.EdgeRouteIntentSnapshot) GroupShadowBatch {
 	t.Helper()
-	batch, err := (GroupShadowCompiler{Inventory: s, Ledger: s, Now: func() time.Time { return now }, InventoryMaxAge: time.Minute}).Reconcile(t.Context(), intent, []string{group})
-	mustNoErr(t, err)
+	batch := testkit.Must((GroupShadowCompiler{Inventory: s, Ledger: s, Now: func() time.Time { return now }, InventoryMaxAge: time.Minute}).Reconcile(t.Context(), intent, []string{group}))(t)
 	return batch
 }
 
@@ -227,9 +225,7 @@ func TestGroupCompileInputReplaysAuthenticatedBootstrapProducer(t *testing.T) {
 	instance.EffectiveHealthy, instance.ServingHealthy = false, &serving
 	instance.BootstrapEligibility = &GroupBootstrapEligibility{GroupID: group, ReleaseEpoch: instance.ReleaseEpoch, ProducerGeneration: 1, ValidUntil: now.Add(time.Minute)}
 	id := GroupInventoryProducerIdentity{CredentialID: "credential-neutral", TokenID: "token-neutral", NodeID: instance.EdgeID, GroupID: group}
-	if _, err := s.StoreGroupInventoryProducerHeartbeat(t.Context(), id, h, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.StoreGroupInventoryProducerHeartbeat(t.Context(), id, h, now)))
 	if batch := compileInputRun(t, s, group, now.Add(time.Second), routeIntentFixture()); batch.Succeeded != 1 {
 		t.Fatal(batch)
 	}

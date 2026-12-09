@@ -135,12 +135,8 @@ func TestPartialFrontRollbackRepairPlanRejectsUnprovenState(t *testing.T) {
 	}
 	before, cohort, observed := partialFrontRollbackFixture()
 	observed[0].LiveFront.Generation--
-	if _, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed); err == nil {
-		t.Fatal("live Front may not lag the durable activation")
-	}
-	if _, err := planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed[:2]); err == nil {
-		t.Fatal("missing cohort member was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed)), "live Front may not lag the durable activation")
+	testkit.WantErr(t, testkit.Err(planPartialFrontRollbackRepair(before, "pointer-uid", "101", cohort, observed[:2])), "missing cohort member was accepted")
 }
 
 func TestPartialFrontRollbackRepairPlanRequiresPreparedWorkerBeforeSwitch(t *testing.T) {
@@ -203,16 +199,12 @@ func TestPartialFrontRollbackRepairOnlyPreparesDivergedMemberWithoutSwitch(t *te
 	init := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.PreviousWorkerSlot),
 		BundleGeneration: before.PreviousBundleGeneration, WorkerSourceCommit: before.PreviousWorkerSourceSHA, WorkerImageDigest: before.PreviousWorkerImageDigest,
 		InitialGeneration: before.PreviousFrontGeneration, Operation: edgegroupfront.ActivationOperationInit, Reason: "initialize test Front"}
-	if _, err := edgegroupfront.ApplyActivationCAS(path, init, timebase); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, init, timebase)))
 	promote := edgegroupfront.ActivationCASRequest{GroupID: before.GroupID, ExpectedGeneration: before.PreviousFrontGeneration,
 		ExpectedSlot: string(before.PreviousWorkerSlot), TargetSlot: string(before.CurrentWorkerSlot), BundleGeneration: before.CurrentBundleGeneration,
 		WorkerSourceCommit: before.CurrentWorkerSourceSHA, WorkerImageDigest: before.CurrentWorkerImageDigest,
 		Operation: edgegroupfront.ActivationOperationPromote, Reason: "activate committed test Worker"}
-	if _, err := edgegroupfront.ApplyActivationCAS(path, promote, timebase.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, promote, timebase.Add(time.Second))))
 	rollback := init
 	rollback.InitialGeneration, rollback.ExpectedGeneration = 0, before.CurrentFrontGeneration
 	rollback.ExpectedSlot, rollback.BundleGeneration = string(before.CurrentWorkerSlot), before.CurrentBundleGeneration

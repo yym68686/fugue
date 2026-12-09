@@ -34,8 +34,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, Env: map[string]string{"CATALOG_KEY": "kept"},
 		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeMovableRWO,
 			StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi", ClaimName: "catalog-data",
-			Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/catalog.conf", Mode: 0o400, SeedContent: "keep-on-volume"},
-				{Kind: "directory", Path: "/data", Mode: 0o755}}},
+			Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/catalog.conf", Mode: 0o400, SeedContent: "keep-on-volume"}, {Kind: "directory", Path: "/data", Mode: 0o755}}},
 	})
 	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
@@ -44,8 +43,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	mustNoErr(t, err)
 	req := model.AppStorageUnmountRequest{Path: "/catalog.conf", AuthorizeOverlap: true,
 		Probe: model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "CATALOG_KEY", ExpectedBodyContains: "catalog_version"}}
-	op, err := s.CreateOperationForAppSpec(model.Operation{AppID: app.ID, TenantID: tenant,
-		Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
+	op, err := s.CreateOperationForAppSpec(model.Operation{AppID: app.ID, TenantID: tenant, Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
 	mustNoErr(t, err)
 	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !ok), "claim: %t %v", ok, err)
@@ -61,9 +59,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	if _, err := s.CompleteManagedOperationGuarded(changed, &app, "", "verified", nil, nil, nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("altered request completion was not fenced: %v", err)
 	}
-	if _, err := s.CompleteManagedOperationGuarded(stored, &app, "", "verified", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(stored, &app, "", "verified", nil, nil, nil)))
 	current, err := s.GetApp(app.ID)
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(current.Spec, next)), "completion did not preserve the exact remaining spec: %v", err)
 }

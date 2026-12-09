@@ -34,21 +34,15 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		CommitSHA:        "oldcommit",
 		ResolvedImageRef: pushBase + "/fugue-apps/demo:git-old",
 	}
-	oldSpec := model.AppSpec{
-		Image:     pullBase + "/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  2,
-		RuntimeID: "runtime_managed_shared",
-	}
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", oldSpec, oldSource)
-	mustNoErr(t, err)
+	oldSpec := model.AppSpec{Image: pullBase + "/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 2, RuntimeID: "runtime_managed_shared"}
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", oldSpec, oldSource))(t)
 
 	newSource := oldSource
 	newSource.CommitSHA = "newcommit"
 	newSource.ResolvedImageRef = pushBase + "/fugue-apps/demo:git-new"
 	newSpec := oldSpec
 	newSpec.Image = pullBase + "/fugue-apps/demo:git-new"
-	newDeploy, err := stateStore.CreateOperation(model.Operation{
+	newDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:            tenant.ID,
 		Type:                model.OperationTypeDeploy,
 		RequestedByType:     model.ActorTypeBootstrap,
@@ -57,8 +51,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		DesiredSpec:         &newSpec,
 		DesiredSource:       &newSource,
 		DesiredOriginSource: &newSource,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if _, found, err := stateStore.TryClaimPendingOperation(newDeploy.ID); err != nil {
 		t.Fatalf("claim newer deploy operation: %v", err)
 	} else if !found {
@@ -67,7 +60,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 
 	staleSource := oldSource
 	staleSpec := oldSpec
-	staleDeploy, err := stateStore.CreateOperation(model.Operation{
+	staleDeploy := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:            tenant.ID,
 		Type:                model.OperationTypeDeploy,
 		RequestedByType:     model.ActorTypeBootstrap,
@@ -76,14 +69,12 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		DesiredSpec:         &staleSpec,
 		DesiredSource:       &staleSource,
 		DesiredOriginSource: &staleSource,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if _, err := stateStore.CompleteManagedOperation(newDeploy.ID, "/tmp/new.yaml", "new deployed"); err != nil {
 		t.Fatalf("complete newer deploy operation: %v", err)
 	}
 
-	claimedStale, found, err := stateStore.TryClaimPendingOperation(staleDeploy.ID)
-	mustNoErr(t, err)
+	claimedStale, found := testkit.Must2(stateStore.TryClaimPendingOperation(staleDeploy.ID))(t)
 	testkit.Require(t, found, "expected stale deploy operation to be claimable")
 
 	svc := &Service{
@@ -99,8 +90,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	}
 	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimedStale))
 
-	gotApp, err := stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	gotApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Requiref(t, gotApp.Spec.Image == newSpec.Image, "expected app image to remain %q, got %q", newSpec.Image, gotApp.Spec.Image)
 	if build := model.AppBuildSource(gotApp); build == nil || build.CommitSHA != newSource.CommitSHA {
 		t.Fatalf("expected build source commit %q, got %+v", newSource.CommitSHA, build)
@@ -109,8 +99,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		t.Fatalf("expected origin source commit %q, got %+v", newSource.CommitSHA, origin)
 	}
 
-	gotStale, err := stateStore.GetOperation(staleDeploy.ID)
-	mustNoErr(t, err)
+	gotStale := testkit.Must(stateStore.GetOperation(staleDeploy.ID))(t)
 	testkit.Requiref(t, gotStale.Status == model.OperationStatusCompleted, "expected stale operation completed, got %q", gotStale.Status)
 	testkit.Requiref(t, strings.Contains(gotStale.ResultMessage, "skipped"), "expected stale operation skip message, got %q", gotStale.ResultMessage)
 }
@@ -135,9 +124,8 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", spec, source)
-	mustNoErr(t, err)
-	op, err := stateStore.CreateOperation(model.Operation{
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", spec, source))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:            tenant.ID,
 		Type:                model.OperationTypeDeploy,
 		RequestedByType:     model.ActorTypeBootstrap,
@@ -146,10 +134,8 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		DesiredSpec:         &spec,
 		DesiredSource:       &source,
 		DesiredOriginSource: &source,
-	})
-	mustNoErr(t, err)
-	claimed, found, err := stateStore.TryClaimPendingOperation(op.ID)
-	mustNoErr(t, err)
+	}))(t)
+	claimed, found := testkit.Must2(stateStore.TryClaimPendingOperation(op.ID))(t)
 	testkit.Require(t, found, "expected no-op deploy operation to be claimable")
 
 	renderFile := filepath.Join(t.TempDir(), "render-base-file")
@@ -164,12 +150,10 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		},
 	}
 	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
-	completed, err := stateStore.GetOperation(op.ID)
-	mustNoErr(t, err)
+	completed := testkit.Must(stateStore.GetOperation(op.ID))(t)
 	testkit.Requiref(t, completed.Status == model.OperationStatusCompleted, "expected no-op operation completed, got %q", completed.Status)
 	testkit.Requiref(t, strings.Contains(completed.ResultMessage, "desired state is already current"), "expected no-op skip message, got %q", completed.ResultMessage)
-	gotApp, err := stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	gotApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(gotApp.Spec.Image != spec.Image || gotApp.Spec.Replicas != spec.Replicas), "expected app spec to stay current, got %+v", gotApp.Spec)
 }
 
@@ -207,17 +191,12 @@ func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {
 			Replicas:  1,
 			RuntimeID: "runtime_demo",
 			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode: model.AppPersistentStorageModeMovableRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"},
-				},
+				Mode:   model.AppPersistentStorageModeMovableRWO,
+				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml"}},
 			},
 		},
 	}
-	svc := &Service{
-		Renderer: runtime.Renderer{BaseDir: t.TempDir()},
-		Logger:   log.New(io.Discard, "", 0),
-	}
+	svc := &Service{Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0)}
 	rightSizingOp := model.Operation{
 		ID:              "op_right_sizing",
 		TenantID:        app.TenantID,
@@ -232,11 +211,8 @@ func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {
 		t.Fatalf("automatic right-sizing must not use a rolling deploy on a same-node RWO claim: %v", err)
 	}
 	regressedDeployment := map[string]any{
-		"metadata": map[string]any{"annotations": map[string]string{
-			"fugue.io/downtime-class": "downtime-required",
-			"fugue.io/rollout-mode":   "isolated-singleton",
-		}},
-		"spec": map[string]any{"strategy": map[string]any{"type": "Recreate"}},
+		"metadata": map[string]any{"annotations": map[string]string{"fugue.io/downtime-class": "downtime-required", "fugue.io/rollout-mode": "isolated-singleton"}},
+		"spec":     map[string]any{"strategy": map[string]any{"type": "Recreate"}},
 	}
 	if decision := rightSizingDeploymentDowntimeDecision(app, regressedDeployment); !decision.refused {
 		t.Fatalf("right-sizing fail-safe must still reject any regressed serving deployment that renders Recreate: %+v", decision)

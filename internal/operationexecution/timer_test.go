@@ -3,6 +3,7 @@ package operationexecution
 import (
 	"bytes"
 	"errors"
+	"fugue/internal/testkit"
 	"log"
 	"strings"
 	"testing"
@@ -20,8 +21,6 @@ func TestOperationTimingDistinguishesTrafficPendingFromFailure(t *testing.T) {
 		timer := NewTimer(nil)
 		timer.Mark("traffic_publication_wait")
 		timer.Log(log.New(&output, "", 0), "managed_operation", model.Operation{ID: "operation-a"}, tc.err, tc.pending)
-		if !strings.Contains(output.String(), "status="+tc.status) || !strings.Contains(output.String(), "traffic_publication_wait=") {
-			t.Fatal("misleading stage timing", output.String())
-		}
+		testkit.Require(t, !(!strings.Contains(output.String(), "status="+tc.status) || !strings.Contains(output.String(), "traffic_publication_wait=")), "misleading stage timing", output.String())
 	}
 }

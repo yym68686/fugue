@@ -24,18 +24,14 @@ func TestServingFrontCohortUsesTransportSelectors(t *testing.T) {
 	if selected, err := selectServingFrontPodsWithMembers(withMember, services, "192.0.2.1:443", 3, map[string]bool{"node-new": true}); err != nil || len(selected) != 3 || selected[2].Name != "new-member" {
 		t.Fatal("explicit admitted Front was not observed alongside selected transport", err)
 	}
-	if _, err := selectServingFrontPodsWithMembers(withMember, services, "192.0.2.1:443", 3, nil); err == nil {
-		t.Fatal("undeclared public Front entered serving membership")
-	}
+	testkit.WantErr(t, testkit.Err(selectServingFrontPodsWithMembers(withMember, services, "192.0.2.1:443", 3, nil)), "undeclared public Front entered serving membership")
 	for name, changed := range map[string][]corev1.Pod{
 		"missing":                 pods[:3],
 		"duplicate":               append(append([]corev1.Pod(nil), pods...), front("duplicate", "node-a", "selected", 0)),
 		"empty managed selection": {pods[0], pods[4]},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := selectServingFrontPods(changed, services, "192.0.2.1:443", 2); err == nil {
-				t.Fatal("ambiguous or absent serving executor accepted")
-			}
+			testkit.WantErr(t, testkit.Err(selectServingFrontPods(changed, services, "192.0.2.1:443", 2)), "ambiguous or absent serving executor accepted")
 		})
 	}
 	selected, err = selectServingFrontPods(pods, nil, "192.0.2.1:443", 2)

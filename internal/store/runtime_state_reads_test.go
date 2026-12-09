@@ -29,8 +29,7 @@ func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.A
 	}
 	project := mustCreateProject(t, s, tenant.ID, "runtime-read-test", "")
 	create := func(name string) model.App {
-		app, err := s.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "registry.example/runtime:latest", Ports: []int{8080}, RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1})
-		mustNoErr(t, err)
+		app := testkit.Must(s.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "registry.example/runtime:latest", Ports: []int{8080}, RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1}))(t)
 		return app
 	}
 	return s, create("first"), create("second")
@@ -41,8 +40,7 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			s, app, other := runtimeReadFixture(t, backend == "postgres")
 			makeRelease := func(appID, role, status string) model.AppRelease {
-				r, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: "registry.example/immutable", Env: map[string]string{"PROBE": "synthetic"}}, ServiceName: "service-test"})
-				mustNoErr(t, err)
+				r := testkit.Must(s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: "registry.example/immutable", Env: map[string]string{"PROBE": "synthetic"}}, ServiceName: "service-test"}))(t)
 				return r
 			}
 			first := makeRelease(app.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)

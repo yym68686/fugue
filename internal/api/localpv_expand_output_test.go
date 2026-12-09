@@ -33,8 +33,7 @@ printf 'RC=%s\nERROR=%s\nRESULT=%s\n' "$rc" "${FUGUE_NODE_UPDATE_TASK_ERROR_MESS
 `
 		cmd := exec.Command("bash", "-s")
 		cmd.Stdin = strings.NewReader(script)
-		out, err := cmd.CombinedOutput()
-		mustNoErr(t, err)
+		out := testkit.Must(cmd.CombinedOutput())(t)
 		text := string(out)
 		testkit.Require(t, !strings.Contains(text, "UNEXPECTED_INVENTORY_MUTATION"), text)
 		if failure {

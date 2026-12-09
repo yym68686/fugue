@@ -19,25 +19,19 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 	}
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.HasPrefix(u.Path, "/fugue_test")), "disposable local PostgreSQL required")
-	db, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
 	schema := fmt.Sprintf("hot_replay_%d", time.Now().UnixNano())
-	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE SCHEMA "+schema)))
 	defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	local, err := sql.Open("pgx", u.String())
-	testkit.NoErr(t, err)
+	local := testkit.Must(sql.Open("pgx", u.String()))(t)
 	defer local.Close()
 	exec := func(sql string) {
 		t.Helper()
-		if _, err := local.Exec(sql); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(local.Exec(sql)))
 	}
 	exec("CREATE TABLE fugue_platform_artifacts(id text, content_hash text, content_json jsonb NOT NULL, metadata_json jsonb)")
 	exec("CREATE TABLE fugue_platform_artifact_contents(content_hash text PRIMARY KEY, content_json jsonb, content_kind text)")
@@ -53,18 +47,11 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 		}
 	}
 	migrate() // cold installation must still build the actual guards
-	busy, err := local.Begin()
-	testkit.NoErr(t, err)
+	busy := testkit.Must(local.Begin())(t)
 	defer busy.Rollback()
-	if _, err := busy.Exec("SELECT epoch FROM fugue_platform_input_archive_control WHERE singleton"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := busy.Exec("LOCK TABLE fugue_platform_artifacts,fugue_platform_compiler_contract," + strings.Join(roots, ",") + " IN ROW EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := busy.Exec("SELECT singleton FROM fugue_platform_compiler_contract FOR SHARE"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(busy.Exec("SELECT epoch FROM fugue_platform_input_archive_control WHERE singleton")))
+	testkit.NoErr(t, testkit.Err(busy.Exec("LOCK TABLE fugue_platform_artifacts,fugue_platform_compiler_contract,"+strings.Join(roots, ",")+" IN ROW EXCLUSIVE MODE")))
+	testkit.NoErr(t, testkit.Err(busy.Exec("SELECT singleton FROM fugue_platform_compiler_contract FOR SHARE")))
 	migrate() // would have timed out against an ordinary open writer transaction
 	testkit.NoErr(t, busy.Rollback())
 	// A familiar name and function are not sufficient: scoped UPDATE OF,
@@ -80,10 +67,6 @@ func TestHotMigrationsReplayWithLiveWriters(t *testing.T) {
 	if err := local.QueryRow("SELECT count(*) FROM pg_trigger WHERE tgrelid IN (SELECT oid FROM pg_class WHERE relnamespace=current_schema()::regnamespace) AND tgname='fugue_compiler_contract_root' AND tgtype=23 AND tgenabled='A' AND tgattr=''::int2vector AND tgqual IS NULL").Scan(&rootsOK); err != nil || rootsOK != len(roots)+1 {
 		t.Fatalf("wrong repaired root triggers: %d, %v", rootsOK, err)
 	}
-	if _, err := local.Exec("DELETE FROM fugue_platform_compiler_contract"); err == nil {
-		t.Fatal("control guard was not repaired")
-	}
-	if _, err := local.Exec("INSERT INTO fugue_platform_artifacts(id,content_hash) VALUES('bad','missing')"); err == nil {
-		t.Fatal("body reference guard was not retained")
-	}
+	testkit.WantErr(t, testkit.Err(local.Exec("DELETE FROM fugue_platform_compiler_contract")), "control guard was not repaired")
+	testkit.WantErr(t, testkit.Err(local.Exec("INSERT INTO fugue_platform_artifacts(id,content_hash) VALUES('bad','missing')")), "body reference guard was not retained")
 }

@@ -28,8 +28,7 @@ func TestDNSAnswerExplanationReadsReceiptsWithoutRankingAndToleratesAuditFailure
 		}
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "test-token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "test-token"))(t)
 	client.readRetryCount = 0
 	report := dnsAnswerCheckReport{Hostname: "app.example.test", QueryName: "alias.example.test", Pass: true, Nodes: []dnsAnswerCheckNode{{DNSNodeID: "dns-a"}, {DNSNodeID: "dns-a"}, {DNSNodeID: "dns-b"}}}
 	addDNSDecisionExplanation(client, &report)
@@ -44,12 +43,8 @@ func TestDNSAnswerExplanationUsesExplicitPhysicalOwnerForHostedZones(t *testing.
 		json.NewEncoder(writer).Encode(map[string]any{"snapshot": dnsserver.DNSDecisionSnapshot{NodeID: "physical-a", Receipts: []dnsserver.DNSDecisionReceipt{}}})
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "test-token")
-	mustNoErr(t, err)
-	report := dnsAnswerCheckReport{Hostname: "app.example.test", Nodes: []dnsAnswerCheckNode{
-		{DNSNodeID: "zone-inventory-a", PhysicalNodeID: "physical-a"},
-		{DNSNodeID: "zone-inventory-b", PhysicalNodeID: "physical-a"},
-	}}
+	client := testkit.Must(NewClient(server.URL, "test-token"))(t)
+	report := dnsAnswerCheckReport{Hostname: "app.example.test", Nodes: []dnsAnswerCheckNode{{DNSNodeID: "zone-inventory-a", PhysicalNodeID: "physical-a"}, {DNSNodeID: "zone-inventory-b", PhysicalNodeID: "physical-a"}}}
 	addDNSDecisionExplanation(client, &report)
 	testkit.Require(t, !(requests != 1 || len(report.DNSDecisions) != 1 || len(report.ExplanationErrors) != 0), "physical owner was lost or the same process was queried repeatedly", report)
 }
@@ -78,10 +73,7 @@ func TestRouteReadyEdgeGroupsExpandsUnpinnedHealthyGroups(t *testing.T) {
 			RoutePolicy: model.EdgeRoutePolicyEnabled,
 			UpstreamURL: "http://fugue-fugue.fugue-system.svc.cluster.local:80",
 		},
-		HealthyEdgeGroups: map[string]bool{
-			"edge-group-country-de": true,
-			"edge-group-country-us": true,
-		},
+		HealthyEdgeGroups: map[string]bool{"edge-group-country-de": true, "edge-group-country-us": true},
 	})
 	testkit.Requiref(t, !(!got["edge-group-country-de"] || !got["edge-group-country-us"] || len(got) != 2), "expected unpinned route to expand to both healthy groups, got %+v", got)
 }
@@ -90,10 +82,7 @@ func TestDNSAnswerCheckQueryHostnameUsesFugueZoneCNAMECandidate(t *testing.T) {
 	t.Parallel()
 
 	nodes := []model.DNSNode{{Zone: "fugue.pro"}}
-	got := dnsAnswerCheckQueryHostnameFromCandidates("api.example.com", nodes, []string{
-		"api.example.com",
-		"d-shared.dns.fugue.pro.",
-	})
+	got := dnsAnswerCheckQueryHostnameFromCandidates("api.example.com", nodes, []string{"api.example.com", "d-shared.dns.fugue.pro."})
 	testkit.Requiref(t, got == "d-shared.dns.fugue.pro", "expected Fugue DNS target query name, got %q", got)
 }
 
@@ -101,9 +90,7 @@ func TestDNSAnswerCheckQueryHostnameKeepsServedHostname(t *testing.T) {
 	t.Parallel()
 
 	nodes := []model.DNSNode{{Zone: "fugue.pro"}}
-	got := dnsAnswerCheckQueryHostnameFromCandidates("d-shared.dns.fugue.pro", nodes, []string{
-		"other.example.com",
-	})
+	got := dnsAnswerCheckQueryHostnameFromCandidates("d-shared.dns.fugue.pro", nodes, []string{"other.example.com"})
 	testkit.Requiref(t, got == "d-shared.dns.fugue.pro", "expected original served hostname, got %q", got)
 }
 

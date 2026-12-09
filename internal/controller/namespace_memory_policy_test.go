@@ -31,9 +31,7 @@ func TestNamespaceMemoryPolicyUsesIndependentConfigurationAndPreservesOverrides(
 					var body map[string]any
 					_ = json.NewDecoder(r.Body).Decode(&body)
 					rule := body["spec"].(map[string]any)["limits"].([]any)[0].(map[string]any)
-					if rule["default"] != nil || rule["max"] != nil || rule["defaultRequest"].(map[string]any)["memory"] != "64Mi" {
-						t.Errorf("reservation changed limits: %+v", rule)
-					}
+					testkit.Checkf(t, !(rule["default"] != nil || rule["max"] != nil || rule["defaultRequest"].(map[string]any)["memory"] != "64Mi"), "reservation changed limits: %+v", rule)
 					w.WriteHeader(http.StatusCreated)
 				default:
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)

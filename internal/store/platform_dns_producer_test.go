@@ -40,9 +40,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				if a.ID != req.PreviousTrafficPublication.ProducerPolicy.ArtifactID {
 					continue
 				}
-				if _, _, err := s.EnsurePlatformArtifact(a); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(a)))
 				seedDNSRouteRelease(t, s, releases[i])
 			}
 			seedCellDNSRoutePublications(t, s, &req)
@@ -53,10 +51,8 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			}
 			save := func(a model.PlatformArtifact) model.PlatformArtifact {
 				t.Helper()
-				stored, err := s.CreatePlatformArtifact(a)
-				mustNoErr(t, err)
-				stored, err = s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-				mustNoErr(t, err)
+				stored := testkit.Must(s.CreatePlatformArtifact(a))(t)
+				stored = testkit.Must(s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 				return stored
 			}
 			raw, _ := json.Marshal(p)
@@ -78,9 +74,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			compiled, err := platformconfig.Compile(projection)
 			mustNoErr(t, err)
 			prepareCompiledInputPin(t, s, compiled)
-			if _, _, err := s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(compiled.PolicyArtifact)))
 			child := save(compiled.DNSArtifact)
 			parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{child.ID}, req.CreatedAt)
 			parent.Metadata[platformproducer.PolicyReleaseMetadata] = authority.ID
@@ -92,9 +86,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				if scenario == "wrong source fence" {
 					query = `UPDATE fugue_platform_release_lanes SET fencing_token=fencing_token+1 WHERE scope_key=$1`
 				}
-				if _, err := s.db.Exec(query, platformproducer.Scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query, platformproducer.Scope)))
 
 			}
 			actor := model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor, Scopes: map[string]struct{}{"platform.admin": {}}}

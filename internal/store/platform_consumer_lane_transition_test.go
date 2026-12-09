@@ -65,9 +65,7 @@ func TestConsumerLaneTransitionRetainsGlobalReplayCursor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, l, s := next, lane, nextSet
 			mutate(&r, &l, &s)
-			if _, err := consumerCursorForLaneTransition(previous, cursor, oldSet, s, old, r, l, 1); err == nil {
-				t.Fatal("unproven lane transition accepted")
-			}
+			testkit.WantErr(t, testkit.Err(consumerCursorForLaneTransition(previous, cursor, oldSet, s, old, r, l, 1)), "unproven lane transition accepted")
 		})
 	}
 }

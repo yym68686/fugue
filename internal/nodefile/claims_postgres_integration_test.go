@@ -25,9 +25,7 @@ func TestPostgresMutationClaimAcrossIndependentExecutors(t *testing.T) {
 	const dsn = "host=/fixture-pg port=5432 dbname=fugue_node_file_fixture user=fixture sslmode=disable"
 	db, err := sql.Open("pgx", dsn)
 	testkit.NoErr(t, err)
-	if _, err := db.ExecContext(t.Context(), mutationClaimFixtureSchema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(t.Context(), mutationClaimFixtureSchema)))
 	second, err := sql.Open("pgx", dsn)
 	testkit.NoErr(t, err)
 	defer second.Close()
@@ -50,12 +48,9 @@ func TestPostgresMutationClaimAcrossIndependentExecutors(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if accepted.Load() != 1 {
-		t.Fatalf("claimed one grant %d times", accepted.Load())
-	}
+	testkit.Requiref(t, accepted.Load() == 1, "claimed one grant %d times", accepted.Load())
 	_ = db.Close()
-	replacement, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	replacement := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer replacement.Close()
 	if got, err := (PostgresMutationClaims{DB: replacement}).ClaimMutation(t.Context(), binding); got || err != nil {
 		t.Fatalf("a replacement accepted an already claimed grant: %v, %v", got, err)

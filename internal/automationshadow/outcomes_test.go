@@ -70,13 +70,7 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 
 	startedAt := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
 	endedAt := startedAt.Add(2 * time.Minute)
-	query, err := buildAutomationRequestOutcomesQuery(
-		"app_'quoted",
-		[]int{504, 503, 503},
-		startedAt,
-		endedAt,
-	)
-	testkit.NoErr(t, err)
+	query := testkit.Must(buildAutomationRequestOutcomesQuery("app_'quoted", []int{504, 503, 503}, startedAt, endedAt))(t)
 	for _, expected := range []string{
 		"app_id = 'app_\\'quoted'",
 		"ts >= parseDateTime64BestEffort",
@@ -89,53 +83,25 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 		testkit.Requiref(t, strings.Contains(query, expected), "query missing %q:\n%s", expected, query)
 	}
 
-	outcomes, layer, err := automationRequestOutcomesFromClickHouseRows([]map[string]any{
-		{
-			"observation_layer": "edge",
-			"status_code":       float64(503),
-			"failure_domain":    "edge-a",
-			"request_count":     float64(9),
-		},
-		{
-			"observation_layer": "app",
-			"status_code":       "504",
-			"failure_domain":    "runtime-a",
-			"request_count":     "3",
-		},
-		{
-			"observation_layer": "app",
-			"status_code":       float64(503),
-			"failure_domain":    "",
-			"request_count":     float64(2),
-		},
-	})
-	testkit.NoErr(t, err)
-	want := []model.AutomationRequestOutcomeAggregate{
-		{StatusCode: 503, Count: 2},
-		{StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"},
-	}
+	outcomes, layer := testkit.Must2(automationRequestOutcomesFromClickHouseRows([]map[string]any{
+		{"observation_layer": "edge", "status_code": float64(503), "failure_domain": "edge-a", "request_count": float64(9)},
+		{"observation_layer": "app", "status_code": "504", "failure_domain": "runtime-a", "request_count": "3"},
+		{"observation_layer": "app", "status_code": float64(503), "failure_domain": "", "request_count": float64(2)},
+	}))(t)
+	want := []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2}, {StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"}}
 	testkit.Requiref(t, !(layer != "app" || !reflect.DeepEqual(outcomes, want)), "layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
 
 	tooMany := make([]map[string]any, 0, maxAutomationShadowOutcomeAggregates+1)
 	for index := 0; index <= maxAutomationShadowOutcomeAggregates; index++ {
-		tooMany = append(tooMany, map[string]any{
-			"observation_layer": "app",
-			"status_code":       503,
-			"failure_domain":    fmt.Sprintf("runtime-%03d", index),
-			"request_count":     1,
-		})
+		tooMany = append(tooMany, map[string]any{"observation_layer": "app", "status_code": 503, "failure_domain": fmt.Sprintf("runtime-%03d", index), "request_count": 1})
 	}
-	if _, _, err := automationRequestOutcomesFromClickHouseRows(tooMany); err == nil {
-		t.Fatal("outcome aggregate overflow was accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(automationRequestOutcomesFromClickHouseRows(tooMany)), "outcome aggregate overflow was accepted")
 }
 
 func TestStrictAutomationIntegerRejectsFloatInt64Overflow(t *testing.T) {
 	t.Parallel()
 
-	if _, err := strictAutomationInteger(float64(9223372036854775808.0)); err == nil {
-		t.Fatal("float64 int64 overflow was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(strictAutomationInteger(float64(9223372036854775808.0))), "float64 int64 overflow was accepted")
 	if got, err := strictAutomationInteger(float64(9)); err != nil || got != 9 {
 		t.Fatalf("small integral float rejected: got=%d err=%v", got, err)
 	}

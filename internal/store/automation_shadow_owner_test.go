@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -15,8 +16,7 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	_, _, app, policy := createAutomationIntentParents(t, db, "Shadow Owner")
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	intent := testObservedAutomationIntentFrom(t, policy, app, now, model.AutomationIntentSourceControlLoop)
-	intent, _, err := db.CreateAutomationActionIntent(intent)
-	mustNoErr(t, err)
+	intent, _ = testkit.Must2(db.CreateAutomationActionIntent(intent))(t)
 	writeCursor := func([]byte) ([]byte, error) { return []byte("{}"), nil }
 	if updated, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowCursorKey, writeCursor); err != nil || !updated {
 		t.Fatalf("default API owner cannot advance cursor: updated=%t err=%v", updated, err)
@@ -25,15 +25,10 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 		t.Fatalf("generic checkpoint can change owner: %v", err)
 	}
 
-	tx, err := db.db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, AutomationShadowOwnerKey); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, AutomationShadowOwnerKey); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, AutomationShadowOwnerKey)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, AutomationShadowOwnerKey)))
 	mustNoErr(t, tx.Commit())
 
 	if owns, err := db.APIOwnsAutomationShadow(ctx); err != nil || owns {

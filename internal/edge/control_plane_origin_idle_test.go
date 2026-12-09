@@ -174,9 +174,7 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 	if count, ok := uses.Load(unused.LocalAddr().String()); !ok || count.(*atomic.Int32).Load() != 1 {
 		t.Fatal("POST did not reuse the previously unused connection exactly once")
 	}
-	if got := posts.Load(); got != 1 {
-		t.Fatalf("POST count=%d, want exactly one", got)
-	}
+	testkit.Equal(t, posts.Load(), 1, "POST count")
 }
 
 func TestControlPlaneOriginIdlePolicyKeepsActiveRequestsAndReuse(t *testing.T) {

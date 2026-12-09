@@ -23,9 +23,7 @@ func TestDNSPayloadCacheBoundedConcurrentAndPreservesPartialErrors(t *testing.T)
 	var cache dnsPayloadCache
 	for i := 0; i < 20; i++ {
 		a.ID = fmt.Sprint(i)
-		if _, err := cache.decode(a); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(cache.decode(a)))
 	}
 	testkit.Require(t, !(len(cache.entries) != 16 || len(cache.order) != 16 || cache.bytes > 32<<20), "typed payload budget exceeded")
 	want, err := decodeDNSArtifactUncached(a)

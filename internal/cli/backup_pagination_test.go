@@ -167,9 +167,7 @@ func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.
 		"--json",
 		"backup", "run", "ls", "--limit", "501",
 	}, &stdout, &stderr)
-	if err == nil || !strings.Contains(err.Error(), "omitted backup run pagination metadata") {
-		t.Fatalf("expected explicit legacy pagination error, got %v stderr=%s", err, stderr.String())
-	}
+	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "omitted backup run pagination metadata")), "expected explicit legacy pagination error, got %v stderr=%s", err, stderr.String())
 	var failure struct {
 		Error struct {
 			Category string `json:"category"`
@@ -178,9 +176,7 @@ func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.
 	if decodeErr := json.Unmarshal(stdout.Bytes(), &failure); decodeErr != nil {
 		t.Fatal(decodeErr)
 	}
-	if requests != 1 || failure.Error.Category != "indeterminate" {
-		t.Fatalf("legacy pagination requests=%d stdout=%q", requests, stdout.String())
-	}
+	testkit.Requiref(t, !(requests != 1 || failure.Error.Category != "indeterminate"), "legacy pagination requests=%d stdout=%q", requests, stdout.String())
 }
 
 func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testing.T) {
@@ -201,12 +197,7 @@ func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testin
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"backup", "artifact", "ls",
-	}, &stdout, &stderr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "backup", "artifact", "ls"}, &stdout, &stderr); err != nil {
 		t.Fatalf("legacy one-page list: %v stderr=%s", err, stderr.String())
 	}
 	var payload struct {

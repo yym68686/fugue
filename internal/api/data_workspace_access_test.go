@@ -18,7 +18,7 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 	_, adminKey := mustCreateAPIKey(t, stateStore, owner.ID, "platform-admin", []string{"platform.admin"})
 	_, readerKey := mustCreateAPIKey(t, stateStore, grantee.ID, "reader", []string{"data.read", "data.write"})
 	_, secondReaderKey := mustCreateAPIKey(t, stateStore, grantee.ID, "second-reader", []string{"data.read"})
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
 		Name: "global weights",
 		Assets: []model.DataAsset{{
 			Name:            "weights",
@@ -27,42 +27,23 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 			Mode:            model.DataAssetModeReadMostly,
 			Required:        true,
 		}},
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CreateDataSnapshot(model.DataSnapshot{
-		WorkspaceID: workspace.ID,
-		Version:     "v1",
-		Manifest: model.DataManifest{
-			Entries: []model.DataManifestEntry{},
-		},
-	}); err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{}}})), "create snapshot")
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, readerKey, nil, http.StatusNotFound)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{
-		"tenant_id": grantee.ID,
-		"role":      "reader",
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{"tenant_id": grantee.ID, "role": "reader"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	for _, secret := range []string{readerKey, secondReaderKey} {
 		recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, secret, nil, http.StatusOK)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/snapshots", readerKey, map[string]any{
-		"version": "reader-write-blocked",
-		"manifest": map[string]any{
-			"entries": []any{},
-		},
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/snapshots", readerKey, map[string]any{"version": "reader-write-blocked", "manifest": map[string]any{"entries": []any{}}})
 	mustStatus(t, recorder, http.StatusForbidden)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-download", readerKey, map[string]any{
-		"version": "v1",
-	})
+	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-download", readerKey, map[string]any{"version": "v1"})
 	mustStatus(t, recorder, http.StatusOK)
 	var plan struct {
 		Transfer model.DataTransfer `json:"transfer"`
@@ -80,14 +61,10 @@ func TestDataWorkspaceAPIKeyAccessGrantIsTokenScoped(t *testing.T) {
 	_, adminKey := mustCreateAPIKey(t, stateStore, owner.ID, "platform-admin", []string{"platform.admin"})
 	targetKey, targetSecret := mustCreateAPIKey(t, stateStore, grantee.ID, "target-token", []string{"data.read"})
 	_, otherSecret := mustCreateAPIKey(t, stateStore, grantee.ID, "other-token", []string{"data.read"})
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{Name: "token scoped weights"})
-	mustNoErr(t, err)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{Name: "token scoped weights"}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{
-		"api_key_id": targetKey.ID,
-		"role":       "reader",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{"api_key_id": targetKey.ID, "role": "reader"})
 	mustStatus(t, recorder, http.StatusOK)
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, targetSecret, nil, http.StatusOK)

@@ -16,8 +16,7 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 			host := "reverified.customer.test"
 			resolver.cname[host] = server.primaryCustomDomainTarget(app) + "."
 			mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key, map[string]any{"hostname": host}, http.StatusOK)
-			domain, err := state.GetAppDomain(host)
-			mustNoErr(t, err)
+			domain := testkit.Must(state.GetAppDomain(host))(t)
 			// A domain may temporarily lose ownership verification while its
 			// positive, owner-bound certificate remains available for recovery.
 			domain.Status = model.AppDomainStatusPending
@@ -51,8 +50,7 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 				delete(resolver.cname, host)
 			}
 			mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/verify", key, map[string]any{"hostname": host}, http.StatusOK)
-			after, err := state.GetAppDomain(host)
-			mustNoErr(t, err)
+			after := testkit.Must(state.GetAppDomain(host))(t)
 			if mode == "valid" {
 				testkit.Requiref(t, !(after.Status != model.AppDomainStatusVerified || after.TLSStatus != model.AppDomainTLSStatusReady || after.TLSReadyAt == nil), "reusable certificate still requires a legacy TLS report: %+v", after)
 				readyAt := *after.TLSReadyAt

@@ -29,17 +29,14 @@ func testEdgeShadowHTTP(t *testing.T, cell string) {
 	if cell != "" {
 		scope, group = platformconfig.AuthorityCellScope(cell), cell
 	}
-	if _, _, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-shadow", EdgeGroupID: group, LastHeartbeatAt: &now, LastSeenAt: &now, Healthy: true, Status: model.EdgeHealthHealthy}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-shadow", EdgeGroupID: group, LastHeartbeatAt: &now, LastSeenAt: &now, Healthy: true, Status: model.EdgeHealthHealthy})))
 	request := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "candidate-intent", Scope: scope, Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "candidate-policy", Scope: scope}}
 	if cell != "" {
 		request.Intent.AuthorityCellID, request.Policy.AuthorityCellID = cell, cell
 		request.Intent.PublicationRole, request.Policy.PublicationRole = platformconfig.PublicationRoleCellRoutes, platformconfig.PublicationRoleCellRoutes
 		request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: cell}}, Pools: []edgetopology.ServingPool{{ID: "pool-test"}}, Edges: []edgetopology.Edge{{ID: "edge-shadow", AuthorityCellID: cell, ServingPoolIDs: []string{"pool-test"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "edge-shadow"}}}}
 		request.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 60, MaxConcurrency: 2, MaxProbes: 10}
-		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-		mustNoErr(t, err)
+		topology := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(request.Intent))(t)
 		request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 	}
 	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, request, http.StatusCreated)

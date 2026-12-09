@@ -31,70 +31,39 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		RepoURL:          "https://github.com/example/demo",
 		ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
 	}
-	oldSpec := model.AppSpec{
-		Image:     pullBase + "/fugue-apps/example-demo:git-old",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{
-		Hostname:    "demo.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://demo.apps.example.com",
-		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	oldSpec := model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 
-	oldDeployOp, err := stateStore.CreateOperation(model.Operation{
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
-		t.Fatalf("complete old deploy operation: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
 
 	currentSource := oldSource
 	currentSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-current"
 	currentSpec := oldSpec
 	currentSpec.Image = pullBase + "/fugue-apps/example-demo:git-current"
-	currentDeployOp, err := stateStore.CreateOperation(model.Operation{
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource); err != nil {
-		t.Fatalf("complete current deploy operation: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource)), "complete current deploy operation")
 
 	sharedAppSpec := currentSpec
 	sharedAppSource := currentSource
-	if _, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "prod", "", sharedAppSpec, sharedAppSource, model.AppRoute{
-		Hostname:    "prod.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://prod.apps.example.com",
-		ServicePort: 80,
-	}); err != nil {
-		t.Fatalf("create shared app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateImportedApp(tenant.ID, project.ID, "prod", "", sharedAppSpec, sharedAppSource, model.AppRoute{Hostname: "prod.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://prod.apps.example.com", ServicePort: 80})), "create shared app")
 
-	app, err = stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 
-	deleteOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID: tenant.ID,
-		Type:     model.OperationTypeDelete,
-		AppID:    app.ID,
-	})
-	mustNoErr(t, err)
-	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
+	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected delete operation to be claimable")
 	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
 
@@ -113,9 +82,7 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 
 	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
 
-	wantDeletedRefs := []string{
-		pushBase + "/fugue-apps/example-demo:git-old",
-	}
+	wantDeletedRefs := []string{pushBase + "/fugue-apps/example-demo:git-old"}
 	gotDeletedRefs := waitForDeletedRefs(t, deletedRefs, len(wantDeletedRefs))
 	testkit.Requiref(t, reflect.DeepEqual(gotDeletedRefs, wantDeletedRefs), "expected deleted refs %v, got %v", wantDeletedRefs, gotDeletedRefs)
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"regexp"
 	"testing"
 
@@ -20,8 +21,7 @@ func TestCompilerInputArchiveBarrierDoesNotRetryUnknownOrUnconfirmedRollback(t *
 		{name: "rollback-not-confirmed", code: "55P03", rollback: errors.New("connection lost")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			mock.ExpectBegin()
 			for _, q := range []string{`SET LOCAL lock_timeout='250ms'`, `SET LOCAL statement_timeout='5s'`, `SET LOCAL work_mem='1MB'`} {

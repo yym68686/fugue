@@ -32,37 +32,16 @@ func TestAppProxyDoesNotPrepareReplayBodyForHighRiskRequests(t *testing.T) {
 		accept string
 		body   string
 	}{
-		{
-			name:   "post with billable side effects",
-			method: http.MethodPost,
-			path:   "/api/jobs",
-			body:   `{"model":"demo","input":"hello"}`,
-		},
+		{name: "post with billable side effects", method: http.MethodPost, path: "/api/jobs", body: `{"model":"demo","input":"hello"}`},
 		{
 			name:   "patch with externally visible side effects",
 			method: http.MethodPatch,
 			path:   "/api/media",
 			body:   `{"model":"demo","prompt":"hello"}`,
 		},
-		{
-			name:   "sse accept",
-			method: http.MethodPut,
-			path:   "/api/streaming",
-			accept: "text/event-stream",
-			body:   `{"stream":true}`,
-		},
-		{
-			name:   "stream path",
-			method: http.MethodPut,
-			path:   "/events/stream",
-			body:   `{"stream":true}`,
-		},
-		{
-			name:   "large body",
-			method: http.MethodPut,
-			path:   "/api/resource",
-			body:   strings.Repeat("x", defaultAppProxyReplayBodyLimit+1),
-		},
+		{name: "sse accept", method: http.MethodPut, path: "/api/streaming", accept: "text/event-stream", body: `{"stream":true}`},
+		{name: "stream path", method: http.MethodPut, path: "/events/stream", body: `{"stream":true}`},
+		{name: "large body", method: http.MethodPut, path: "/api/resource", body: strings.Repeat("x", defaultAppProxyReplayBodyLimit+1)},
 	}
 
 	for _, tt := range tests {
@@ -132,23 +111,10 @@ func (f *countingServiceResolver) LookupIPAddr(ctx context.Context, host string)
 func TestServiceURLForAppPrefersIDScopedService(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Route: &model.AppRoute{
-			ServicePort: 8080,
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Route: &model.AppRoute{ServicePort: 8080}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	host := "app-demo." + namespace + ".svc.cluster.local"
-	resolver := fakeServiceResolver{
-		ips: map[string][]net.IPAddr{
-			host: {
-				{IP: net.ParseIP("10.0.0.10")},
-			},
-		},
-	}
+	resolver := fakeServiceResolver{ips: map[string][]net.IPAddr{host: {{IP: net.ParseIP("10.0.0.10")}}}}
 	proxy := New(Dependencies{LookupIPAddr: resolver.LookupIPAddr})
 
 	got := proxy.ServiceURL(context.Background(), app)
@@ -159,23 +125,10 @@ func TestServiceURLForAppPrefersIDScopedService(t *testing.T) {
 func TestServiceURLForAppFallsBackToLegacyServiceDuringMigration(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Route: &model.AppRoute{
-			ServicePort: 8080,
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Route: &model.AppRoute{ServicePort: 8080}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	legacyHost := "demo." + namespace + ".svc.cluster.local"
-	resolver := fakeServiceResolver{
-		ips: map[string][]net.IPAddr{
-			legacyHost: {
-				{IP: net.ParseIP("10.0.0.20")},
-			},
-		},
-	}
+	resolver := fakeServiceResolver{ips: map[string][]net.IPAddr{legacyHost: {{IP: net.ParseIP("10.0.0.20")}}}}
 	proxy := New(Dependencies{LookupIPAddr: resolver.LookupIPAddr})
 
 	got := proxy.ServiceURL(context.Background(), app)
@@ -186,25 +139,10 @@ func TestServiceURLForAppFallsBackToLegacyServiceDuringMigration(t *testing.T) {
 func TestServiceURLForAppCachesResolvedServiceHost(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Route: &model.AppRoute{
-			ServicePort: 8080,
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Route: &model.AppRoute{ServicePort: 8080}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	host := "app-demo." + namespace + ".svc.cluster.local"
-	resolver := &countingServiceResolver{
-		fakeServiceResolver: fakeServiceResolver{
-			ips: map[string][]net.IPAddr{
-				host: {
-					{IP: net.ParseIP("10.0.0.10")},
-				},
-			},
-		},
-	}
+	resolver := &countingServiceResolver{fakeServiceResolver: fakeServiceResolver{ips: map[string][]net.IPAddr{host: {{IP: net.ParseIP("10.0.0.10")}}}}}
 	proxy := New(Dependencies{LookupIPAddr: resolver.LookupIPAddr})
 
 	first := proxy.ServiceURL(context.Background(), app)
@@ -238,16 +176,12 @@ func TestDefaultAppProxyTransportKeepsConnectionsReusable(t *testing.T) {
 	}
 
 	testkit.Requiref(t, len(remoteAddrs) == 2, "expected two backend requests, got %d", len(remoteAddrs))
-	if remoteAddrs[0] != remoteAddrs[1] {
-		t.Fatalf("expected app proxy connection reuse, got %q then %q", remoteAddrs[0], remoteAddrs[1])
-	}
+	testkit.Requiref(t, remoteAddrs[0] == remoteAddrs[1], "expected app proxy connection reuse, got %q then %q", remoteAddrs[0], remoteAddrs[1])
 
 	retrying, ok := transport.(appProxyRetryTransport)
 	testkit.Requiref(t, ok, "expected app proxy retry transport, got %T", transport)
 	base, ok := retrying.base.(*http.Transport)
-	if !ok {
-		t.Fatalf("expected HTTP transport base, got %T", retrying.base)
-	}
+	testkit.Requiref(t, ok, "expected HTTP transport base, got %T", retrying.base)
 	testkit.Require(t, !base.DisableKeepAlives, "expected app proxy keep-alives to be enabled")
 	testkit.Requiref(t, !(base.MaxIdleConns != defaultAppProxyMaxIdleConns || base.MaxIdleConnsPerHost != defaultAppProxyMaxIdlePerHost), "unexpected app proxy idle pool limits total=%d per_host=%d", base.MaxIdleConns, base.MaxIdleConnsPerHost)
 }
@@ -330,18 +264,10 @@ func TestAppProxyForwardsInboundTraceHeaders(t *testing.T) {
 	reverseProxy.ServeHTTP(recorder, req)
 
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	if forwarded.Get("traceparent") != traceparent {
-		t.Fatalf("expected traceparent to be preserved, got %q", forwarded.Get("traceparent"))
-	}
-	if forwarded.Get(appProxyTraceIDHeader) != traceID {
-		t.Fatalf("expected trace id %q, got %q", traceID, forwarded.Get(appProxyTraceIDHeader))
-	}
-	if forwarded.Get("X-Request-Id") != requestID {
-		t.Fatalf("expected request id %q, got %q", requestID, forwarded.Get("X-Request-Id"))
-	}
-	if forwarded.Get(appProxyEdgeRequestIDHeader) != edgeRequestID {
-		t.Fatalf("expected edge request id %q, got %q", edgeRequestID, forwarded.Get(appProxyEdgeRequestIDHeader))
-	}
+	testkit.Requiref(t, forwarded.Get("traceparent") == traceparent, "expected traceparent to be preserved, got %q", forwarded.Get("traceparent"))
+	testkit.Requiref(t, forwarded.Get(appProxyTraceIDHeader) == traceID, "expected trace id %q, got %q", traceID, forwarded.Get(appProxyTraceIDHeader))
+	testkit.Requiref(t, forwarded.Get("X-Request-Id") == requestID, "expected request id %q, got %q", requestID, forwarded.Get("X-Request-Id"))
+	testkit.Requiref(t, forwarded.Get(appProxyEdgeRequestIDHeader) == edgeRequestID, "expected edge request id %q, got %q", edgeRequestID, forwarded.Get(appProxyEdgeRequestIDHeader))
 	testkit.Requiref(t, !(observed.TraceID != traceID || observed.RequestID != requestID || observed.EdgeReqID != edgeRequestID), "expected observation ids to match forwarded headers, got %+v", observed)
 }
 
@@ -371,9 +297,7 @@ func TestAppProxyGeneratesTraceHeadersWhenMissing(t *testing.T) {
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	traceID := forwarded.Get(appProxyTraceIDHeader)
 	testkit.Requiref(t, len(traceID) == 32, "expected generated 32-character trace id, got %q", traceID)
-	if !strings.Contains(forwarded.Get("traceparent"), traceID) {
-		t.Fatalf("expected generated traceparent to contain trace id %q, got %q", traceID, forwarded.Get("traceparent"))
-	}
+	testkit.Requiref(t, strings.Contains(forwarded.Get("traceparent"), traceID), "expected generated traceparent to contain trace id %q, got %q", traceID, forwarded.Get("traceparent"))
 	testkit.Require(t, forwarded.Get("X-Request-Id") != "", "expected generated request id")
 	testkit.Requiref(t, !(observed.TraceID != traceID || observed.RequestID != forwarded.Get("X-Request-Id")), "expected observation ids to match generated headers, got observed=%+v headers=%+v", observed, forwarded)
 }
@@ -521,9 +445,7 @@ func TestAppProxyRetriesTransientUpstreamErrorsWithReplayableBody(t *testing.T) 
 
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expected retry to recover with status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, attempts == 2, "expected two upstream attempts, got %d", attempts)
-	if got := recorder.Body.String(); got != "ok" {
-		t.Fatalf("expected proxied response body %q, got %q", "ok", got)
-	}
+	testkit.Equal(t, recorder.Body.String(), "ok", "expected proxied response body")
 }
 
 func TestAppProxyDoesNotRetryNonIdempotentRequestBody(t *testing.T) {
@@ -535,9 +457,7 @@ func TestAppProxyDoesNotRetryNonIdempotentRequestBody(t *testing.T) {
 	proxy := newTestProxy(app, appProxyRetryTransport{
 		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			attempts++
-			if _, err := io.ReadAll(req.Body); err != nil {
-				t.Fatalf("read attempt body: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(io.ReadAll(req.Body)), "read attempt body")
 			return nil, errors.New("read tcp 10.42.0.1:1234->10.43.0.2:8000: read: connection reset by peer")
 		}),
 		maxAttempts: 3,
@@ -559,9 +479,7 @@ func TestAppProxyRetryTransportDoesNotRetryNonReplayableBody(t *testing.T) {
 	transport := appProxyRetryTransport{
 		base: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			attempts++
-			if _, err := io.ReadAll(req.Body); err != nil {
-				t.Fatalf("read attempt body: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(io.ReadAll(req.Body)), "read attempt body")
 			return nil, errors.New("EOF")
 		}),
 		maxAttempts: 3,

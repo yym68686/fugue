@@ -58,9 +58,7 @@ func TestNodeParticipationFreezesOfflineIdentityAcrossForwardRollbackAndRecovery
 	w, _ := json.Marshal(ds)
 	p, _ := json.Marshal(filtered)
 	count := int32(2)
-	if _, err := parseObservationWithCohort(w, p, release, &count); err == nil {
-		t.Fatal("returning stale process was reported healthy")
-	}
+	testkit.WantErr(t, testkit.Err(parseObservationWithCohort(w, p, release, &count)), "returning stale process was reported healthy")
 }
 
 func TestNodeParticipationNeverConvertsNewFailureIntoAnotherDeferredNode(t *testing.T) {
@@ -101,11 +99,7 @@ func TestNodeParticipationNeverConvertsNewFailureIntoAnotherDeferredNode(t *test
 			testkit.Require(t, err != nil, "unproven membership accepted")
 		})
 	}
-	if _, err := captureNodeParticipation(ds, corev1.PodList{Items: pods.Items[:1]}, nodes); err == nil {
-		t.Fatal("incomplete initial inventory accepted")
-	}
+	testkit.WantErr(t, testkit.Err(captureNodeParticipation(ds, corev1.PodList{Items: pods.Items[:1]}, nodes)), "incomplete initial inventory accepted")
 	nodes.Items[0].Status.Conditions[0].Status = corev1.ConditionUnknown
-	if _, err := captureNodeParticipation(ds, pods, nodes); err == nil {
-		t.Fatal("empty live cohort accepted")
-	}
+	testkit.WantErr(t, testkit.Err(captureNodeParticipation(ds, pods, nodes)), "empty live cohort accepted")
 }

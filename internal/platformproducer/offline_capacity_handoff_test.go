@@ -64,15 +64,12 @@ func TestOfflineCapacityHandoffRequiresTheSameSignedExclusions(t *testing.T) {
 				if len(observations) == 0 {
 					return a
 				}
-				raw, err := json.Marshal(map[string]any{"captured_at": at, "observations": observations})
-				testkit.NoErr(t, err)
+				raw := testkit.Must(json.Marshal(map[string]any{"captured_at": at, "observations": observations}))(t)
 				a.Metadata = map[string]string{OfflineRecoveryMetadata: string(raw)}
 				return a
 			}
 			parent, candidate := artifact(c.prior), artifact(c.successor)
-			if _, err := PublicationOfflineHolds(parent, before); err != nil {
-				t.Fatalf("invalid predecessor fixture: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(PublicationOfflineHolds(parent, before)), "invalid predecessor fixture")
 			if _, err := validateOfflineCapacityHandoffMembership(parent, &candidate, before, after); (err == nil) != c.want {
 				t.Fatalf("unexpected membership result: %v", err)
 			}

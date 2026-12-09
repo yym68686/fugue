@@ -22,8 +22,7 @@ func TestClusterResourceReportAdminAPIRecommendationsAndMetricsFailure(t *testin
 	tenant, _ := s.CreateTenant("Resource Tenant")
 	project, _ := s.CreateProject(tenant.ID, "services", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	app, err := s.CreateApp(tenant.ID, project.ID, "web", "", model.AppSpec{Image: "registry.example/web:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "web", "", model.AppSpec{Image: "registry.example/web:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}))(t)
 	mustNoErr(t, s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 20, memoryMiB: 64}}), time.Time{}))
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "app-a", Name: "web-1", Labels: map[string]string{runtimepkg.FugueLabelAppID: app.ID}}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{
 		{Name: "web", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}}},

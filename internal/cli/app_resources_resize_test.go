@@ -44,9 +44,7 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 	}, &jsonOut, &jsonErr); err != nil {
 		t.Fatalf("JSON app resources apply: %v stderr=%s", err, jsonErr.String())
 	}
-	if strings.Contains(jsonOut.String(), "operation-password-456") {
-		t.Fatalf("app resources JSON leaked operation secret: %s", jsonOut.String())
-	}
+	testkit.Requiref(t, !(strings.Contains(jsonOut.String(), "operation-password-456")), "app resources JSON leaked operation secret: %s", jsonOut.String())
 	var payload struct {
 		Operation struct {
 			ID          string `json:"id"`
@@ -73,13 +71,9 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 	}, &textOut, &textErr); err != nil {
 		t.Fatalf("text app resources apply: %v stderr=%s", err, textErr.String())
 	}
-	if !strings.Contains(textOut.String(), "database_resize_next_step=fugue app resources apply app_123") ||
-		!strings.Contains(textOut.String(), "after operation op_deploy is terminal") {
-		t.Fatalf("text output did not make the second durable step explicit:\n%s", textOut.String())
-	}
-	if mutations.Load() != 2 {
-		t.Fatalf("two CLI invocations made %d mutations; expected exactly one server apply each and no DB fanout", mutations.Load())
-	}
+	testkit.Requiref(t, !(!strings.Contains(textOut.String(), "database_resize_next_step=fugue app resources apply app_123") ||
+		!strings.Contains(textOut.String(), "after operation op_deploy is terminal")), "text output did not make the second durable step explicit:\n%s", textOut.String())
+	testkit.Requiref(t, mutations.Load() == 2, "two CLI invocations made %d mutations; expected exactly one server apply each and no DB fanout", mutations.Load())
 }
 
 func TestAppResourceApplyNextStepFailsClosedForPartialRecommendation(t *testing.T) {
@@ -87,11 +81,8 @@ func TestAppResourceApplyNextStepFailsClosedForPartialRecommendation(t *testing.
 	current := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
 	partial := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500}
 	response := appResourceRecommendationApplyResponse{
-		Operation: &model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy},
-		Recommendation: model.AppRightSizingRecommendation{BackingServices: []model.ResourceRightSizingRecommendation{{
-			TargetID: "svc_pg", ServiceType: model.BackingServiceTypePostgres,
-			Ready: true, Current: &current, Recommended: &partial,
-		}}},
+		Operation:      &model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy},
+		Recommendation: model.AppRightSizingRecommendation{BackingServices: []model.ResourceRightSizingRecommendation{{TargetID: "svc_pg", ServiceType: model.BackingServiceTypePostgres, Ready: true, Current: &current, Recommended: &partial}}},
 	}
 	if steps := appResourceApplyDatabaseNextSteps("app_123", 168, 12, response); len(steps) != 0 {
 		t.Fatalf("empty recommendation produced next steps: %+v", steps)

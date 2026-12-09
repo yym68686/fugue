@@ -28,11 +28,7 @@ func TestNeutralAuthorityLabelsSurviveManagedAndSSHProjection(t *testing.T) {
 		if got := runtimepg.NormalizeManagedSharedLocationLabels(labels); len(got) != 0 {
 			t.Fatalf("invalid managed authority retained: %+v", got)
 		}
-		if got := edgeGroupIDForRuntime(model.Runtime{Labels: labels}); got != "" {
-			t.Fatalf("invalid SSH authority retained: %q", got)
-		}
+		testkit.Equal(t, edgeGroupIDForRuntime(model.Runtime{Labels: labels}), "", "invalid SSH authority retained")
 	}
-	if got := edgeGroupIDForRuntime(model.Runtime{Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}}); got != "" {
-		t.Fatalf("country alone manufactured SSH authority: %q", got)
-	}
+	testkit.Equal(t, edgeGroupIDForRuntime(model.Runtime{Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "", "country alone manufactured SSH authority")
 }

@@ -25,8 +25,7 @@ func billingBatchPGStore(t *testing.T) *Store {
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires a disposable loopback fugue_test database")
-	db, err := sql.Open("pgx", address)
-	mustNoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", address))(t)
 	t.Cleanup(func() { db.Close() })
 	return &Store{db: db, databaseURL: address}
 }
@@ -56,9 +55,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	offerJSON, _ := json.Marshal(offer)
-	if _, err := s.db.Exec(`UPDATE fugue_runtimes SET access_mode = 'public', public_offer_json = $2 WHERE id = $1`, runtime.ID, offerJSON); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_runtimes SET access_mode = 'public', public_offer_json = $2 WHERE id = $1`, runtime.ID, offerJSON)))
 	project := mustCreateProject(t, s, consumer.ID, "billing", "")
 	app, err := s.CreateApp(consumer.ID, project.ID, "public-app", "", model.AppSpec{
 		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: runtime.ID,
@@ -84,9 +81,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	}
 	spec, _ := json.Marshal(app.Spec)
 	status, _ := json.Marshal(app.Status)
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET status_json = $2, spec_json = $3 WHERE id = $1`, app.ID, status, spec); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET status_json = $2, spec_json = $3 WHERE id = $1`, app.ID, status, spec)))
 	stale := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
 	tx, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
@@ -131,9 +126,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	testkit.Requiref(t, !(len(result) != 3 || !reflect.DeepEqual(missing, []string{"absent"}) || result[0].TenantID != owner.ID || result[1].TenantID != consumer.ID), "incorrect coverage/order: %+v missing=%v", result, missing)
 	testkit.Requiref(t, !(result[0].AppCount != 0 || result[1].AppCount != 1 || result[2].AppCount != 0), "incorrect per-tenant application counts: %+v", result)
 	transfer := result[1].HourlyRateMicroCents * result[1].LastAccruedAt.Sub(stale).Nanoseconds() / int64(time.Hour)
-	if transfer <= 0 || result[1].BalanceMicroCents != seed[1].BalanceMicroCents-transfer || result[0].BalanceMicroCents != seed[0].BalanceMicroCents+transfer {
-		t.Fatalf("unbalanced public runtime transfer %d: owner=%d consumer=%d", transfer, result[0].BalanceMicroCents, result[1].BalanceMicroCents)
-	}
+	testkit.Requiref(t, !(transfer <= 0 || result[1].BalanceMicroCents != seed[1].BalanceMicroCents-transfer || result[0].BalanceMicroCents != seed[0].BalanceMicroCents+transfer), "unbalanced public runtime transfer %d: owner=%d consumer=%d", transfer, result[0].BalanceMicroCents, result[1].BalanceMicroCents)
 	if len(result[1].Events) != billingHistoryLimit || result[1].Events[0].Type != model.BillingEventTypePublicRuntimeDebit || result[0].Events[0].Type != model.BillingEventTypePublicRuntimeCredit {
 		t.Fatalf("missing/truncated events: owner=%+v consumer=%+v", result[0].Events, result[1].Events)
 	}
@@ -149,9 +142,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	for _, record := range seed {
 		mustNoErr(t, s.pgUpdateTenantBillingRecordTx(ctx, tx, record))
 	}
-	if _, err := tx.Exec(`DELETE FROM fugue_billing_events WHERE tenant_id = ANY($1::text[]) AND type IN ('public-runtime-debit', 'public-runtime-credit')`, []string{consumer.ID, owner.ID}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`DELETE FROM fugue_billing_events WHERE tenant_id = ANY($1::text[]) AND type IN ('public-runtime-debit', 'public-runtime-credit')`, []string{consumer.ID, owner.ID})))
 	record, state, index, err := s.pgAccrueTenantBillingTx(ctx, tx, consumer.ID, result[1].LastAccruedAt)
 	mustNoErr(t, err)
 	legacy := buildTenantBillingSummaryWithIndex(&state, index, record)
@@ -217,7 +208,5 @@ func TestBillingBatchPostgresConcurrentTopupsAndBoundedRead(t *testing.T) {
 	t.Logf("106-tenant complete billing transaction: %s", time.Since(start))
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, _, err := s.GetTenantBillingSummaries(cancelled, ids); err == nil {
-		t.Fatal("cancelled request succeeded")
-	}
+	testkit.WantErr(t, testkit.Err2(s.GetTenantBillingSummaries(cancelled, ids)), "cancelled request succeeded")
 }

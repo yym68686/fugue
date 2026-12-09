@@ -31,10 +31,7 @@ func TestSanitizeSummaryFieldsDropsSecretsAndCapsOutput(t *testing.T) {
 }
 
 func TestRedactFieldsPreservesShape(t *testing.T) {
-	redacted := RedactFields(map[string]string{
-		"status":       "ok",
-		"access_token": "secret",
-	})
+	redacted := RedactFields(map[string]string{"status": "ok", "access_token": "secret"})
 	testkit.Requiref(t, redacted["status"] == "ok", "expected status to be preserved, got %+v", redacted)
 	testkit.Requiref(t, redacted["access_token"] == "[REDACTED]", "expected token to be redacted, got %+v", redacted)
 }

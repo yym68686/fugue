@@ -18,8 +18,7 @@ func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) 
 	liveSpec["strategy"] = map[string]any{"type": "Recreate"}
 	svc := agentTestLiveGuardService(t, live, true)
 
-	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	mustNoErr(t, err)
+	prepared := testkit.Must(svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current))(t)
 	testkit.Require(t, agentDeploymentStrategyIsSafe(agentRenderedDeployment(prepared, svc.Renderer)), "expected the prepared external deployment to use a safe RollingUpdate")
 }
 
@@ -99,8 +98,7 @@ func TestAgentLiveGuardDoesNotMistakeJSONNumericTypesForDrainTemplateDrift(t *te
 	live := agentTestLiveDeployment(t, current, Renderer{})
 	svc := agentTestLiveGuardService(t, live, true)
 
-	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	mustNoErr(t, err)
+	prepared := testkit.Must(svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == current.Spec.RolloutIntent, "expected rollout intent %q to be preserved, got %q", current.Spec.RolloutIntent, prepared.Spec.RolloutIntent)
 }
 
@@ -119,13 +117,10 @@ func TestAgentZeroDowntimeRolloutPreparesServingStatelessReplacement(t *testing.
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
-	prepared, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)
-	mustNoErr(t, err)
+	prepared := testkit.Must(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected transient online restart intent, got %q", prepared.Spec.RolloutIntent)
 	deployment := agentRenderedDeployment(prepared, Renderer{})
-	if got := agentDeploymentStrategy(deployment); got != "RollingUpdate" {
-		t.Fatalf("expected RollingUpdate strategy, got %q", got)
-	}
+	testkit.Equal(t, agentDeploymentStrategy(deployment), "RollingUpdate", "expected RollingUpdate strategy, got")
 }
 
 func TestAgentZeroDowntimeRolloutAllowsInitialWorkspaceDeployment(t *testing.T) {
@@ -133,9 +128,7 @@ func TestAgentZeroDowntimeRolloutAllowsInitialWorkspaceDeployment(t *testing.T) 
 	current.Status = model.AppStatus{Phase: "deploying"}
 	desired := current
 
-	if _, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired); err != nil {
-		t.Fatalf("initial deployment must not be blocked by an absent live service: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial deployment must not be blocked by an absent live service")
 }
 
 func TestAgentZeroDowntimeRolloutRefusesInitialUnsupportedMultiReplicaStorage(t *testing.T) {
@@ -144,9 +137,7 @@ func TestAgentZeroDowntimeRolloutRefusesInitialUnsupportedMultiReplicaStorage(t 
 	desired := current
 	desired.Spec.Replicas = 2
 
-	if _, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired); err == nil {
-		t.Fatal("initial unsupported multi-replica storage must fail closed")
-	}
+	testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial unsupported multi-replica storage must fail closed")
 }
 
 func TestAgentZeroDowntimeRolloutRefusesUnsupportedScaleUp(t *testing.T) {
@@ -163,9 +154,7 @@ func TestAgentZeroDowntimeRolloutAllowsExplicitScaleToZero(t *testing.T) {
 	desired := current
 	desired.Spec.Replicas = 0
 
-	if _, err := agentZeroDowntimeRollout(model.OperationTypeScale, current, desired); err != nil {
-		t.Fatalf("explicit scale-to-zero maintenance action must remain available: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeScale, current, desired)), "explicit scale-to-zero maintenance action must remain available")
 }
 
 func TestAgentZeroDowntimeRolloutRefusesServingRWOWithoutNodeProof(t *testing.T) {
@@ -175,9 +164,7 @@ func TestAgentZeroDowntimeRolloutRefusesServingRWOWithoutNodeProof(t *testing.T)
 			desired := current
 			desired.Spec.Env = map[string]string{"MODE": "new"}
 
-			if _, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired); err == nil {
-				t.Fatal("external agent must not claim an RWO rollout safe without same-node proof")
-			}
+			testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "external agent must not claim an RWO rollout safe without same-node proof")
 		})
 	}
 }
@@ -190,9 +177,7 @@ func TestAgentZeroDowntimeRolloutTreatsDeployedPhaseAsLiveEvidence(t *testing.T)
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
-	if _, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired); err == nil {
-		t.Fatal("stale status projections for a deployed app must fail closed")
-	}
+	testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "stale status projections for a deployed app must fail closed")
 }
 
 func TestAgentZeroDowntimeRolloutAllowsInitialFailureRecovery(t *testing.T) {
@@ -201,9 +186,7 @@ func TestAgentZeroDowntimeRolloutAllowsInitialFailureRecovery(t *testing.T) {
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:fixed"
 
-	if _, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired); err != nil {
-		t.Fatalf("initial failed deployment must remain repairable: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial failed deployment must remain repairable")
 }
 
 func agentZeroDowntimeTestApp(storageClass string) model.App {
@@ -219,18 +202,13 @@ func agentZeroDowntimeTestApp(storageClass string) model.App {
 			RuntimeID: "runtime_demo",
 			Env:       map[string]string{"MODE": "old"},
 		},
-		Status: model.AppStatus{
-			CurrentReplicas:  1,
-			CurrentRuntimeID: "runtime_demo",
-		},
+		Status: model.AppStatus{CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"},
 	}
 	if storageClass != "" {
 		app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
 			Mode:             model.AppPersistentStorageModeMovableRWO,
 			StorageClassName: storageClass,
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-			},
+			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 		}
 	}
 	return app

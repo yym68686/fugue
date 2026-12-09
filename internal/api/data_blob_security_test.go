@@ -95,26 +95,14 @@ func TestDataTransferCheckpointCannotExpandBlobAuthorization(t *testing.T) {
 
 	injected := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
 		"bytes_done": int64(len(injectedContent)),
-		"blobs": []map[string]any{{
-			"sha256":     injectedDigest,
-			"size":       len(injectedContent),
-			"object_key": model.DataObjectKey(injectedDigest),
-			"exists":     true,
-		}},
+		"blobs":      []map[string]any{{"sha256": injectedDigest, "size": len(injectedContent), "object_key": model.DataObjectKey(injectedDigest), "exists": true}},
 	})
 	mustStatus(t, injected, http.StatusBadRequest)
 
-	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
-		"blobs": []map[string]any{{
-			"sha256":     digest,
-			"size":       len(content) + 1,
-			"object_key": model.DataObjectKey(digest),
-		}},
-	})
+	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{"blobs": []map[string]any{{"sha256": digest, "size": len(content) + 1, "object_key": model.DataObjectKey(digest)}}})
 	mustStatus(t, resized, http.StatusBadRequest)
 
-	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
-	mustNoErr(t, err)
+	storedTransfer := testkit.Must(stateStore.GetDataTransfer(transfer.ID))(t)
 	testkit.Requiref(t, !(storedTransfer.Status != model.DataTransferStatusPlanned || storedTransfer.BytesDone != 0 || len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].SHA256 != digest || storedTransfer.PlanBlobs[0].Size != int64(len(content))), "rejected checkpoint changed transfer plan: %+v", storedTransfer)
 
 	unauthorizedUpload := performDataBlobSecurityRequest(t, server, http.MethodPut, injectedDigest, transfer.ID, ownerKey, "application/octet-stream", strings.NewReader(injectedContent), nil)
@@ -135,7 +123,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		Size:         int64(len(content)),
 		SHA256:       digest,
 	}}})
-	transfer, err := stateStore.CreateDataTransfer(model.DataTransfer{
+	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{
 		TenantID:    workspace.TenantID,
 		WorkspaceID: workspace.ID,
 		Direction:   model.DataTransferDirectionUpload,
@@ -143,8 +131,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		BytesTotal:  int64(len(content)),
 		FilesTotal:  1,
 		Manifest:    manifest,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
 		"blobs": []map[string]any{{
@@ -156,8 +143,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		}},
 	})
 	mustStatus(t, resized, http.StatusBadRequest)
-	unchanged, err := stateStore.GetDataTransfer(transfer.ID)
-	mustNoErr(t, err)
+	unchanged := testkit.Must(stateStore.GetDataTransfer(transfer.ID))(t)
 	testkit.Requiref(t, !(unchanged.Status != model.DataTransferStatusPlanned || len(unchanged.PlanBlobs) != 0), "rejected compact checkpoint changed transfer: %+v", unchanged)
 
 	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
@@ -171,8 +157,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		}},
 	})
 	mustStatus(t, accepted, http.StatusOK)
-	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
-	mustNoErr(t, err)
+	storedTransfer := testkit.Must(stateStore.GetDataTransfer(transfer.ID))(t)
 	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 1, "canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
 	storedBlob := storedTransfer.PlanBlobs[0]
 	testkit.Requiref(t, !(storedBlob.SHA256 != digest || storedBlob.Size != int64(len(content)) || storedBlob.ObjectKey != model.DataObjectKey(digest) || storedBlob.UploadMode != model.DataBlobUploadModeSingle || !storedBlob.Exists || storedBlob.UploadURL != ""), "compact checkpoint was not canonicalized: %+v", storedBlob)
@@ -184,28 +169,18 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 	stateStore, server, ownerKey, _, workspace := setupDataBlobSecurityServer(t)
 	content := "0123456789"
 	digest := testDataDigestString(content)
-	if _, err := stateStore.WriteDataBlob(digest, strings.NewReader(content)); err != nil {
-		t.Fatalf("write fixture blob: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.WriteDataBlob(digest, strings.NewReader(content))), "write fixture blob")
 	transfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionDownload, digest, int64(len(content)))
 
 	full := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, nil)
-	if full.Code != http.StatusOK || full.Body.String() != content {
-		t.Fatalf("full response status=%d body=%q", full.Code, full.Body.String())
-	}
-	if full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("ETag") != `"`+digest+`"` || full.Header().Get("X-Fugue-Data-SHA256") != digest {
-		t.Fatalf("full response headers = %+v", full.Header())
-	}
+	testkit.Requiref(t, !(full.Code != http.StatusOK || full.Body.String() != content), "full response status=%d body=%q", full.Code, full.Body.String())
+	testkit.Requiref(t, !(full.Header().Get("Accept-Ranges") != "bytes" || full.Header().Get("ETag") != `"`+digest+`"` || full.Header().Get("X-Fugue-Data-SHA256") != digest), "full response headers = %+v", full.Header())
 
 	partial := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("Range", "bytes=2-5")
 	})
-	if partial.Code != http.StatusPartialContent || partial.Body.String() != "2345" {
-		t.Fatalf("partial response status=%d body=%q", partial.Code, partial.Body.String())
-	}
-	if partial.Header().Get("Content-Range") != "bytes 2-5/10" || partial.Header().Get("Content-Length") != "4" {
-		t.Fatalf("partial response headers = %+v", partial.Header())
-	}
+	testkit.Requiref(t, !(partial.Code != http.StatusPartialContent || partial.Body.String() != "2345"), "partial response status=%d body=%q", partial.Code, partial.Body.String())
+	testkit.Requiref(t, !(partial.Header().Get("Content-Range") != "bytes 2-5/10" || partial.Header().Get("Content-Length") != "4"), "partial response headers = %+v", partial.Header())
 
 	notModified := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("If-None-Match", `"`+digest+`"`)
@@ -223,17 +198,13 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 		request.Header.Set("Range", "bytes=2-5")
 		request.Header.Set("If-Range", `"different"`)
 	})
-	if ifRangeMiss.Code != http.StatusOK || ifRangeMiss.Body.String() != content {
-		t.Fatalf("If-Range miss status=%d body=%q", ifRangeMiss.Code, ifRangeMiss.Body.String())
-	}
+	testkit.Requiref(t, !(ifRangeMiss.Code != http.StatusOK || ifRangeMiss.Body.String() != content), "If-Range miss status=%d body=%q", ifRangeMiss.Code, ifRangeMiss.Body.String())
 
 	invalidRange := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("Range", "bytes=0-1,4-5")
 	})
 	mustStatus(t, invalidRange, http.StatusRequestedRangeNotSatisfiable)
-	if invalidRange.Header().Get("Content-Type") != "application/json" || invalidRange.Header().Get("Content-Range") != "bytes */10" {
-		t.Fatalf("invalid Range headers = %+v", invalidRange.Header())
-	}
+	testkit.Requiref(t, !(invalidRange.Header().Get("Content-Type") != "application/json" || invalidRange.Header().Get("Content-Range") != "bytes */10"), "invalid Range headers = %+v", invalidRange.Header())
 	var errorResponse map[string]any
 	if err := json.Unmarshal(invalidRange.Body.Bytes(), &errorResponse); err != nil || errorResponse["error"] == "" {
 		t.Fatalf("invalid Range did not return ErrorResponse: body=%s err=%v", invalidRange.Body.String(), err)
@@ -248,18 +219,8 @@ func setupDataBlobSecurityServer(t *testing.T) (*store.Store, *Server, string, s
 	otherTenant := mustCreateTenant(t, stateStore, "Other Blob Tenant")
 	_, ownerKey := mustCreateAPIKey(t, stateStore, ownerTenant.ID, "blob-owner", []string{"data.read", "data.write"})
 	_, otherTenantKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "blob-other", []string{"data.read", "data.write"})
-	managedBackend, err := stateStore.CreateDataBackend(model.DataBackend{
-		TenantID: ownerTenant.ID,
-		Name:     "Blob Managed Backend",
-		Provider: model.DataBackendProviderFugueManaged,
-	})
-	mustNoErr(t, err)
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         ownerTenant.ID,
-		Name:             "Blob Workspace",
-		StorageBackendID: managedBackend.ID,
-	})
-	mustNoErr(t, err)
+	managedBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: ownerTenant.ID, Name: "Blob Managed Backend", Provider: model.DataBackendProviderFugueManaged}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: ownerTenant.ID, Name: "Blob Workspace", StorageBackendID: managedBackend.ID}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, ownerKey, otherTenantKey, workspace
 }
@@ -267,20 +228,15 @@ func setupDataBlobSecurityServer(t *testing.T) (*store.Store, *Server, string, s
 func createDataBlobSecurityTransfer(t *testing.T, stateStore *store.Store, workspace model.DataWorkspace, direction, digest string, size int64) model.DataTransfer {
 	t.Helper()
 
-	transfer, err := stateStore.CreateDataTransfer(model.DataTransfer{
+	transfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{
 		TenantID:    workspace.TenantID,
 		WorkspaceID: workspace.ID,
 		Direction:   direction,
 		Status:      model.DataTransferStatusPlanned,
 		BytesTotal:  size,
 		FilesTotal:  1,
-		PlanBlobs: []model.DataTransferPlanBlob{{
-			SHA256:    digest,
-			Size:      size,
-			ObjectKey: model.DataObjectKey(digest),
-		}},
-	})
-	mustNoErr(t, err)
+		PlanBlobs:   []model.DataTransferPlanBlob{{SHA256: digest, Size: size, ObjectKey: model.DataObjectKey(digest)}},
+	}))(t)
 	return transfer
 }
 

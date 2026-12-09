@@ -33,9 +33,7 @@ func TestOfflineIntentSurvivesDateAndHeartbeatRecovery(t *testing.T) {
 			case "date":
 				declaration[0].ExpectedRecoveryDate = "2026-02-30"
 			}
-			if _, err := SelectDNSCandidateEndpoints(inventory, declaration); err == nil {
-				t.Fatal("unsafe offline projection accepted")
-			}
+			testkit.WantErr(t, testkit.Err(SelectDNSCandidateEndpoints(inventory, declaration)), "unsafe offline projection accepted")
 		})
 	}
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -36,32 +37,21 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 				capacity.MemoryMebibytes *= 2
 				capacity.StorageGibibytes *= 2
 			}
-			if _, err = s.UpdateTenantBilling(tenant.ID, capacity); err != nil {
-				t.Fatal(err)
-			}
-			if _, err = s.TopUpTenantBilling(tenant.ID, 500, "fixture"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, capacity)))
+			testkit.NoErr(t, testkit.Err(s.TopUpTenantBilling(tenant.ID, 500, "fixture")))
 			spec := app.Spec
 			spec.Replicas = tt.start
 			deploy, err := s.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: app.ID, DesiredSpec: &spec})
 			mustNoErr(t, err)
-			if _, err = s.CompleteManagedOperation(deploy.ID, "", "fixture deployed"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deploy.ID, "", "fixture deployed")))
 			if tt.start > 1 {
 				// Represent a historical allocation already above the current cap.
 				capacity = model.BillingResourceSpecFromResourceSpec(resources)
-				raw, err := json.Marshal(capacity)
-				mustNoErr(t, err)
-				if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_tenant_billing SET managed_cap_json=$2 WHERE tenant_id=$1`, tenant.ID, raw); err != nil {
-					t.Fatal(err)
-				}
+				raw := testkit.Must(json.Marshal(capacity))(t)
+				testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_tenant_billing SET managed_cap_json=$2 WHERE tenant_id=$1`, tenant.ID, raw)))
 			}
 			if tt.deplete {
-				if _, err = s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 0, nil)))
 			}
 			scale := func(replicas int) error {
 				_, err := s.CreateOperation(model.Operation{Type: model.OperationTypeScale, TenantID: tenant.ID, AppID: app.ID, DesiredReplicas: &replicas})

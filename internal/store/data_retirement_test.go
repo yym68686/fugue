@@ -13,8 +13,7 @@ func retirementTestStore(t *testing.T) (*Store, model.DataWorkspace) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "retirement-fixture")
-	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	mustNoErr(t, err)
+	w := testkit.Must(s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"}))(t)
 	return s, w
 }
 
@@ -33,9 +32,7 @@ func TestWorkspaceRetirementWaitsForObservedCacheCleanupAndReleaseClock(t *testi
 	tr, err = s.GetDataTransfer(tr.ID)
 	mustNoErr(t, err)
 	tr.Cache.State = "removed"
-	if _, err = s.UpdateDataTransfer(tr); err != nil {
-		t.Fatalf("cleanup completion blocked by freeze: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateDataTransfer(tr)), "cleanup completion blocked by freeze")
 	start := time.Now()
 	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	mustNoErr(t, err)

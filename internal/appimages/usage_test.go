@@ -24,42 +24,24 @@ func TestExcessManagedImageRefsDeletesOldestExistingStaleImagesBeyondLimit(t *te
 	newCompletedAt := time.Date(2026, 4, 4, 10, 0, 0, 0, time.UTC)
 
 	app := model.App{
-		ID:   "app-limit",
-		Name: "demo",
-		Spec: model.AppSpec{
-			Image:            pullBase + "/fugue-apps/example-demo:git-current",
-			ImageMirrorLimit: 1,
-		},
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-		},
-		Status: model.AppStatus{
-			CurrentReleaseReadyAt: &currentReadyAt,
-		},
+		ID:     "app-limit",
+		Name:   "demo",
+		Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current", ImageMirrorLimit: 1},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
+		Status: model.AppStatus{CurrentReleaseReadyAt: &currentReadyAt},
 	}
 	ops := []model.Operation{
 		{
-			AppID: "app-limit",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
-			},
-			CompletedAt: &oldCompletedAt,
+			AppID:         "app-limit",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old"},
+			CompletedAt:   &oldCompletedAt,
 		},
 		{
-			AppID: "app-limit",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-new",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-new",
-			},
-			CompletedAt: &newCompletedAt,
+			AppID:         "app-limit",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-new"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-new"},
+			CompletedAt:   &newCompletedAt,
 		},
 	}
 
@@ -76,19 +58,12 @@ func TestExcessManagedImageRefsDeletesOldestExistingStaleImagesBeyondLimit(t *te
 	)
 	testkit.NoErrf(t, err, "excess managed image refs: %v", err)
 
-	want := []string{
-		pushBase + "/fugue-apps/example-demo:git-old",
-		pushBase + "/fugue-apps/example-demo:git-new",
-	}
+	want := []string{pushBase + "/fugue-apps/example-demo:git-old", pushBase + "/fugue-apps/example-demo:git-new"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected excess refs %v, got %v", want, got)
 }
 
 func TestImageReferenceNormalizationStripsNULBytes(t *testing.T) {
-	got := NormalizeRuntimeImageRef(
-		"registry.fugue.internal:5000/fugue-apps/demo:tag\x00",
-		"registry.fugue.internal:5000",
-		"registry.fugue.internal:5000",
-	)
+	got := NormalizeRuntimeImageRef("registry.fugue.internal:5000/fugue-apps/demo:tag\x00", "registry.fugue.internal:5000", "registry.fugue.internal:5000")
 	testkit.Requiref(t, got == "registry.fugue.internal:5000/fugue-apps/demo:tag", "normalized image ref = %q", got)
 }
 
@@ -101,27 +76,16 @@ func TestExcessManagedImageRefsStopsWhenContextCanceled(t *testing.T) {
 	)
 
 	app := model.App{
-		ID:   "app-cancel",
-		Name: "demo",
-		Spec: model.AppSpec{
-			Image:            pullBase + "/fugue-apps/example-demo:git-current",
-			ImageMirrorLimit: 1,
-		},
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-		},
+		ID:     "app-cancel",
+		Name:   "demo",
+		Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current", ImageMirrorLimit: 1},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
 	}
 	ops := []model.Operation{
 		{
-			AppID: "app-cancel",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
-			},
+			AppID:         "app-cancel",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old"},
 		},
 	}
 
@@ -147,11 +111,7 @@ func TestExcessManagedImageRefsStopsWhenContextCanceled(t *testing.T) {
 func TestManagedImageRefForSourceGitHubOmitsBlankOptionalSuffix(t *testing.T) {
 	t.Parallel()
 
-	got := ManagedImageRefForSource(model.App{Name: "demo"}, &model.AppSource{
-		Type:      model.AppSourceTypeGitHubPublic,
-		RepoURL:   "https://github.com/Example/Demo",
-		CommitSHA: "abcdef1234567890",
-	}, "", "registry.push.example", "registry.pull.example")
+	got := ManagedImageRefForSource(model.App{Name: "demo"}, &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/Example/Demo", CommitSHA: "abcdef1234567890"}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/example-demo:git-abcdef123456"
 	testkit.Requiref(t, got == want, "expected github managed image ref %q, got %q", want, got)
 }
@@ -175,10 +135,7 @@ func TestNormalizeRuntimeImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *test
 
 	got := NormalizeRuntimeImageRefForSource(
 		"10.128.0.2:30500/fugue-apps/example-demo@sha256:abc123",
-		&model.AppSource{
-			Type:             model.AppSourceTypeUpload,
-			ResolvedImageRef: "registry.push.example/fugue-apps/example-demo:upload-abcdef123456",
-		},
+		&model.AppSource{Type: model.AppSourceTypeUpload, ResolvedImageRef: "registry.push.example/fugue-apps/example-demo:upload-abcdef123456"},
 		"registry.push.example",
 		"registry.fugue.internal:5000",
 	)
@@ -189,12 +146,7 @@ func TestNormalizeRuntimeImageRefForSourceMapsLegacyFugueAppsRuntimeHost(t *test
 func TestNormalizeRuntimeImageRefForSourceMapsPrivateLegacyHostWithoutSource(t *testing.T) {
 	t.Parallel()
 
-	got := NormalizeRuntimeImageRefForSource(
-		"10.128.0.2:30500/fugue-apps/example-demo:upload-abcdef123456",
-		nil,
-		"registry.push.example",
-		"registry.fugue.internal:5000",
-	)
+	got := NormalizeRuntimeImageRefForSource("10.128.0.2:30500/fugue-apps/example-demo:upload-abcdef123456", nil, "registry.push.example", "registry.fugue.internal:5000")
 	want := "registry.fugue.internal:5000/fugue-apps/example-demo:upload-abcdef123456"
 	testkit.Requiref(t, got == want, "expected private legacy host to normalize to %q, got %q", want, got)
 }
@@ -205,10 +157,7 @@ func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalDockerImage(t *t
 	imageRef := "ghcr.io/example/fugue-apps/demo@sha256:abc123"
 	got := NormalizeRuntimeImageRefForSource(
 		imageRef,
-		&model.AppSource{
-			Type:     model.AppSourceTypeDockerImage,
-			ImageRef: imageRef,
-		},
+		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: imageRef},
 		"registry.push.example",
 		"registry.fugue.internal:5000",
 	)
@@ -219,22 +168,14 @@ func TestNormalizeRuntimeImageRefForSourceDoesNotRewriteExternalImageWithoutSour
 	t.Parallel()
 
 	imageRef := "ghcr.io/example/fugue-apps/demo@sha256:abc123"
-	got := NormalizeRuntimeImageRefForSource(
-		imageRef,
-		nil,
-		"registry.push.example",
-		"registry.fugue.internal:5000",
-	)
+	got := NormalizeRuntimeImageRefForSource(imageRef, nil, "registry.push.example", "registry.fugue.internal:5000")
 	testkit.Requiref(t, got == imageRef, "expected external image without source to remain %q, got %q", imageRef, got)
 }
 
 func TestManagedImageRefForSourceUploadOmitsBlankOptionalSuffix(t *testing.T) {
 	t.Parallel()
 
-	got := ManagedImageRefForSource(model.App{Name: "Demo App"}, &model.AppSource{
-		Type:          model.AppSourceTypeUpload,
-		ArchiveSHA256: "abcdef1234567890",
-	}, "", "registry.push.example", "registry.pull.example")
+	got := ManagedImageRefForSource(model.App{Name: "Demo App"}, &model.AppSource{Type: model.AppSourceTypeUpload, ArchiveSHA256: "abcdef1234567890"}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/demo-app:upload-abcdef123456"
 	testkit.Requiref(t, got == want, "expected upload managed image ref %q, got %q", want, got)
 }
@@ -242,11 +183,7 @@ func TestManagedImageRefForSourceUploadOmitsBlankOptionalSuffix(t *testing.T) {
 func TestManagedImageRefForSourceUploadAvoidsDuplicateServiceSuffix(t *testing.T) {
 	t.Parallel()
 
-	got := ManagedImageRefForSource(model.App{Name: "argus-runtime"}, &model.AppSource{
-		Type:            model.AppSourceTypeUpload,
-		ArchiveSHA256:   "abcdef1234567890",
-		ImageNameSuffix: "runtime",
-	}, "", "registry.push.example", "registry.pull.example")
+	got := ManagedImageRefForSource(model.App{Name: "argus-runtime"}, &model.AppSource{Type: model.AppSourceTypeUpload, ArchiveSHA256: "abcdef1234567890", ImageNameSuffix: "runtime"}, "", "registry.push.example", "registry.pull.example")
 	want := "registry.push.example/fugue-apps/argus-runtime:upload-abcdef123456"
 	testkit.Requiref(t, got == want, "expected upload managed image ref %q, got %q", want, got)
 }
@@ -265,53 +202,30 @@ func TestExcessManagedImageRefsIgnoresMissingStaleImages(t *testing.T) {
 	missingCompletedAt := time.Date(2026, 4, 4, 10, 0, 0, 0, time.UTC)
 
 	app := model.App{
-		ID:   "app-limit-missing",
-		Name: "demo",
-		Spec: model.AppSpec{
-			Image:            pullBase + "/fugue-apps/example-demo:git-current",
-			ImageMirrorLimit: 2,
-		},
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-		},
-		Status: model.AppStatus{
-			CurrentReleaseReadyAt: &currentReadyAt,
-		},
+		ID:     "app-limit-missing",
+		Name:   "demo",
+		Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current", ImageMirrorLimit: 2},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
+		Status: model.AppStatus{CurrentReleaseReadyAt: &currentReadyAt},
 	}
 	ops := []model.Operation{
 		{
-			AppID: "app-limit-missing",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
-			},
-			CompletedAt: &oldCompletedAt,
+			AppID:         "app-limit-missing",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old"},
+			CompletedAt:   &oldCompletedAt,
 		},
 		{
-			AppID: "app-limit-missing",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-mid",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-mid",
-			},
-			CompletedAt: &midCompletedAt,
+			AppID:         "app-limit-missing",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-mid"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-mid"},
+			CompletedAt:   &midCompletedAt,
 		},
 		{
-			AppID: "app-limit-missing",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-missing",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-missing",
-			},
-			CompletedAt: &missingCompletedAt,
+			AppID:         "app-limit-missing",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-missing"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-missing"},
+			CompletedAt:   &missingCompletedAt,
 		},
 	}
 
@@ -335,9 +249,7 @@ func TestExcessManagedImageRefsIgnoresMissingStaleImages(t *testing.T) {
 	)
 	testkit.NoErrf(t, err, "excess managed image refs: %v", err)
 
-	want := []string{
-		pushBase + "/fugue-apps/example-demo:git-old",
-	}
+	want := []string{pushBase + "/fugue-apps/example-demo:git-old"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected excess refs %v, got %v", want, got)
 }
 
@@ -350,88 +262,49 @@ func TestDeletableManagedImageRefsOnlyReturnsTargetExclusiveRefs(t *testing.T) {
 	)
 
 	targetApp := model.App{
-		ID:   "app-target",
-		Name: "demo",
-		Spec: model.AppSpec{
-			Image: pullBase + "/fugue-apps/example-demo:git-current",
-		},
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-		},
+		ID:     "app-target",
+		Name:   "demo",
+		Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current"},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
 	}
 	targetOps := []model.Operation{
 		{
-			AppID: "app-target",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-shared-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-shared-old",
-			},
+			AppID:         "app-target",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-shared-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-shared-old"},
 		},
 		{
-			AppID: "app-target",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-target-only",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-target-only",
-			},
+			AppID:         "app-target",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-target-only"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-target-only"},
 		},
 	}
 
 	remainingApps := []model.App{
 		{
-			ID:   "app-current-shared",
-			Name: "prod",
-			Spec: model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-current",
-			},
-			Source: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-			},
+			ID:     "app-current-shared",
+			Name:   "prod",
+			Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current"},
+			Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
 		},
 		{
-			ID:   "app-history-shared",
-			Name: "staging",
-			Spec: model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-other",
-			},
-			Source: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-other",
-			},
+			ID:     "app-history-shared",
+			Name:   "staging",
+			Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-other"},
+			Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-other"},
 		},
 	}
 	remainingOps := []model.Operation{
 		{
-			AppID: "app-history-shared",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-shared-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-shared-old",
-			},
+			AppID:         "app-history-shared",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-shared-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-shared-old"},
 		},
 	}
 
-	got := DeletableManagedImageRefs(
-		targetApp,
-		targetOps,
-		remainingApps,
-		remainingOps,
-		pushBase,
-		pullBase,
-	)
+	got := DeletableManagedImageRefs(targetApp, targetOps, remainingApps, remainingOps, pushBase, pullBase)
 
-	want := []string{
-		pushBase + "/fugue-apps/example-demo:git-target-only",
-	}
+	want := []string{pushBase + "/fugue-apps/example-demo:git-target-only"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected deletable refs %v, got %v", want, got)
 }
 
@@ -444,41 +317,21 @@ func TestDeletableManagedImageRefsReturnsAllRefsWhenNoOtherAppsReferenceThem(t *
 	)
 
 	targetApp := model.App{
-		ID:   "app-target",
-		Name: "demo",
-		Spec: model.AppSpec{
-			Image: pullBase + "/fugue-apps/example-demo:git-current",
-		},
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-		},
+		ID:     "app-target",
+		Name:   "demo",
+		Spec:   model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current"},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"},
 	}
 	targetOps := []model.Operation{
 		{
-			AppID: "app-target",
-			DesiredSpec: &model.AppSpec{
-				Image: pullBase + "/fugue-apps/example-demo:git-old",
-			},
-			DesiredSource: &model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
-			},
+			AppID:         "app-target",
+			DesiredSpec:   &model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old"},
+			DesiredSource: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old"},
 		},
 	}
 
-	got := DeletableManagedImageRefs(
-		targetApp,
-		targetOps,
-		nil,
-		nil,
-		pushBase,
-		pullBase,
-	)
+	got := DeletableManagedImageRefs(targetApp, targetOps, nil, nil, pushBase, pullBase)
 
-	want := []string{
-		pushBase + "/fugue-apps/example-demo:git-current",
-		pushBase + "/fugue-apps/example-demo:git-old",
-	}
+	want := []string{pushBase + "/fugue-apps/example-demo:git-current", pushBase + "/fugue-apps/example-demo:git-old"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected deletable refs %v, got %v", want, got)
 }

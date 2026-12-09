@@ -19,15 +19,11 @@ func TestCompilerInputSeparatedSchemaIdempotenceAndCompatibility(t *testing.T) {
 	for _, migrate := range []func(context.Context, string) error{MigrateBoundedContent, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateCompilerInputSeparated, MigrateCompilerInputSeparated, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateBoundedContent, MigrateCompilerInputSeparated} {
 		testkit.NoErr(t, migrate(t.Context(), dsn))
 	}
-	db, err := openDatabase(dsn)
-	testkit.NoErr(t, err)
+	db := testkit.Must(openDatabase(dsn))(t)
 	defer db.Close()
-	tx, err := db.BeginTx(t.Context(), nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	testkit.NoErr(t, VerifyCompilerInputSeparated(t.Context(), tx))
-	if _, err = tx.Exec(`ALTER TABLE fugue_platform_input_component_refs DROP CONSTRAINT fugue_platform_input_component_refs_pack_id_fkey`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`ALTER TABLE fugue_platform_input_component_refs DROP CONSTRAINT fugue_platform_input_component_refs_pack_id_fkey`)))
 	testkit.Require(t, VerifyCompilerInputSeparated(t.Context(), tx) != nil, "missing barrier accepted")
 }

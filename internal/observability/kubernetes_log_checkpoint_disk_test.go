@@ -35,16 +35,14 @@ func TestLogCheckpointSkipsOnlyVerifiedUnchangedDiskUpdates(t *testing.T) {
 		api.revision != first || owner.unchangedDiskSaves != 1 {
 		t.Fatalf("identical bytes rewrote a valid Lease: revision=%d err=%v", api.revision, err)
 	}
-	slot, _, err := logCheckpointSlot(api.lease.Annotations[logCheckpointPointerAnnotation])
-	mustNoErr(t, err)
+	slot, _ := testkit.Must2(logCheckpointSlot(api.lease.Annotations[logCheckpointPointerAnnotation]))(t)
 	filename := filepath.Join(owner.directory, "positions-"+slot+".json")
 	mustNoErr(t, os.WriteFile(filename, []byte("broken"), 0600))
 	if err := owner.save(ctx, state, now.Add(7*time.Second), false); err == nil ||
 		api.revision != first || owner.unchangedDiskSaves != 1 {
 		t.Fatal("a missing or corrupt committed file must not be hidden by skip")
 	}
-	raw, err := json.Marshal(state)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(state))(t)
 	mustNoErr(t, os.WriteFile(filename, raw, 0600))
 	if err := owner.save(ctx, state, now.Add(41*time.Second), false); err != nil || api.revision != first+1 {
 		t.Fatalf("due renewal did not perform CAS: revision=%d err=%v", api.revision, err)
@@ -82,12 +80,8 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 	testkit.Requiref(t, !(err != nil || len(v2) <= logCheckpointLimit), "fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
 	reloaded, err := decodeLogCheckpoint(string(v2))
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(state, reloaded)), "metadata cut into the exact progress: %v", err)
-	if _, err := decodeLogCheckpoint(string(v1) + strings.Repeat(" ", 100)); err == nil {
-		t.Fatal("legacy annotation limit was widened")
-	}
-	if _, err := decodeLogCheckpoint(string(v2) + strings.Repeat(" ", 100)); err == nil {
-		t.Fatal("v2 progress could grow into the next cohort's metadata budget")
-	}
+	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(v1)+strings.Repeat(" ", 100))), "legacy annotation limit was widened")
+	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(v2)+strings.Repeat(" ", 100))), "v2 progress could grow into the next cohort's metadata budget")
 }
 
 func TestLogCheckpointVolumeProbePreservesLiveFiles(t *testing.T) {
@@ -189,8 +183,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	}
 	mustNoErr(t, successor.save(ctx, restored, now.Add(71*time.Second), true))
 	latest, _ := api.Get(ctx, successor.name, metav1.GetOptions{})
-	slot, _, err := logCheckpointSlot(latest.Annotations[logCheckpointPointerAnnotation])
-	mustNoErr(t, err)
+	slot, _ := testkit.Must2(logCheckpointSlot(latest.Annotations[logCheckpointPointerAnnotation]))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(directory, "positions-"+slot+".json"), []byte("corrupt"), 0600))
 	newOwner := checkpointStore(t, api)
 	newOwner.directory = directory

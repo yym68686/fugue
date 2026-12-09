@@ -71,9 +71,7 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 			// Change the witness before the second transaction sees it, while
 			// the advisory lock still excludes both publication attempts.
 			if name == "changed witness" {
-				if _, err := holder.ExecContext(ctx, "UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id=$1", candidate.ID); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(holder.ExecContext(ctx, "UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id=$1", candidate.ID)))
 			}
 			done := make(chan error, 1)
 			go func() {
@@ -95,13 +93,9 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 			var busy *publicationScopeLockBusy
 			switch name {
 			case "changed witness":
-				if !errors.Is(err, ErrConflict) {
-					t.Fatal("retry did not reject stale preparation", err)
-				}
+				testkit.Require(t, errors.Is(err, ErrConflict), "retry did not reject stale preparation", err)
 			case "still held":
-				if !errors.As(err, &busy) || !isAdmissionLockTimeout(err) {
-					t.Fatal("retry concealed sustained contention", err)
-				}
+				testkit.Require(t, !(!errors.As(err, &busy) || !isAdmissionLockTimeout(err)), "retry concealed sustained contention", err)
 			default:
 				mustNoErr(t, err)
 				return

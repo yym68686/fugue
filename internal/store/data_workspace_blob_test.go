@@ -18,12 +18,7 @@ func TestDataBlobStoreRejectsNonCanonicalDigestsBeforeFilesystemAccess(t *testin
 	root := t.TempDir()
 	stateStore := newStoreTestDatabase(t, filepath.Join(root, "postgres-fixture"))
 	validDigest := dataBlobTestDigest("valid")
-	invalidDigests := []string{
-		strings.ToUpper(validDigest),
-		strings.Repeat("g", 64),
-		"../../../../sensitive-file",
-		strings.Repeat("a", 63),
-	}
+	invalidDigests := []string{strings.ToUpper(validDigest), strings.Repeat("g", 64), "../../../../sensitive-file", strings.Repeat("a", 63)}
 
 	for _, digest := range invalidDigests {
 		digest := digest
@@ -65,14 +60,11 @@ func TestWriteDataBlobExactEnforcesPlannedSizeBeforeCommit(t *testing.T) {
 
 	content := "hello"
 	digest := dataBlobTestDigest(content)
-	written, err := stateStore.WriteDataBlobExact(digest, strings.NewReader(content), int64(len(content)))
-	mustNoErr(t, err)
+	written := testkit.Must(stateStore.WriteDataBlobExact(digest, strings.NewReader(content), int64(len(content))))(t)
 	testkit.Requiref(t, written == int64(len(content)), "written = %d, want %d", written, len(content))
-	file, info, err := stateStore.OpenDataBlob(digest)
-	mustNoErr(t, err)
+	file, info := testkit.Must2(stateStore.OpenDataBlob(digest))(t)
 	defer file.Close()
-	got, err := io.ReadAll(file)
-	mustNoErr(t, err)
+	got := testkit.Must(io.ReadAll(file))(t)
 	if string(got) != content || info.Size() != int64(len(content)) {
 		t.Fatalf("stored blob = %q size=%d, want %q size=%d", got, info.Size(), content, len(content))
 	}

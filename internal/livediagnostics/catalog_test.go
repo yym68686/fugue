@@ -22,8 +22,7 @@ func TestOnlyAuthorizedProcessProfileCanReadAcrossAppArmorPeers(t *testing.T) {
 		catalog := VerifiedCatalog{Catalog: testProbeCatalog(), Digest: "catalog"}
 		catalog.Policy.Profiles = []string{profile}
 		catalog.Probes[0].Profile = profile
-		job, err := BuildProbeJob(catalog, catalog.Probes[0], Target{Type: TargetNode, Node: "node-test"}, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 10}, map[string]string{"resource": "pods"})
-		testkit.NoErr(t, err)
+		job := testkit.Must(BuildProbeJob(catalog, catalog.Probes[0], Target{Type: TargetNode, Node: "node-test"}, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 10}, map[string]string{"resource": "pods"}))(t)
 		security := job.Spec.Template.Spec.Containers[0].SecurityContext
 		testkit.Requiref(t, !(security.Privileged == nil || *security.Privileged || security.ReadOnlyRootFilesystem == nil || !*security.ReadOnlyRootFilesystem || *security.AllowPrivilegeEscalation), "probe lost workload isolation bounds: %+v", security)
 		if profile == "process-profile" || profile == "kernel-profile" {
@@ -88,8 +87,7 @@ func TestProbeReferencesAndParametersArePinned(t *testing.T) {
 func TestProbeCapabilityProfilesCannotEscalateViaParameters(t *testing.T) {
 	c := VerifiedCatalog{Catalog: testProbeCatalog(), Digest: "catalog"}
 	target := Target{Type: TargetNode, Node: "node-test"}
-	job, err := BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 30}, map[string]string{"resource": "pods"})
-	testkit.NoErr(t, err)
+	job := testkit.Must(BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 30}, map[string]string{"resource": "pods"}))(t)
 	pod := job.Spec.Template.Spec
 	testkit.Requiref(t, !(pod.HostPID || len(pod.Containers[0].SecurityContext.Capabilities.Add) > 0 || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "read-only cluster probe acquired host privileges: %+v", pod)
 	testkit.Require(t, !(pod.ServiceAccountName != "diagnostic-reader" || pod.Containers[0].Image != c.Probes[0].Image), "probe did not use approved identity and image")

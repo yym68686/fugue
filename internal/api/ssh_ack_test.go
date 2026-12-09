@@ -37,11 +37,7 @@ func TestAdminSSHFrontObservationSeparatesStoredFreshAndCurrentEvidence(test *te
 		name    string
 		fresh   bool
 		current bool
-	}{
-		{"current", true, true},
-		{"expired", false, true},
-		{"obsolete", true, false},
-	} {
+	}{{"current", true, true}, {"expired", false, true}, {"obsolete", true, false}} {
 		test.Run(scenario.name, func(test *testing.T) {
 			candidate := ack
 			candidate.InstanceUID = scenario.name

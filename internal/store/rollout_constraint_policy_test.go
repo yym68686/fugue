@@ -70,9 +70,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	if _, err := s.CompleteRolloutConstraintPolicyOperation(op2, stale, "stale"); !errors.Is(err, ErrConflict) {
 		t.Fatal("stale configuration accepted", err)
 	}
-	if _, err := cancelOperationForTest(s, op2, "cancel"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, op2, "cancel")))
 	if _, err := s.CompleteRolloutConstraintPolicyOperation(op2, after, "cancelled"); !errors.Is(err, ErrConflict) {
 		t.Fatal("cancelled policy completed", err)
 	}

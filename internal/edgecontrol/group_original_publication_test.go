@@ -32,8 +32,7 @@ func publicationInputFixture(t *testing.T, bound bool) (*PersistentGroupStore, *
 	signer := &fixtureGroupSigner{keys: map[string][]byte{group: bytes.Repeat([]byte{0x73}, 32)}, validFor: time.Hour}
 	result, err := (GroupAuthorityPublisher{Store: s, Signer: signer, Now: func() time.Time { return now }}).Publish(t.Context(), batch)
 	testkit.Require(t, !(err != nil || result.Published != 1), "native publication", result, err)
-	state, err := s.readGroupState(s.groupStatePath(group), group)
-	mustNoErr(t, err)
+	state := testkit.Must(s.readGroupState(s.groupStatePath(group), group))(t)
 	return s, signer, group, originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group]), now
 }
 

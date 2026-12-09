@@ -17,8 +17,7 @@ import (
 
 func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 	loader := openapi3.NewLoader()
-	doc, err := loader.LoadFromData(YAML())
-	testkit.NoErr(t, err)
+	doc := testkit.Must(loader.LoadFromData(YAML()))(t)
 	schema := doc.Components.Schemas["RequestExplainResponse"].Value
 	responseType := reflect.TypeOf(model.RequestExplainResponse{})
 	for i := 0; i < responseType.NumField(); i++ {
@@ -29,8 +28,7 @@ func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 		RequestID: "edge_abcd_1234", FailurePlane: "control_plane_observability",
 		OriginEndpointConnectMS: 12, SecretSafe: true, GeneratedAt: time.Now().UTC(),
 	}
-	encoded, err := json.Marshal(response)
-	testkit.NoErr(t, err)
+	encoded := testkit.Must(json.Marshal(response))(t)
 	var value any
 	testkit.NoErr(t, json.Unmarshal(encoded, &value))
 	testkit.NoErr(t, schema.VisitJSON(value), "actual request explain response violates OpenAPI")
@@ -38,8 +36,7 @@ func TestRequestExplainContractCoversAllResponseFields(t *testing.T) {
 
 func TestNodeUpdateTaskCreationDeclaresInputAdmissionConflict(t *testing.T) {
 	loader := openapi3.NewLoader()
-	doc, err := loader.LoadFromData(YAML())
-	testkit.NoErr(t, err)
+	doc := testkit.Must(loader.LoadFromData(YAML()))(t)
 	op := doc.Paths.Find("/v1/node-update-tasks").Post
 	testkit.Require(t, !(op == nil || op.OperationID != "createNodeUpdateTask" || op.Responses.Status(409) == nil), "task create input-admission conflict is undocumented")
 	for _, term := range []string{"signed dependency closure", "In PostgreSQL, cold inputs may be queued", "full-readback pins", "global verified ReleaseSet selector", "without", "never restores", "Maintenance tasks"} {
@@ -49,14 +46,11 @@ func TestNodeUpdateTaskCreationDeclaresInputAdmissionConflict(t *testing.T) {
 
 func TestAdminCompilerInputUnavailableProofHasErrorOnlyResponse(t *testing.T) {
 	loader := openapi3.NewLoader()
-	doc, err := loader.LoadFromData(YAML())
-	testkit.NoErr(t, err)
+	doc := testkit.Must(loader.LoadFromData(YAML()))(t)
 	op := doc.Paths.Find("/v1/admin/artifacts/{artifact_id}/compiler-input").Get
 	testkit.Require(t, !(op == nil || op.OperationID != "getPlatformArtifactCompilerInput" || op.Responses.Status(503) == nil), "complete input proof unavailability is undocumented")
 	schema := op.Responses.Status(503).Value.Content["application/json"].Schema.Value
-	if err := schema.VisitJSON(map[string]any{"error": "compiler input dependency proof unavailable"}); err != nil {
-		t.Fatal("actual unavailable response violates contract", err)
-	}
+	testkit.NoErr(t, schema.VisitJSON(map[string]any{"error": "compiler input dependency proof unavailable"}), "actual unavailable response violates contract")
 	testkit.Require(t, schema.VisitJSON(map[string]any{"error": "unavailable", "runtime_snapshot": map[string]any{}}) != nil, "unavailable response schema permits input disclosure")
 }
 
@@ -117,12 +111,8 @@ func TestStreamingOperationsDeclareEveryHandlerParameter(t *testing.T) {
 	testkit.NoErrf(t, err, "load embedded OpenAPI YAML: %v", err)
 
 	tests := map[string][]string{
-		"/v1/apps/{id}/build-logs/stream": {
-			"path:id", "query:operation_id", "query:tail_lines", "query:follow", "query:cursor", "header:Last-Event-ID",
-		},
-		"/v1/apps/{id}/runtime-logs/stream": {
-			"path:id", "query:component", "query:pod", "query:tail_lines", "query:previous", "query:follow", "query:cursor", "header:Last-Event-ID",
-		},
+		"/v1/apps/{id}/build-logs/stream":   {"path:id", "query:operation_id", "query:tail_lines", "query:follow", "query:cursor", "header:Last-Event-ID"},
+		"/v1/apps/{id}/runtime-logs/stream": {"path:id", "query:component", "query:pod", "query:tail_lines", "query:previous", "query:follow", "query:cursor", "header:Last-Event-ID"},
 		"/v1/apps/{id}/observability/requests/stream": {
 			"path:id", "query:since", "query:until", "query:limit", "query:trace_id", "query:request_id", "query:status_class", "query:status_code", "query:slow", "query:errors", "query:follow", "header:Last-Event-ID",
 		},
@@ -179,9 +169,7 @@ func TestAutomationPolicyContracts(t *testing.T) {
 	list := doc.Paths.Find("/v1/admin/automations")
 	testkit.Require(t, !(list == nil || list.Get == nil), "missing GET /v1/admin/automations operation")
 	testkit.Requiref(t, list.Get.OperationID == "listAutomationPolicies", "unexpected automation list operation id %q", list.Get.OperationID)
-	if list.Get.Extensions["x-fugue-handler"] != "handleListAutomationPolicies" {
-		t.Fatalf("unexpected automation list handler %v", list.Get.Extensions["x-fugue-handler"])
-	}
+	testkit.Requiref(t, list.Get.Extensions["x-fugue-handler"] == "handleListAutomationPolicies", "unexpected automation list handler %v", list.Get.Extensions["x-fugue-handler"])
 	testkit.Require(t, !(list.Get.Security == nil || len(*list.Get.Security) != 1), "automation list must require BearerAuth")
 	if _, ok := (*list.Get.Security)[0]["BearerAuth"]; !ok {
 		t.Fatal("automation list must require BearerAuth")
@@ -194,10 +182,8 @@ func TestAutomationPolicyContracts(t *testing.T) {
 
 	show := doc.Paths.Find("/v1/admin/automations/{policy_id}")
 	testkit.Require(t, !(show == nil || show.Get == nil), "missing GET /v1/admin/automations/{policy_id} operation")
-	if show.Get.OperationID != "getAutomationPolicy" ||
-		show.Get.Extensions["x-fugue-handler"] != "handleGetAutomationPolicy" {
-		t.Fatalf("unexpected automation show operation: id=%q handler=%v", show.Get.OperationID, show.Get.Extensions["x-fugue-handler"])
-	}
+	testkit.Requiref(t, !(show.Get.OperationID != "getAutomationPolicy" ||
+		show.Get.Extensions["x-fugue-handler"] != "handleGetAutomationPolicy"), "unexpected automation show operation: id=%q handler=%v", show.Get.OperationID, show.Get.Extensions["x-fugue-handler"])
 	policyID := show.Get.Parameters.GetByInAndName("path", "policy_id")
 	testkit.Require(t, !(policyID == nil || !policyID.Required), "automation policy_id path parameter must be required")
 	showResponse := show.Get.Responses.Value("200")
@@ -225,14 +211,8 @@ func TestAutomationPolicyContracts(t *testing.T) {
 
 	replay := doc.Paths.Find("/v1/admin/automation-evaluations")
 	testkit.Require(t, !(replay == nil || replay.Post == nil), "missing POST /v1/admin/automation-evaluations operation")
-	if replay.Post.OperationID != "evaluateAutomationPolicyReplay" ||
-		replay.Post.Extensions["x-fugue-handler"] != "handleEvaluateAutomationPolicyReplay" {
-		t.Fatalf(
-			"unexpected automation replay operation: id=%q handler=%v",
-			replay.Post.OperationID,
-			replay.Post.Extensions["x-fugue-handler"],
-		)
-	}
+	testkit.Requiref(t, !(replay.Post.OperationID != "evaluateAutomationPolicyReplay" ||
+		replay.Post.Extensions["x-fugue-handler"] != "handleEvaluateAutomationPolicyReplay"), "unexpected automation replay operation: id=%q handler=%v", replay.Post.OperationID, replay.Post.Extensions["x-fugue-handler"])
 	testkit.Require(t, !(replay.Post.RequestBody == nil || replay.Post.RequestBody.Value == nil ||
 		!replay.Post.RequestBody.Value.Required ||
 		replay.Post.RequestBody.Value.Content.Get("application/json") == nil ||
@@ -245,14 +225,8 @@ func TestAutomationPolicyContracts(t *testing.T) {
 	intentList := doc.Paths.Find("/v1/automation-intents")
 	testkit.Require(t, !(intentList == nil || intentList.Get == nil), "missing GET /v1/automation-intents operation")
 	testkit.Require(t, !(intentList.Post != nil || intentList.Put != nil || intentList.Patch != nil || intentList.Delete != nil), "automation intent collection must be read-only")
-	if intentList.Get.OperationID != "listAutomationActionIntents" ||
-		intentList.Get.Extensions["x-fugue-handler"] != "handleListAutomationActionIntents" {
-		t.Fatalf(
-			"unexpected automation intent list operation: id=%q handler=%v",
-			intentList.Get.OperationID,
-			intentList.Get.Extensions["x-fugue-handler"],
-		)
-	}
+	testkit.Requiref(t, !(intentList.Get.OperationID != "listAutomationActionIntents" ||
+		intentList.Get.Extensions["x-fugue-handler"] != "handleListAutomationActionIntents"), "unexpected automation intent list operation: id=%q handler=%v", intentList.Get.OperationID, intentList.Get.Extensions["x-fugue-handler"])
 	intentListResponse := intentList.Get.Responses.Value("200")
 	testkit.Require(t, !(intentListResponse == nil || intentListResponse.Value == nil ||
 		intentListResponse.Value.Content.Get("application/json") == nil ||
@@ -261,14 +235,8 @@ func TestAutomationPolicyContracts(t *testing.T) {
 	intentItem := doc.Paths.Find("/v1/automation-intents/{intent_id}")
 	testkit.Require(t, !(intentItem == nil || intentItem.Get == nil), "missing GET /v1/automation-intents/{intent_id} operation")
 	testkit.Require(t, !(intentItem.Post != nil || intentItem.Put != nil || intentItem.Patch != nil || intentItem.Delete != nil), "automation intent item must be append-only and read-only")
-	if intentItem.Get.OperationID != "getAutomationActionIntent" ||
-		intentItem.Get.Extensions["x-fugue-handler"] != "handleGetAutomationActionIntent" {
-		t.Fatalf(
-			"unexpected automation intent show operation: id=%q handler=%v",
-			intentItem.Get.OperationID,
-			intentItem.Get.Extensions["x-fugue-handler"],
-		)
-	}
+	testkit.Requiref(t, !(intentItem.Get.OperationID != "getAutomationActionIntent" ||
+		intentItem.Get.Extensions["x-fugue-handler"] != "handleGetAutomationActionIntent"), "unexpected automation intent show operation: id=%q handler=%v", intentItem.Get.OperationID, intentItem.Get.Extensions["x-fugue-handler"])
 	intentID := intentItem.Get.Parameters.GetByInAndName("path", "intent_id")
 	testkit.Require(t, !(intentID == nil || !intentID.Required), "automation intent_id path parameter must be required")
 	intentResponse := intentItem.Get.Responses.Value("200")

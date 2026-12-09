@@ -37,45 +37,30 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 		Replicas:         1,
 		RuntimeID:        "runtime_managed_shared",
 	}
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", currentSpec, currentSource, model.AppRoute{
-		Hostname:    "demo.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://demo.apps.example.com",
-		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", currentSpec, currentSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 
 	oldSource := currentSource
 	oldSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-old"
 	oldSpec := currentSpec
 	oldSpec.Image = pullBase + "/fugue-apps/example-demo:git-old"
-	oldDeployOp, err := stateStore.CreateOperation(model.Operation{
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
-		t.Fatalf("complete old deploy operation: %v", err)
-	}
-	currentDeployOp, err := stateStore.CreateOperation(model.Operation{
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource); err != nil {
-		t.Fatalf("complete current deploy operation: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource)), "complete current deploy operation")
 
-	existingRefs := map[string]bool{
-		pushBase + "/fugue-apps/example-demo:git-old":     true,
-		pushBase + "/fugue-apps/example-demo:git-current": true,
-	}
+	existingRefs := map[string]bool{pushBase + "/fugue-apps/example-demo:git-old": true, pushBase + "/fugue-apps/example-demo:git-current": true}
 	deletedRefs := make([]string, 0, 1)
 	gcRequests := 0
 	svc := &Service{
@@ -131,25 +116,23 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 			Replicas:         1,
 			RuntimeID:        "runtime_managed_shared",
 		}
-		app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, name, "", currentSpec, currentSource, model.AppRoute{
+		app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, name, "", currentSpec, currentSource, model.AppRoute{
 			Hostname:    name + ".apps.example.com",
 			BaseDomain:  "apps.example.com",
 			PublicURL:   "https://" + name + ".apps.example.com",
 			ServicePort: 80,
-		})
-		mustNoErr(t, err)
+		}))(t)
 		oldSource := currentSource
 		oldSource.ResolvedImageRef = pushBase + "/fugue-apps/" + name + ":git-old"
 		oldSpec := currentSpec
 		oldSpec.Image = pullBase + "/fugue-apps/" + name + ":git-old"
-		oldDeployOp, err := stateStore.CreateOperation(model.Operation{
+		oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 			TenantID:      tenant.ID,
 			Type:          model.OperationTypeDeploy,
 			AppID:         app.ID,
 			DesiredSpec:   &oldSpec,
 			DesiredSource: &oldSource,
-		})
-		mustNoErr(t, err)
+		}))(t)
 		if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/"+name+"-old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 			t.Fatalf("complete old deploy operation for %s: %v", name, err)
 		}
@@ -179,7 +162,6 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 		},
 	}
 
-	err := svc.sweepManagedAppImageRetention(ctx)
-	mustNoErr(t, err)
+	testkit.NoErr(t, svc.sweepManagedAppImageRetention(ctx))
 	testkit.Requiref(t, inspectCalls == 0, "expected scan gate before registry inspect, got %d", inspectCalls)
 }

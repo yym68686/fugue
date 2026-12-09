@@ -48,16 +48,12 @@ func TestIndependentAuthorityPolicyBindsTypedArtifactAndAllBounds(t *testing.T) 
 				digest = "sha256:wrong"
 			}
 			a := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: PolicyScope, Generation: p.Generation, Content: content, ContentHash: digest}
-			if _, err := DecodeAuthorityPolicy(a); err == nil {
-				t.Fatal("invalid policy artifact accepted")
-			}
+			testkit.WantErr(t, testkit.Err(DecodeAuthorityPolicy(a)), "invalid policy artifact accepted")
 		})
 	}
 	raw, _ := json.Marshal(p)
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	digest, _ := platformconfig.Digest(content)
-	if _, err := DecodeAuthorityPolicy(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: PolicyScope, Generation: p.Generation, Content: content, ContentHash: digest}); err != nil {
-		t.Fatal("valid independent policy rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(DecodeAuthorityPolicy(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: PolicyScope, Generation: p.Generation, Content: content, ContentHash: digest})), "valid independent policy rejected")
 }

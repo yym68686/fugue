@@ -44,8 +44,7 @@ func TestQualityDNSPrimarySinceComesFromAnsweredPhysicalArtifact(t *testing.T) {
 			request := new(dns.Msg)
 			request.SetQuestion("target.example.test.", dns.TypeA)
 			receipt := captureDecision(t, state, request, "198.51.100.2:1234", now)
-			evidence, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
-			mustNoErr(t, err)
+			evidence := testkit.Must(QualityEvidenceFromDNSDecision(receipt, now, time.Minute))(t)
 			if name == "signed_primary" || name == "preserved_order" {
 				testkit.Require(t, !(evidence.PrimarySince == nil || !evidence.PrimarySince.Equal(primarySince)), "lost signed assignment history", evidence)
 			} else if evidence.PrimarySince != nil {

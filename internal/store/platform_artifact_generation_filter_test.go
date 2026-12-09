@@ -23,8 +23,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		in := platformArtifactEnsureFixture(generation, 100)
 		in.Scope = model.PlatformArtifactScope{ScopeType: "global", Key: area}
 		in.ArtifactKind = kind
-		a, err := s.CreatePlatformArtifact(in)
-		mustNoErr(t, err)
+		a := testkit.Must(s.CreatePlatformArtifact(in))(t)
 		t.Cleanup(func() {
 			if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, a.ID); err != nil {
 				t.Error(err)
@@ -40,10 +39,8 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 	create("TargetCase", scope, model.PlatformArtifactKindPolicySnapshot)
 	for _, generation := range []string{" TargetCase ", "targetcase", "missing"} {
 		filter := model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Generation: generation, Limit: 1}
-		full, err := s.ListPlatformArtifacts(filter)
-		mustNoErr(t, err)
-		metadata, err := s.ListPlatformArtifactMetadata(filter)
-		mustNoErr(t, err)
+		full := testkit.Must(s.ListPlatformArtifacts(filter))(t)
+		metadata := testkit.Must(s.ListPlatformArtifactMetadata(filter))(t)
 		want := 0
 		if generation == " TargetCase " {
 			want = 1

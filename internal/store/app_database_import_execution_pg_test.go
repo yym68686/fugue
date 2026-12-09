@@ -21,11 +21,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	s := newStoreTestDatabase(t, "")
 	ctx := context.Background()
 	tenant := mustCreateTenant(t, s, "Import handoff")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores: 500, MemoryMebibytes: 2048, StorageGibibytes: 60,
-	}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 2048, StorageGibibytes: 60})))
 	project := mustCreateProject(t, s, tenant.ID, "import", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "import", "", model.AppSpec{
 		Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
@@ -42,9 +38,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	mustNoErr(t, err)
 	expire := func() {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds' WHERE key=$1`, appDatabaseImportAttemptPrefix+job.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds' WHERE key=$1`, appDatabaseImportAttemptPrefix+job.ID)))
 	}
 	apiExecution := s.APIDatabaseImportExecution()
 	if pending, err := apiExecution.ListPending(ctx, 5); err != nil || len(pending) != 1 || pending[0] != job.ID {
@@ -59,9 +53,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 		t.Fatalf("held tenant's selected job could be claimed: %v", err)
 	}
 	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1")))
 	sibling, err := s.CreateAppDatabaseImportJob(request)
 	mustNoErr(t, err)
 	if pending, err := s.ListPendingAppDatabaseImportJobs(1); err != nil || len(pending) != 0 {
@@ -95,9 +87,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	if err := apiExecution.RecoverExpired(ctx, 5); !errors.Is(err, appdbimport.ErrUnclaimable) {
 		t.Fatalf("old API adapter could recover work after transfer: %v", err)
 	}
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1")))
 	connection, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1")
 	testkit.Requiref(t, !(err != nil || connection.Database != "demo" || connection.ServiceID == ""), "live attempt could not resolve its database: %v", err)
 	if _, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1"); !errors.Is(err, ErrNotFound) {
@@ -109,19 +99,15 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 		value string
 		want  error
 	}{{"true", ErrManagedPostgresDatabaseImportConflict}, {"false", nil}} {
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backing_services
-SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`, connection.ServiceID, step.value); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backing_services
+SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`, connection.ServiceID, step.value)))
 		if _, err := s.ReadAppDatabaseImportConnection(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"); !errors.Is(err, step.want) {
 			t.Fatalf("read target with suspended=%s: got %v, want %v", step.value, err, step.want)
 		}
 	}
 	archive, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1024)
 	testkit.Requiref(t, !(err != nil || archive.Filename != "dump.sql" || string(archive.Bytes) != "select 1;"), "live attempt did not receive its archive: %v", err)
-	if _, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1); err == nil {
-		t.Fatal("archive read ignored its size limit")
-	}
+	testkit.WantErr(t, testkit.Err(s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1", 1)), "archive read ignored its size limit")
 	if _, err := s.ReadAppDatabaseImportArchive(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "worker-1", 1024); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("attempt read a sibling archive: %v", err)
 	}
@@ -148,10 +134,8 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 	mustNoErr(t, err)
 	wantLogs := 1
 	if completeWithError {
-		if _, err := s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1",
-			model.OperationStatusFailed, "", "tool failed after attempting SQL"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1",
+			model.OperationStatusFailed, "", "tool failed after attempting SQL")))
 		wantLogs++
 	} else {
 		expire()
@@ -173,9 +157,7 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, sibling.ID, "stale-selection"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("an old queue selection claimed a failed sibling: %v", err)
 	}
-	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, other.ID, "unrelated"); err != nil {
-		t.Fatalf("another application's queued import was affected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, other.ID, "unrelated")), "another application's queued import was affected")
 	for _, prior := range []string{job.ID, sibling.ID} {
 		retry := request
 		retry.RetryOfJobID = prior

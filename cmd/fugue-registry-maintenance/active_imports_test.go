@@ -82,8 +82,7 @@ func TestActiveImportsRequiresAnExplicitConnection(t *testing.T) {
 
 func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
-	db, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -100,9 +99,7 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 		       ('e','t','deploy','pending','controller','system','test','app',now(),now(),'[]')`,
 	}
 	for _, query := range statements {
-		if _, err := db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 
 	scanDSN := dsn + "&search_path=registryscan"
@@ -118,9 +115,7 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 		operations[0].ConfigBaseSpec == nil || operations[0].ConfigBaseSpec.Image != "registry.example/demo:old" ||
 		operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy"), "unexpected operation wire output: %+v", operations)
 
-	if _, err := db.ExecContext(ctx, "UPDATE registryscan.fixture SET desired_source_json = '[]' WHERE id = 'a'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, "UPDATE registryscan.fixture SET desired_source_json = '[]' WHERE id = 'a'")))
 	output.Reset()
 	if err := writeActiveImports(ctx, scanDSN, "count", &output); err != nil || output.String() != "2\n" {
 		t.Fatalf("count depended on a task's payload: %q, %v", output.String(), err)

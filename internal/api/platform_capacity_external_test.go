@@ -105,9 +105,7 @@ func TestCapacityExternalClaimsAreBoundedAndReportsCannotReplayOrChangeIdentity(
 					t.Fatal("idempotent completion failed", result, err)
 				}
 				report.Outcomes[0].BytesReceived--
-				if _, err = s.recordExternalCapacity(ctx, input.OfflineEdges, observer, report); err == nil {
-					t.Fatal("consumed claim accepted a different report")
-				}
+				testkit.WantErr(t, testkit.Err(s.recordExternalCapacity(ctx, input.OfflineEdges, observer, report)), "consumed claim accepted a different report")
 			}
 			observed, err := s.readOfflineRecovery(ctx, hold)
 			valid := scenario == "valid" || scenario == "replay" || scenario == "resume_completion"
@@ -127,9 +125,7 @@ func TestCapacityExternalBlockedPreparationIsNotAnIdleInterval(t *testing.T) {
 		testkit.Requiref(t, !(err != nil || plan != nil || blocked != want), "unexpected claim: plan=%v, blocked=%q, error=%v", plan, blocked, err)
 		w := httptest.NewRecorder()
 		writeNoExternalCapacityPlan(w, blocked)
-		if w.Code != http.StatusNoContent || w.Header().Get("X-Fugue-Capacity-Recovery-Blocked") != want || w.Body.Len() != 0 {
-			t.Fatal("wrong non-plan response", w.Code, w.Header(), w.Body)
-		}
+		testkit.Require(t, !(w.Code != http.StatusNoContent || w.Header().Get("X-Fugue-Capacity-Recovery-Blocked") != want || w.Body.Len() != 0), "wrong non-plan response", w.Code, w.Header(), w.Body)
 	}
 	o, err := s.readOfflineRecovery(t.Context(), hold)
 	testkit.Require(t, !(err != nil || o.LastResult != "code_not_current" || o.CodeDetail != "code_binding" || o.Ready(hold, time.Now().UTC())), "diagnostic did not preserve the failed recovery observation", o, err)

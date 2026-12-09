@@ -13,21 +13,16 @@ import (
 func TestDNSArtifactDecoderPreservesCellPlanRequirements(t *testing.T) {
 	compiled := celldns.Compile(t, celldns.Request(t))
 	artifact := compiled.DNSArtifact
-	payload, err := platformconfig.DecodeDNSArtifact(artifact)
-	testkit.NoErr(t, err)
+	payload := testkit.Must(platformconfig.DecodeDNSArtifact(artifact))(t)
 	var expected platformconfig.DNSReadinessPlan
-	raw, err := json.Marshal(artifact.Content["readiness_plan"])
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(artifact.Content["readiness_plan"]))(t)
 	testkit.NoErr(t, json.Unmarshal(raw, &expected))
 	testkit.Require(t, !(!reflect.DeepEqual(payload.ReadinessPlan, &expected) || payload.Policy.PublicationRole != platformconfig.PublicationRoleCellDNS || len(payload.CellRoutePublications) != 2), "decoded Cell publication changed requirements")
-	raw, err = json.Marshal(artifact)
-	testkit.NoErr(t, err)
+	raw = testkit.Must(json.Marshal(artifact))(t)
 	var changed model.PlatformArtifact
 	testkit.NoErr(t, json.Unmarshal(raw, &changed))
 	plan := changed.Content["readiness_plan"].(map[string]any)
 	plan["probes"].([]any)[0].(map[string]any)["route_digest"] = "sha256:0000000000000000000000000000000000000000000000000000000000000000"
 	testkit.Require(t, platformconfig.ValidateDNSCellPlan(changed) != nil, "fixture mutation did not change bound Cell requirements")
-	if _, err = platformconfig.DecodeDNSArtifact(changed); err == nil {
-		t.Fatal("combined decoder skipped Cell plan validation")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.DecodeDNSArtifact(changed)), "combined decoder skipped Cell plan validation")
 }

@@ -38,8 +38,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		"status":             model.EdgeHealthHealthy,
 		"healthy":            true,
 	}
-	payload, err := json.Marshal(body)
-	mustNoErr(t, err)
+	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
@@ -77,14 +76,7 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	t.Parallel()
 
 	_, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{
-			Name:       "vps-591f4447",
-			InternalIP: "100.64.0.10",
-			PublicIP:   "15.204.94.71",
-		},
-		countryCode: "US",
-	}})
+	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "vps-591f4447", InternalIP: "100.64.0.10", PublicIP: "15.204.94.71"}, countryCode: "US"}})
 
 	heartbeat := httptest.NewRecorder()
 	body := map[string]any{
@@ -101,8 +93,7 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		"status":             model.EdgeHealthHealthy,
 		"healthy":            true,
 	}
-	payload, err := json.Marshal(body)
-	mustNoErr(t, err)
+	payload := testkit.Must(json.Marshal(body))(t)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
@@ -153,26 +144,16 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 			LastSeenAt:       &now,
 		},
 	} {
-		if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
-			t.Fatalf("update dns heartbeat fixture: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
 
 	kubeServer := newDNSPreflightKubeServer(t, []string{"dns-us-1", "dns-eu-1"})
 	defer kubeServer.Close()
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
-		return dnsDelegationProbeResult{
-			UDP53Reachable: true,
-			TCP53Reachable: true,
-			ProbeAnswers:   []string{node.PublicIPv4},
-		}
+		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
 	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
 		return []string{"current-parent.example"}, nil
@@ -230,26 +211,16 @@ func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T)
 			LastSeenAt:       &now,
 		},
 	} {
-		if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
-			t.Fatalf("update dns heartbeat fixture: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
 
 	kubeServer := newDNSPreflightKubeServer(t, []string{"vps-591f4447", "vps-84c8f0a9"})
 	defer kubeServer.Close()
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
-		return dnsDelegationProbeResult{
-			UDP53Reachable: true,
-			TCP53Reachable: true,
-			ProbeAnswers:   []string{node.PublicIPv4},
-		}
+		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
 	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
 		return []string{"current-parent.example"}, nil
@@ -306,26 +277,16 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 			LastSeenAt:       &now,
 		},
 	} {
-		if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
-			t.Fatalf("update dns heartbeat fixture: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
 
 	kubeServer := newDNSPreflightKubeServer(t, []string{"dns-us-1", "dns-eu-1"})
 	defer kubeServer.Close()
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
-		return dnsDelegationProbeResult{
-			UDP53Reachable: true,
-			TCP53Reachable: true,
-			ProbeAnswers:   []string{node.PublicIPv4},
-		}
+		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
 	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
 		return []string{"current-parent.example"}, nil
@@ -364,18 +325,7 @@ func TestDNSDelegationPlanUsesStaticNameserverRecords(t *testing.T) {
 			RecordKind: model.EdgeDNSRecordKindProtected,
 		},
 	}, nil)
-	plan := buildDNSDelegationPlan("fugue.pro", []model.DNSDelegationNodeCheck{
-		{
-			DNSNodeID: "dns-eu-1",
-			Pass:      true,
-			PublicIP:  "203.0.113.20",
-		},
-		{
-			DNSNodeID: "dns-us-1",
-			Pass:      true,
-			PublicIP:  "203.0.113.10",
-		},
-	}, []string{"current-parent.example"}, hint)
+	plan := buildDNSDelegationPlan("fugue.pro", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-eu-1", Pass: true, PublicIP: "203.0.113.20"}, {DNSNodeID: "dns-us-1", Pass: true, PublicIP: "203.0.113.10"}}, []string{"current-parent.example"}, hint)
 
 	testkit.Requiref(t, !(len(plan.PlannedARecords) != 2 || len(plan.PlannedNSRecords) != 2), "expected two planned A and NS records, got %+v", plan)
 	if got := plan.PlannedARecords[0]; got.Name != "ns1.dns.fugue.pro" || len(got.Values) != 1 || got.Values[0] != "203.0.113.10" {
@@ -404,18 +354,7 @@ func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 			RecordKind: model.EdgeDNSRecordKindProtected,
 		},
 	}, []string{"ns1.dns.fugue.pro.", "ns2.dns.fugue.pro."})
-	plan := buildDNSDelegationPlan("oaix.cc", []model.DNSDelegationNodeCheck{
-		{
-			DNSNodeID: "dns-eu-1",
-			Pass:      true,
-			PublicIP:  "203.0.113.20",
-		},
-		{
-			DNSNodeID: "dns-us-1",
-			Pass:      true,
-			PublicIP:  "203.0.113.10",
-		},
-	}, []string{"current-parent.example"}, hint)
+	plan := buildDNSDelegationPlan("oaix.cc", []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-eu-1", Pass: true, PublicIP: "203.0.113.20"}, {DNSNodeID: "dns-us-1", Pass: true, PublicIP: "203.0.113.10"}}, []string{"current-parent.example"}, hint)
 
 	testkit.Requiref(t, len(plan.PlannedARecords) == 0, "expected no child-zone glue for public nameservers outside oaix.cc, got %+v", plan.PlannedARecords)
 	testkit.Requiref(t, len(plan.PlannedNSRecords) == 2, "expected two planned NS records, got %+v", plan)
@@ -426,9 +365,7 @@ func TestDNSDelegationPlanUsesPublicNameserversWithoutVanityGlue(t *testing.T) {
 		t.Fatalf("expected second planned NS to use public ns2, got %q", got)
 	}
 	for _, record := range plan.RollbackDeleteRecords {
-		if record.Type == "A" && strings.HasSuffix(record.Name, ".oaix.cc") {
-			t.Fatalf("expected rollback not to include vanity child-zone glue, got %+v", plan.RollbackDeleteRecords)
-		}
+		testkit.Requiref(t, !(record.Type == "A" && strings.HasSuffix(record.Name, ".oaix.cc")), "expected rollback not to include vanity child-zone glue, got %+v", plan.RollbackDeleteRecords)
 	}
 }
 
@@ -471,26 +408,16 @@ func TestDNSDelegationPreflightFailsWhenSameEdgeGroupReportsDifferentBundleVersi
 			LastSeenAt:       &now,
 		},
 	} {
-		if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
-			t.Fatalf("update dns heartbeat fixture: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(node)), "update dns heartbeat fixture")
 	}
 
 	kubeServer := newDNSPreflightKubeServer(t, []string{"dns-us-1", "dns-us-2"})
 	defer kubeServer.Close()
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.dnsDelegationProbe = func(_ context.Context, node model.DNSNode, _, _ string) dnsDelegationProbeResult {
-		return dnsDelegationProbeResult{
-			UDP53Reachable: true,
-			TCP53Reachable: true,
-			ProbeAnswers:   []string{node.PublicIPv4},
-		}
+		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{node.PublicIPv4}}
 	}
 	server.dnsParentNSLookup = func(_ context.Context, _ string) ([]string, error) {
 		return []string{"current-parent.example"}, nil
@@ -508,12 +435,7 @@ func TestScopedEdgeTokenAllowsSameGroupDNSHeartbeat(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	_, token, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
-		ID:          "dns-us-1",
-		EdgeGroupID: "edge-group-country-us",
-		Status:      model.EdgeHealthUnknown,
-	})
-	mustNoErr(t, err)
+	_, token := testkit.Must2(storeState.CreateEdgeNodeToken(model.EdgeNode{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown}))(t)
 
 	body, _ := json.Marshal(map[string]any{
 		"dns_node_id":   "dns-us-2",
@@ -546,21 +468,14 @@ func TestScopedEdgeTokenRestrictsDNSZone(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	_, token, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
-		ID:          "dns-us-1",
-		EdgeGroupID: "edge-group-country-us",
-		Status:      model.EdgeHealthUnknown,
-	})
-	mustNoErr(t, err)
-	if _, err := storeState.UpdateDNSHeartbeat(model.DNSNode{
+	_, token := testkit.Must2(storeState.CreateEdgeNodeToken(model.EdgeNode{ID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown}))(t)
+	testkit.NoErr(t, testkit.Err(storeState.UpdateDNSHeartbeat(model.DNSNode{
 		ID:          "dns-us-1",
 		EdgeGroupID: "edge-group-country-us",
 		Zone:        "dns.fugue.pro",
 		Status:      model.EdgeHealthHealthy,
 		Healthy:     true,
-	}); err != nil {
-		t.Fatalf("seed dns node: %v", err)
-	}
+	})), "seed dns node")
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token="+token+"&dns_node_id=dns-us-1&edge_group_id=edge-group-country-us&zone=other.example&answer_ip=203.0.113.10", nil)
 	recorder := httptest.NewRecorder()
@@ -594,10 +509,7 @@ func newDNSPreflightKubeServer(t *testing.T, nodeNames []string) *httptest.Serve
 					"nodeName": strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/nodes/"), "/proxy/stats/summary"),
 					"cpu":      map[string]any{"usageNanoCores": 100_000_000},
 					"memory":   map[string]any{"workingSetBytes": 256 * 1024 * 1024},
-					"fs": map[string]any{
-						"capacityBytes": 20 * 1024 * 1024 * 1024,
-						"usedBytes":     2 * 1024 * 1024 * 1024,
-					},
+					"fs":       map[string]any{"capacityBytes": 20 * 1024 * 1024 * 1024, "usedBytes": 2 * 1024 * 1024 * 1024},
 				},
 			})
 			return
@@ -612,16 +524,11 @@ func newDNSPreflightKubeServer(t *testing.T, nodeNames []string) *httptest.Serve
 				"metadata": map[string]any{
 					"name":              name,
 					"creationTimestamp": "2026-05-11T00:00:00Z",
-					"labels": map[string]string{
-						"fugue.io/role.dns":    "true",
-						"fugue.io/schedulable": "true",
-					},
+					"labels":            map[string]string{"fugue.io/role.dns": "true", "fugue.io/schedulable": "true"},
 				},
 				"spec": map[string]any{},
 				"status": map[string]any{
-					"addresses": []map[string]string{
-						{"type": "InternalIP", "address": "10.0.0.10"},
-					},
+					"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
 					"conditions": []map[string]string{
 						{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "ready", "lastTransitionTime": "2026-05-11T00:01:00Z"},
 						{"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "ok", "lastTransitionTime": "2026-05-11T00:01:00Z"},

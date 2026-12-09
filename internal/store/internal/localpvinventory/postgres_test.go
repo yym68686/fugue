@@ -14,8 +14,7 @@ import (
 
 func testRepository(t *testing.T) Repository {
 	t.Helper()
-	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", testpostgres.Database(t, "")))(t)
 	t.Cleanup(func() { _ = db.Close() })
 	return NewPostgres(db)
 }
@@ -62,10 +61,7 @@ func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
 func TestLocalPVInventoryUnknownBindingsRoundTripAndFilters(t *testing.T) {
 	repo := testRepository(t)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	older, err := repo.Upsert(model.LocalPVInventory{
-		ClusterNodeName: "worker", RuntimeID: "old-runtime", ObservedAt: at.Add(-time.Hour),
-		BoundPVCount: -1,
-	})
+	older, err := repo.Upsert(model.LocalPVInventory{ClusterNodeName: "worker", RuntimeID: "old-runtime", ObservedAt: at.Add(-time.Hour), BoundPVCount: -1})
 	testkit.NoErr(t, err)
 	newer, err := repo.Upsert(model.LocalPVInventory{
 		NodeID: " machine ", ClusterNodeName: "worker", RuntimeID: "runtime", ObservedAt: at,

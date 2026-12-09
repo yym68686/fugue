@@ -9,52 +9,36 @@ import (
 )
 
 func TestNormalizeAppFilesUsesDefaultConfigPath(t *testing.T) {
-	files, err := normalizeAppFiles("providers: []", nil)
-	mustNoErr(t, err)
+	files := testkit.Must(normalizeAppFiles("providers: []", nil))(t)
 	testkit.Requiref(t, len(files) == 1, "expected 1 file, got %d", len(files))
-	if files[0].Path != "/home/api.yaml" {
-		t.Fatalf("unexpected file path: %s", files[0].Path)
-	}
-	if files[0].Mode != 0o600 {
-		t.Fatalf("unexpected file mode: %d", files[0].Mode)
-	}
+	testkit.Requiref(t, files[0].Path == "/home/api.yaml", "unexpected file path: %s", files[0].Path)
+	testkit.Requiref(t, files[0].Mode == 0o600, "unexpected file mode: %d", files[0].Mode)
 }
 
 func TestNormalizeAppFilesAllowsEmptyInput(t *testing.T) {
-	files, err := normalizeAppFiles("", nil)
-	mustNoErr(t, err)
+	files := testkit.Must(normalizeAppFiles("", nil))(t)
 	testkit.Requiref(t, files == nil, "expected nil files, got %#v", files)
 }
 
 func TestNormalizeGenericPostgresSpecDefaultsToAppScopedUserForCNPG(t *testing.T) {
-	spec, err := normalizeGenericPostgresSpec("fugue-web", nil)
-	mustNoErr(t, err)
+	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", nil))(t)
 	testkit.Requiref(t, spec.Image == "", "expected generic managed postgres image to stay empty, got %q", spec.Image)
 	testkit.Requiref(t, spec.User == "fugue_web", "expected app-scoped user fugue_web, got %q", spec.User)
 }
 
 func TestNormalizeGenericPostgresSpecStripsOfficialPostgresImage(t *testing.T) {
-	spec, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
-		Image: "postgres:17.6-alpine",
-	})
-	mustNoErr(t, err)
+	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{Image: "postgres:17.6-alpine"}))(t)
 	testkit.Requiref(t, spec.Image == "", "expected official postgres image to be stripped, got %q", spec.Image)
 }
 
 func TestNormalizeGenericPostgresSpecKeepsCNPGImage(t *testing.T) {
-	spec, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
-		Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",
-	})
-	mustNoErr(t, err)
+	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie"}))(t)
 	testkit.Requiref(t, spec.Image == "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie", "expected CNPG image to be preserved, got %q", spec.Image)
 }
 
 func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T) {
-	resources := &model.ResourceSpec{
-		CPUMilliCores:   300,
-		MemoryMebibytes: 768,
-	}
-	spec, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
+	resources := &model.ResourceSpec{CPUMilliCores: 300, MemoryMebibytes: 768}
+	spec := testkit.Must(normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
 		RuntimeID:                        "runtime_primary",
 		FailoverTargetRuntimeID:          "runtime_failover",
 		PrimaryNodeName:                  "node-a",
@@ -64,8 +48,7 @@ func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T)
 		Instances:                        2,
 		SynchronousReplicas:              1,
 		Resources:                        resources,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, spec.RuntimeID == "runtime_primary", "expected runtime override to be preserved, got %q", spec.RuntimeID)
 	testkit.Requiref(t, spec.FailoverTargetRuntimeID == "runtime_failover", "expected failover runtime override to be preserved, got %q", spec.FailoverTargetRuntimeID)
 	testkit.Requiref(t, spec.PrimaryNodeName == "node-a", "expected primary node override to be preserved, got %q", spec.PrimaryNodeName)
@@ -81,9 +64,7 @@ func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T)
 }
 
 func TestNormalizeGenericPostgresSpecRejectsReservedCNPGUser(t *testing.T) {
-	_, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
-		User: "postgres",
-	})
+	_, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{User: "postgres"})
 	testkit.Require(t, err != nil, "expected reserved user error")
 	testkit.Requiref(t, strings.Contains(err.Error(), `managed CNPG postgres user "postgres" is reserved`), "unexpected error: %v", err)
 }

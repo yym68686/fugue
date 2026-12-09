@@ -151,10 +151,8 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			for _, old := range f.consumers {
 				claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", Component: old.Component, NodeID: old.NodeID, ScopeKey: scope, ArtifactKinds: []string{old.ArtifactKind}}
 				identityKeys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-admission-identity"}}
-				token, err := platformcontrol.IssuePlatformComponentIdentity(identityKeys, claims, time.Now().UTC(), time.Minute)
-				mustNoErr(t, err)
-				claims, err = platformcontrol.ParsePlatformComponentIdentity(identityKeys, token, time.Now().UTC())
-				mustNoErr(t, err)
+				token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeys, claims, time.Now().UTC(), time.Minute))(t)
+				claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(identityKeys, token, time.Now().UTC()))(t)
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: old.ConsumerID, Component: old.Component, NodeID: old.NodeID, ArtifactKind: old.ArtifactKind, ScopeKey: scope, ReleaseSetID: old.ReleaseSetID, ExpectedConsumerSetID: old.ExpectedConsumerSetID, FencingToken: old.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: old.Sequence + 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("capability-nonce"), GenerationSequence: old.GenerationSequence, DesiredGeneration: old.DesiredGeneration, CandidateGeneration: old.DesiredGeneration, ApplyStatus: "staged", ProbeStatus: "shadow_validated", CompatibilityCapabilities: []string{platformcontrol.TrafficReleaseCapabilityV1}}
 				if scenario == "failed facts still support recovery" {
 					h.ApplyStatus, h.ProbeStatus = "failed", "failed"
@@ -223,9 +221,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 					}
 				}
 				h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, old.ExpectedConsumerSetID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, old.ExpectedConsumerSetID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 			}
 			if scenario == "new topology" || scenario == "empty cohort member" {
 				set := clonePlatformExpectedConsumerSet(f.sets[1])
@@ -238,9 +234,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				} else {
 					set.Consumers[0].Cohort = "edge-group-outside"
 				}
-				if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 			}
 			if scenario == "stale issued" || scenario == "missing issued" || scenario == "stale received" || scenario == "unverified" {
 
@@ -254,9 +248,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				if scenario == "stale received" {
 					query = "UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '3 minutes' WHERE scope_key=$1"
 				}
-				if _, err := s.db.Exec(query, scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query, scope)))
 
 			}
 			request := model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=test"}
@@ -336,13 +328,9 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			}
 			switch scenario {
 			case "stale issued", "stale received", "missing issued", "shared host missing route", "shared host missing TLS", "vip missing route", "vip incompatible outside gray":
-				if PlatformReleaseFailureStage(err) != PlatformReleaseStageTrafficCapabilityPending {
-					t.Fatal("stale evidence was not classified as awaiting fresh capability", err)
-				}
+				testkit.Require(t, PlatformReleaseFailureStage(err) == PlatformReleaseStageTrafficCapabilityPending, "stale evidence was not classified as awaiting fresh capability", err)
 			case "paired missing route":
-				if PlatformReleaseFailureStage(err) == PlatformReleaseStageTrafficCapabilityPending {
-					t.Fatal("fresh incompatible reader was mistaken for pending evidence", err)
-				}
+				testkit.Require(t, PlatformReleaseFailureStage(err) != PlatformReleaseStageTrafficCapabilityPending, "fresh incompatible reader was mistaken for pending evidence", err)
 			}
 			for _, kind := range []string{model.PlatformArtifactKindReleaseSet, model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindCaddyRouteConfig, model.PlatformArtifactKindPolicySnapshot} {
 				if lkg, err := s.GetPlatformLKG(kind, scope); err != nil || lkg != nil {

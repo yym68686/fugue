@@ -8,8 +8,7 @@ import (
 )
 
 func TestRuntimeAgentCanaryCannotExecuteExistingBusinessWorkloads(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/runtime-agent-canary/resources.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/runtime-agent-canary/resources.json"))(t)
 	var set struct {
 		Items []map[string]any `json:"items"`
 	}

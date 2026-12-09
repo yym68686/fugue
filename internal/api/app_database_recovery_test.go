@@ -64,8 +64,7 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 	testkit.Requiref(t, accepted == 1, "expected one initial acceptance, got %d", accepted)
 	ops, err = s.ListOperationsByApp(tenant.ID, true, app.ID)
 	testkit.Requiref(t, !(err != nil || len(ops) != 1 || ops[0].ID != operationID), "recovery operation was not unique: %v %v", ops, err)
-	events, err := s.ListAuditEvents(tenant.ID, false, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 100))(t)
 	recoveryAudits := 0
 	for _, event := range events {
 		if event.Action == "app.database_recover" && event.TargetID == operationID {

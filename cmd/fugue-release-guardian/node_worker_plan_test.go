@@ -34,11 +34,8 @@ func TestOverlapRetirementUsesTheSameProbeAndClaimFence(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || plan.Scope != releaseguardian.NodeWorkerScopeShared || plan.Retirement == nil || plan.Retirement.DaemonSet != p.DaemonSet), "wrong overlap retirement plan: %+v %v", plan, err)
 	withoutProbe := j
 	withoutProbe.ProbeServiceUID = ""
-	if _, err := a.loadWorkerRetirement(ctx, withoutProbe); err == nil {
-		t.Fatal("accepted retirement without an independent ingress")
-	}
-	store, err := releaseguardian.NewAuthorityStore(client, a.config.Namespace)
-	testkit.NoErr(t, err)
+	testkit.WantErr(t, testkit.Err(a.loadWorkerRetirement(ctx, withoutProbe)), "accepted retirement without an independent ingress")
+	store := testkit.Must(releaseguardian.NewAuthorityStore(client, a.config.Namespace))(t)
 	testkit.NoErr(t, store.CreateNodeWorkerPlan(ctx, j, plan))
 	fence := releaseguardian.NodeWorkerFence{Journal: j}
 	if _, err := a.reconcileNodeWorkerDrain(ctx, store, fence, releaseguardian.NodeWorkerResult{}); err == nil ||
@@ -64,12 +61,10 @@ func TestNodeWorkerPlanFencesTransportNotOtherNodeReadiness(t *testing.T) {
 	testkit.Require(t, !(err != nil || newPlan.TransportDigest == plan.TransportDigest), "changed target transport was not detected")
 	// Another node being unready cannot change the transport plan of this
 	// target. The separate legacy peer check is not bypassed by this plan.
-	if _, err := client.CoreV1().Nodes().Create(ctx, &corev1.Node{
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Nodes().Create(ctx, &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "other-node", Labels: map[string]string{"fugue.io/edge-group-id": j.Recipient.Group}},
 		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionFalse}}},
-	}, metav1.CreateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	}, metav1.CreateOptions{})))
 	r, err = a.observeNodeWorkerRuntime(ctx, j, true, true)
 	testkit.NoErr(t, err)
 	unchanged, err := a.buildNodeWorkerPlan(ctx, j, r, "", "")

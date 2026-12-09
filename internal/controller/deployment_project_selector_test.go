@@ -20,10 +20,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 	liveDeployment := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
-		"metadata": map[string]any{
-			"name":      "app-demo",
-			"namespace": "fg-tenant-demo",
-		},
+		"metadata":   map[string]any{"name": "app-demo", "namespace": "fg-tenant-demo"},
 		"spec": map[string]any{
 			"selector": map[string]any{
 				"matchLabels": map[string]string{
@@ -54,32 +51,19 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			}, nil
 		case req.Method == http.MethodGet:
 			raw, _ := json.Marshal(liveDeployment)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(string(raw))),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(raw))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch && len(patchedObjects) == 1:
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedObjects = append(patchedObjects, body)
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Body:       io.NopCloser(strings.NewReader(`{"kind":"Deployment"}`)),
-				Header:     make(http.Header),
-			}, nil
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"kind":"Deployment"}`)), Header: make(http.Header)}, nil
 		default:
 			t.Fatalf("unexpected request %s %s (sequence=%v)", req.Method, req.URL.Path, requests)
 			return nil, nil
 		}
 	})
 
-	client := &kubeClient{
-		client:      &http.Client{Transport: transport},
-		baseURL:     "http://kube.test",
-		bearerToken: "token",
-		namespace:   "fg-tenant-demo",
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fg-tenant-demo"}
 	desired := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
@@ -94,9 +78,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 				runtime.FugueLabelAppID:      "app-demo",
 				runtime.FugueLabelOwnerAppID: "app-demo",
 			},
-			"annotations": map[string]string{
-				runtime.FugueAnnotationZeroDowntimeRequired: "true",
-			},
+			"annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"},
 		},
 		"spec": map[string]any{
 			"selector": map[string]any{
@@ -156,13 +138,7 @@ func TestPreserveMovedProjectDeploymentSelectorRejectsNonProjectChanges(t *testi
 		if epoch != "" {
 			selector[runtime.FugueLabelFenceEpoch] = epoch
 		}
-		return map[string]any{
-			"apiVersion": "apps/v1",
-			"kind":       "Deployment",
-			"spec": map[string]any{
-				"selector": map[string]any{"matchLabels": selector},
-			},
-		}
+		return map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "spec": map[string]any{"selector": map[string]any{"matchLabels": selector}}}
 	}
 
 	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t2", "p2", "a1", "")), "different tenant must not be preserved")
@@ -178,19 +154,11 @@ func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *test
 		TenantID:  "tenant_demo",
 		ProjectID: "project_old",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "registry.example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:      model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	desired := current
 	desired.ProjectID = "project_new"
-	op := model.Operation{
-		Type:        model.OperationTypeDeploy,
-		DesiredSpec: &desired.Spec,
-	}
+	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	if got := rolloutIntentForManagedOperation(op, current, desired); got != model.AppRolloutIntentOnlineEnvironmentUpdate {
 		t.Fatalf("expected project-move-only rollout intent %q, got %q", model.AppRolloutIntentOnlineEnvironmentUpdate, got)
 	}
@@ -201,15 +169,14 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	tenant := mustCreateTenant(t, state, "Moved project recovery tenant")
 	sourceProject := mustCreateProject(t, state, tenant.ID, "source-proj", "")
 	targetProject := mustCreateProject(t, state, tenant.ID, "target-proj", "")
-	app, err := state.CreateImportedAppWithoutRoute(
+	app := testkit.Must(state.CreateImportedAppWithoutRoute(
 		tenant.ID,
 		sourceProject.ID,
 		"moved-recovery",
 		"",
 		managedAppLiveGuardTestApp(nil).Spec,
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
-	)
-	mustNoErr(t, err)
+	))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Live Deployment was deployed under sourceProject before move-project.
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
@@ -217,11 +184,8 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	managedAppLiveGuardMarkReady(&live, 1)
 
 	// Move the app in store to targetProject.
-	if _, err := state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: targetProject.ID}); err != nil {
-		t.Fatal(err)
-	}
-	movedApp, err := state.GetApp(app.ID)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: targetProject.ID})))
+	movedApp := testkit.Must(state.GetApp(app.ID))(t)
 
 	// Simulate ManagedApp.spec having advanced during a failed deploy attempt
 	// before Deployment apply succeeded.
@@ -237,7 +201,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(),
 		client,
 		managed.Metadata.Namespace,
@@ -245,8 +209,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 		desired,
 		model.OperationTypeDeploy,
 		managed.Spec.Scheduling,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }
@@ -257,15 +220,14 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	projectA := mustCreateProject(t, state, tenant.ID, "proj-a", "")
 	projectB := mustCreateProject(t, state, tenant.ID, "proj-b", "")
 	projectC := mustCreateProject(t, state, tenant.ID, "proj-c", "")
-	app, err := state.CreateImportedAppWithoutRoute(
+	app := testkit.Must(state.CreateImportedAppWithoutRoute(
 		tenant.ID,
 		projectB.ID,
 		"multi-move-recovery",
 		"",
 		managedAppLiveGuardTestApp(nil).Spec,
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
-	)
-	mustNoErr(t, err)
+	))(t)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Simulate an app originally created in projectA, moved and deployed in projectB
 	// (so Deployment preserves projectA selector/template label while running projectB release),
@@ -275,11 +237,8 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	live.Spec.Template.Metadata.Labels[runtime.FugueLabelProjectID] = projectA.ID
 	managedAppLiveGuardMarkReady(&live, 1)
 
-	if _, err := state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: projectC.ID}); err != nil {
-		t.Fatal(err)
-	}
-	movedApp, err := state.GetApp(app.ID)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: projectC.ID})))
+	movedApp := testkit.Must(state.GetApp(app.ID))(t)
 
 	failed := movedApp
 	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
@@ -293,7 +252,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(),
 		client,
 		managed.Metadata.Namespace,
@@ -301,8 +260,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 		desired,
 		model.OperationTypeDeploy,
 		managed.Spec.Scheduling,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, prepared.Spec.Image == desired.Spec.Image, "expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineImageUpdate, "expected online image update rollout intent, got %q", prepared.Spec.RolloutIntent)
 }

@@ -20,9 +20,7 @@ func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
 		ScopeKey:     "country:us",
 		Generation:   "route-gen-7",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{
-			EdgeNodes: []model.EdgeNode{edgeDE, edgeUS},
-		},
+		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{edgeDE, edgeUS}},
 	}
 	first, err := BuildExpectedConsumerSet(req)
 	testkit.NoErrf(t, err, "build expected consumer set: %v", err)
@@ -55,15 +53,10 @@ func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 		ScopeKey:     "global",
 		Generation:   "route-gen-8",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{
-			ID: "edge-1", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy,
-		}, {ID: "edge-2", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}}},
+		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}, {ID: "edge-2", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}}},
 	})
 
-	observed := []model.PlatformConsumerInstance{
-		passingConsumer(set.Consumers[0], now.Add(20*time.Second)),
-		passingConsumer(set.Consumers[1], now.Add(20*time.Second)),
-	}
+	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now.Add(20*time.Second)), passingConsumer(set.Consumers[1], now.Add(20*time.Second))}
 	status := EvaluateConsumerConvergence(set, observed, now.Add(30*time.Second))
 	testkit.Requiref(t, !(!status.Pass || status.State != model.InvariantEvidenceStatePass || status.RequiredPassing != 2 || status.RequiredObserved != 2), "expected complete convergence, got %+v", status)
 
@@ -80,14 +73,9 @@ func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 		ScopeKey:     "global",
 		Generation:   "route-gen-cardinality",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{
-			ID: "edge-cardinality-1", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy,
-		}, {ID: "edge-cardinality-2", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}}},
+		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-cardinality-1", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}, {ID: "edge-cardinality-2", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}}},
 	})
-	observed := []model.PlatformConsumerInstance{
-		passingConsumer(set.Consumers[0], now),
-		passingConsumer(set.Consumers[1], now),
-	}
+	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now), passingConsumer(set.Consumers[1], now)}
 
 	t.Run("missing required heartbeat", func(t *testing.T) {
 		status := EvaluateConsumerConvergence(set, observed[:1], now)
@@ -113,12 +101,7 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 	t.Parallel()
 
 	now := time.Date(2026, 7, 10, 2, 0, 0, 0, time.UTC)
-	emptySet := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
-		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-		ScopeKey:     "global",
-		Generation:   "dns-gen-2",
-		PreparedAt:   now,
-	})
+	emptySet := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "dns-gen-2", PreparedAt: now})
 	emptyStatus := EvaluateConsumerConvergence(emptySet, nil, now)
 	testkit.Requiref(t, !(emptyStatus.Pass || emptyStatus.State != model.InvariantEvidenceStateUnknown), "zero expected consumers for a consumer-backed artifact must not pass: %+v", emptyStatus)
 
@@ -127,9 +110,7 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 		ScopeKey:     "global",
 		Generation:   "dns-gen-2",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{
-			ID: "dns-1", EdgeGroupID: "edge-group-1", Zone: "fugue.pro", Status: model.EdgeHealthHealthy,
-		}}},
+		Topology:     ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: "dns-1", EdgeGroupID: "edge-group-1", Zone: "fugue.pro", Status: model.EdgeHealthHealthy}}},
 	})
 	stale := passingConsumer(set.Consumers[0], now.Add(-5*time.Minute))
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{stale}, now)
@@ -152,9 +133,7 @@ func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing
 		ScopeKey:     "global",
 		Generation:   "node-gen-4",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{
-			ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive,
-		}}},
+		Topology:     ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}},
 	})
 	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeUpdater), "node desired state must target the node-updater identity, got %+v", set.Consumers)
 	bad := passingConsumer(set.Consumers[0], now)
@@ -174,9 +153,7 @@ func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
 		ScopeKey:     "global",
 		Generation:   "guardian-gen-2",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{
-			ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive,
-		}}},
+		Topology:     ExpectedConsumerTopology{NodeUpdaters: []model.NodeUpdater{{ID: "updater-1", ClusterNodeName: "node-1", Status: model.NodeUpdaterStatusActive}}},
 	})
 	testkit.Requiref(t, !(len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentNodeGuardian), "guardian policy must target the dedicated guardian identity, got %+v", set.Consumers)
 }
@@ -190,9 +167,7 @@ func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *t
 		ScopeKey:     "global",
 		Generation:   "placement-gen-5",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{Runtimes: []model.Runtime{{
-			ID: "runtime-1", ClusterNodeName: "node-1", Status: model.RuntimeStatusActive,
-		}}},
+		Topology:     ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-1", ClusterNodeName: "node-1", Status: model.RuntimeStatusActive}}},
 	})
 	set.Consumers[0].ExpectedProtocolVersion = "v2"
 	set.Consumers[0].AcceptedProtocolVersions = []string{"v2", "v1"}
@@ -216,10 +191,7 @@ func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
 		ScopeKey:     "global",
 		Generation:   "continuity-gen-3",
 		PreparedAt:   now,
-		Topology: ExpectedConsumerTopology{Runtimes: []model.Runtime{
-			{ID: "runtime-active", Status: model.RuntimeStatusActive},
-			{ID: "runtime-offline", Status: model.RuntimeStatusOffline},
-		}},
+		Topology:     ExpectedConsumerTopology{Runtimes: []model.Runtime{{ID: "runtime-active", Status: model.RuntimeStatusActive}, {ID: "runtime-offline", Status: model.RuntimeStatusOffline}}},
 	})
 	testkit.Requiref(t, !(set.RequiredCardinality != 1 || set.OptionalCardinality != 1), "expected one required and one optional runtime, got %+v", set)
 	var required model.PlatformExpectedConsumer

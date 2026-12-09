@@ -54,12 +54,7 @@ func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "diagnose", "demo",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "diagnose", "demo"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -104,11 +99,7 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "request", "demo", "/admin/requests",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "request", "demo", "/admin/requests"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected app request to fail")
 
 	text := err.Error()
@@ -192,12 +183,11 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"admin", "cluster", "node", "inspect", "gcp1",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -280,12 +270,7 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--web-base-url", server.URL,
-		"--token", "token",
-		"admin", "users", "resolve", "user@example.com",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "admin", "users", "resolve", "user@example.com"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{

@@ -33,8 +33,7 @@ func (store *failedAuditTailCandidateStore) PutGroupStagedCurrentLKGCandidateCAS
 		CandidateLedgerSequence: store.candidateSequence, RouteIntentGeneration: "cas-race-audit-tail",
 		LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: store.recordedAt}
-	if _, err := store.store.AppendGroupAuthorityCAS(ctx, store.groupID, authority.LedgerHead.Sequence,
-		store.candidateSequence, failed, nil); err != nil {
+	if _, err := store.store.AppendGroupAuthorityCAS(ctx, store.groupID, authority.LedgerHead.Sequence, store.candidateSequence, failed, nil); err != nil {
 		return GroupCandidateBundle{}, err
 	}
 	return store.GroupCandidateStore.PutGroupStagedCurrentLKGCandidateCAS(ctx, groupID, expectedEpoch, expectedAuthoritySequence,
@@ -62,9 +61,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
-	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
-		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
-	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
+	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
 	mustNoErr(t, err)
 	request := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
@@ -91,8 +88,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		staged.WorkerSlot != "b" || staged.CurrentWorkerSlot != "a" || staged.Bundle.Generation != authority.Published.Bundle.Generation), "staged candidate=%+v exists=%v err=%v", staged, exists, err)
 	readerDir, readerToken := privateFixtureDir(t), strings.Repeat("q", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
-	reader, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	mustNoErr(t, err)
+	reader := testkit.Must(NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }}))(t)
 	readRequest := httptest.NewRequest(http.MethodGet, GroupCandidateEnvelopeReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	readRequest.Header.Set("Authorization", "Bearer "+readerToken)
 	readRecorder := httptest.NewRecorder()
@@ -133,8 +129,7 @@ func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *test
 	ctx := context.Background()
 	now := time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC)
 	store, _, _, _ := groupPromotionFixture(t, "edge-group-country-de", now)
-	before, err := store.ReadGroupAuthority(ctx, "edge-group-country-de")
-	mustNoErr(t, err)
+	before := testkit.Must(store.ReadGroupAuthority(ctx, "edge-group-country-de"))(t)
 	serving := &GroupServingAuthorityWitness{
 		CurrentRecordDigest: before.Published.Digest, AuthorityEpoch: 1, CurrentAuthorityUID: "uid-1", CurrentAuthorityRV: "rv-1",
 		FrontGeneration: 1, BundleVersion: before.Published.Bundle.Version, WorkerSlot: "a",
@@ -149,21 +144,17 @@ func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *test
 	testkit.Require(t, stagePublicationMatchesAuthority(renewed, request, serving), "same-generation monotonic LKG refresh was rejected")
 	renewed.Bundle.Generation = renewed.Bundle.Generation + "-changed"
 	testkit.Require(t, !stagePublicationMatchesAuthority(renewed, request, serving), "route generation change was accepted as an LKG refresh")
-	testkit.Require(t, servingAuthorityCanUsePublicationRefresh(serving.BundleVersion, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "same-generation serving witness was rejected after candidate history pruning")
+	testkit.Require(t, servingAuthorityCanUsePublicationRefresh(serving.BundleVersion, before.Published.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "same-generation serving witness was rejected after candidate history pruning")
 	crossGenerationWitness := groupPublicationVersion(renewed.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch)
-	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(crossGenerationWitness, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "cross-generation serving witness was accepted by fallback")
+	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(crossGenerationWitness, before.Published.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "cross-generation serving witness was accepted by fallback")
 	futureWitness := groupPublicationVersion(before.Published.Bundle.Generation, renewed.PublicationSequence+1, renewed.RecoveryEpoch)
-	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(futureWitness, before.Published.Bundle.Generation,
-		renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "future serving publication was accepted by pruned-history fallback")
+	testkit.Require(t, !servingAuthorityCanUsePublicationRefresh(futureWitness, before.Published.Bundle.Generation, renewed.PublicationSequence, renewed.RecoveryEpoch, "a"), "future serving publication was accepted by pruned-history fallback")
 }
 
 func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.T) {
 	now := time.Date(2026, 8, 13, 10, 15, 0, 0, time.UTC)
 	store, _, _, _ := groupPromotionFixture(t, "edge-group-country-de", now)
-	authority, err := store.ReadGroupAuthority(context.Background(), "edge-group-country-de")
-	mustNoErr(t, err)
+	authority := testkit.Must(store.ReadGroupAuthority(context.Background(), "edge-group-country-de"))(t)
 
 	published := authority.Published
 	published.PublicationSequence += 2
@@ -174,9 +165,7 @@ func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.
 		ExpectedRecoveryEpoch:       published.RecoveryEpoch - 1,
 		AllowDegradedPrevious:       true,
 	}
-	serving := &GroupServingAuthorityWitness{
-		BundleVersion: groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence-2, published.RecoveryEpoch-2),
-	}
+	serving := &GroupServingAuthorityWitness{BundleVersion: groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence-2, published.RecoveryEpoch-2)}
 
 	testkit.Require(t, stagePublicationMatchesAuthority(published, request, serving), "explicit degraded recovery rejected an older publication of the same immutable generation")
 	request.AllowDegradedPrevious = false
@@ -228,16 +217,12 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 		CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "audit-tail",
 		LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: now.Add(30 * time.Second)}
-	if _, err := store.AppendGroupAuthorityCAS(ctx, groupID, authority.LedgerHead.Sequence,
-		authority.Published.CandidateLedgerSequence, failed, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(ctx, groupID, authority.LedgerHead.Sequence, authority.Published.CandidateLedgerSequence, failed, nil)))
 	authorityAfterAudit, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || authorityAfterAudit.LedgerHead.Sequence != request.ExpectedAuthoritySequence+1), "failed audit tail was not appended: authority=%+v err=%v", authorityAfterAudit, err)
 	stagingStore := &failedAuditTailCandidateStore{GroupCandidateStore: store, store: store, groupID: groupID,
 		candidateSequence: authority.Published.CandidateLedgerSequence, recordedAt: now.Add(45 * time.Second)}
-	publisher := GroupCandidatePublisher{Store: stagingStore, Signer: signer,
-		CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}
+	publisher := GroupCandidatePublisher{Store: stagingStore, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}
 	staged, err := publisher.stageWorkerCurrentLKG(ctx, request, now.Add(time.Minute))
 	mustNoErr(t, err)
 	authorityAfterStage, err := store.ReadGroupAuthority(ctx, groupID)
@@ -260,10 +245,7 @@ func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *tes
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
-	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
-		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
-	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }}))(t)
 	base := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
@@ -307,10 +289,7 @@ func TestWorkerCandidateStageWithoutServingAuthorityRejectsExpiredBootstrapWindo
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
-	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
-		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
-	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }}))(t)
 	request := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
@@ -381,9 +360,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
-	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
-		Store: store, Signer: signer, CurrentLKG: &authorityPublisher, Identity: identity,
-	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }})
+	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &authorityPublisher, Identity: identity}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }})
 	mustNoErr(t, err)
 	witness := &GroupServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("9", 64), AuthorityEpoch: 42,
 		CurrentAuthorityUID: "11111111-2222-3333-4444-555555555555", CurrentAuthorityRV: "12345", FrontGeneration: 124,
@@ -425,8 +402,7 @@ func TestServingAuthorityFallbacksRejectHistoricalPublications(t *testing.T) {
 
 func postGroupCandidateStage(t *testing.T, handler http.Handler, value GroupCandidateStageRequest) *httptest.ResponseRecorder {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	request := httptest.NewRequest(http.MethodPost, GroupCandidateStagePathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
@@ -436,7 +412,5 @@ func postGroupCandidateStage(t *testing.T, handler http.Handler, value GroupCand
 
 func TestWorkerCandidateStageKeyringPathIsExact(t *testing.T) {
 	publisher := GroupCandidatePublisher{Store: nil}
-	if _, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: publisher, GroupIDs: []string{"edge-group-country-de"}, KeyringDir: filepath.Join("relative", "keys")}); err == nil {
-		t.Fatal("relative candidate staging keyring was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: publisher, GroupIDs: []string{"edge-group-country-de"}, KeyringDir: filepath.Join("relative", "keys")})), "relative candidate staging keyring was accepted")
 }

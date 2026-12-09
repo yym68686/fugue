@@ -14,15 +14,11 @@ func TestRuntimeWritesHaveExplicitOwners(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	mutation := regexp.MustCompile(`(?i)\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:public\.)?fugue_(?:runtimes|runtime_access_grants)\b`)
 	commands := map[string]map[string]bool{
-		".SyncManagedSharedLocationRuntimes(": {
-			"internal/api/internal/sharedlocation/location.go": true,
-		},
-		".EnsureManagedSharedLocationRuntime(": {
-			"internal/controller/internal/sharedplacement/runtime.go": true,
-		},
+		".SyncManagedSharedLocationRuntimes(":  {"internal/api/internal/sharedlocation/location.go": true},
+		".EnsureManagedSharedLocationRuntime(": {"internal/controller/internal/sharedplacement/runtime.go": true},
 	}
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -46,7 +42,6 @@ func TestRuntimeWritesHaveExplicitOwners(t *testing.T) {
 				testkit.Checkf(t, !(!owners[relative] && strings.Contains(string(body), command)), "%s: shared location command %s belongs to its domain adapter", relative, command)
 			}
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

@@ -40,8 +40,7 @@ func replicaProtectionFixture(tb testing.TB, count int) (*Server, []model.Image,
 	const fixture = "replica-protection"
 	state := newStoreTestDatabase(tb, fixture)
 	db := openStoreTestSQL(tb, fixture)
-	tx, err := db.BeginTx(tb.Context(), nil)
-	testkit.NoErr(tb, err)
+	tx := testkit.Must(db.BeginTx(tb.Context(), nil))(tb)
 	defer tx.Rollback()
 	for i := 0; i < 2; i++ {
 		id := fmt.Sprintf("tenant-%d", i)

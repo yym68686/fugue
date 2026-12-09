@@ -16,8 +16,7 @@ import (
 
 func TestProcessStatRetainsIdentityWithSpacesAndParentheses(t *testing.T) {
 	line := "42 (worker (child)) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20"
-	got, err := parseProcessStat(42, line)
-	testkit.NoErr(t, err)
+	got := testkit.Must(parseProcessStat(42, line))(t)
 	testkit.Requiref(t, !(got.Command != "worker (child)" || got.StartTicks != "9000" || got.UserTicks != 111 || got.SystemTicks != 222 || got.Threads != "7" || got.MinorFaults != 7 || got.MajorFaults != 9), "bad identity/counters: %+v", got)
 }
 func TestObjectProjectionDoesNotExportEnvironmentOrManagedFields(t *testing.T) {
@@ -41,32 +40,24 @@ func TestObservationPaginationAndAuthorization(t *testing.T) {
 	}))
 	defer server.Close()
 	reader := &kubeReader{client: server.Client(), publicClient: server.Client(), token: "fixture-token", base: server.URL}
-	value, err := reader.objects(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "pods", Fields: []string{"status"}})
-	testkit.NoErr(t, err)
+	value := testkit.Must(reader.objects(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "pods", Fields: []string{"status"}}))(t)
 	result := value.(map[string]any)
 	testkit.Requiref(t, !(calls != 2 || len(result["items"].([]any)) != 2 || result["truncated"] != false), "incomplete pagination evidence: %+v", result)
-	if _, err := reader.objects(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "secrets"}); err == nil {
-		t.Fatal("credential resource was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(reader.objects(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "secrets"})), "credential resource was accepted")
 }
 func TestCollectorProtocolRejectsUnboundedRequestsAndReportsCancellation(t *testing.T) {
 	request := livediagnostics.ProbeRequest{Protocol: livediagnostics.CatalogProtocol, DurationSeconds: 5, MaxOutputBytes: 64 << 10, Config: json.RawMessage(`{"collectors":[{"name":"test","kind":"future-source"}]}`)}
 	parent, cancel := context.WithCancel(context.Background())
 	cancel()
-	result, err := Collect(parent, request)
-	testkit.NoErr(t, err)
+	result := testkit.Must(Collect(parent, request))(t)
 	testkit.Requiref(t, !(result.Quality.Status != "degraded" || !strings.Contains(strings.Join(result.Quality.Gaps, ";"), "session canceled") || !strings.Contains(strings.Join(result.Quality.Gaps, ";"), "not sampled")), "cancellation was presented as complete: %+v", result.Quality)
 	request.DurationSeconds = 361
-	if _, err := Collect(context.Background(), request); err == nil {
-		t.Fatal("accepted excessive duration")
-	}
+	testkit.WantErr(t, testkit.Err(Collect(context.Background(), request)), "accepted excessive duration")
 }
 func TestReaderDoesNotRetryPastDeadline(t *testing.T) {
 	reader := &kubeReader{client: http.DefaultClient, publicClient: http.DefaultClient, lastRequest: time.Now()}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := reader.get(ctx, "http://unused.invalid", true); err == nil {
-		t.Fatal("ignored cancellation")
-	}
+	testkit.WantErr(t, testkit.Err(reader.get(ctx, "http://unused.invalid", true)), "ignored cancellation")
 	testkit.Require(t, reader.requests == 0, "canceled request reached the transport")
 }

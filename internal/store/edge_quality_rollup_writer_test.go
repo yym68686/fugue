@@ -27,9 +27,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	t.Cleanup(func() { _ = admin.Close() })
 	mustNoErr(t, schemamigrate.EnsureEdgeQualityRollupOwnerProjection(ctx, admin))
 	password := postgresFixturePassword()
-	if _, err := admin.ExecContext(ctx, "CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, "CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		_, _ = admin.Exec("DROP OWNED BY " + quotedRole)
 		_, _ = admin.Exec("DROP ROLE " + quotedRole)
@@ -40,9 +38,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		"GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_edge_quality_rollups TO " + quotedRole,
 		"GRANT SELECT, INSERT, UPDATE ON fugue_edge_quality_rollup_watermarks TO " + quotedRole,
 	} {
-		if _, err := admin.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, statement)))
 	}
 	if _, closeAdmin, err := observationstorage.OpenWorker(ctx, dsn); err == nil {
 		_ = closeAdmin()
@@ -64,12 +60,8 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = restrictedDB.Close() })
 	restricted := &Store{db: restrictedDB}
-	if _, err := restricted.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
-		t.Fatal("the worker credential could transfer authority")
-	}
-	if _, err := restricted.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint); err == nil {
-		t.Fatal("the worker can read shared metadata directly")
-	}
+	testkit.WantErr(t, testkit.Err(restricted.TransferEdgeQualityRollupsToWorker(ctx)), "the worker credential could transfer authority")
+	testkit.WantErr(t, testkit.Err(restricted.ReadObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint)), "the worker can read shared metadata directly")
 	checkpoint := &Store{db: admin}
 	if ok, err := checkpoint.UpdateObservationCheckpoint(ctx, EdgeQualityRollupWriterCheckpoint, func([]byte) ([]byte, error) {
 		t.Fatal("generic checkpoint writer invoked for a rollup owner change")
@@ -114,10 +106,8 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if progress, err := restarted.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || progress.Owner != EdgeQualityRollupWorkerWriter || !progress.Watermarks["5m"].Equal(end) {
 		t.Fatalf("restarted worker did not read persisted progress: %+v %v", progress, err)
 	}
-	if _, err := admin.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollups
-		ADD CONSTRAINT fixture_reject_rollup CHECK (hostname <> 'reject.example')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollups
+		ADD CONSTRAINT fixture_reject_rollup CHECK (hostname <> 'reject.example')`)))
 	failedPass, err := restarted.BeginRollupPass(ctx)
 	testkit.Requiref(t, !(err != nil || failedPass == nil), "acquire next writer pass: acquired=%t err=%v", failedPass != nil, err)
 	defer failedPass.Rollback()
@@ -141,8 +131,6 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	if progress, err := restarted.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || !progress.Watermarks["5m"].Equal(end) {
 		t.Fatalf("failed pass advanced progress: %+v %v", progress, err)
 	}
-	if _, err := admin.ExecContext(ctx, "GRANT UPDATE (value) ON fugue_meta TO "+quotedRole); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, "GRANT UPDATE (value) ON fugue_meta TO "+quotedRole)))
 	testkit.Require(t, worker.CheckEdgeQualityRollupWorker(ctx) != nil, "worker readiness accepted a column-level owner write grant")
 }

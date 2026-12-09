@@ -19,12 +19,9 @@ func dnsGroupCompileFixture(t *testing.T) platformconfig.CompileRequest {
 		Policy:          platformconfig.PolicySnapshot{Generation: "dns-policy", MinimumHealthyEdges: 1, MaxStaleSeconds: 60, RouteConstraints: []platformconfig.RoutePolicyConstraint{{ID: "group", Hostname: "app.example.test", AppID: "app", TenantID: "tenant", EdgeGroupID: "edge-group-a", ExcludedEdgeIDs: []string{"excluded"}, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}}},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now},
 	}
-	routes, err := platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	testkit.NoErr(t, err)
-	routes, err = platformconfig.ApplyRoutePolicyConstraints(routes, r.Policy, r.RuntimeSnapshot.CapturedAt)
-	testkit.NoErr(t, err)
-	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy)
-	testkit.NoErr(t, err)
+	routes := testkit.Must(platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy))(t)
+	routes = testkit.Must(platformconfig.ApplyRoutePolicyConstraints(routes, r.Policy, r.RuntimeSnapshot.CapturedAt))(t)
+	digest := testkit.Must(platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy))(t)
 	candidates := []platformconfig.DNSPlacementCandidate{}
 	for i, id := range []string{"allowed", "excluded", "other-group"} {
 		group := "edge-group-a"
@@ -80,9 +77,7 @@ func TestDNSGroupCompilationStillRequiresBoundPositiveEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := dnsGroupCompileFixture(t)
 			mutate(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("unproven DNS answer accepted")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "unproven DNS answer accepted")
 		})
 	}
 }

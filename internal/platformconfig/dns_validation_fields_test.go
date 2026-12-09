@@ -33,13 +33,10 @@ func checkDNSChildValidationView(t testing.TB, content map[string]any) {
 	if gotErr != nil {
 		return
 	}
-	subset, err := marshalDNSChildValidationFields(content, full, native)
-	mustNoErr(t, err)
+	subset := testkit.Must(marshalDNSChildValidationFields(content, full, native))(t)
 	var old, next dnsChildValidationView
 	a, b := json.Unmarshal(full, &old), json.Unmarshal(subset, &next)
-	if dnsChildViewError(a) != dnsChildViewError(b) || !reflect.DeepEqual(old, next) {
-		t.Fatalf("full typed view changed: %v/%v equal=%t", a, b, reflect.DeepEqual(old, next))
-	}
+	testkit.Requiref(t, !(dnsChildViewError(a) != dnsChildViewError(b) || !reflect.DeepEqual(old, next)), "full typed view changed: %v/%v equal=%t", a, b, reflect.DeepEqual(old, next))
 	after, _ := json.Marshal(content)
 	testkit.Require(t, string(before) == string(after), "content mutated")
 }

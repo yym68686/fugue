@@ -41,17 +41,13 @@ func TestKubernetesLogScannerRequiresCompleteTimestampedRecords(t *testing.T) {
 			for scanner.Scan() {
 				got = append(got, scanner.Text())
 			}
-			if !reflect.DeepEqual(got, trial.want) || !errors.Is(scanner.Err(), trial.wantErr) {
-				t.Fatalf("records=%v err=%v; want=%v err=%v", got, scanner.Err(), trial.want, trial.wantErr)
-			}
+			testkit.Requiref(t, !(!reflect.DeepEqual(got, trial.want) || !errors.Is(scanner.Err(), trial.wantErr)), "records=%v err=%v; want=%v err=%v", got, scanner.Err(), trial.want, trial.wantErr)
 		})
 	}
 	for _, cause := range []error{context.DeadlineExceeded, context.Canceled, io.ErrUnexpectedEOF} {
 		scanner := bufio.NewScanner(io.MultiReader(strings.NewReader("2026-01-01T00:00:00Z incomplete"), rotationErrorReader{cause}))
 		scanner.Split(scanKubernetesLogLine)
-		if scanner.Scan() || !errors.Is(scanner.Err(), cause) {
-			t.Fatalf("incomplete record masked underlying read failure: %v; want %v", scanner.Err(), cause)
-		}
+		testkit.Requiref(t, !(scanner.Scan() || !errors.Is(scanner.Err(), cause)), "incomplete record masked underlying read failure: %v; want %v", scanner.Err(), cause)
 	}
 	testkit.Require(t, !(logNodeUnavailable(errIncompleteKubernetesLogRecord) || logReadErrorClass(errIncompleteKubernetesLogRecord) != "record_incomplete"), "source-local incomplete write became a node transport failure")
 }
@@ -98,8 +94,7 @@ func TestCursorRetriesIncompleteResponseTailWithoutInventingBoundary(t *testing.
 				}
 			}))
 			defer server.Close()
-			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 			c.client = client
 			rotationPoll(t, c, target)
 			key := logTargetKey(target)
@@ -127,9 +122,7 @@ func TestCursorRetriesIncompleteResponseTailWithoutInventingBoundary(t *testing.
 			if got := rotationMessages(t, c.pipeline); !reflect.DeepEqual(got, []string{"after"}) {
 				t.Fatalf("retained recovery replayed the complete boundary: %v", got)
 			}
-			if retainedReads.Load() == 0 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.pipeline.kubernetesLogErrors.Load() != 1 {
-				t.Fatalf("fragment invented rotation loss: reads=%d gaps=%d errors=%d", retainedReads.Load(), c.pipeline.kubernetesLogCursorGaps.Load(), c.pipeline.kubernetesLogErrors.Load())
-			}
+			testkit.Requiref(t, !(retainedReads.Load() == 0 || c.pipeline.kubernetesLogCursorGaps.Load() != 0 || c.pipeline.kubernetesLogErrors.Load() != 1), "fragment invented rotation loss: reads=%d gaps=%d errors=%d", retainedReads.Load(), c.pipeline.kubernetesLogCursorGaps.Load(), c.pipeline.kubernetesLogErrors.Load())
 		})
 	}
 }

@@ -20,7 +20,7 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 	reconcileNow := time.Now().UTC().Add(3 * time.Hour)
 	staleSeenAt := reconcileNow.Add(-3 * time.Hour)
 	freshSeenAt := reconcileNow.Add(-5 * time.Minute)
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        "tenant_shared",
 		AppID:           "app_current",
 		ImageRef:        imageRef,
@@ -28,10 +28,8 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 		ClusterNodeName: "worker-old",
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &staleSeenAt,
-	}); err != nil {
-		t.Fatalf("upsert stale app location: %v", err)
-	}
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	})), "upsert stale app location")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        "tenant_shared",
 		AppID:           "app_other",
 		ImageRef:        imageRef,
@@ -39,16 +37,13 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 		ClusterNodeName: "worker-fresh",
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &freshSeenAt,
-	}); err != nil {
-		t.Fatalf("upsert fresh shared location: %v", err)
-	}
+	})), "upsert fresh shared location")
 
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour},
 		now:    func() time.Time { return reconcileNow },
 	}
-	locations, err := svc.presentImageLocations(model.App{ID: "app_current", TenantID: "tenant_shared"}, imageRef)
-	mustNoErr(t, err)
+	locations := testkit.Must(svc.presentImageLocations(model.App{ID: "app_current", TenantID: "tenant_shared"}, imageRef))(t)
 	testkit.Requiref(t, !(len(locations) != 1 || locations[0].ClusterNodeName != "worker-fresh"), "expected fresh tenant-scoped fallback, got %+v", locations)
 }

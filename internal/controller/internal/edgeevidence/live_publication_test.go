@@ -111,9 +111,7 @@ func TestSafeRolloutWaitCoversPublicationAndHeartbeatConvergence(t *testing.T) {
 			if converges {
 				wantElapsed = 6 * time.Minute
 			}
-			if now.Sub(start) != wantElapsed {
-				t.Fatalf("elapsed=%v want=%v", now.Sub(start), wantElapsed)
-			}
+			testkit.Requiref(t, now.Sub(start) == wantElapsed, "elapsed=%v want=%v", now.Sub(start), wantElapsed)
 			testkit.Requiref(t, !(got.Summary["wait_reason_counts"].(map[string]int)[node.ID+":app_traffic_proof_mismatch"] == 0 ||
 				got.Summary["inventory_applied_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion ||
 				got.Summary["observed_proof_versions"].(map[string]string)[node.ID] != node.RouteBundleVersion), "missing bounded wait evidence: %+v", got.Summary)

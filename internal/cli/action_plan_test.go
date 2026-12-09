@@ -14,12 +14,7 @@ import (
 )
 
 func TestActionPlansIncludeTargetScopeRiskAndConfirmation(t *testing.T) {
-	app := model.App{
-		ID:        "app_123",
-		TenantID:  "tenant_123",
-		ProjectID: "project_123",
-		Name:      "web",
-	}
+	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "web"}
 	for _, plan := range []viewmodel.ActionPlanView{
 		buildRestartActionPlan(app),
 		buildRedeployActionPlan(app),
@@ -38,8 +33,6 @@ func TestDangerConfirmDialogSnapshot(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(out, want), "expected dialog to contain %q, got %q", want, out)
 	}
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
-		if utf8.RuneCountInString(line) > 72 {
-			t.Fatalf("expected dialog line <= 72 cells, got %d %q\n%s", utf8.RuneCountInString(line), line, out)
-		}
+		testkit.Requiref(t, utf8.RuneCountInString(line) <= 72, "expected dialog line <= 72 cells, got %d %q\n%s", utf8.RuneCountInString(line), line, out)
 	}
 }

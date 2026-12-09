@@ -18,9 +18,7 @@ func TestPersistentStorageSpecSupportsSameNodeOnlineRollout(t *testing.T) {
 	spec := &AppPersistentStorageSpec{
 		Mode:             AppPersistentStorageModeMovableRWO,
 		StorageClassName: AppStorageClassFugueLocalRWO,
-		Mounts: []AppPersistentStorageMount{
-			{Kind: AppPersistentStorageMountKindDirectory, Path: "/workspace"},
-		},
+		Mounts:           []AppPersistentStorageMount{{Kind: AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 	}
 	testkit.Require(t, AppPersistentStorageSpecSupportsSameNodeOnlineRollout(spec), "expected fugue-local-rwo movable RWO storage to support same-node online rollout")
 	longhorn := *spec

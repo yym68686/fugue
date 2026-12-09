@@ -16,9 +16,7 @@ func TestEnrollmentIntentChangesMembershipWithoutWeakeningBaseline(t *testing.T)
 	s, err = FromNodes([]corev1.Node{n}, "edge-group-fixture", 2)
 	testkit.Require(t, !(err != nil || s.Expected != 3 || len(s.FilterPods(pods)) != 2), "admitted declaration not retained", s, err)
 	n.Labels[PhaseLabel] = "unknown"
-	if _, err = FromNodes([]corev1.Node{n}, "edge-group-fixture", 2); err == nil {
-		t.Fatal("unknown phase accepted")
-	}
+	testkit.WantErr(t, testkit.Err(FromNodes([]corev1.Node{n}, "edge-group-fixture", 2)), "unknown phase accepted")
 	n.Labels["fugue.io/edge-group-id"] = "edge-group-other"
 	s, err = FromNodes([]corev1.Node{n}, "edge-group-fixture", 2)
 	testkit.Require(t, !(err != nil || s.Expected != 2), "foreign authority changed cohort")
@@ -36,9 +34,7 @@ func TestExplicitSuspensionFiltersPlacementButNeverLowersDeclaredBaseline(t *tes
 	}
 	node.Labels["fugue.io/schedulable"] = "false"
 	node.UID = ""
-	if _, err := FromNodes([]corev1.Node{node}, "edge-pool-a", 2); err == nil {
-		t.Fatal("unidentified suspension accepted")
-	}
+	testkit.WantErr(t, testkit.Err(FromNodes([]corev1.Node{node}, "edge-pool-a", 2)), "unidentified suspension accepted")
 }
 
 func TestAdmittedSuspensionUsesTheSameMembershipForCountAndPods(t *testing.T) {

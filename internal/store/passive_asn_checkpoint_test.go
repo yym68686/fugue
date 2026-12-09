@@ -27,9 +27,7 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 	ctx := t.Context()
 	legacy := []byte(`{"mapping":"legacy","comparisons":{}}`)
 	const write = `INSERT INTO fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`
-	if _, err := api.db.ExecContext(ctx, write, observationCheckpointKey(passiveASNCheckpointKey), string(legacy)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, write, observationCheckpointKey(passiveASNCheckpointKey), string(legacy))))
 	unexpected := func([]byte) ([]byte, error) {
 		t.Fatal("inactive writer entered the checkpoint callback")
 		return nil, nil
@@ -77,9 +75,7 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 	}
 	raw, err := api.ReadPassiveASNCheckpoint(ctx)
 	testkit.Requiref(t, !(err != nil || string(raw) != `{"mapping":"next","comparisons":{}}`), "reader lost compatible checkpoint after transfer: %q err=%v", raw, err)
-	if _, err := transfer.db.ExecContext(ctx, write, passiveASNWriterKey, "invalid"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(transfer.db.ExecContext(ctx, write, passiveASNWriterKey, "invalid")))
 	if ok, err := api.UpdateAPIPassiveASNCheckpoint(ctx, unexpected); err == nil || ok {
 		t.Fatalf("invalid owner did not fail closed: accepted=%t err=%v", ok, err)
 	}
@@ -115,16 +111,12 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	mustNoErr(t, err)
 	defer tx.Rollback()
 	const exclusive = `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`
-	if _, err := tx.ExecContext(ctx, exclusive, passiveASNWriterKey); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, exclusive, passiveASNWriterKey)))
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err != nil || written {
 		t.Fatalf("raw write raced the transfer: committed=%t err=%v", written, err)
 	}
 	const writeOwner = `INSERT INTO fugue_meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`
-	if _, err := tx.ExecContext(ctx, writeOwner, passiveASNWriterKey, "observation-worker"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, writeOwner, passiveASNWriterKey, "observation-worker")))
 	mustNoErr(t, tx.Commit())
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err != nil || written {
 		t.Fatalf("old collector wrote after handoff: committed=%t err=%v", written, err)
@@ -139,9 +131,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 		t.Fatal("Passive ASN collection accepted heartbeat evidence")
 	}
 	mustNoErr(t, api.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{heartbeat}, time.Time{}))
-	if _, err := transfer.db.ExecContext(ctx, writeOwner, passiveASNWriterKey, "invalid"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(transfer.db.ExecContext(ctx, writeOwner, passiveASNWriterKey, "invalid")))
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err == nil || written {
 		t.Fatalf("invalid owner did not fail closed: committed=%t err=%v", written, err)
 	}

@@ -15,15 +15,13 @@ func cpuResizeStoreFixture(t *testing.T) (*Store, model.App) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Resize Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "services", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
 		Image: "registry.example/service:one", RuntimeID: "runtime_managed_shared", Replicas: 1,
 		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	now := time.Now().UTC()
 	mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", &now, &now, nil))
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	return s, app
 }
 
@@ -50,17 +48,13 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	if _, err := s.RequeueManagedOperationGuarded(op, "interrupted"); !errors.Is(err, ErrConflict) {
 		t.Fatal("accepted resize became pending/cancellable", err)
 	}
-	if _, err := s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	current, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
+	current := testkit.Must(s.GetApp(app.ID))(t)
 	if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
 		t.Fatalf("target/template: %+v", current.Spec)
 	}
 	testkit.Require(t, !(!reflect.DeepEqual(app.Status, current.Status) || current.Spec.Image != app.Spec.Image || !reflect.DeepEqual(app.Route, current.Route)), "serving identity/status changed")
-	deploy, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &current.Spec})
-	mustNoErr(t, err)
+	deploy := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &current.Spec}))(t)
 	testkit.Require(t, !(deploy.DesiredSpec.CPURequestTemplateMilliCores != nil || deploy.DesiredSpec.Resources.CPUMilliCores != 75), "new release restored old CPU template")
 }
 
@@ -120,15 +114,12 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 			}
 			op, claimed, err := s.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed), err)
-			if _, err := s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 			// A source-less app continually recovers its deployment baseline.
 			// That runtime snapshot owns neither the verified CPU target nor the
 			// server-owned immutable CPU template marker.
 			for i := 0; i < 2; i++ {
-				current, err := sync()
-				mustNoErr(t, err)
+				current := testkit.Must(sync())(t)
 				testkit.Require(t, !(current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100), "observed snapshot overwrote verified CPU target")
 			}
 		})

@@ -59,11 +59,9 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					}
 					raw, _ := json.Marshal(map[string]any{"captured_at": generation, "records": items})
 					snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("cost-generation-%d", generation), PolicyGeneration: "cost-policy", DNSSelections: []platformconfig.DNSSelectionObservation{{Hostname: "service.example.test", Type: "A", PhysicalEvidence: raw}}}
-					encoded, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-					mustNoErr(t, err)
+					encoded := testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 					logical += len(encoded)
-					digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-					mustNoErr(t, err)
+					digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 					testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 					assertSeparatedEquivalent(t, s, snapshot, digest)
 				}
@@ -74,15 +72,13 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 				mustNoErr(t, db.QueryRow(`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::bigint`, wal).Scan(&walBytes))
 				// Counterfactual varint recipe bytes, NOT a measured new codec/WAL.
 				var fixed, compact int
-				rows, err := db.Query(`SELECT recipe FROM fugue_platform_input_component_recipes`)
-				mustNoErr(t, err)
+				rows := testkit.Must(db.Query(`SELECT recipe FROM fugue_platform_input_component_recipes`))(t)
 				for rows.Next() {
 					var raw []byte
 					testkit.NoErr(t, rows.Scan(&raw))
 					fixed += len(raw)
 					compact += 5
-					refs, err := decodeSharedRecipe(raw, int(binary.BigEndian.Uint32(raw[1:5])))
-					mustNoErr(t, err)
+					refs := testkit.Must(decodeSharedRecipe(raw, int(binary.BigEndian.Uint32(raw[1:5]))))(t)
 					for _, ref := range refs {
 						compact += len(binary.AppendUvarint(nil, uint64(ref.ID))) + len(binary.AppendUvarint(nil, uint64(ref.Size)))
 					}

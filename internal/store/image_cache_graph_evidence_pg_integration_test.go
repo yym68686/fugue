@@ -176,10 +176,7 @@ WHERE id = $1
 		t.Fatalf("upsert incomplete image-cache graph evidence: %v", err)
 	}
 
-	defaultList, err := stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{
-		NodeID:      incompleteNodeID,
-		PresentOnly: true,
-	})
+	defaultList, err := stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{NodeID: incompleteNodeID, PresentOnly: true})
 	if err != nil {
 		_ = stateStore.db.Close()
 		_ = legacyDB.Close()
@@ -203,10 +200,7 @@ WHERE id = $1
 	}
 	t.Cleanup(func() { _ = reopened.db.Close() })
 	assertPostgresIncompleteGraphEvidence(t, reopened, incompleteNodeID)
-	legacy, err := reopened.ListImageCacheManifests(model.ImageCacheManifestFilter{
-		NodeID:      legacyNodeID,
-		PresentOnly: true,
-	})
+	legacy, err := reopened.ListImageCacheManifests(model.ImageCacheManifestFilter{NodeID: legacyNodeID, PresentOnly: true})
 	if err != nil {
 		_ = reopened.db.Close()
 		_ = legacyDB.Close()
@@ -227,12 +221,7 @@ WHERE id = $1
 func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, nodeID string) {
 	t.Helper()
 
-	manifests, err := stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{
-		NodeID:            nodeID,
-		PresentOnly:       true,
-		IncludeIncomplete: true,
-	})
-	mustNoErr(t, err)
+	manifests := testkit.Must(stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{NodeID: nodeID, PresentOnly: true, IncludeIncomplete: true}))(t)
 	testkit.Requiref(t, len(manifests) == 1, "Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
 	manifest := manifests[0]
 	testkit.Requiref(t, !(manifest.GraphStatus != imagecacheevidence.GraphStatusIncomplete || manifest.GraphFailureReason != imagecacheevidence.ReasonMissingBlob || manifest.ManifestSizeBytes != 0 || manifest.TotalBlobBytes != 0 || len(manifest.ReferencedBlobs) != 0), "Postgres incomplete graph evidence retained countable bytes: %+v", manifest)

@@ -32,8 +32,7 @@ func TestFrontNetworkReadRejectsMismatchedResponses(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := filepath.Join(directory, test.name+".sock")
-			listener, err := net.Listen("unix", path)
-			testkit.NoErr(t, err)
+			listener := testkit.Must(net.Listen("unix", path))(t)
 			server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				var query Request
 				if json.NewDecoder(request.Body).Decode(&query) != nil {
@@ -47,18 +46,14 @@ func TestFrontNetworkReadRejectsMismatchedResponses(t *testing.T) {
 			})}
 			go server.Serve(listener)
 			defer server.Close()
-			if _, err := Read(context.Background(), path, "edge-a", "group-a", "b", "203.0.113.1:41000"); err == nil {
-				t.Fatal("accepted unbound observation")
-			}
+			testkit.WantErr(t, testkit.Err(Read(context.Background(), path, "edge-a", "group-a", "b", "203.0.113.1:41000")), "accepted unbound observation")
 		})
 	}
 }
 
 func TestFrontNetworkPublicPeerBoundary(t *testing.T) {
 	for _, remote := range []string{"127.0.0.1:80", "10.0.0.1:80", "[::1]:80", "[::ffff:203.0.113.1]:80", "203.0.113.1:0", "example.test:443", "[fe80::1%eth0]:80"} {
-		if _, err := ParseRemote(remote); err == nil {
-			t.Fatal("accepted non-public peer", remote)
-		}
+		testkit.WantErr(t, testkit.Err(ParseRemote(remote)), "accepted non-public peer", remote)
 	}
 	for _, remote := range []string{"203.0.113.1:443", "[2001:db8::1]:443"} {
 		if _, err := ParseRemote(remote); err != nil {

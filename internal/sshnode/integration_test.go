@@ -66,9 +66,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	pods := client.CoreV1().Pods(namespace.Name)
 	pod, err := pods.Create(ctx, &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "sandbox", Labels: map[string]string{"fugue.pro/tenant-id": "tenant_fixture", "fugue.pro/app-id": "app_fixture"}},
-		Spec: corev1.PodSpec{NodeName: nodeName, Containers: []corev1.Container{{
-			Name: "workspace", Image: "alpine:3.22", ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"},
-		}}},
+		Spec:       corev1.PodSpec{NodeName: nodeName, Containers: []corev1.Container{{Name: "workspace", Image: "alpine:3.22", ImagePullPolicy: corev1.PullNever, Command: []string{"sleep", "3600"}}}},
 	}, metav1.CreateOptions{})
 	testkit.NoErr(t, err)
 	for len(pod.Status.ContainerStatuses) == 0 || pod.Status.ContainerStatuses[0].State.Running == nil {
@@ -125,9 +123,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	policy := managedssh.Configuration{Schema: "fugue.managed-ssh/v1", Generation: 1, Identity: host.Identity, Target: target,
 		Keys:       []managedssh.KeyGrant{{ID: "fixture", PublicKey: userKey.Identity.PublicKey, ExpiresAt: time.Now().Add(3 * time.Minute)}},
 		ValidUntil: time.Now().Add(4 * time.Minute), MaxConnections: 4, MaxConnectionsPerIP: 4, MaxChannels: 4}
-	if err := server.Activate(ctx, policy, hostSigner); err != nil {
-		t.Fatal("direct runtime probe failed", err)
-	}
+	testkit.NoErr(t, server.Activate(ctx, policy, hostSigner), "direct runtime probe failed")
 	sshListener, err := net.Listen("tcp", "127.0.0.1:0")
 	testkit.NoErr(t, err)
 	defer sshListener.Close()
@@ -146,9 +142,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	reader := bufio.NewReader(output)
 	heartbeat := func(sequence string) {
 		t.Helper()
-		if _, err := io.WriteString(input, sequence+"\n"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(io.WriteString(input, sequence+"\n")))
 		type response struct {
 			line string
 			err  error
@@ -166,8 +160,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	}
 	heartbeat("before")
 	down.Store(true)
-	unavailable, err := sshClient.NewSession()
-	testkit.NoErr(t, err)
+	unavailable := testkit.Must(sshClient.NewSession())(t)
 	testkit.Require(t, unavailable.Run("true") != nil, "fresh session used stale binding during API outage")
 	_ = unavailable.Close()
 	for i := 0; i <= 12; i++ {
@@ -178,9 +171,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 	}
 	policy.Generation++
 	policy.Keys = nil
-	if err := server.Activate(ctx, policy, hostSigner); err != nil {
-		t.Fatal("revocation must not need the Kubernetes API", err)
-	}
+	testkit.NoErr(t, server.Activate(ctx, policy, hostSigner), "revocation must not need the Kubernetes API")
 	closed := make(chan error, 1)
 	go func() { closed <- session.Wait() }()
 	select {

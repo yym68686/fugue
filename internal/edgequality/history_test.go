@@ -48,16 +48,12 @@ func TestHistoricalQualityReplaysOriginalPolicyWithoutNewProbeRounds(t *testing.
 		raw, _ := json.Marshal(receipt)
 		var replayed Receipt
 		testkit.Require(t, json.Unmarshal(raw, &replayed) == nil, "round trip")
-		if _, err := Replay(replayed); err != nil {
-			t.Fatal("history not restart replayable", err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(replayed)), "history not restart replayable")
 		var reordered any
 		_ = json.Unmarshal(raw, &reordered)
 		raw, _ = json.Marshal(reordered)
 		_ = json.Unmarshal(raw, &replayed)
-		if _, err := Replay(replayed); err != nil {
-			t.Fatal("JSON export changed original legacy digest", err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(replayed)), "JSON export changed original legacy digest")
 		snapshot.CapturedAt = snapshot.CapturedAt.Add(time.Hour)
 		binding.ObservedAt = snapshot.CapturedAt
 		for j := range snapshot.Candidates {
@@ -77,10 +73,8 @@ func TestHistoricalOrderReadmitsRecoveredUnmeasuredCandidate(t *testing.T) {
 		if suspended {
 			snapshot.Candidates[1].ServingBlockedReason = "dns_admission_suspended"
 		}
-		receipt, err := Capture(snapshot)
-		testkit.NoErr(t, err)
-		selection, err := CompileSelection(receipt, binding, snapshot.CapturedAt)
-		testkit.NoErr(t, err)
+		receipt := testkit.Must(Capture(snapshot))(t)
+		selection := testkit.Must(CompileSelection(receipt, binding, snapshot.CapturedAt))(t)
 		want := []string{"edge-b", "edge-a", "edge-c"}
 		if suspended {
 			want = []string{"edge-a", "edge-c"}
@@ -146,30 +140,24 @@ func TestSharedHistoricalOrderRequiresEveryServiceOwner(t *testing.T) {
 			for j := range old.Observations {
 				old.Observations[j].Hostname = host
 			}
-			original, err := Capture(old)
-			testkit.NoErr(t, err)
+			original := testkit.Must(Capture(old))(t)
 			originalBinding := currentBinding
 			originalBinding.Hostname, originalBinding.ObservedAt = "alias.example.test", old.CapturedAt
-			selection, err := CompileSelection(original, originalBinding, old.CapturedAt)
-			testkit.NoErr(t, err)
+			selection := testkit.Must(CompileSelection(original, originalBinding, old.CapturedAt))(t)
 			snapshot.Hostname, snapshot.DNSHostname = host, "alias.example.test"
 			snapshot.HistoricalEvidence.Receipt, snapshot.HistoricalEvidence.Selection = original, selection
 			snapshot.ActualDNSReceipt = json.RawMessage(`{"shared":"actual-dns"}`)
 			if !complete && i == 1 {
 				snapshot.HistoricalEvidence = nil
 			}
-			child, err := Capture(snapshot)
-			testkit.NoErr(t, err)
+			child := testkit.Must(Capture(snapshot))(t)
 			children = append(children, child)
 			binding = currentBinding
 			binding.Hostname = "alias.example.test"
 		}
-		root, err := ServiceConsensusSnapshot("alias.example.test", children)
-		testkit.NoErr(t, err)
-		receipt, err := Capture(root)
-		testkit.NoErr(t, err)
-		selection, err := CompileSelection(receipt, binding, root.CapturedAt)
-		testkit.NoErr(t, err)
+		root := testkit.Must(ServiceConsensusSnapshot("alias.example.test", children))(t)
+		receipt := testkit.Must(Capture(root))(t)
+		selection := testkit.Must(CompileSelection(receipt, binding, root.CapturedAt))(t)
 		testkit.Require(t, !(complete && (selection.PrimaryEdgeID != "edge-b" || selection.History == nil)), "shared history lost", selection)
 		testkit.Require(t, !(!complete && (selection.PrimaryEdgeID != "edge-a" || selection.History != nil)), "one owner lent quality evidence to another", selection)
 	}

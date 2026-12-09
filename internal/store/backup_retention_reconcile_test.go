@@ -20,8 +20,7 @@ func TestPeriodicRetentionPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	ids := []string{}
 	for i := 0; i < 3; i++ {
-		a, err := s.CreateBackupArtifact(model.BackupArtifact{PolicyID: p.ID, Target: p.Target, Status: "active", Kind: model.BackupArtifactKindControlPlanePGDump, CreatedAt: time.Now().Add(-time.Duration(i+8) * 24 * time.Hour)})
-		mustNoErr(t, err)
+		a := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{PolicyID: p.ID, Target: p.Target, Status: "active", Kind: model.BackupArtifactKindControlPlanePGDump, CreatedAt: time.Now().Add(-time.Duration(i+8) * 24 * time.Hour)}))(t)
 		ids = append(ids, a.ID)
 	}
 	preview, err := s.PreviewBackupRetention(p.ID)
@@ -29,8 +28,7 @@ func TestPeriodicRetentionPostgresIntegration(t *testing.T) {
 	mustNoErr(t, s.ReconcileBackupRetention(p.ID))
 	mustNoErr(t, s.ReconcileBackupRetention(p.ID))
 	for i, id := range ids {
-		a, err := s.GetBackupArtifact(id, "", true)
-		mustNoErr(t, err)
+		a := testkit.Must(s.GetBackupArtifact(id, "", true))(t)
 		testkit.Checkf(t, (a.Status == "active") == (i == 0), "artifact %+v", a)
 	}
 }

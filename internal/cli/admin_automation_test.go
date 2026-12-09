@@ -27,16 +27,9 @@ func TestAdminAutomationCommands(t *testing.T) {
 		Managed:   true,
 		SourceRef: "automatic-action-contract:test_action",
 		Rules: []model.AutomationRule{{
-			ID: "default",
-			Trigger: model.AutomationTrigger{
-				Type:        model.AutomationTriggerInvariant,
-				Source:      "test.invariant",
-				InvariantID: "test.invariant",
-			},
-			Action: model.AutomationAction{
-				Type:       "test_action",
-				Parameters: map[string]string{"mode": "observe"},
-			},
+			ID:      "default",
+			Trigger: model.AutomationTrigger{Type: model.AutomationTriggerInvariant, Source: "test.invariant", InvariantID: "test.invariant"},
+			Action:  model.AutomationAction{Type: "test_action", Parameters: map[string]string{"mode": "observe"}},
 			Safety: model.AutomationSafetyPolicy{
 				ActionContractID:  "test_action",
 				GatePolicyID:      "test.gate",
@@ -51,16 +44,11 @@ func TestAdminAutomationCommands(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer token" {
-			t.Fatalf("unexpected auth header %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "unexpected auth header")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/automations":
-			_ = json.NewEncoder(w).Encode(model.AutomationPolicyListResponse{
-				Policies:    []model.AutomationPolicy{policy},
-				GeneratedAt: now,
-			})
+			_ = json.NewEncoder(w).Encode(model.AutomationPolicyListResponse{Policies: []model.AutomationPolicy{policy}, GeneratedAt: now})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/automations/"+policy.ID:
 			_ = json.NewEncoder(w).Encode(model.AutomationPolicyResponse{Policy: policy})
 		default:
@@ -92,11 +80,7 @@ func TestAdminAutomationCommands(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams(
-		append([]string{"--base-url", server.URL, "--token", "token", "--json"}, "admin", "automation", "ls"),
-		&stdout,
-		&stderr,
-	); err != nil {
+	if err := runWithStreams(append([]string{"--base-url", server.URL, "--token", "token", "--json"}, "admin", "automation", "ls"), &stdout, &stderr); err != nil {
 		t.Fatalf("json list: %v stderr=%s", err, stderr.String())
 	}
 	var jsonResponse model.AutomationPolicyListResponse

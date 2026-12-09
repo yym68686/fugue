@@ -27,8 +27,7 @@ func selectorFixture(t *testing.T, third bool) (*Selector, Grant, ed25519.Privat
 	s := &Selector{}
 	raw := encodeGrant(t, g, private)
 	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
-	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	testkit.NoErr(t, err)
+	v := testkit.Must(Verify(raw, keys, g.Audience, g.Origin, nil, now))(t)
 	return s, g, private, keys, now, v.Digest()
 }
 
@@ -70,9 +69,7 @@ func TestSelectorRequiresSustainedImprovementAndCooldown(t *testing.T) {
 
 func TestSelectorFailsOverWithinCooldownAndDoesNotImmediatelyFailBack(t *testing.T) {
 	s, g, _, keys, now, digest := selectorFixture(t, false)
-	if _, err := s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 200*time.Millisecond), keys, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 200*time.Millisecond), keys, now)))
 	for second := 10; second <= 30; second += 10 {
 		at := now.Add(time.Duration(second) * time.Second)
 		choice, err := s.Observe(measurementRound(g, digest, at, 0, 30*time.Millisecond), keys, at)
@@ -90,9 +87,7 @@ func TestSelectorFailsOverWithinCooldownAndDoesNotImmediatelyFailBack(t *testing
 
 func TestSelectorRejectsReplayMixedGrantAndForeignMeasurementWithoutMutation(t *testing.T) {
 	s, g, _, keys, now, digest := selectorFixture(t, false)
-	if _, err := s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 200*time.Millisecond), keys, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, digest, now, 100*time.Millisecond, 200*time.Millisecond), keys, now)))
 	for _, scenario := range []string{"duplicate round", "too frequent", "foreign grant", "foreign address", "unknown edge", "duplicate edge", "partial round", "future round", "invalid latency"} {
 		t.Run(scenario, func(t *testing.T) {
 			at := now.Add(10 * time.Second)
@@ -117,9 +112,7 @@ func TestSelectorRejectsReplayMixedGrantAndForeignMeasurementWithoutMutation(t *
 			case "invalid latency":
 				round.Measurements[0].Latency = -time.Second
 			}
-			if _, err := s.Observe(round, keys, at); err == nil {
-				t.Fatal("invalid local observation accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.Observe(round, keys, at)), "invalid local observation accepted")
 			if choice, err := s.Current(keys, at); err != nil || choice.Primary.EdgeID != "edge-a" || !choice.PrimarySince.Equal(now) {
 				t.Fatal("rejected round changed selection", choice, err)
 			}
@@ -152,9 +145,7 @@ func TestSelectorChoosesIndependentStandbyAndHonorsRemoval(t *testing.T) {
 
 func TestSelectorRejectsExpiredRevokedAndTamperedPermission(t *testing.T) {
 	s, g, private, keys, now, digest := selectorFixture(t, false)
-	if _, err := s.Observe(measurementRound(g, digest, now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, digest, now, time.Millisecond, 2*time.Millisecond), keys, now)))
 	raw := encodeGrant(t, g, private)
 	bad := []byte(strings.Replace(string(raw), "8.8.8.8", "1.1.1.1", 1))
 	testkit.Require(t, s.Install(bad, keys, g.Audience, g.Origin, now) != nil, "tampered permission installed")
@@ -163,12 +154,8 @@ func TestSelectorRejectsExpiredRevokedAndTamperedPermission(t *testing.T) {
 	}
 	key := keys["key-one"]
 	key.Revoked = true
-	if _, err := s.Current(map[string]TrustKey{"key-one": key}, now); err == nil {
-		t.Fatal("revoked trust continued serving")
-	}
-	if _, err := s.Current(keys, g.ValidUntil); err == nil {
-		t.Fatal("selector continued after absolute permission expiry")
-	}
+	testkit.WantErr(t, testkit.Err(s.Current(map[string]TrustKey{"key-one": key}, now)), "revoked trust continued serving")
+	testkit.WantErr(t, testkit.Err(s.Current(keys, g.ValidUntil)), "selector continued after absolute permission expiry")
 }
 
 func TestSignedFloorPermitsDegradedSurvivorWithoutPretendingBackupExists(t *testing.T) {
@@ -190,8 +177,7 @@ func TestSignedFloorPermitsDegradedSurvivorWithoutPretendingBackupExists(t *test
 	shadow.PolicyReference.FencingToken++
 	shadow.PolicyReference.ReleaseID = "policy-shadow"
 	testkit.NoErr(t, s.Install(encodeGrant(t, shadow, private), keys, g.Audience, g.Origin, shadow.IssuedAt))
-	client, err := NewHTTPClient(s, func() map[string]TrustKey { return keys }, time.Second)
-	testkit.NoErr(t, err)
+	client := testkit.Must(NewHTTPClient(s, func() map[string]TrustKey { return keys }, time.Second))(t)
 	client.Transport.(*transport).now = func() time.Time { return shadow.IssuedAt }
 	if _, err := client.Get(g.Origin + "/v1/agent/operations"); err == nil || !strings.Contains(err.Error(), "shadow") {
 		t.Fatal("shadow observation granted production transport", err)
@@ -216,18 +202,11 @@ func TestSelectorEnforcesHardFloorsAfterLocalFailure(t *testing.T) {
 			raw := encodeGrant(t, g, private)
 			s := &Selector{}
 			testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
-			v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-			testkit.NoErr(t, err)
-			if _, err = s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
-				t.Fatal(err)
-			}
+			v := testkit.Must(Verify(raw, keys, g.Audience, g.Origin, nil, now))(t)
+			testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now)))
 			at := now.Add(10 * time.Second)
-			if _, err = s.Observe(measurementRound(g, v.Digest(), at, 0, 2*time.Millisecond), keys, at); err == nil {
-				t.Fatal("local failure silently weakened a signed hard floor")
-			}
-			if _, err = s.Current(keys, at); err == nil {
-				t.Fatal("transport recovered a policy-ineligible choice")
-			}
+			testkit.WantErr(t, testkit.Err(s.Observe(measurementRound(g, v.Digest(), at, 0, 2*time.Millisecond), keys, at)), "local failure silently weakened a signed hard floor")
+			testkit.WantErr(t, testkit.Err(s.Current(keys, at)), "transport recovered a policy-ineligible choice")
 		})
 	}
 }

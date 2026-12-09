@@ -22,9 +22,7 @@ func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T)
 	spec.Command = []string{"run"}
 	spec.Args = []string{"--serve"}
 	raw, _ := json.Marshal(spec)
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw)))
 	full, err := s.ListApps(tenant.ID, false)
 	testkit.Require(t, !(err != nil || len(full) != 1), err)
 	summary, err := s.ListAppSummaries(tenant.ID, false, true)
@@ -39,17 +37,11 @@ func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T)
 	deleted, err := s.CreateApp(tenant.ID, project.ID, "retired-worker", "", app.Spec)
 	mustNoErr(t, err)
 	deletedStatus, _ := json.Marshal(model.AppStatus{Phase: "deleted"})
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET status_json=$2 WHERE id=$1`, deleted.ID, deletedStatus); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET status_json=$2 WHERE id=$1`, deleted.ID, deletedStatus)))
 	visible, visibleTiming, err := s.ListAppSummariesWithTiming(tenant.ID, false, false)
 	testkit.Requiref(t, !(err != nil || len(visible) != 1 || visible[0].ID != app.ID || visibleTiming.Rows <= 0), "deleted tombstone entered visible summary: apps=%+v timing=%+v err=%v", visible, visibleTiming, err)
 	deletedMetadata, err := s.pgListDeletedAppsMetadata(tenant.ID, false)
 	testkit.Requiref(t, !(err != nil || len(deletedMetadata) != 1 || deletedMetadata[0].ID != deleted.ID), "visible filter removed deleted-app metadata: apps=%+v err=%v", deletedMetadata, err)
-	if _, err := s.db.Exec(`UPDATE fugue_apps SET spec_json='null'::jsonb WHERE id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.ListAppSummaries(tenant.ID, false, false); err != nil {
-		t.Fatalf("JSON-null config failed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET spec_json='null'::jsonb WHERE id=$1`, app.ID)))
+	testkit.NoErr(t, testkit.Err(s.ListAppSummaries(tenant.ID, false, false)), "JSON-null config failed")
 }

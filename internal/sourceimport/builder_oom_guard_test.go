@@ -14,16 +14,12 @@ import (
 func TestOOMAdmissionUsesRoundedActualAllocation(t *testing.T) {
 	const mib = int64(1 << 20)
 	const failed = int64(5 << 30)
-	policy, err := builderPolicyAfterOOM(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, failed)
-	mustNoErr(t, err)
-	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	mustNoErr(t, err)
+	policy := testkit.Must(builderPolicyAfterOOM(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, failed))(t)
+	demand := testkit.Must(builderDemandForProfile(policy, builderWorkloadProfileHeavy))(t)
 	for _, tc := range []struct {
 		available int64
 		fits      bool
-	}{
-		{failed - mib, false}, {failed, false}, {failed + mib - 1, false}, {failed + mib, true}, {6 << 30, true},
-	} {
+	}{{failed - mib, false}, {failed, false}, {failed + mib - 1, false}, {failed + mib, true}, {6 << 30, true}} {
 		available := builderResourceDemand{CPUMilli: 1000, MemoryBytes: tc.available, EphemeralBytes: 20 << 30}
 		allocation := builderAllocatedDemand(policy, builderWorkloadProfileHeavy, builderCandidate{Available: available})
 		fits := builderDemandFits(allocation, demand)
@@ -46,8 +42,7 @@ func TestOOMRecorderRequiresConfirmedCauseAndActualLimit(t *testing.T) {
 		if message == "OOMKilled: exit_code=137" {
 			cause = &builderConfirmedOOM{cause: cause}
 		}
-		err := recordBuilderOOM(ctx, "synthetic-build", 2, withBuilderAttemptFailure(cause, actual, builderWorkloadProfileHeavy))
-		mustNoErr(t, err)
+		testkit.NoErr(t, recordBuilderOOM(ctx, "synthetic-build", 2, withBuilderAttemptFailure(cause, actual, builderWorkloadProfileHeavy)))
 		if message == "OOMKilled: exit_code=137" {
 			testkit.Require(t, !(len(observed) != 1 || observed[0].MemoryLimitBytes != 5<<30 || observed[0].Attempt != 2 || observed[0].WorkloadProfile != "heavy"), observed)
 		} else if len(observed) != 0 {

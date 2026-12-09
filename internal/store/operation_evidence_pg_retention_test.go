@@ -13,12 +13,10 @@ import (
 
 func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 
 	for _, scope := range []struct {
 		value string
@@ -54,12 +52,10 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 
 func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 
 	mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
 		WithArgs("tenant-retention", sqlmock.AnyArg(),
@@ -74,11 +70,7 @@ func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 			model.OperationEvidenceTypeMigrationFailed).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 
-	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
-		TenantID:    "tenant-retention",
-		Type:        model.OperationEvidenceTypeRolloutProgress,
-		CollectedAt: time.Now().UTC(),
-	}), "prune tenant evidence")
+	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{TenantID: "tenant-retention", Type: model.OperationEvidenceTypeRolloutProgress, CollectedAt: time.Now().UTC()}), "prune tenant evidence")
 	mustNoErr(t, mock.ExpectationsWereMet())
 	_ = tx.Rollback()
 }

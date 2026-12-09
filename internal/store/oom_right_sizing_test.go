@@ -41,9 +41,7 @@ func TestPGOOMRightSizingWritePortKeepsTenantAndEventFence(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "owning tenant")
 	other := mustCreateTenant(t, s, "unrelated tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "test-app", "", model.AppSpec{
-		RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/test:one",
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "test-app", "", model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/test:one"})
 	mustNoErr(t, err)
 	id := oomRightSizingPrefix + "0123456789abcdef01234567"
 	wrongTenant := app

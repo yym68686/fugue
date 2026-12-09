@@ -12,10 +12,7 @@ import (
 func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {
 	table := model.ProjectRouteTable{
 		ProjectID: "project-a",
-		Domains: []model.ProjectRouteDomain{
-			{Name: "web", Hostname: "a.example.test"},
-			{Name: "other", Hostname: "b.example.test"},
-		},
+		Domains:   []model.ProjectRouteDomain{{Name: "web", Hostname: "a.example.test"}, {Name: "other", Hostname: "b.example.test"}},
 		Entrypoints: []model.ProjectRouteEntrypoint{
 			{Domain: "web", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "web", PathPrefix: "/"}}},
 			{Domain: "other", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "api", PathPrefix: "/api"}}},
@@ -37,12 +34,8 @@ func TestLookupKeepsProjectAndPathBoundary(t *testing.T) {
 		{ID: "foreign", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8082}}},
 	}
 	table := model.ProjectRouteTable{
-		ProjectID: "project-a",
-		Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "a.example.test", Routes: []model.ProjectRouteEntrypointRoute{
-			{AppID: "web", PathPrefix: "/"},
-			{AppID: "api", PathPrefix: "/api"},
-			{AppID: "foreign", PathPrefix: "/api/private"},
-		}}},
+		ProjectID:   "project-a",
+		Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "a.example.test", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "web", PathPrefix: "/"}, {AppID: "api", PathPrefix: "/api"}, {AppID: "foreign", PathPrefix: "/api/private"}}}},
 	}
 	if _, err := CompileBindings(table, apps); !errors.Is(err, contract.ErrNotFound) {
 		t.Fatalf("expected foreign app to be rejected, got %v", err)

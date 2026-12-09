@@ -29,13 +29,9 @@ func TestCompilerInputCodecSchemaIsIdempotentAndRollbackCompatible(t *testing.T)
 	tx, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('a',64),'runtime-snapshot-json-chunk-codec-v2',100,100,1,now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('a',64),'runtime-snapshot-json-chunk-codec-v2',100,100,1,now())`)))
 	// Unknown formats remain rejected; rollback removes the synthetic row.
-	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('b',64),'unknown',100,100,1,now())`); err == nil {
-		t.Fatal("unknown format accepted")
-	}
+	testkit.WantErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('b',64),'unknown',100,100,1,now())`)), "unknown format accepted")
 	testkit.NoErr(t, tx.Rollback())
 	var validated bool
 	if err = db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conrelid='fugue_platform_input_manifests'::regclass AND conname='fugue_platform_input_manifests_format_check'`).Scan(&validated); err != nil || !validated {

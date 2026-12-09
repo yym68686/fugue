@@ -33,8 +33,7 @@ func TestDNSCellAndTransitionValidationSerializeOnce(t *testing.T) {
 				req = celldns.TransitionRequest(t)
 			}
 			a := celldns.Compile(t, req).DNSArtifact
-			raw, err := json.Marshal(a.Content["readiness_plan"])
-			testkit.NoErr(t, err)
+			raw := testkit.Must(json.Marshal(a.Content["readiness_plan"]))(t)
 			calls := 0
 			a.Content["readiness_plan"] = countedDNSCellJSON{raw: raw, calls: &calls}
 			testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(a))

@@ -43,9 +43,7 @@ SELECT NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relname
 	}
 	mustExec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query, args...)))
 	}
 	mustExec(`
 CREATE ROLE fugue_app_db_import_definer NOLOGIN NOINHERIT;
@@ -180,9 +178,7 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	block, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer block.Rollback()
-	if _, err := block.ExecContext(ctx, "UPDATE public.fugue_app_database_import_jobs SET result_message='uncommitted' WHERE id='old'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(block.ExecContext(ctx, "UPDATE public.fugue_app_database_import_jobs SET result_message='uncommitted' WHERE id='old'")))
 	requireRejected("could not obtain lock")
 	testkit.NoErr(t, block.Rollback())
 	testkit.NoErr(t, activate())
@@ -222,12 +218,9 @@ SELECT EXISTS(SELECT FROM public.fugue_meta)
 	}
 	runAs := func(role, query string) error {
 		t.Helper()
-		tx, err := db.BeginTx(ctx, nil)
-		testkit.NoErr(t, err)
+		tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, "SET LOCAL ROLE "+role); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, "SET LOCAL ROLE "+role)))
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return err
 		}
@@ -344,8 +337,7 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	testkit.NoErr(t, runAs("fugue_app_db_import_definer", `UPDATE public.fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds'
 	    WHERE key='app-database-import/v1/attempt/fresh'`))
 	testkit.NoErr(t, adapter.Close())
-	adapter, err = OpenPostgresExecutor(ctx, workerURL.String())
-	testkit.NoErr(t, err)
+	adapter = testkit.Must(OpenPostgresExecutor(ctx, workerURL.String()))(t)
 	defer adapter.Close()
 	checkWorker(archiveSQL, "", "fresh", "lease-1", 16)
 	checkWorker(connectionSQL, "", "fresh", "lease-1")

@@ -194,12 +194,9 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 		wantStdout []string
 	}{
 		{
-			name: "env ls",
-			args: []string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"},
-			wantStdout: []string{
-				"SERVICE_KEY",
-				"svc-secret",
-			},
+			name:       "env ls",
+			args:       []string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"},
+			wantStdout: []string{"SERVICE_KEY", "svc-secret"},
 		},
 		{
 			name:       "env export",
@@ -258,11 +255,9 @@ func readZipEntryForTest(t *testing.T, archivePath, entryName string) string {
 		if file.Name != entryName {
 			continue
 		}
-		entry, err := file.Open()
-		mustNoErr(t, err)
+		entry := testkit.Must(file.Open())(t)
 		defer entry.Close()
-		payload, err := io.ReadAll(entry)
-		mustNoErr(t, err)
+		payload := testkit.Must(io.ReadAll(entry))(t)
 		return string(payload)
 	}
 	t.Fatalf("zip entry %s not found", entryName)

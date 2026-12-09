@@ -14,12 +14,10 @@ func TestDNSCompilerDeterministicRRsetsAndTXTBytes(t *testing.T) {
 		{Hostname: "records.example", Type: "A", Values: []string{"192.0.2.2", "192.0.2.1"}, TTL: 60},
 	}}
 	request := CompileRequest{Intent: intent, Policy: PolicySnapshot{Generation: "policy"}}
-	first, err := Compile(request)
-	mustNoErr(t, err)
+	first := testkit.Must(Compile(request))(t)
 	request.Intent.DNS = append([]DNSIntent(nil), intent.DNS...)
 	request.Intent.DNS[0], request.Intent.DNS[2] = request.Intent.DNS[2], request.Intent.DNS[0]
-	second, err := Compile(request)
-	mustNoErr(t, err)
+	second := testkit.Must(Compile(request))(t)
 	testkit.Require(t, reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content), "RRset input order changed digest")
 	normalized := NormalizePlatformIntent(intent)
 	testkit.Require(t, normalized.DNS[2].Values[0] == "  exact text  ", "TXT whitespace lost")

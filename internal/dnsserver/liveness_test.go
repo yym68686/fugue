@@ -33,9 +33,7 @@ func TestLivenessPreservesAnEnrolledExecutorAwaitingRecovery(t *testing.T) {
 	select {
 	case code := <-done:
 		s.mu.Unlock()
-		if code != http.StatusOK {
-			t.Fatal(code)
-		}
+		testkit.Require(t, code == http.StatusOK, code)
 	case <-time.After(time.Second):
 		s.mu.Unlock()
 		t.Fatal("liveness waited for serving state")

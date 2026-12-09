@@ -13,7 +13,7 @@ import (
 
 func TestPostgresStorageRescueDeliveryOrder(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if _, err := s.db.ExecContext(t.Context(), `
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `
 INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at)
 VALUES ('updater','active','test','test',now(),now());
 INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,status,payload_json,created_at,updated_at)
@@ -29,34 +29,24 @@ FROM (VALUES
  ('refresh','refresh-join-config','{}','1 second'),
  ('policy','reconcile-host-inotify-policy','{}','11 minutes'),
  ('journald','reconcile-host-journald-policy','{}','11 minutes'),
- ('fresh-policy','reconcile-host-inotify-policy','{}','1 minute')) AS f(id,kind,payload,age)`); err != nil {
-		t.Fatal(err)
-	}
+ ('fresh-policy','reconcile-host-inotify-policy','{}','1 minute')) AS f(id,kind,payload,age)`)))
 	want := []string{"upgrade", "overdue", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
 	for _, limit := range []int{1, 5, 11} {
-		tasks, err := s.ListPendingNodeUpdateTasks("updater", limit)
-		mustNoErr(t, err)
+		tasks := testkit.Must(s.ListPendingNodeUpdateTasks("updater", limit))(t)
 		got := make([]string, 0, len(tasks))
 		for _, task := range tasks {
 			got = append(got, task.ID)
 		}
-		if !slices.Equal(got, want[:limit]) {
-			t.Fatalf("PostgreSQL delivery with limit %d: got %v, want %v", limit, got, want[:limit])
-		}
+		testkit.Requiref(t, slices.Equal(got, want[:limit]), "PostgreSQL delivery with limit %d: got %v, want %v", limit, got, want[:limit])
 	}
 
 	// Poll with another fresh inventory task as each waiting policy and prune
 	// completes. New periodic inventory must not starve either recovery class.
 	for i, expected := range want[5:8] {
-		if _, err := s.db.ExecContext(t.Context(),
-			`UPDATE fugue_node_update_tasks SET status='completed' WHERE id=ANY($1)`, want[:5+i]); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.db.ExecContext(t.Context(), `INSERT INTO fugue_node_update_tasks
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_node_update_tasks SET status='completed' WHERE id=ANY($1)`, want[:5+i])))
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `INSERT INTO fugue_node_update_tasks
 (id,node_updater_id,task_type,status,created_at,updated_at)
-VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "inventory-"+expected); err != nil {
-			t.Fatal(err)
-		}
+VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "inventory-"+expected)))
 		tasks, err := s.ListPendingNodeUpdateTasks("updater", 1)
 		testkit.Requiref(t, !(err != nil || len(tasks) != 1 || tasks[0].ID != expected), "delivery after replenishing inventory: got %v, want %s: %v", tasks, expected, err)
 	}
@@ -65,8 +55,7 @@ VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "in
 func TestPGListPendingNodeUpdateTasksPromotesOverdueInventory(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -98,8 +87,7 @@ LIMIT $4
 			"updated_at", "claimed_at", "completed_at",
 		}))
 
-	tasks, err := stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1))(t)
 	testkit.Requiref(t, len(tasks) == 0, "expected no mocked tasks, got %+v", tasks)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

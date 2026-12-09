@@ -40,11 +40,9 @@ func testCompilerPhysicalEvidence(t *testing.T, dsn string) {
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", DNSSelections: []platformconfig.DNSSelectionObservation{{
 		NodeID: "dns-a", Hostname: "app.example.test", PhysicalEvidence: json.RawMessage(`{"snapshot":{"z":1,"a":{"z":2,"a":3}},"result":{"z":4,"a":5}}`),
 	}}}
-	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	mustNoErr(t, err)
+	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
-	stored, err := state.GetPlatformArtifactContent(digest)
-	mustNoErr(t, err)
+	stored := testkit.Must(state.GetPlatformArtifactContent(digest))(t)
 	if actual, err := platformconfig.RuntimeSnapshotContentDigest(stored.Content); err != nil || actual != digest {
 		t.Fatal("stored physical input digest changed", actual, err)
 	}
@@ -79,14 +77,11 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 	if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 		t.Fatal("stored input cannot reproduce lineage", err)
 	}
-	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal("retry failed", err)
-	}
+	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest), "retry failed")
 	after, err := s.GetPlatformArtifactContent(digest)
 	testkit.Require(t, !(err != nil || !before.CreatedAt.Equal(after.CreatedAt) || !before.UpdatedAt.Equal(after.UpdatedAt)), "retry mutated input", err)
 
-	result, err := s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=data || ' '::bytea WHERE content_hash=$1`, digest)
-	mustNoErr(t, err)
+	result := testkit.Must(s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=data || ' '::bytea WHERE content_hash=$1`, digest))(t)
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		t.Fatal("corruption fixture did not change current stored input", rows, err)
 	}

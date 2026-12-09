@@ -49,12 +49,7 @@ func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 	testkit.NoErrf(t, err, "parse target port: %v", err)
 
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
-	cfg := Config{
-		ListenHost:      "127.0.0.1",
-		PublicPortStart: publicPort,
-		PublicPortEnd:   publicPort,
-		DialTimeout:     time.Second,
-	}
+	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: time.Second}
 	route := model.EdgeSSHRoute{
 		AppID:      "app_demo",
 		TenantID:   "tenant_demo",
@@ -120,12 +115,7 @@ func TestReconcileSkipsRoutesOutsidePortRange(t *testing.T) {
 
 	publicPort := freeTCPPort(t)
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
-	cfg := Config{
-		ListenHost:      "127.0.0.1",
-		PublicPortStart: publicPort + 1,
-		PublicPortEnd:   publicPort + 1,
-		DialTimeout:     time.Second,
-	}
+	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort + 1, PublicPortEnd: publicPort + 1, DialTimeout: time.Second}
 	route := model.EdgeSSHRoute{
 		AppID:      "app_demo",
 		TenantID:   "tenant_demo",
@@ -148,12 +138,7 @@ func TestDialFailureIncrementsMetricAndClosesConnection(t *testing.T) {
 	publicPort := freeTCPPort(t)
 	targetPort := freeTCPPort(t)
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
-	cfg := Config{
-		ListenHost:      "127.0.0.1",
-		PublicPortStart: publicPort,
-		PublicPortEnd:   publicPort,
-		DialTimeout:     50 * time.Millisecond,
-	}
+	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: 50 * time.Millisecond}
 	route := model.EdgeSSHRoute{
 		AppID:      "app_demo",
 		TenantID:   "tenant_demo",
@@ -252,9 +237,7 @@ func assertProxyEcho(t *testing.T, publicPort int, message string) {
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), time.Second)
 	testkit.NoErrf(t, err, "dial proxy: %v", err)
 	defer conn.Close()
-	if _, err := conn.Write([]byte(message + "\n")); err != nil {
-		t.Fatalf("write proxy: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.Write([]byte(message+"\n"))), "write proxy")
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	testkit.NoErrf(t, err, "read proxy echo: %v", err)

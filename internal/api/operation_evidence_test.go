@@ -16,35 +16,16 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Evidence API Tenant")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores:    4000,
-		MemoryMebibytes:  8192,
-		StorageGibibytes: 80,
-	}); err != nil {
-		t.Fatalf("raise evidence test billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 80})), "raise evidence test billing cap")
 	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
-		Image:     "ghcr.io/example/api",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Env: map[string]string{
-			"API_TOKEN": "debug-bundle-env-secret",
-			"LOG_LEVEL": "info",
-		},
-		Files: []model.AppFile{{
-			Path:    "/run/secret.txt",
-			Content: "debug-bundle-file-secret",
-			Secret:  true,
-		}},
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mounts: []model.AppPersistentStorageMount{{
-				Path:        "/data/seed.txt",
-				SeedContent: "debug-bundle-seed-secret",
-				Secret:      true,
-			}},
-		},
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
+		Image:             "ghcr.io/example/api",
+		Replicas:          1,
+		RuntimeID:         "runtime_managed_shared",
+		Env:               map[string]string{"API_TOKEN": "debug-bundle-env-secret", "LOG_LEVEL": "info"},
+		Files:             []model.AppFile{{Path: "/run/secret.txt", Content: "debug-bundle-file-secret", Secret: true}},
+		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Path: "/data/seed.txt", SeedContent: "debug-bundle-seed-secret", Secret: true}}},
 		Postgres: &model.AppPostgresSpec{
 			Database:    "api",
 			User:        "api",
@@ -53,9 +34,8 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 			RuntimeID:   "runtime_managed_shared",
 		},
 		RestartToken: "debug-bundle-restart-secret",
-	})
-	mustNoErr(t, err)
-	service, err := stateStore.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{
+	}))(t)
+	service := testkit.Must(stateStore.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database:    "shared",
 			User:        "shared",
@@ -63,18 +43,12 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 			ServiceName: "shared-db",
 			RuntimeID:   "runtime_managed_shared",
 		},
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.BindBackingService(tenant.ID, app.ID, service.ID, "shared", map[string]string{
-		"DATABASE_URL": "postgres://debug-bundle-binding-secret",
-	}); err != nil {
-		t.Fatalf("bind backing service: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.BindBackingService(tenant.ID, app.ID, service.ID, "shared", map[string]string{"DATABASE_URL": "postgres://debug-bundle-binding-secret"})), "bind backing service")
 	spec := app.Spec
 	spec.Env["OP_TOKEN"] = "debug-bundle-operation-env-secret"
 	spec.RestartToken = "debug-bundle-operation-restart-secret"
-	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	mustNoErr(t, err)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, apiKey, app, op
 }
@@ -84,7 +58,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
 	const evidencePayloadSecret = "operation-evidence-payload-secret-sentinel"
-	recorded, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
+	recorded := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -102,16 +76,11 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 				"spec": map[string]any{
 					"env":      map[string]any{"API_TOKEN": evidencePayloadSecret, "LOG_LEVEL": "debug"},
 					"postgres": map[string]any{"password": evidencePayloadSecret},
-					"files": []any{map[string]any{
-						"path":    "/run/secret",
-						"content": evidencePayloadSecret,
-						"secret":  true,
-					}},
+					"files":    []any{map[string]any{"path": "/run/secret", "content": evidencePayloadSecret, "secret": true}},
 				},
 			},
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", apiKey, nil, http.StatusOK)
 	var evidenceResponse struct {
@@ -125,9 +94,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &evidenceResponse)
-	if evidenceResponse.Evidence[0].Payload["log_tail"] != "startup failed: apply schema" {
-		t.Fatalf("expected payload when requested, got %+v", evidenceResponse.Evidence[0].Payload)
-	}
+	testkit.Requiref(t, evidenceResponse.Evidence[0].Payload["log_tail"] == "startup failed: apply schema", "expected payload when requested, got %+v", evidenceResponse.Evidence[0].Payload)
 	testkit.Requiref(t, !(strings.Contains(recorder.Body.String(), evidencePayloadSecret) || !strings.Contains(recorder.Body.String(), apiRedactedSecretValue)), "operation evidence payload was not deeply redacted: %s", recorder.Body.String())
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline", apiKey, nil, http.StatusOK)
@@ -140,7 +107,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 	testkit.Requiref(t, !strings.Contains(recorder.Body.String(), evidencePayloadSecret), "operation debug bundle leaked evidence payload secret: %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
 
-	attempt, err := stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
+	attempt := testkit.Must(stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
 		TenantID:          app.TenantID,
 		ProjectID:         app.ProjectID,
 		AppID:             app.ID,
@@ -152,8 +119,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		Confidence:        model.OperationEvidenceConfidenceConfirmed,
 		Summary:           "completed",
 		DesiredSource:     map[string]any{"values": "redacted"},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/release-attempts/"+attempt.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, !(!strings.Contains(recorder.Body.String(), "release_debug_bundle") || !strings.Contains(recorder.Body.String(), attempt.ID)), "expected release debug bundle metadata/attempt, got %s", recorder.Body.String())
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
@@ -186,8 +152,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	t.Parallel()
 
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
-	failed, err := stateStore.FailOperation(op.ID, "managed app rollout failed")
-	mustNoErr(t, err)
+	failed := testkit.Must(stateStore.FailOperation(op.ID, "managed app rollout failed"))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -197,11 +162,9 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	testkit.Requiref(t, containsString(diagnosisResponse.Diagnosis.MissingEvidence, "previous_container_logs"), "expected previous logs missing evidence, got %+v", diagnosisResponse.Diagnosis.MissingEvidence)
 
 	secondSpec := app.Spec
-	secondOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &secondSpec})
-	mustNoErr(t, err)
-	failed, err = stateStore.FailOperation(secondOp.ID, "managed app rollout failed")
-	mustNoErr(t, err)
-	evidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
+	secondOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &secondSpec}))(t)
+	failed = testkit.Must(stateStore.FailOperation(secondOp.ID, "managed app rollout failed"))(t)
+	evidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -214,8 +177,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		Message:         "startup failed",
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
 		Payload:         map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}
@@ -227,11 +189,9 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 	}
 
 	thirdSpec := app.Spec
-	thirdOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &thirdSpec})
-	mustNoErr(t, err)
-	failed, err = stateStore.FailOperation(thirdOp.ID, "managed app rollout failed")
-	mustNoErr(t, err)
-	_, err = stateStore.RecordOperationEvidence(model.OperationEvidence{
+	thirdOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &thirdSpec}))(t)
+	failed = testkit.Must(stateStore.FailOperation(thirdOp.ID, "managed app rollout failed"))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -243,9 +203,8 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		Summary:         "container exited",
 		Reason:          "Error",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
-	})
-	mustNoErr(t, err)
-	currentLogEvidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
+	})))
+	currentLogEvidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -258,8 +217,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		Message:         "startup failed",
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
 		Payload:         map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}
@@ -284,9 +242,8 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 	t.Parallel()
 
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
-	failed, err := stateStore.FailOperation(op.ID, "managed app rollout failed")
-	mustNoErr(t, err)
-	evidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
+	failed := testkit.Must(stateStore.FailOperation(op.ID, "managed app rollout failed"))(t)
+	evidence := testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -299,8 +256,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 		Message:         "pull access denied",
 		Reason:          "ErrImagePull",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -312,11 +268,9 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 	}
 
 	spec := app.Spec
-	secondOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	mustNoErr(t, err)
-	failed, err = stateStore.FailOperation(secondOp.ID, "managed app rollout failed")
-	mustNoErr(t, err)
-	evidence, err = stateStore.RecordOperationEvidence(model.OperationEvidence{
+	secondOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
+	failed = testkit.Must(stateStore.FailOperation(secondOp.ID, "managed app rollout failed"))(t)
+	evidence = testkit.Must(stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
 		AppID:           app.ID,
@@ -327,8 +281,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 		Confidence:      model.OperationEvidenceConfidenceEvidenceBacked,
 		Summary:         "pod failed without previous logs",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}

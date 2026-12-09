@@ -34,9 +34,7 @@ func TestDeployFailureReturnsSafeJSONAndOutputFile(t *testing.T) {
 				case "/v1/operations/op_failed":
 					_ = json.NewEncoder(w).Encode(map[string]any{"operation": op})
 				case "/v1/operations/op_failed/evidence":
-					if r.Method != "GET" {
-						t.Error("evidence read mutated state")
-					}
+					testkit.Check(t, r.Method == "GET", "evidence read mutated state")
 					_ = json.NewEncoder(w).Encode(map[string]any{"evidence": []model.OperationEvidence{
 						{ID: "evid_second", OperationID: op.ID, AppID: op.AppID, Type: "build_attempt", PayloadVersion: 1, Message: sensitive, NodeName: "node-secret-77", Payload: map[string]any{"build_attempt": map[string]any{"attempt": 2, "outcome": "failed", "started_at": "2026-01-01T00:01:00Z", "finished_at": "2026-01-01T00:02:00Z", "causes": []string{"builder_memory_unavailable", sensitive}, "missing_evidence": []string{sensitive}}, "raw": sensitive}},
 						{ID: "evid_first", OperationID: op.ID, AppID: op.AppID, Type: "build_attempt", PayloadVersion: 1, Payload: map[string]any{"build_attempt": map[string]any{"attempt": 1, "outcome": "failed", "started_at": "2026-01-01T00:00:00Z", "finished_at": "2026-01-01T00:01:00Z", "causes": []string{"ephemeral_storage_limit_exceeded"}, "ephemeral_limit_bytes": 8589934592}}},

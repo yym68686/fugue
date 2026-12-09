@@ -66,12 +66,8 @@ func TestSchedulerFiltersIncludeExternalWakersAndNoGlobalSettingChange(t *testin
 	for _, arg := range args {
 		testkit.Require(t, !(arg == "-G" || arg == "-p"), "external waker events would be lost")
 	}
-	if _, err := processRunqueueLatency(context.Background(), livediagnostics.ProbeRequest{DurationSeconds: 60}, Collector{CaptureSeconds: 20, IntervalSeconds: 120}); err == nil {
-		t.Fatal("capture without target permitted")
-	}
-	if _, err := schedulerTracefs(t.TempDir()); err == nil {
-		t.Fatal("absent tracefs silently accepted")
-	}
+	testkit.WantErr(t, testkit.Err(processRunqueueLatency(context.Background(), livediagnostics.ProbeRequest{DurationSeconds: 60}, Collector{CaptureSeconds: 20, IntervalSeconds: 120})), "capture without target permitted")
+	testkit.WantErr(t, testkit.Err(schedulerTracefs(t.TempDir())), "absent tracefs silently accepted")
 }
 
 func TestSchedulerThreadsRejectReusedProcessAndBoundThreadSet(t *testing.T) {
@@ -83,15 +79,12 @@ func TestSchedulerThreadsRejectReusedProcessAndBoundThreadSet(t *testing.T) {
 	}
 	threads, err := schedulerThreads(root, map[int]string{42: "9000"})
 	testkit.Requiref(t, !(err != nil || threads[42].Start != "9000"), "thread identity: %+v %v", threads, err)
-	if _, err = schedulerThreads(root, map[int]string{42: "99"}); err == nil {
-		t.Fatal("reused PID accepted")
-	}
+	testkit.WantErr(t, testkit.Err(schedulerThreads(root, map[int]string{42: "99"})), "reused PID accepted")
 }
 
 func TestSchedulerFailedRecordingStillReportsTruncation(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "perf.data")
-	f, err := os.Create(file)
-	testkit.NoErr(t, err)
+	f := testkit.Must(os.Create(file))(t)
 	testkit.NoErr(t, f.Truncate(schedulerCaptureLimit+1024))
 	testkit.NoErr(t, f.Close())
 	result := map[string]any{}

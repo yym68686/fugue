@@ -3,6 +3,7 @@ package edge
 import (
 	"encoding/json"
 	"fmt"
+	"fugue/internal/testkit"
 	"log"
 	"reflect"
 	"testing"
@@ -19,22 +20,9 @@ func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 		tlsMode       string
 		proxyProtocol bool
 	}{
-		{
-			name:       "systemd public listener",
-			listenAddr: ":443",
-			tlsMode:    caddyTLSModePublicOnDemand,
-		},
-		{
-			name:          "blue green worker slot",
-			listenAddr:    ":18443",
-			tlsMode:       caddyTLSModeInternal,
-			proxyProtocol: true,
-		},
-		{
-			name:       "plain HTTP development listener",
-			listenAddr: "127.0.0.1:18080",
-			tlsMode:    caddyTLSModeOff,
-		},
+		{name: "systemd public listener", listenAddr: ":443", tlsMode: caddyTLSModePublicOnDemand},
+		{name: "blue green worker slot", listenAddr: ":18443", tlsMode: caddyTLSModeInternal, proxyProtocol: true},
+		{name: "plain HTTP development listener", listenAddr: "127.0.0.1:18080", tlsMode: caddyTLSModeOff},
 	}
 
 	for _, tt := range tests {
@@ -55,8 +43,7 @@ func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 				CaddyProxyProtocolTrustedCIDRs: []string{"127.0.0.1/32"},
 			}, log.New(ioDiscard{}, "", 0))
 
-			configBody, _, err := service.buildCaddyConfig(testBundle("routegen_tcp_only"))
-			mustNoErr(t, err)
+			configBody, _ := testkit.Must2(service.buildCaddyConfig(testBundle("routegen_tcp_only")))(t)
 
 			var document map[string]any
 			mustNoErr(t, json.Unmarshal(configBody, &document))

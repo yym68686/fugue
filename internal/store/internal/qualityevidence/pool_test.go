@@ -75,14 +75,10 @@ func TestVerifyQualityEvidenceDigestFastAndFallbackPaths(t *testing.T) {
 		IntentGeneration: "intent-1",
 		PolicyGeneration: "policy-1",
 		CapturedAt:       &now,
-		DNSSelections: []platformconfig.DNSSelectionObservation{
-			{NodeID: "dns-a", Hostname: "app.example.test", Type: "A"},
-		},
+		DNSSelections:    []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A"}},
 	}
-	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	testkit.NoErr(t, err)
-	canonicalRaw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
+	canonicalRaw := testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 	testkit.Require(t, verifyQualityEvidenceDigest(canonicalRaw, snapshot, digest), "expected canonical raw bytes to pass digest verification")
 	// Non-canonical whitespace formatting should fall back to RuntimeSnapshotDigest and still pass.
 	paddedRaw := append([]byte("  "), canonicalRaw...)

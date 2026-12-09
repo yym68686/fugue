@@ -46,8 +46,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	// or LKG lifetime is renewed by the failed capture.
 	projection.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusActive
 	mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), projection, business))
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot}))(t)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content)
 	testkit.Require(t, !(!strings.Contains(string(raw), "release-a-next") || !strings.Contains(string(raw), "app-a_deploy-next") || strings.Contains(string(raw), "stable release is not ready")), "ready handoff did not compile", string(raw))
 	for _, scenario := range []string{
@@ -104,11 +103,8 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	testkit.Require(t, s.guardPendingStableHandoffs(context.Background(), projection, business) != nil, "generation/time metadata incorrectly bypassed handoff guard")
 	// Revoked sources must not become an indefinite publication lock. The
 	// compiler's ordinary strict handling remains responsible for admission.
-	source, err := s.readRetainedTrafficSource(context.Background(), "global")
-	mustNoErr(t, err)
-	if _, err := s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}}); err != nil {
-		t.Fatal(err)
-	}
+	source := testkit.Must(s.readRetainedTrafficSource(context.Background(), "global"))(t)
+	testkit.NoErr(t, testkit.Err(s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}})))
 	mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), projection, business))
 }
 

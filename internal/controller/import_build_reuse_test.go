@@ -56,22 +56,16 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					saved = op
 					mustNoErr(t, svc.saveImportBuildLocator(ctx, app, op, fingerprint, importImageDestination{CacheEndpoint: "http://192.0.2.10:5000"}))
 				}
-				if _, err = state.FailOperation(op.ID, "queue deploy after import: billing balance depleted"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.FailOperation(op.ID, "queue deploy after import: billing balance depleted")))
 			}
 			if scenario == "billing-restored" {
-				if _, err := state.SetTenantBillingBalance(tenant.ID, 0, map[string]string{"note": "fixture depleted"}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.SetTenantBillingBalance(tenant.ID, 0, map[string]string{"note": "fixture depleted"})))
 				for i := 0; i < 2; i++ {
 					mustNoErr(t, svc.syncGitHubApps(ctx))
 				}
 				ops, _ := state.ListOperations("", true)
 				testkit.Require(t, len(ops) == 3, "unfunded release built again", len(ops))
-				if _, err := state.TopUpTenantBilling(tenant.ID, 1000, "fund saved release"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(state.TopUpTenantBilling(tenant.ID, 1000, "fund saved release")))
 			}
 			switch scenario {
 			case "missing-blob":
@@ -83,9 +77,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			case "inputs-changed":
 				fingerprint = importBuildReuseFingerprint(source, model.AppSpec{Env: map[string]string{"BUILD_MODE": "debug"}}, sourceimport.BuilderPodPolicy{})
 				reused, err := svc.reusableGitHubBuild(ctx, app, fingerprint)
-				if err != nil || reused != nil {
-					t.Fatal("reused changed input", reused, err)
-				}
+				testkit.Require(t, !(err != nil || reused != nil), "reused changed input", reused, err)
 				return
 			}
 			mustNoErr(t, svc.syncGitHubApps(ctx))
@@ -150,7 +142,5 @@ func TestGitHubReleaseDecisionDeduplicatesPolling(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		svc.recordGitHubReleaseDecision(context.Background(), app, "commit", "fingerprint", "blocked_deploy_admission", githubsync.RetryState{}, 7)
 	}
-	if strings.Count(output.String(), "github release decision app=") != 1 {
-		t.Fatal("polling emitted duplicate evidence", output.String())
-	}
+	testkit.Require(t, strings.Count(output.String(), "github release decision app=") == 1, "polling emitted duplicate evidence", output.String())
 }

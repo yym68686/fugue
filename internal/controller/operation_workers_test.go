@@ -77,10 +77,7 @@ type controlledImporter struct {
 }
 
 func newControlledImporter() *controlledImporter {
-	return &controlledImporter{
-		started:  make(chan string, 16),
-		releases: map[string]chan struct{}{},
-	}
+	return &controlledImporter{started: make(chan string, 16), releases: map[string]chan struct{}{}}
 }
 
 func (i *controlledImporter) ImportDockerImageSource(context.Context, sourceimport.DockerImageSourceImportRequest) (sourceimport.GitHubSourceImportOutput, error) {
@@ -185,20 +182,10 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit",
-	}, model.AppRoute{
-		Hostname:    "import.example.com",
-		BaseDomain:  "example.com",
-		PublicURL:   "https://import.example.com",
-		ServicePort: 8080,
-	})
+	}, model.AppRoute{Hostname: "import.example.com", BaseDomain: "example.com", PublicURL: "https://import.example.com", ServicePort: 8080})
 	mustNoErr(t, err)
 
-	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 
 	importSpec := importApp.Spec
@@ -216,22 +203,11 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 
 	deploySpec := deployApp.Spec
 	deploySpec.Image = "nginx:1.28"
-	deployOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID:    tenant.ID,
-		Type:        model.OperationTypeDeploy,
-		AppID:       deployApp.ID,
-		DesiredSpec: &deploySpec,
-	})
+	deployOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: deployApp.ID, DesiredSpec: &deploySpec})
 	mustNoErr(t, err)
 
-	importer := &blockingImporter{
-		started: make(chan struct{}),
-		release: make(chan struct{}),
-	}
-	svc := New(stateStore, config.ControllerConfig{
-		PollInterval: 10 * time.Millisecond,
-		RenderDir:    filepath.Join(t.TempDir(), "render"),
-	}, log.New(io.Discard, "", 0))
+	importer := &blockingImporter{started: make(chan struct{}), release: make(chan struct{})}
+	svc := New(stateStore, config.ControllerConfig{PollInterval: 10 * time.Millisecond, RenderDir: filepath.Join(t.TempDir(), "render")}, log.New(io.Discard, "", 0))
 	svc.importer = importer
 	svc.registryPushBase = "registry.push.example"
 	svc.registryPullBase = "registry.push.example"
@@ -296,20 +272,10 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit",
-	}, model.AppRoute{
-		Hostname:    "import.example.com",
-		BaseDomain:  "example.com",
-		PublicURL:   "https://import.example.com",
-		ServicePort: 8080,
-	})
+	}, model.AppRoute{Hostname: "import.example.com", BaseDomain: "example.com", PublicURL: "https://import.example.com", ServicePort: 8080})
 	mustNoErr(t, err)
 
-	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 
 	importSpec := importApp.Spec
@@ -337,14 +303,8 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 	})
 	mustNoErr(t, err)
 
-	importer := &blockingImporter{
-		started: make(chan struct{}),
-		release: make(chan struct{}),
-	}
-	svc := New(stateStore, config.ControllerConfig{
-		PollInterval: 10 * time.Millisecond,
-		RenderDir:    filepath.Join(t.TempDir(), "render"),
-	}, log.New(io.Discard, "", 0))
+	importer := &blockingImporter{started: make(chan struct{}), release: make(chan struct{})}
+	svc := New(stateStore, config.ControllerConfig{PollInterval: 10 * time.Millisecond, RenderDir: filepath.Join(t.TempDir(), "render")}, log.New(io.Discard, "", 0))
 	svc.importer = importer
 	svc.registryPushBase = "registry.push.example"
 	svc.registryPullBase = "registry.push.example"
@@ -397,7 +357,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -410,10 +370,9 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit-one",
 		ComposeService: "app-one",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
-	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -426,12 +385,11 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit-two",
 		ComposeService: "app-two",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -439,12 +397,11 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		AppID:           appOne.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -452,8 +409,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		AppID:           appTwo.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -474,10 +430,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
 	}()
 
-	started := map[string]struct{}{
-		waitForStartedImportOperation(t, importer.started): {},
-		waitForStartedImportOperation(t, importer.started): {},
-	}
+	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
 	if _, ok := started[opOne.ID]; !ok {
 		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
 	}
@@ -503,12 +456,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:           model.AppSourceTypeGitHubPublic,
 		RepoURL:        "https://github.com/example/demo",
 		RepoBranch:     "main",
@@ -516,12 +464,11 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit",
 		ComposeService: "app",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -529,12 +476,11 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		AppID:           app.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -542,8 +488,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		AppID:           app.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -590,7 +535,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -603,10 +548,9 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit-one",
 		ComposeService: "app-one",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
-	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -619,12 +563,11 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit-two",
 		ComposeService: "app-two",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -632,12 +575,11 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		AppID:           appOne.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -645,8 +587,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		AppID:           appTwo.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -668,10 +609,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneGitHubSyncImport)
 	}()
 
-	started := map[string]struct{}{
-		waitForStartedImportOperation(t, importer.started): {},
-		waitForStartedImportOperation(t, importer.started): {},
-	}
+	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
 	if _, ok := started[opOne.ID]; !ok {
 		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
 	}
@@ -697,7 +635,7 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo-one@sha256:1111111111111111111111111111111111111111111111111111111111111111",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -709,9 +647,8 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		BuildStrategy:    model.AppBuildStrategyDockerfile,
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo-one:git-new",
 		ComposeService:   "web-one",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
-	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
+	}, model.AppRoute{}))(t)
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo-two@sha256:2222222222222222222222222222222222222222222222222222222222222222",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -723,13 +660,12 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		BuildStrategy:    model.AppBuildStrategyDockerfile,
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo-two:git-new",
 		ComposeService:   "web-two",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := appOne.Spec
 	specOne.RestartToken = "restart-one"
 	sourceOne := *appOne.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -737,12 +673,11 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		AppID:           appOne.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	specTwo := appTwo.Spec
 	specTwo.RestartToken = "restart-two"
 	sourceTwo := *appTwo.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -750,15 +685,11 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		AppID:           appTwo.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	started := make(chan string, 1)
 	release := make(chan struct{})
-	svc := New(stateStore, config.ControllerConfig{
-		PollInterval: time.Hour,
-		RenderDir:    filepath.Join(t.TempDir(), "render"),
-	}, log.New(io.Discard, "", 0))
+	svc := New(stateStore, config.ControllerConfig{PollInterval: time.Hour, RenderDir: filepath.Join(t.TempDir(), "render")}, log.New(io.Discard, "", 0))
 	svc.registryPushBase = "registry.push.example"
 	svc.registryPullBase = "registry.pull.example"
 	svc.inspectManagedImage = func(ctx context.Context, imageRef string) (bool, map[string]int64, error) {
@@ -804,12 +735,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:           model.AppSourceTypeGitHubPublic,
 		RepoURL:        "https://github.com/example/demo",
 		RepoBranch:     "main",
@@ -817,12 +743,11 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "oldcommit",
 		ComposeService: "app",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -830,12 +755,11 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		AppID:           app.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeBootstrap,
@@ -843,8 +767,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		AppID:           app.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -887,7 +810,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
+	appOne := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -899,10 +822,9 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
-	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
+	appTwo := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -914,12 +836,11 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeAPIKey,
@@ -927,12 +848,11 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		AppID:           appOne.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeAPIKey,
@@ -940,8 +860,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		AppID:           appTwo.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -962,10 +881,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		doneTwo <- svc.drainPendingOperationsInLane(context.Background(), operationLaneForegroundImport)
 	}()
 
-	started := map[string]struct{}{
-		waitForStartedImportOperation(t, importer.started): {},
-		waitForStartedImportOperation(t, importer.started): {},
-	}
+	started := map[string]struct{}{waitForStartedImportOperation(t, importer.started): {}, waitForStartedImportOperation(t, importer.started): {}}
 	if _, ok := started[opOne.ID]; !ok {
 		t.Fatalf("expected operation %s to start, got %v", opOne.ID, started)
 	}
@@ -991,24 +907,18 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo:git-old",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:           model.AppSourceTypeGitHubPublic,
 		RepoURL:        "https://github.com/example/demo",
 		RepoBranch:     "main",
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
-	opOne, err := stateStore.CreateOperation(model.Operation{
+	opOne := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeAPIKey,
@@ -1016,12 +926,11 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 		AppID:           app.ID,
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
-	opTwo, err := stateStore.CreateOperation(model.Operation{
+	opTwo := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		RequestedByType: model.ActorTypeAPIKey,
@@ -1029,8 +938,7 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 		AppID:           app.ID,
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -1077,7 +985,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
-	runningApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-running", "", model.AppSpec{
+	runningApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-running", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-running:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -1088,12 +996,11 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		RepoBranch:     "main",
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	runningSpec := runningApp.Spec
 	runningSource := *runningApp.Source
-	runningOp, err := stateStore.CreateOperation(model.Operation{
+	runningOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		AppID:           runningApp.ID,
@@ -1101,15 +1008,14 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		DesiredSource:   &runningSource,
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "test-key",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim running import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected running import operation to be claimed")
 	}
 
-	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-pending", "", model.AppSpec{
+	pendingApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-pending", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-pending:git-old",
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -1120,12 +1026,11 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		RepoBranch:     "main",
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
 	pendingSpec := pendingApp.Spec
 	pendingSource := *pendingApp.Source
-	pendingOp, err := stateStore.CreateOperation(model.Operation{
+	pendingOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
 		AppID:           pendingApp.ID,
@@ -1133,20 +1038,12 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		DesiredSource:   &pendingSource,
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "test-key",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	client := &fakeBuilderJobClient{
-		jobs: []kubeJobInfo{
-			activeBuilderJob("build-running", runningOp.ID),
-			activeBuilderJob("build-pending", pendingOp.ID),
-			activeBuilderJob("build-orphan", ""),
-		},
+		jobs: []kubeJobInfo{activeBuilderJob("build-running", runningOp.ID), activeBuilderJob("build-pending", pendingOp.ID), activeBuilderJob("build-orphan", "")},
 	}
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(io.Discard, "", 0),
-	}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 
 	mustNoErr(t, svc.cleanupZombieBuildJobsWithClient(context.Background(), client))
 
@@ -1209,8 +1106,7 @@ func waitForDrain(t *testing.T, done <-chan error, label string) {
 func assertOperationStatus(t *testing.T, stateStore *store.Store, operationID string, want string) {
 	t.Helper()
 
-	op, err := stateStore.GetOperation(operationID)
-	mustNoErr(t, err)
+	op := testkit.Must(stateStore.GetOperation(operationID))(t)
 	testkit.Requiref(t, op.Status == want, "expected operation %s status %q, got %q", operationID, want, op.Status)
 }
 
@@ -1219,8 +1115,7 @@ func waitForOperationStatus(t *testing.T, stateStore *store.Store, operationID s
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		op, err := stateStore.GetOperation(operationID)
-		mustNoErr(t, err)
+		op := testkit.Must(stateStore.GetOperation(operationID))(t)
 		if op.Status == want {
 			return
 		}

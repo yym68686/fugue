@@ -134,23 +134,13 @@ func coldProducerPolicy(t *testing.T, f servingFixture) {
 	s := f.s
 	var token int64
 	mustNoErr(t, s.db.QueryRow(`SELECT token FROM fugue_platform_input_local_pins WHERE pin_key='fixture/producer/source'`).Scan(&token))
-	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "fixture/producer/source", Digest: f.coldDigest, ExpectedToken: token, Release: true, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "fixture/producer/source", Digest: f.coldDigest, ExpectedToken: token, Release: true, Apply: true})))
 	// Test-only physical cold state. The original bytes and full archive were
 	// produced and verified by real writers; no forged pins or archive receipts.
-	if _, err := s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, f.coldDigest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_manifests SET storage_location='legacy' WHERE content_hash=$1`, f.coldDigest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := routeCompilerInputArchive(t.Context(), s.db, f.coldObjects, "sha256:"+strings.Repeat("b", 64), f.coldDigest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, f.coldDigest)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_manifests SET storage_location='legacy' WHERE content_hash=$1`, f.coldDigest)))
+	testkit.NoErr(t, testkit.Err(routeCompilerInputArchive(t.Context(), s.db, f.coldObjects, "sha256:"+strings.Repeat("b", 64), f.coldDigest)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 }
 
 func TestProducerPreparationPostgresColdAllOriginalWorkflows(t *testing.T) {
@@ -180,8 +170,7 @@ func TestProducerPreparationPostgresColdAllOriginalWorkflows(t *testing.T) {
 			f.coldObjects.failGet = true
 			confirmed, err := RunPublicationInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
 			testkit.Require(t, !(err != nil || !confirmed.Prepared || confirmed.PublicationActivated || publicationInputCounts(t, s) != before), "producer fresh confirmation", confirmed, err)
-			db, err := openPostgresDatabase(s.databaseURL)
-			mustNoErr(t, err)
+			db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -199,20 +188,14 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 				plan, err := f.s.planPublicationInputPreparation(t.Context(), c, "sha256:"+strings.Repeat("b", 64))
 				mustNoErr(t, err)
 				if phase != "before-get" {
-					if _, err := restorePublicationInputs(t.Context(), f.s.db, plan.Ticket, plan.VerificationKey, f.coldObjects); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(restorePublicationInputs(t.Context(), f.s.db, plan.Ticket, plan.VerificationKey, f.coldObjects)))
 				}
 				if phase == "after-confirm" {
-					if _, err := f.s.confirmPublicationInputPreparation(t.Context(), plan.Ticket); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(f.s.confirmPublicationInputPreparation(t.Context(), plan.Ticket)))
 				}
 				if change == "policy" {
 					lane := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindPolicySnapshot, f.authority.ScopeKey, "shadow")
-					if _, err := f.s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true,version=version+1 WHERE lane_key=$1`, lane); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(f.s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true,version=version+1 WHERE lane_key=$1`, lane)))
 				} else {
 					lane := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 					absent := false
@@ -220,9 +203,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 						absent = absent || v.Table == "fugue_platform_release_lanes" && v.Key == lane && v.Xmin == "0" && v.CTID == "(0,0)"
 					}
 					testkit.Require(t, absent, "missing target lane was not bound")
-					if _, err := f.s.db.Exec(`INSERT INTO fugue_platform_release_lanes(lane_key,artifact_kind,scope_key,release_channel,frozen,updated_at) VALUES($1,$2,'global','shadow',true,now())`, lane, model.PlatformArtifactKindReleaseSet); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(f.s.db.Exec(`INSERT INTO fugue_platform_release_lanes(lane_key,artifact_kind,scope_key,release_channel,frozen,updated_at) VALUES($1,$2,'global','shadow',true,now())`, lane, model.PlatformArtifactKindReleaseSet)))
 				}
 				before := publicationInputCounts(t, f.s)
 				if phase == "before-get" {

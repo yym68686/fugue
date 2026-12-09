@@ -27,22 +27,13 @@ func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 	}); err != ErrNotFound {
 		t.Fatalf("cross-tenant project must be rejected, got %v", err)
 	}
-	if _, err := s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{
-		TenantID: owner.ID, ProjectID: project.ID, Name: "missing-proof", EdgeID: "missing-proof",
-		Transport: model.StaticEdgeTransportMTLS,
-	}); err == nil {
-		t.Fatal("missing observation digest was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{TenantID: owner.ID, ProjectID: project.ID, Name: "missing-proof", EdgeID: "missing-proof", Transport: model.StaticEdgeTransportMTLS})), "missing observation digest was accepted")
 	created, err := s.CreateStaticEdgeRegistration(registration)
 	mustNoErr(t, err)
 	if _, err := s.CreateStaticEdgeRegistration(registration); err != ErrConflict {
 		t.Fatalf("duplicate edge identity must conflict, got %v", err)
 	}
-	for _, filter := range []StaticEdgeRegistrationFilter{
-		{TenantID: other.ID, PlatformAdmin: true},
-		{TenantID: other.ID},
-		{TenantID: owner.ID, ProjectID: otherProject.ID, PlatformAdmin: true},
-	} {
+	for _, filter := range []StaticEdgeRegistrationFilter{{TenantID: other.ID, PlatformAdmin: true}, {TenantID: other.ID}, {TenantID: owner.ID, ProjectID: otherProject.ID, PlatformAdmin: true}} {
 		listed, err := s.ListStaticEdgeRegistrations(filter)
 		testkit.Requiref(t, !(err != nil || listed == nil || len(listed) != 0), "filtered list must be an empty array: filter=%+v registrations=%+v err=%v", filter, listed, err)
 	}

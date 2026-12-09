@@ -47,11 +47,7 @@ func TestPendingPathsCachesOnlyVerifiedLineageAndReturnsIndependentSlices(t *tes
 	second, err := discovery.Pending(parent, after, load, verify)
 	testkit.Requiref(t, !(err != nil || !slices.Equal(second.External, []string{host}) || loads != 1 || verifications != 1), "cached paths = %+v, lookup calls = %d, integrity checks = %d, error = %v", second, loads, verifications, err)
 	parent.ContentHash = "replacement-full"
-	if _, err := discovery.Pending(parent, after, load, func(model.PlatformArtifact) error { return errors.New("invalid signature") }); err == nil {
-		t.Fatal("a new parent reused the old validated hint")
-	}
+	testkit.WantErr(t, testkit.Err(discovery.Pending(parent, after, load, func(model.PlatformArtifact) error { return errors.New("invalid signature") })), "a new parent reused the old validated hint")
 	parent.Metadata["intent_digest"] = "wrong-digest"
-	if _, err := discovery.Pending(parent, after, load, verify); err == nil {
-		t.Fatal("a lineage mismatch was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(discovery.Pending(parent, after, load, verify)), "a lineage mismatch was accepted")
 }

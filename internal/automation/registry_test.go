@@ -28,17 +28,13 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "compiled policy has invalid timestamps: %+v", policy)
 		testkit.Requiref(t, len(policy.Rules) == 1, "compiled policy %q must contain one compatibility rule", policy.ID)
 		rule := policy.Rules[0]
-		if rule.Safety.ActionContractID == "" || rule.Safety.GatePolicyID == "" {
-			t.Fatalf("compiled policy %q lost safety references", policy.ID)
-		}
+		testkit.Requiref(t, !(rule.Safety.ActionContractID == "" || rule.Safety.GatePolicyID == ""), "compiled policy %q lost safety references", policy.ID)
 		byContract[rule.Safety.ActionContractID] = policy
 	}
 
 	for _, contract := range contracts {
 		policy, ok := byContract[contract.ID]
-		if !ok {
-			t.Fatalf("missing policy for action contract %q", contract.ID)
-		}
+		testkit.Requiref(t, ok, "missing policy for action contract %q", contract.ID)
 		rule := policy.Rules[0]
 		testkit.Requiref(t, rule.Action.Type == contract.ActionType, "contract %q action changed from %q to %q", contract.ID, contract.ActionType, rule.Action.Type)
 		testkit.Requiref(t, rule.Trigger.InvariantID == contract.TriggerInvariant, "contract %q trigger changed from %q to %q", contract.ID, contract.TriggerInvariant, rule.Trigger.InvariantID)
@@ -48,21 +44,11 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 func TestBuildManagedPoliciesUsesIntroductionAsInitialUpdateTime(t *testing.T) {
 	gate := managedGateFixture()
 
-	policies, err := BuildManagedPolicies(
-		[]model.AutomaticActionContract{managedContractFixture()},
-		[]model.GatePolicy{gate},
-	)
+	policies, err := BuildManagedPolicies([]model.AutomaticActionContract{managedContractFixture()}, []model.GatePolicy{gate})
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %d", len(policies))
-	if !policies[0].CreatedAt.Equal(gate.IntroducedAt) ||
-		!policies[0].UpdatedAt.Equal(gate.IntroducedAt) {
-		t.Fatalf(
-			"expected initial timestamps %v, got created=%v updated=%v",
-			gate.IntroducedAt,
-			policies[0].CreatedAt,
-			policies[0].UpdatedAt,
-		)
-	}
+	testkit.Requiref(t, !(!policies[0].CreatedAt.Equal(gate.IntroducedAt) ||
+		!policies[0].UpdatedAt.Equal(gate.IntroducedAt)), "expected initial timestamps %v, got created=%v updated=%v", gate.IntroducedAt, policies[0].CreatedAt, policies[0].UpdatedAt)
 }
 
 func TestBuildManagedPoliciesReturnsDetachedCollections(t *testing.T) {
@@ -71,10 +57,7 @@ func TestBuildManagedPoliciesReturnsDetachedCollections(t *testing.T) {
 	contract.Metadata = map[string]string{"executor": "domain"}
 	gate := managedGateFixture()
 
-	policies, err := BuildManagedPolicies(
-		[]model.AutomaticActionContract{contract},
-		[]model.GatePolicy{gate},
-	)
+	policies, err := BuildManagedPolicies([]model.AutomaticActionContract{contract}, []model.GatePolicy{gate})
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	contract.RequiredEvidence[0] = "mutated"
 	contract.Metadata["executor"] = "mutated"
@@ -97,11 +80,7 @@ func TestBuildManagedPoliciesFailsClosedForInvalidRegistry(t *testing.T) {
 			gates:     []model.GatePolicy{managedGateFixture()},
 			want:      "duplicate action contract",
 		},
-		{
-			name:      "missing gate",
-			contracts: []model.AutomaticActionContract{managedContractFixture()},
-			want:      "unknown gate policy",
-		},
+		{name: "missing gate", contracts: []model.AutomaticActionContract{managedContractFixture()}, want: "unknown gate policy"},
 		{
 			name:      "duplicate gate",
 			contracts: []model.AutomaticActionContract{managedContractFixture()},

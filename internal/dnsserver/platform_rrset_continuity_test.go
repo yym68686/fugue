@@ -45,8 +45,7 @@ func TestDNSForwardPermutationExecutesSuccessorWithoutRebindingOrBorrowingRecove
 	var next dnsServingPayload
 	mustNoErr(t, json.Unmarshal(after, &next))
 	next.Queries[0].Records[0].AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
-	state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: bridge.candidate}, next, "route", "dns-a", "edge-group-a", facts, now)
-	mustNoErr(t, err)
+	state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: bridge.candidate}, next, "route", "dns-a", "edge-group-a", facts, now))(t)
 	old.transition.state = state
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(old.payload.Plan.Records[0].Hostname), dns.TypeA)
@@ -62,8 +61,7 @@ func assertDNSForwardOrderAnswer(t *testing.T, old *dnsServingState, bridge *dns
 	testkit.Require(t, hosts[host], "signed successor blocked despite unchanged address authority")
 	build := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
-		state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", observations, now)
-		mustNoErr(t, err)
+		state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", observations, now))(t)
 		return state
 	}
 	old.transition = &dnsRecordTransition{state: build(facts), hosts: hosts}

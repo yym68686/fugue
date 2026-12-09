@@ -22,8 +22,7 @@ func cpuPolicyFixture(t *testing.T) (declarativerelease.PlanRelease, declarative
 func TestIndependentCPUPolicySurvivesCodeForwardAndRollback(t *testing.T) {
 	release, rendered, config := cpuPolicyFixture(t)
 	original := append([]byte(nil), rendered.LKG...)
-	result, err := bindPostgresCPUPolicyBytes(release, rendered, config)
-	testkit.NoErr(t, err)
+	result := testkit.Must(bindPostgresCPUPolicyBytes(release, rendered, config))(t)
 	testkit.Require(t, bytes.Equal(original, rendered.LKG), "modified caller's immutable LKG bytes")
 	var policy map[string]any
 	testkit.NoErr(t, json.Unmarshal(config, &policy))
@@ -69,9 +68,7 @@ func TestIndependentCPUPolicyRejectsAmbiguousOrUnreviewedBinding(t *testing.T) {
 			case "duplicate gate":
 				rendered.LKG = bytes.Replace(rendered.LKG, []byte(`"name":"OTHER_GATE"`), []byte(`"name":"FUGUE_MANAGED_POSTGRES_IN_PLACE_CPU_LIMIT_UPSCALE_ENABLED"`), 1)
 			}
-			if _, err := bindPostgresCPUPolicyBytes(release, rendered, config); err == nil {
-				t.Fatal("unsafe configuration binding accepted")
-			}
+			testkit.WantErr(t, testkit.Err(bindPostgresCPUPolicyBytes(release, rendered, config)), "unsafe configuration binding accepted")
 		})
 	}
 }

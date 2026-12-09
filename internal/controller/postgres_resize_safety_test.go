@@ -18,15 +18,9 @@ func resizeObservationFixture() managedPostgresResizeObservation {
 			Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"},
 			Limits:   map[string]string{"cpu": "500m", "memory": "1Gi"},
 		},
-		ResizePolicy: []kubeResizePolicy{
-			{ResourceName: "cpu", RestartPolicy: "NotRequired"},
-			{ResourceName: "memory", RestartPolicy: "NotRequired"},
-		},
+		ResizePolicy: []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "NotRequired"}, {ResourceName: "memory", RestartPolicy: "NotRequired"}},
 	}
-	observation.Containers = []kubeResizeContainerSpec{{
-		Name:      managedPostgresMainContainerName,
-		Resources: cloneKubeResourceRequirements(observation.DesiredResources),
-	}}
+	observation.Containers = []kubeResizeContainerSpec{{Name: managedPostgresMainContainerName, Resources: cloneKubeResourceRequirements(observation.DesiredResources)}}
 	return observation
 }
 
@@ -34,16 +28,9 @@ func TestAssessManagedPostgresResizeBlocksDownscaleBelowInitContainerFloor(t *te
 	observation := resizeObservationFixture()
 	observation.DesiredResources.Requests["cpu"] = "500m"
 	observation.Containers[0].Resources.Requests["cpu"] = "500m"
-	observation.InitContainers = []kubeResizeContainerSpec{{
-		Name: "bootstrap-controller",
-		Resources: kubeResourceRequirements{Requests: map[string]string{
-			"cpu": "500m", "memory": "512Mi",
-		}},
-	}}
+	observation.InitContainers = []kubeResizeContainerSpec{{Name: "bootstrap-controller", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "500m", "memory": "512Mi"}}}}
 
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "100m"},
-	}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "100m"}}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateBlocked || assessment.Reason != "ineffective_request_downscale"), "expected ineffective downscale to be blocked, got %+v", assessment)
 }
 
@@ -51,45 +38,27 @@ func TestAssessManagedPostgresResizeAllowsDownscaleThatReleasesEffectiveRequest(
 	observation := resizeObservationFixture()
 	observation.DesiredResources.Requests["cpu"] = "500m"
 	observation.Containers[0].Resources.Requests["cpu"] = "500m"
-	observation.InitContainers = []kubeResizeContainerSpec{{
-		Name: "bootstrap-controller",
-		Resources: kubeResourceRequirements{Requests: map[string]string{
-			"cpu": "100m", "memory": "512Mi",
-		}},
-	}}
+	observation.InitContainers = []kubeResizeContainerSpec{{Name: "bootstrap-controller", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi"}}}}
 
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m"},
-	}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
 	testkit.Requiref(t, assessment.State == managedPostgresResizeStateReady, "expected effective downscale to pass, got %+v", assessment)
 }
 
 func TestManagedPostgresEffectivePodRequestsMatchesRestartableInitSemantics(t *testing.T) {
 	always := "Always"
 	observation := resizeObservationFixture()
-	observation.Containers = append(observation.Containers, kubeResizeContainerSpec{
-		Name: "metrics",
-		Resources: kubeResourceRequirements{Requests: map[string]string{
-			"cpu": "50m", "memory": "64Mi",
-		}},
-	})
+	observation.Containers = append(observation.Containers, kubeResizeContainerSpec{Name: "metrics", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "50m", "memory": "64Mi"}}})
 	observation.InitContainers = []kubeResizeContainerSpec{
 		{
 			Name: "sidecar-init", RestartPolicy: &always,
 			Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "25m", "memory": "32Mi"}},
 		},
-		{
-			Name:      "bootstrap",
-			Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}},
-		},
+		{Name: "bootstrap", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}}},
 	}
 
-	requests, err := managedPostgresEffectivePodRequests(observation, observation.DesiredResources)
-	mustNoErr(t, err)
+	requests := testkit.Must(managedPostgresEffectivePodRequests(observation, observation.DesiredResources))(t)
 	cpu := requests["cpu"]
-	if got := cpu.MilliValue(); got != 325 {
-		t.Fatalf("expected restartable init CPU accumulation of 325m, got %dm", got)
-	}
+	testkit.Equal(t, cpu.MilliValue(), 325, "expected restartable init CPU accumulation of 325m, got")
 	memory := requests["memory"]
 	if got := memory.Value(); got != 800*1024*1024 {
 		t.Fatalf("expected restartable init memory accumulation of 800Mi, got %d", got)
@@ -99,94 +68,69 @@ func TestManagedPostgresEffectivePodRequestsMatchesRestartableInitSemantics(t *t
 func TestAssessManagedPostgresResizeBlocksPodLevelRequestDownscale(t *testing.T) {
 	observation := resizeObservationFixture()
 	observation.PodResources = &kubeResourceRequirements{Requests: map[string]string{"cpu": "200m"}}
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "75m"},
-	}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "75m"}}, managedPostgresResizeSafetyOptions{AllowRequestDownscale: true})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateBlocked || assessment.Reason != "pod_level_request_floor"), "expected Pod-level request floor to block downscale, got %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeAllowsRequestOnlyUpscale(t *testing.T) {
 	observation := resizeObservationFixture()
 	baseline := observation.RestartCount
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m", "memory": "640Mi"},
-	}, managedPostgresResizeSafetyOptions{BaselineRestartCount: &baseline})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m", "memory": "640Mi"}}, managedPostgresResizeSafetyOptions{BaselineRestartCount: &baseline})
 	testkit.Requiref(t, assessment.State == managedPostgresResizeStateReady, "expected safe request upscale, got %+v", assessment)
 	testkit.Requiref(t, !(len(assessment.IncreaseResources) != 2 || len(assessment.DecreaseResources) != 0), "unexpected resize direction: %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeBlocksRequestDownscaleByDefault(t *testing.T) {
 	observation := resizeObservationFixture()
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "75m"},
-	}, managedPostgresResizeSafetyOptions{})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "75m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateBlocked || assessment.Reason != "request_downscale_disabled"), "expected request downscale to be blocked, got %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeBlocksLimitChangeUntilEnabled(t *testing.T) {
 	observation := resizeObservationFixture()
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Limits: map[string]string{"cpu": "800m"},
-	}, managedPostgresResizeSafetyOptions{})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Limits: map[string]string{"cpu": "800m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateBlocked || assessment.Reason != "limit_resize_disabled"), "expected limit change to be blocked, got %+v", assessment)
-	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Limits: map[string]string{"cpu": "800m"},
-	}, managedPostgresResizeSafetyOptions{AllowLimitChanges: true})
+	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{Limits: map[string]string{"cpu": "800m"}}, managedPostgresResizeSafetyOptions{AllowLimitChanges: true})
 	testkit.Requiref(t, assessment.State == managedPostgresResizeStateReady, "expected explicitly enabled limit change, got %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeRejectsRestartAndPendingStates(t *testing.T) {
 	observation := resizeObservationFixture()
 	baseline := observation.RestartCount - 1
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m"},
-	}, managedPostgresResizeSafetyOptions{BaselineRestartCount: &baseline})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}, managedPostgresResizeSafetyOptions{BaselineRestartCount: &baseline})
 	testkit.Requiref(t, assessment.Reason == "restart_detected", "expected restart guard, got %+v", assessment)
 
 	observation = resizeObservationFixture()
-	observation.Conditions = []managedPostgresResizeCondition{{
-		Type: "PodResizePending", Status: "True", Reason: "Deferred", Message: "waiting for node capacity",
-	}}
-	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m"},
-	}, managedPostgresResizeSafetyOptions{})
+	observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: "Deferred", Message: "waiting for node capacity"}}
+	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateDeferred || assessment.Reason != "kubernetes_resize_deferred"), "expected pending resize state, got %+v", assessment)
 
-	observation.Conditions = []managedPostgresResizeCondition{{
-		Type: "PodResizePending", Status: "True", Reason: "Infeasible", Message: "requested memory exceeds node capacity",
-	}}
-	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m"},
-	}, managedPostgresResizeSafetyOptions{})
+	observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: "Infeasible", Message: "requested memory exceeds node capacity"}}
+	assessment = assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateInfeasible || assessment.Reason != "kubernetes_resize_infeasible"), "expected infeasible resize state, got %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeRejectsRestartRequiredPolicy(t *testing.T) {
 	observation := resizeObservationFixture()
 	observation.ResizePolicy = []kubeResizePolicy{{ResourceName: "cpu", RestartPolicy: "RestartContainer"}}
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "150m"},
-	}, managedPostgresResizeSafetyOptions{})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateBlocked || assessment.Reason != "restart_policy"), "expected restart policy guard, got %+v", assessment)
 }
 
 func TestAssessManagedPostgresResizeReportsNoop(t *testing.T) {
 	observation := resizeObservationFixture()
-	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "100m"},
-	}, managedPostgresResizeSafetyOptions{})
+	assessment := assessManagedPostgresResize(observation, kubeResourceRequirements{Requests: map[string]string{"cpu": "100m"}}, managedPostgresResizeSafetyOptions{})
 	testkit.Requiref(t, !(assessment.State != managedPostgresResizeStateNoop || assessment.Reason != "already_current"), "expected no-op resize, got %+v", assessment)
 }
 
 func TestMergePodResizeResourcesPreservesUnownedDimensions(t *testing.T) {
-	merged, err := mergePodResizeResources(
+	merged := testkit.Must(mergePodResizeResources(
 		kubeResourceRequirements{
 			Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"},
 			Limits:   map[string]string{"cpu": "500m", "memory": "1Gi"},
 		},
 		kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}},
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(merged.Requests["cpu"] != "150m" || merged.Requests["memory"] != "512Mi" || merged.Requests["ephemeral-storage"] != "2Gi"), "unowned request dimensions were not preserved: %+v", merged)
 	testkit.Requiref(t, !(merged.Limits["cpu"] != "500m" || merged.Limits["memory"] != "1Gi"), "unowned limits were not preserved: %+v", merged)
 }

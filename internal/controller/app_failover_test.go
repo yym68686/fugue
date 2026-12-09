@@ -14,12 +14,7 @@ func TestDecorateManagedAppObjectsWithFenceEpochUpdatesServiceAndDeploymentSelec
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
 	}
 	objects := runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
 	decorateManagedAppObjectsWithFenceEpoch(objects, app, "7")

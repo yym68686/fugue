@@ -96,8 +96,7 @@ func TestAppDatabaseLocalizeWaitReportsFinalOperation(t *testing.T) {
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture", "--json", "app", "db", "localize", "application", "--storage-size", "10Gi"}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "fixture", "--json", "app", "db", "localize", "application", "--storage-size", "10Gi"}, &stdout, &stderr))
 	var result struct {
 		Operation model.Operation `json:"operation"`
 		App       model.App       `json:"app"`
@@ -130,7 +129,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"-o", "json",
@@ -140,8 +139,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		"--storage-size", "5Gi",
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351"), "expected localize target runtime/node, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected localize storage target, got %+v", gotBody)
@@ -188,15 +186,14 @@ func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"service", "migrate-storage", "main-db",
 		"--storage-size", "5Gi",
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_a" || gotBody["storage_class_name"] != "fugue-postgres-rwo" || gotBody["storage_size"] != "5Gi"), "expected current runtime storage migration body, got %+v", gotBody)
 }

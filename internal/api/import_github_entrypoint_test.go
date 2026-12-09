@@ -50,14 +50,11 @@ services:
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	testkit.Requiref(t, !(len(response.Apps) != 2 || len(response.Operations) != 2), "expected full topology, apps=%d ops=%d", len(response.Apps), len(response.Operations))
-	table, err := s.GetProjectRouteTable(response.Apps[0].ProjectID)
-	mustNoErr(t, err)
-	bindings, err := projectrouting.CompileBindings(table, response.Apps)
-	mustNoErr(t, err)
+	table := testkit.Must(s.GetProjectRouteTable(response.Apps[0].ProjectID))(t)
+	bindings := testkit.Must(projectrouting.CompileBindings(table, response.Apps))(t)
 	testkit.Requiref(t, !(len(bindings) != 1 || bindings[0].Hostname == ""), "missing generated entrypoint: %+v", bindings)
 	for _, queued := range response.Operations {
-		op, err := s.GetOperation(queued.ID)
-		mustNoErr(t, err)
+		op := testkit.Must(s.GetOperation(queued.ID))(t)
 		testkit.Requiref(t, !(op.DesiredSource.ComposeService == "api" && (op.DesiredSpec.Env["PASSKEY_RP_ID"] != bindings[0].Hostname || op.DesiredSpec.Env["APP_PUBLIC_URL"] != "https://"+bindings[0].Hostname)), "route table and application origin diverge")
 	}
 }

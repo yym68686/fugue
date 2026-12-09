@@ -42,12 +42,8 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	server.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	now := time.Now().UTC()
 	node := model.EdgeNode{ID: "edge-node", EdgeGroupID: "edge-group-a", LastHeartbeatAt: &now, LastSeenAt: &now, Healthy: true, Status: model.EdgeHealthHealthy}
-	if _, _, err := state.CreateEdgeNodeToken(node); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-node", EdgeGroupID: "edge-group-a", Zone: "example.test", Healthy: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(node)))
+	testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-node", EdgeGroupID: "edge-group-a", Zone: "example.test", Healthy: true})))
 	// Advance shadow's independent fence counter before this ReleaseSet.
 	seedResponse := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, map[string]any{"intent": map[string]any{"generation": "seed-intent", "scope": "global", "routes": []any{map[string]any{"hostname": "seed.example.test", "upstream_url": "http://origin:8080", "enabled": true}}}, "policy": map[string]any{"generation": "seed-policy", "scope": "global"}})
 	if seedResponse.Code != 201 {
@@ -78,9 +74,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	shadow := release("shadow")
 	partial, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: compiled.RouteArtifact.ArtifactKind, ScopeKey: "global", Scope: compiled.RouteArtifact.Scope, Generation: compiled.RouteArtifact.Generation, Revision: 1, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{node}}})
 	mustNoErr(t, err)
-	if _, err = state.CreatePlatformExpectedConsumerSet(partial); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(partial)))
 	if gate := server.validateReleaseSetConvergence(context.Background(), compiled.ReleaseArtifact); gate.Pass || !strings.Contains(gate.Message, "missing") {
 		t.Fatal("partial member expectations passed", gate)
 	}
@@ -98,9 +92,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	}
 	// A legacy heartbeat can claim all status strings yet has no verified
 	// identity and must not count as positive release evidence.
-	if _, err := state.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: partial.Consumers[0].ConsumerID, Component: partial.Consumers[0].Component, NodeID: partial.Consumers[0].NodeID, ArtifactKind: partial.ArtifactKind, ScopeKey: partial.ScopeKey, ReleaseSetID: partial.ReleaseSetID, ExpectedConsumerSetID: partial.ID, FencingToken: shadow.FencingToken, GenerationSequence: compiled.RouteArtifact.GenerationSequence, DesiredGeneration: partial.ExpectedGeneration, ActualGeneration: partial.ExpectedGeneration, LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed", ProtocolVersion: "v1", SchemaVersion: "v1"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: partial.Consumers[0].ConsumerID, Component: partial.Consumers[0].Component, NodeID: partial.Consumers[0].NodeID, ArtifactKind: partial.ArtifactKind, ScopeKey: partial.ScopeKey, ReleaseSetID: partial.ReleaseSetID, ExpectedConsumerSetID: partial.ID, FencingToken: shadow.FencingToken, GenerationSequence: compiled.RouteArtifact.GenerationSequence, DesiredGeneration: partial.ExpectedGeneration, ActualGeneration: partial.ExpectedGeneration, LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed", ProtocolVersion: "v1", SchemaVersion: "v1"})))
 	consumers, err := state.ListPlatformConsumers(partial.ArtifactKind, partial.ScopeKey)
 	mustNoErr(t, err)
 	if status := platformcontrol.EvaluateConsumerConvergence(partial, consumers, time.Now(), server.platformConvergenceBinding(partial)); status.Pass || status.RequiredPassing != 0 {
@@ -132,8 +124,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 			mustNoErr(t, err)
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			mustNoErr(t, err)
-			token, err := platformcontrol.IssuePlatformComponentIdentity(identityKeyring, claims, at, time.Minute)
-			mustNoErr(t, err)
+			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeyring, claims, at, time.Minute))(t)
 			// Wrong authority must not consume the durable sequence cursor.
 			for _, field := range []string{"fence", "sequence"} {
 				bad := h
@@ -185,9 +176,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	// Topology changes get new immutable revisions in the same release.
 	second := node
 	second.ID = "edge-new"
-	if _, _, err := state.CreateEdgeNodeToken(second); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(second)))
 	changed := prepare(gray)
 	if gate := server.validateReleaseSetConvergence(context.Background(), compiled.ReleaseArtifact); gate.Pass {
 		t.Fatal("old cohort authorized a new required node")

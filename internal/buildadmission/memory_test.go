@@ -29,9 +29,7 @@ func (m memoryCheckpoints) Update(_ context.Context, key string, update func([]b
 func TestBuildMemoryHistoryExpiresAndRemainsBounded(t *testing.T) {
 	now := time.Now().UTC()
 	profile := strings.Repeat("b", 64)
-	raw, err := json.Marshal(buildMemoryLedger{Version: 1, Profiles: map[string][]buildMemorySample{
-		profile: {{"expired", 1 << 30, now.Add(-31 * 24 * time.Hour)}},
-	}})
+	raw, err := json.Marshal(buildMemoryLedger{Version: 1, Profiles: map[string][]buildMemorySample{profile: {{"expired", 1 << 30, now.Add(-31 * 24 * time.Hour)}}}})
 	testkit.NoErr(t, err)
 	ledger, err := decodeBuildMemoryLedger(raw, now)
 	testkit.Require(t, !(err != nil || len(ledger.Profiles) != 0), "expired history learned", ledger, err)
@@ -48,7 +46,5 @@ func TestBuildMemoryHistoryExpiresAndRemainsBounded(t *testing.T) {
 	}
 	ledger, err = decodeBuildMemoryLedger(db[memoryLedgerKey(app)], time.Now().UTC())
 	testkit.Require(t, !(err != nil || len(ledger.Profiles[profile]) != buildMemorySampleLimit), "unbounded samples", ledger, err)
-	if _, err := decodeBuildMemoryLedger([]byte("corrupt"), now); err == nil {
-		t.Fatal("corrupt history accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeBuildMemoryLedger([]byte("corrupt"), now)), "corrupt history accepted")
 }

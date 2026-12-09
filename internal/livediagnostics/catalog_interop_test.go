@@ -32,13 +32,11 @@ print(json.dumps({'envelope':{'key_id':kid,'payload':base64.b64encode(payload).d
 		Keys     map[string]string `json:"keys"`
 	}
 	testkit.NoErr(t, json.Unmarshal(out, &fixture))
-	catalog, err := VerifyCatalog(fixture.Envelope, fixture.Keys)
-	testkit.NoErr(t, err)
+	catalog := testkit.Must(VerifyCatalog(fixture.Envelope, fixture.Keys))(t)
 	testkit.Requiref(t, !(len(catalog.Probes) != 1 || catalog.Probes[0].ID != "sample-test"), "unexpected verified catalog %+v", catalog)
 }
 func TestEnvironmentCatalogMatchesRunnerProtocol(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/environments/production/diagnostics/catalog.json")
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/environments/production/diagnostics/catalog.json"))(t)
 	var envelope struct {
 		Catalog json.RawMessage `json:"catalog"`
 	}

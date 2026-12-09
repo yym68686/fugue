@@ -62,25 +62,17 @@ func TestProbeReusesAuthenticatedConnectionButNeverProofOrNonce(t *testing.T) {
 		proof, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)
 		testkit.Require(t, !(err != nil || !proof.ValidUntil.Equal(expires) || proof.CheckedAt.IsZero()), "fresh nonce-bound proof failed", proof, err)
 	}
-	if _, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool); err == nil {
-		t.Fatal("reused connection accepted a replayed nonce")
-	}
+	testkit.WantErr(t, testkit.Err(probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)), "reused connection accepted a replayed nonce")
 	// Model time crossing the certificate's validity window without closing
 	// the authenticated connection. A warm connection cannot extend TLS trust.
 	originalNotBefore, originalNotAfter := peer.NotBefore, peer.NotAfter
 	defer func() { peer.NotBefore, peer.NotAfter = originalNotBefore, originalNotAfter }()
 	peer.NotAfter = time.Now().Add(-time.Second)
-	if _, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool); err == nil {
-		t.Fatal("pooled connection outlived its certificate")
-	}
+	testkit.WantErr(t, testkit.Err(probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)), "pooled connection outlived its certificate")
 	peer.NotAfter = time.Now().Add(time.Hour)
 	peer.NotBefore = time.Now().Add(time.Minute)
-	if _, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool); err == nil {
-		t.Fatal("pooled connection bypassed certificate not-before")
-	}
-	if connections.Load() != 1 || requests.Load() != 5 {
-		t.Fatal("connection was not reused or request/proof was cached", connections.Load(), requests.Load())
-	}
+	testkit.WantErr(t, testkit.Err(probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)), "pooled connection bypassed certificate not-before")
+	testkit.Require(t, !(connections.Load() != 1 || requests.Load() != 5), "connection was not reused or request/proof was cached", connections.Load(), requests.Load())
 	seen := map[string]bool{}
 	for i := 0; i < 5; i++ {
 		nonce := <-nonces
@@ -202,10 +194,8 @@ func TestFanoutObserverRetiresActualIdleSockets(t *testing.T) {
 				tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
 					return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
 				}
-				req, err := http.NewRequest(http.MethodHead, "http://"+host+"/", nil)
-				testkit.NoErr(t, err)
-				resp, err := (&http.Client{Transport: tr, Timeout: 2 * time.Second}).Do(req)
-				testkit.NoErr(t, err)
+				req := testkit.Must(http.NewRequest(http.MethodHead, "http://"+host+"/", nil))(t)
+				resp := testkit.Must((&http.Client{Transport: tr, Timeout: 2 * time.Second}).Do(req))(t)
 				resp.Body.Close()
 				testkit.Require(t, resp.StatusCode == 204, resp.StatusCode)
 			}
@@ -213,9 +203,7 @@ func TestFanoutObserverRetiresActualIdleSockets(t *testing.T) {
 			for opened.Load()-closed.Load() != int32(tc.want) && time.Now().Before(until) {
 				time.Sleep(5 * time.Millisecond)
 			}
-			if opened.Load() != 64 || opened.Load()-closed.Load() != int32(tc.want) {
-				t.Fatalf("requests=64, opened=%d, closed=%d, want %d retained", opened.Load(), closed.Load(), tc.want)
-			}
+			testkit.Requiref(t, !(opened.Load() != 64 || opened.Load()-closed.Load() != int32(tc.want)), "requests=64, opened=%d, closed=%d, want %d retained", opened.Load(), closed.Load(), tc.want)
 			t.Logf("64 independent names, 64 completed requests, retained sockets=%d", opened.Load()-closed.Load())
 		})
 	}
@@ -266,8 +254,7 @@ func TestProbePoolBoundsConnectionAffinityAcrossBackendHandoff(t *testing.T) {
 						return (&net.Dialer{}).DialContext(ctx, network, target.Load().(string))
 					}
 				}
-				proof, err := probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool)
-				testkit.NoErr(t, err)
+				proof := testkit.Must(probeWithPool(context.Background(), "example.com", "/", "8.8.8.8", "", time.Second, pool))(t)
 				return proof
 			}
 			if proof := observe(); proof.Version != "previous" {

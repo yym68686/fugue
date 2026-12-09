@@ -22,14 +22,12 @@ func clientReportFixture(t *testing.T, server *Server) model.EdgeClientProbeRepo
 	now, seed := time.Now().UTC().Add(-30*time.Second), strings.Repeat("ab", 32)
 	report := model.EdgeClientProbeReport{Schema: "fugue.client-probe-report/v1", Plan: model.EdgeClientProbePlan{Schema: "fugue.client-probe-plan/v1", RoundID: "round-a", ObserverLabel: "authenticated-test-observer"}}
 	for _, edge := range []string{"edge-a", "edge-b"} {
-		permit, err := clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: clientProbeObserver(model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: "bootstrap-admin"}), Hostname: "app.example.test", Path: "/", TrafficClass: "streaming",
-			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, server.clientProbeKeys())
-		mustNoErr(t, err)
+		permit := testkit.Must(clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: clientProbeObserver(model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: "bootstrap-admin"}), Hostname: "app.example.test", Path: "/", TrafficClass: "streaming",
+			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, server.clientProbeKeys()))(t)
 		rtt := 50.0
 		client := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt,
 			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
-		attestation, err := clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: client.ObservedAt, ClientNetwork: client}, server.clientProbeKeys())
-		mustNoErr(t, err)
+		attestation := testkit.Must(clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: client.ObservedAt, ClientNetwork: client}, server.clientProbeKeys()))(t)
 		report.Plan.Permits = append(report.Plan.Permits, permit)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: now.Add(time.Second), CompletedAt: now.Add(4 * time.Second), BytesReceived: clientmeasurement.BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: 2, Attestation: &attestation})
 	}
@@ -92,17 +90,13 @@ func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *t
 	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 	receipt, err := edgequality.Capture(snapshot)
 	mustNoErr(t, err)
-	if _, err := edgequality.Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgequality.Replay(receipt)))
 	changed := snapshot
 	changed.Observations = changed.Observations[:1]
 	testkit.Require(t, validateBoundPhysicalQualitySnapshot(changed, evidence) != nil, "publication omitted a complete client attempt")
 	changed = snapshot
 	changed.ClientProbeReports = nil
-	if _, err := edgequality.Capture(changed); err == nil {
-		t.Fatal("derived client metrics trusted without original signed report")
-	}
+	testkit.WantErr(t, testkit.Err(edgequality.Capture(changed)), "derived client metrics trusted without original signed report")
 	report.Outcomes[0].Failure, report.Outcomes[0].BytesReceived, report.Outcomes[0].BodySeconds, report.Outcomes[0].BodySHA256, report.Outcomes[0].Attestation = "connect", 0, 0, "", nil
 	snapshot.ClientProbeReports = []model.EdgeClientProbeReport{report}
 	observations, err = edgequality.ClientProbeObservations(snapshot)

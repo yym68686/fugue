@@ -9,9 +9,7 @@ import (
 )
 
 func TestNodeWorkerDrainCompletionMustMatchExactGrant(t *testing.T) {
-	grant := edgegroupfront.WorkerDrainGrant{
-		Serving: edgegroupfront.ActivationState{Generation: 913}, Deadline: time.Unix(10000, 0),
-	}
+	grant := edgegroupfront.WorkerDrainGrant{Serving: edgegroupfront.ActivationState{Generation: 913}, Deadline: time.Unix(10000, 0)}
 	valid := strings.Join([]string{
 		"# TYPE fugue_edge_front_worker_drain_capability gauge",
 		"fugue_edge_front_worker_drain_capability 1",

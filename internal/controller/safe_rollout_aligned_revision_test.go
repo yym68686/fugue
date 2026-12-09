@@ -18,34 +18,24 @@ import (
 func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRelease, *drainWorkloadFixture, map[string]any, *int) {
 	t.Helper()
 	s, app, old, f := newDrainWorkloadFixture(t)
-	app, err := s.Store.GetApp(app.ID)
-	mustNoErr(t, err)
-	op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	mustNoErr(t, err)
+	app = testkit.Must(s.Store.GetApp(app.ID))(t)
+	op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
 	if _, ok, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !ok {
 		t.Fatal("claim aligned source operation", err)
 	}
-	r, err := s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID,
+	r := testkit.Must(s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID,
 		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID,
-		ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName})
-	mustNoErr(t, err)
+		ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName}))(t)
 	b := *old.RevisionWorkload
 	b.BoundAt, b.RuntimeID, b.ImageRef, b.OperationID = time.Time{}, app.Spec.RuntimeID, app.Spec.Image, op.ID
-	r, err = s.Store.BindAppReleaseWorkload(context.Background(), r, b)
-	mustNoErr(t, err)
-	if _, err := s.Store.CompleteManagedOperation(op.ID, "", "source release completed"); err != nil {
-		t.Fatal(err)
-	}
+	r = testkit.Must(s.Store.BindAppReleaseWorkload(context.Background(), r, b))(t)
+	testkit.NoErr(t, testkit.Err(s.Store.CompleteManagedOperation(op.ID, "", "source release completed")))
 	app, _ = s.Store.GetApp(app.ID)
 	r, _ = s.Store.GetAppRelease(app.TenantID, true, r.ID)
 	r.Role, r.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
 	r.DeploymentName, r.ServiceName = runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
-	r, err = s.Store.UpdateAppRelease(r)
-	mustNoErr(t, err)
-	if _, err := s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID,
-		Mode: model.AppTrafficModeSingle, StableReleaseID: r.ID, StableWeight: 100}); err != nil {
-		t.Fatal(err)
-	}
+	r = testkit.Must(s.Store.UpdateAppRelease(r))(t)
+	testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: r.ID, StableWeight: 100})))
 	objectMapField(f.deployment, "metadata")["labels"].(map[string]any)[runtime.FugueLabelAppReleaseID] = r.ID
 	mapSlice(nestedObjectValue(f.deployment, "spec", "template", "spec", "containers"))[0]["image"] = app.Spec.Image
 	canonical := map[string]any{
@@ -73,15 +63,11 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 		switch {
 		case req.Method == http.MethodPatch:
 			*patches++
-			if !strings.HasSuffix(req.URL.Path, "/deployments/"+b.DeploymentName) {
-				t.Errorf("changed the serving workload: %s", req.URL.Path)
-			}
+			testkit.Checkf(t, strings.HasSuffix(req.URL.Path, "/deployments/"+b.DeploymentName), "changed the serving workload: %s", req.URL.Path)
 			var patch map[string]any
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			metadata := objectMapField(patch, "metadata")
-			if metadata["uid"] != b.DeploymentUID || metadata["resourceVersion"] != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0) {
-				t.Errorf("missing identity/version/zero precondition: %+v", patch)
-			}
+			testkit.Checkf(t, !(metadata["uid"] != b.DeploymentUID || metadata["resourceVersion"] != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0)), "missing identity/version/zero precondition: %+v", patch)
 			if f.conflictDelete {
 				http.Error(w, "resourceVersion conflict", http.StatusConflict)
 			} else {
@@ -98,9 +84,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 				"spec": map[string]any{"selector": map[string]any{runtime.FugueLabelAppWorkload: r.DeploymentName}}})
 			return true
 		case strings.HasSuffix(req.URL.Path, "/endpointslices"):
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"endpoints": []map[string]any{
-				{"addresses": []string{"192.0.2.1"}, "conditions": map[string]any{"ready": true}},
-			}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"endpoints": []map[string]any{{"addresses": []string{"192.0.2.1"}, "conditions": map[string]any{"ready": true}}}}}})
 			return true
 		}
 		return false
@@ -143,9 +127,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 			case "original_uid":
 				objectMapField(f.deployment, "metadata")["uid"] = "replacement-original"
 			case "active_operation":
-				if _, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})))
 			case "retention":
 				future := time.Now().Add(time.Hour)
 				release.RetentionUntil = &future
@@ -188,8 +170,7 @@ func TestAlignedRevisionIsQueuedAndQuiescedByBackgroundSweep(t *testing.T) {
 	s, app, release, _, _, patches := newAlignedRevisionFixture(t)
 	targets, err := s.Store.ListAppReleaseRetirementTargets(context.Background())
 	testkit.Require(t, !(err != nil || len(targets) != 1 || targets[0].AppID != app.ID), "aligned revision omitted by background discovery", targets, err)
-	projection, err := s.Store.AppReleaseRetirement(app.TenantID, app.ID).List(context.Background())
-	mustNoErr(t, err)
+	projection := testkit.Must(s.Store.AppReleaseRetirement(app.TenantID, app.ID).List(context.Background()))(t)
 	queued := false
 	for _, item := range projection {
 		queued = queued || item.ID == release.ID && retirement.HasAlignedRevision(item)
@@ -205,13 +186,9 @@ func TestQuiescedAlignedRevisionCanLaterBeRetired(t *testing.T) {
 	client, _ := s.kubeClient()
 	release.Role, release.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
 	release.DeploymentName, release.ServiceName = release.RevisionWorkload.DeploymentName, release.RevisionWorkload.ServiceName
-	if _, err := s.captureUnstartedReleaseWorkload(context.Background(), client, app, release); err == nil {
-		t.Fatal("unmarked running revision accepted as quiesced")
-	}
+	testkit.WantErr(t, testkit.Err(s.captureUnstartedReleaseWorkload(context.Background(), client, app, release)), "unmarked running revision accepted as quiesced")
 	objectMapField(f.deployment, "metadata")["annotations"].(map[string]any)[alignedRevisionQuiescedAnnotation] = release.ID
-	if _, err := s.captureUnstartedReleaseWorkload(context.Background(), client, app, release); err == nil {
-		t.Fatal("marker allowed nonzero replicas")
-	}
+	testkit.WantErr(t, testkit.Err(s.captureUnstartedReleaseWorkload(context.Background(), client, app, release)), "marker allowed nonzero replicas")
 	objectMapField(f.deployment, "spec")["replicas"] = 0
 	f.deployment["status"] = map[string]any{"observedGeneration": 1, "replicas": 0, "updatedReplicas": 0, "readyReplicas": 0, "availableReplicas": 0}
 	f.pods = f.pods[2:]
@@ -222,7 +199,5 @@ func TestQuiescedAlignedRevisionCanLaterBeRetired(t *testing.T) {
 	after, err := s.recaptureReleaseDrainWorkload(context.Background(), client, app, release, before)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "zero workload could not be reverified", err)
 	delete(objectMapField(f.deployment, "metadata")["annotations"].(map[string]any), alignedRevisionQuiescedAnnotation)
-	if _, err := s.recaptureReleaseDrainWorkload(context.Background(), client, app, release, before); err == nil {
-		t.Fatal("quiescence identity change ignored")
-	}
+	testkit.WantErr(t, testkit.Err(s.recaptureReleaseDrainWorkload(context.Background(), client, app, release, before)), "quiescence identity change ignored")
 }

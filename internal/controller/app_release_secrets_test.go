@@ -109,9 +109,8 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusCreating, model.AppReleaseStatusReady, model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
 			st, app, _, _ := newSafeRolloutTestState(t)
-			release, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
-				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)})
-			mustNoErr(t, err)
+			release := testkit.Must(st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
+				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
 			name := runtime.RuntimeAppResourceNameWithOptions(app, runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)})
 			// Include each Kubernetes Secret reference form, including old file
 			// chunks and SSH configuration which are absent from today's App.
@@ -138,9 +137,7 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 			}
 			// Explicit retirement releases the Deployment, but a terminating Pod
 			// still owns its dependencies until Kubernetes finishes collecting it.
-			if _, err := retireFixtureRelease(t.Context(), st, release); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), st, release)))
 			cluster.pods = []map[string]any{{"metadata": map[string]any{"deletionTimestamp": "2026-01-01T00:00:00Z"}, "spec": spec}}
 			if err := prune(); err != nil || len(cluster.deleted) != 1 {
 				t.Fatalf("pruned terminating Pod dependencies: %v %v", err, cluster.deleted)

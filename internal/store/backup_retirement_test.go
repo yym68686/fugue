@@ -47,24 +47,20 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	mustNoErr(t, err)
 	create := func(status, source, suffix string, age time.Duration) model.BackupArtifact {
 		t.Helper()
-		run, err := s.CreateBackupRun(model.BackupRun{PolicyID: p.ID, Target: target, BackendID: backend.ID, Status: status, CreatedAt: now.Add(-age)})
-		mustNoErr(t, err)
+		run := testkit.Must(s.CreateBackupRun(model.BackupRun{PolicyID: p.ID, Target: target, BackendID: backend.ID, Status: status, CreatedAt: now.Add(-age)}))(t)
 		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Target: target, Metadata: map[string]string{
 			"volume_name": volume, "snapshot_name": "snapshot-" + suffix,
 			"longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default",
 			"backup_target_url": "s3://fixture-bucket@auto", "longhorn_backup_url": "s3://fixture-bucket@auto?backup=backup-" + suffix + "&volume=" + volume,
 			"reconciliation_source": source,
 		}}
-		a, err := s.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, PolicyID: p.ID, Target: target, BackendID: backend.ID, Kind: m.Kind, Protected: source != "", Manifest: m, CreatedAt: now.Add(-age)})
-		mustNoErr(t, err)
+		a := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, PolicyID: p.ID, Target: target, BackendID: backend.ID, Kind: m.Kind, Protected: source != "", Manifest: m, CreatedAt: now.Add(-age)}))(t)
 		return a
 	}
 	old := create(model.BackupRunStatusFailed, "completed-engine-reconciliation", "old", 30*24*time.Hour)
 	replacement := create(model.BackupRunStatusSucceeded, "", "new", 12*time.Hour)
 	restoring := create(model.BackupRunStatusCanceled, "completed-longhorn-orphan-manifest", "restore", 30*24*time.Hour)
-	if _, err := s.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: restoring.ID, Target: target, Status: model.BackupRestoreStatusSucceeded}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: restoring.ID, Target: target, Status: model.BackupRestoreStatusSucceeded})))
 	req := model.RecoveredBackupRetirementRequest{ReplacementArtifactID: replacement.ID, Reason: "verified replacement"}
 	if blocked, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin); err != nil || len(blocked.Blockers) != 1 || blocked.Confirmation != "" {
 		t.Fatalf("fewer than three retained points must block: %+v, %v", blocked, err)
@@ -101,9 +97,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 		t.Fatalf("duplicate reference must block: %+v, %v", got, err)
 	}
 	// Any alias (including a logically deleted one) is conservatively excluded.
-	if _, err := s.db.Exec("DELETE FROM fugue_backup_artifacts WHERE id=$1", alias.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec("DELETE FROM fugue_backup_artifacts WHERE id=$1", alias.ID)))
 
 	req.Confirmation = preview.Confirmation
 	retired, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
@@ -117,8 +111,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	testkit.Requiref(t, !(err != nil || run.Status != model.BackupRunStatusFailed), "original run changed: %+v, %v", run, err)
 	newer, err := s.GetBackupArtifact(replacement.ID, "", true)
 	testkit.Requiref(t, !(err != nil || newer.Status != model.BackupArtifactStatusActive), "replacement was not preserved: %+v, %v", newer, err)
-	events, err := s.ListAuditEvents("", true, 20)
-	mustNoErr(t, err)
+	events := testkit.Must(s.ListAuditEvents("", true, 20))(t)
 	var matching int
 	for _, event := range events {
 		if event.TargetID == old.ID && event.Action == recoveredBackupRetirementAction {

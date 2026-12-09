@@ -9,9 +9,7 @@ import (
 )
 
 func TestBuildArgumentsAreSingleComponentImmutablePush(t *testing.T) {
-	release := declarativerelease.PlanRelease{Artifact: declarativerelease.Artifact{
-		Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api",
-	}}
+	release := declarativerelease.PlanRelease{Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api"}}
 	sha := strings.Repeat("a", 40)
 	arguments := buildArguments(release, sha, "/tmp/metadata.json")
 	got := strings.Join(arguments, " ")
@@ -45,9 +43,7 @@ func TestImmutableTagPreflightIsAbsentOrFullyVerified(t *testing.T) {
 		strings.Replace(verified, "registry_manifest_config_and_layer_get", "registry_manifest_config_get", 1),
 		strings.Replace(verified, `"layer_get_probe_count":3`, `"layer_get_probe_count":0`, 1),
 	} {
-		if _, err := decodeTagPreflight([]byte(invalid), image); err == nil {
-			t.Fatalf("invalid tag receipt was accepted: %s", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err(decodeTagPreflight([]byte(invalid), image)), "invalid tag receipt was accepted: %s", invalid)
 	}
 }
 
@@ -55,13 +51,7 @@ func TestBuildMetadataRequiresCanonicalDigest(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("b", 64)
 	got, err := topDigestFromBuildMetadata([]byte(`{"containerimage.digest":"` + digest + `"}`))
 	testkit.Requiref(t, !(err != nil || got != digest), "parse build metadata: got=%q err=%v", got, err)
-	for _, invalid := range []string{
-		`{}`,
-		`{"containerimage.digest":"sha256:short"}`,
-		`{"containerimage.digest":"sha256:` + strings.Repeat("B", 64) + `"}`,
-	} {
-		if _, err := topDigestFromBuildMetadata([]byte(invalid)); err == nil {
-			t.Fatalf("invalid build metadata was accepted: %s", invalid)
-		}
+	for _, invalid := range []string{`{}`, `{"containerimage.digest":"sha256:short"}`, `{"containerimage.digest":"sha256:` + strings.Repeat("B", 64) + `"}`} {
+		testkit.WantErrf(t, testkit.Err(topDigestFromBuildMetadata([]byte(invalid))), "invalid build metadata was accepted: %s", invalid)
 	}
 }

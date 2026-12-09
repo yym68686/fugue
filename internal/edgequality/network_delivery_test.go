@@ -21,9 +21,7 @@ func TestDeliveryV4ChoosesSustainedFasterDownlinkInSameClientCohort(t *testing.T
 	}
 	receipt, err := Capture(snapshot)
 	testkit.Require(t, !(err != nil || receipt.Result.Hypothesis != "switch" || receipt.Result.ProposedEdgeID != "edge-b"), receipt.Result, err)
-	if _, err := Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(receipt)))
 	for index := range snapshot.Observations {
 		if snapshot.Observations[index].EdgeID == "edge-b" {
 			snapshot.Observations[index].ClientCohort = "tcp_peer:198.51.100.0/24"

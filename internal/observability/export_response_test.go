@@ -48,9 +48,7 @@ func TestExportersReuseConnectionAfterEmptyChunkedSuccess(t *testing.T) {
 			client := server.Client()
 			client.Timeout = time.Second
 			var reused []bool
-			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{
-				GotConn: func(info httptrace.GotConnInfo) { reused = append(reused, info.Reused) },
-			})
+			ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = append(reused, info.Reused) }})
 			export := responseTestExporter(name, client, server.URL)
 			for i := range 2 {
 				mustNoErr(t, export(ctx, i))

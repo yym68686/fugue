@@ -121,9 +121,7 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 			case "Service":
 				s := item["spec"].(map[string]any)
 				ports := s["ports"].([]any)
-				if s["type"] != "ClusterIP" || s["externalIPs"] != nil || s["loadBalancerIP"] != nil || !reflect.DeepEqual(s["selector"], selector) {
-					t.Fatal("candidate owns public or foreign Service transport")
-				}
+				testkit.Require(t, !(s["type"] != "ClusterIP" || s["externalIPs"] != nil || s["loadBalancerIP"] != nil || !reflect.DeepEqual(s["selector"], selector)), "candidate owns public or foreign Service transport")
 				for _, raw := range ports {
 					testkit.Require(t, raw.(map[string]any)["nodePort"] == nil, "candidate owns node port")
 				}
@@ -131,15 +129,11 @@ func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 			case "NetworkPolicy":
 				s := item["spec"].(map[string]any)
 				ingress := s["ingress"].([]any)
-				if len(ingress) != 1 {
-					t.Fatal("unbounded candidate ingress")
-				}
+				testkit.Require(t, len(ingress) == 1, "unbounded candidate ingress")
 				i := ingress[0].(map[string]any)
 				ports := i["ports"].([]any)
 				from := i["from"].([]any)
-				if len(ports) != 1+len(validationPorts) || len(from) != 1 {
-					t.Fatal("candidate exposes undeclared transport")
-				}
+				testkit.Require(t, !(len(ports) != 1+len(validationPorts) || len(from) != 1), "candidate exposes undeclared transport")
 				seenPorts := map[string]bool{}
 				for _, raw := range ports {
 					port := raw.(map[string]any)

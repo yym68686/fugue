@@ -24,7 +24,5 @@ func TestPreferencesRoundtripPermissionsAndInvalidSettings(t *testing.T) {
 	p.Version = 99
 	testkit.Require(t, p.Validate() != nil, "future version silently accepted")
 	os.WriteFile(path, []byte("version=1\nunknown_key=true\n"), 0600)
-	if _, err := LoadPreferences(path); err == nil {
-		t.Fatal("unknown option accepted")
-	}
+	testkit.WantErr(t, testkit.Err(LoadPreferences(path)), "unknown option accepted")
 }

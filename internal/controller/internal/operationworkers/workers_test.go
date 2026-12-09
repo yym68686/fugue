@@ -49,9 +49,7 @@ func TestShutdownJoinsAnOperationClaimedWhileCancellationArrives(t *testing.T) {
 			return model.Operation{ID: "fixture-operation"}, true, nil
 		},
 		Handle: func(ctx context.Context, op model.Operation) error {
-			if op.ID != "fixture-operation" || !errors.Is(ctx.Err(), context.Canceled) {
-				t.Errorf("claimed operation lost its canceled epoch: %q %v", op.ID, ctx.Err())
-			}
+			testkit.Checkf(t, !(op.ID != "fixture-operation" || !errors.Is(ctx.Err(), context.Canceled)), "claimed operation lost its canceled epoch: %q %v", op.ID, ctx.Err())
 			close(processing)
 			<-finishOperation
 			return ctx.Err()

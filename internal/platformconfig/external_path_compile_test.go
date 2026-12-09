@@ -48,8 +48,7 @@ func externalFourRouteEditWithThirdEndpoint(t *testing.T, extra bool) (HostedAdd
 	r.Intent.TLS = []TLSIntent{{Hostname: h, TenantID: d.TenantID, AppID: d.AppID, DomainRef: "test-cert", Policy: "automatic"}}
 	r.RuntimeSnapshot.TLSDomains = []TLSDomainObservation{{Ref: "test-cert", Hostname: h, TenantID: d.TenantID, AppID: d.AppID, Status: "verified", VerifiedAt: &now}}
 	r.RuntimeSnapshot.Origins = []OriginObservation{{Ref: root.OriginRef, ObservedAt: now, Status: "active", RuntimeID: root.RuntimeID}}
-	prior, err := Compile(r)
-	mustNoErr(t, err)
+	prior := testkit.Must(Compile(r))(t)
 	decode := func(a model.PlatformArtifact, out any) {
 		t.Helper()
 		b, e := json.Marshal(a.Content)
@@ -176,18 +175,13 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		fresh := edit
 		fresh.Intent.Routes = slices.Clone(fresh.Intent.Routes)
 		fresh.Intent.Routes[0].DeploymentGeneration = "current-origin"
-		staged, err := stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts)
-		mustNoErr(t, err)
+		staged := testkit.Must(stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts))(t)
 		testkit.Require(t, !(len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" ||
 			staged.Intent.Routes[0].DeploymentGeneration != "current-origin" || len(staged.Intent.DNS[0].Route.Bindings) != 0 ||
 			len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4), "external baseline replaced live origin or retained a pending binding")
-		if _, err := Compile(staged); err != nil {
-			t.Fatal("ordinary baseline cannot compile", err)
-		}
+		testkit.NoErr(t, testkit.Err(Compile(staged)), "ordinary baseline cannot compile")
 		fresh.Intent.Routes[0].AppID = "different-owner"
-		if _, err := stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts); err == nil {
-			t.Fatal("ordinary baseline revived a previous path with no current owner binding")
-		}
+		testkit.WantErr(t, testkit.Err(stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts)), "ordinary baseline revived a previous path with no current owner binding")
 	})
 	ps, err := BuildHostedScopeProposals(src, stage, captured)
 	testkit.Require(t, !(err != nil || len(ps) != 1), "could not build proposal", err)

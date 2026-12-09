@@ -16,10 +16,7 @@ func TestProductionPhysicalPrewarmOwnsOnlyBoundedPrivateJob(t *testing.T) {
 	for _, tc := range []struct {
 		component string
 		trustFile string
-	}{
-		{"edge-worker-us-primary-prewarm", "authority-trust-r2.json"},
-		{"edge-worker-de-overlap-prewarm", "authority-trust.json"},
-	} {
+	}{{"edge-worker-us-primary-prewarm", "authority-trust-r2.json"}, {"edge-worker-de-overlap-prewarm", "authority-trust.json"}} {
 		t.Run(tc.component, func(t *testing.T) {
 			assertBoundedProductionPhysicalPrewarm(t, tc.component, tc.trustFile)
 		})
@@ -39,9 +36,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	var roundTripped map[string]any
 	live, err := json.Marshal(j)
 	testkit.Require(t, !(err != nil || json.Unmarshal(live, &roundTripped) != nil || json.Unmarshal(raw, &declared) != nil), "failed Job API round trip", err)
-	if path := ResourceDesiredMismatch(declared.Items[0], roundTripped); path != "" {
-		t.Fatal("Job diverges after Kubernetes serialization at", path)
-	}
+	testkit.Equal(t, ResourceDesiredMismatch(declared.Items[0], roundTripped), "")
 	p := j.Spec.Template.Spec
 	testkit.Require(t, !(j.Kind != "Job" || j.Spec.ActiveDeadlineSeconds == nil || *j.Spec.ActiveDeadlineSeconds > 240 || j.Spec.BackoffLimit == nil || *j.Spec.BackoffLimit != 0 ||
 		j.Spec.Parallelism == nil || *j.Spec.Parallelism != 1 || p.RestartPolicy != "Never" || p.NodeSelector["kubernetes.io/hostname"] == "" ||
@@ -112,9 +107,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	for _, v := range p.Volumes {
 		switch {
 		case v.HostPath != nil:
-			if !mounts[v.Name] || !(strings.HasSuffix(v.HostPath.Path, "/front") || strings.HasSuffix(v.HostPath.Path, "/caddy-data/caddy/certificates")) {
-				t.Fatal("unexpected or writable host mount", v.Name)
-			}
+			testkit.Require(t, !(!mounts[v.Name] || !(strings.HasSuffix(v.HostPath.Path, "/front") || strings.HasSuffix(v.HostPath.Path, "/caddy-data/caddy/certificates"))), "unexpected or writable host mount", v.Name)
 		case v.Secret != nil:
 			if expected, ok := secrets[v.Name]; !ok || !mounts[v.Name] || v.Secret.SecretName != expected {
 				t.Fatal("credential is not bound to the Job's route authority", v.Name)
@@ -125,19 +118,15 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 				t.Fatal("unbounded scratch", v.Name)
 			}
 		case v.ConfigMap != nil:
-			if v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != name+"-worker-tls-"+trust.Generation ||
-				len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt" {
-				t.Fatal("unexpected authority CA projection")
-			}
+			testkit.Require(t, !(v.Name != "authority-ca" || !mounts[v.Name] || v.ConfigMap.Name != name+"-worker-tls-"+trust.Generation ||
+				len(v.ConfigMap.Items) != 1 || v.ConfigMap.Items[0].Key != "ca.crt" || v.ConfigMap.Items[0].Path != "ca.crt"), "unexpected authority CA projection")
 			found := false
 			for _, mount := range c.VolumeMounts {
 				if mount.Name == v.Name && mount.MountPath == caPath && mount.ReadOnly {
 					found = true
 				}
 			}
-			if !found {
-				t.Fatal("authority CA projection is not read-only and exact")
-			}
+			testkit.Require(t, found, "authority CA projection is not read-only and exact")
 		default:
 			t.Fatal("unexpected private Job volume", v.Name)
 		}

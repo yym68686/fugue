@@ -34,8 +34,7 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 	mustNoErr(t, err)
 	readCursors := func() []model.PlatformConsumerInstance {
 		t.Helper()
-		rows, err := s.ListPlatformAuthorityConsumers(req.ArtifactKind, "edge-node-1")
-		mustNoErr(t, err)
+		rows := testkit.Must(s.ListPlatformAuthorityConsumers(req.ArtifactKind, "edge-node-1"))(t)
 		return rows
 	}
 	for _, authority := range []string{"", "cell-a", "cell-b"} {
@@ -59,9 +58,7 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 			forged.ConsumerID, forged.Sequence = other, h.Sequence+100
 			forged.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(forged)
 			mustNoErr(t, err)
-			if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, forged, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err == nil {
-				t.Fatal("cross-authority heartbeat accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, forged, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})), "cross-authority heartbeat accepted")
 		}
 		after, _ := json.Marshal(readCursors())
 		testkit.Require(t, string(before) == string(after), "rejected scope changed durable state")
@@ -77,7 +74,5 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 			break
 		}
 	}
-	if _, err := s.CreatePlatformExpectedConsumerSet(bad); err == nil {
-		t.Fatal("unbound authority persisted")
-	}
+	testkit.WantErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(bad)), "unbound authority persisted")
 }

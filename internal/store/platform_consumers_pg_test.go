@@ -40,8 +40,7 @@ func consumerHeartbeatBusinessTransaction(t *testing.T, s *Store, claims platfor
 func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	issuedAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
@@ -75,7 +74,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).
 		WillReturnRows(platformConsumerRows(t, consumer))
 	mock.ExpectCommit()
-	created, err := s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{
+	created := testkit.Must(s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{
 		ConsumerID:                consumer.ConsumerID,
 		Component:                 consumer.Component,
 		NodeID:                    consumer.NodeID,
@@ -98,15 +97,13 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		LKGGeneration:             consumer.LKGGeneration,
 		ApplyStatus:               consumer.ApplyStatus,
 		ProbeStatus:               consumer.ProbeStatus,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	assertPlatformConsumerEnvelope(t, created, issuedAt)
 
 	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE artifact_kind = \$1 AND scope_key = \$2`).
 		WithArgs(consumer.ArtifactKind, consumer.ScopeKey).
 		WillReturnRows(platformConsumerRows(t, consumer))
-	listed, err := s.ListPlatformConsumers(consumer.ArtifactKind, consumer.ScopeKey)
-	mustNoErr(t, err)
+	listed := testkit.Must(s.ListPlatformConsumers(consumer.ArtifactKind, consumer.ScopeKey))(t)
 	testkit.Requiref(t, len(listed) == 1, "expected one consumer heartbeat, got %+v", listed)
 	assertPlatformConsumerEnvelope(t, listed[0], issuedAt)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -123,8 +120,7 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testing.T, authority string) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 10, 13, 0, 0, 0, time.UTC)
@@ -136,10 +132,7 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 		set.Consumers[0].ConsumerID = claims.ConsumerID()
 	}
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
-	verified, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
-		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
-	)
-	mustNoErr(t, err)
+	verified, _ := testkit.Must2(platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 
 	mock.ExpectBegin()
@@ -157,10 +150,9 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 		WillReturnRows(platformConsumerRows(t, verified))
 	mock.ExpectCommit()
 
-	created, err := consumerHeartbeatBusinessTransaction(t, s,
+	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(!created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence ||
 		created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID), "unexpected trusted postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -169,18 +161,14 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomically(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 11, 6, 45, 0, 0, time.UTC)
 	set := trustedHeartbeatExpectedSet(t, now)
 	claims := trustedHeartbeatClaims(t, now)
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
-	verified, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
-		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
-	)
-	mustNoErr(t, err)
+	verified, _ := testkit.Must2(platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 	chainID := platformConsumerHeartbeatAuditChainID(verified)
 
@@ -210,15 +198,14 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 	mock.ExpectCommit()
 
 	audit := bundleauth.NewKeyring("audit-key", "heartbeat-audit:key", "", "", nil)
-	created, err := consumerHeartbeatBusinessTransaction(t, s,
+	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
 		claims,
 		set.ID,
 		heartbeat,
 		now,
 		platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 		&audit,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(!created.IdentityVerified || created.Sequence != heartbeat.Sequence), "unexpected audited postgres consumer: %+v", created)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -270,9 +257,7 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	set := trustedHeartbeatExpectedSet(t, now)
 	claims := trustedHeartbeatClaims(t, now)
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
-	existing, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
-		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
-	)
+	existing, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
 	mustNoErr(t, err)
 	existing.ID = platformConsumerInstanceID(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey)
 
@@ -309,21 +294,15 @@ func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
 	mock.ExpectRollback()
 
-	_, err = s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{
-		ConsumerID:   "edge-worker:edge-node-1",
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-	})
+	_, err = s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: "edge-worker:edge-node-1", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global"})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "legacy postgres heartbeat must not downgrade verified state, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func platformConsumerRows(t *testing.T, consumer model.PlatformConsumerInstance) *sqlmock.Rows {
 	t.Helper()
-	supportedKindsJSON, err := json.Marshal(consumer.SupportedKinds)
-	mustNoErr(t, err)
-	compatibilityCapabilitiesJSON, err := json.Marshal(consumer.CompatibilityCapabilities)
-	mustNoErr(t, err)
+	supportedKindsJSON := testkit.Must(json.Marshal(consumer.SupportedKinds))(t)
+	compatibilityCapabilitiesJSON := testkit.Must(json.Marshal(consumer.CompatibilityCapabilities))(t)
 	var issuedAt any
 	if consumer.IssuedAt != nil {
 		issuedAt = *consumer.IssuedAt

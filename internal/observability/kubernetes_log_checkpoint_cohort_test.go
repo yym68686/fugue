@@ -144,11 +144,8 @@ func TestDedicatedLogCollectorCannotAcquireIncumbentCheckpoint(t *testing.T) {
 		t.Fatalf("node collector took over legacy incumbent checkpoint: %v", err)
 	}
 	state.Version = 2
-	next, err := predecessor.stageCheckpointState(parent.lease, predecessor.lease.Annotations[logCheckpointPointerAnnotation], state)
-	mustNoErr(t, err)
-	if _, err := parent.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	next := testkit.Must(predecessor.stageCheckpointState(parent.lease, predecessor.lease.Annotations[logCheckpointPointerAnnotation], state))(t)
+	testkit.NoErr(t, testkit.Err(parent.Update(ctx, next, metav1.UpdateOptions{})))
 	rev = parent.revision
 	if _, allowed, err := candidate.acquire(ctx, now); allowed || !errors.Is(err, errLogCheckpointOwnership) || parent.revision != rev {
 		t.Fatalf("node collector took over v2 predecessor checkpoint: %v", err)
@@ -321,18 +318,12 @@ func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
 		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: checkpointPayloadDigest([]byte("seed")),
 	}
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, Cohorts: map[string]logCheckpointCohort{"node": c}}
-	raw, err := json.Marshal(state)
-	mustNoErr(t, err)
-	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
-		t.Fatal("accepted a legacy checkpoint with a cohort authority")
-	}
+	raw := testkit.Must(json.Marshal(state))(t)
+	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "accepted a legacy checkpoint with a cohort authority")
 	state.Version = 2
 	state.Receiver = &c
-	raw, err = json.Marshal(state)
-	mustNoErr(t, err)
-	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
-		t.Fatal("accepted a receiver that could also act as an incumbent")
-	}
+	raw = testkit.Must(json.Marshal(state))(t)
+	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "accepted a receiver that could also act as an incumbent")
 }
 
 func TestDelegatedNodeDoesNotEnterPredecessorLogInventory(t *testing.T) {

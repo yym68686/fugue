@@ -28,9 +28,7 @@ func TestLastValidPolicyRetainsOldOrderWithoutHistoryAndWithoutRenewingTime(t *t
 		raw, _ := json.Marshal(receipt)
 		var restarted Receipt
 		testkit.Require(t, json.Unmarshal(raw, &restarted) == nil, "restart decode failed")
-		if _, err := Replay(restarted); err != nil {
-			t.Fatal("restart replay changed", err)
-		}
+		testkit.NoErr(t, testkit.Err(Replay(restarted)), "restart replay changed")
 		snapshot.PreviousSelection = selection
 	}
 	snapshot.Candidates[1].ServingBlockedReason = "dns_admission_suspended"

@@ -51,9 +51,7 @@ func TestProjectCustomDomainDNSRejectsOwnerAndTargetConflicts(t *testing.T) {
 	for _, i := range r.Issues {
 		codes[i.Code] = true
 	}
-	if !codes["dns_custom_domain_target_conflict"] || !codes["dns_custom_domain_owner_mismatch"] {
-		t.Fatalf("issues=%+v", r.Issues)
-	}
+	testkit.Requiref(t, !(!codes["dns_custom_domain_target_conflict"] || !codes["dns_custom_domain_owner_mismatch"]), "issues=%+v", r.Issues)
 }
 
 func TestProjectCustomDomainDNSReportsMissingRoutesAndInvalidTargets(t *testing.T) {
@@ -66,9 +64,7 @@ func TestProjectCustomDomainDNSReportsMissingRoutesAndInvalidTargets(t *testing.
 	for _, i := range r.Issues {
 		codes[i.Code] = true
 	}
-	if !codes["dns_custom_domain_route_missing"] || !codes["dns_custom_domain_target_invalid"] {
-		t.Fatalf("issues=%+v", r.Issues)
-	}
+	testkit.Requiref(t, !(!codes["dns_custom_domain_route_missing"] || !codes["dns_custom_domain_target_invalid"]), "issues=%+v", r.Issues)
 }
 
 func TestPlatformOwnedApexDoesNotReplaceDefaultCustomTargetSource(t *testing.T) {

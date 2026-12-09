@@ -15,15 +15,10 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 	consumerTenantID := "tenant_consumer"
 	ownerTenantID := "tenant_owner"
 
-	offer, err := normalizeRuntimePublicOffer(model.RuntimePublicOffer{
-		ReferenceBundle: model.BillingResourceSpec{
-			CPUMilliCores:    2000,
-			MemoryMebibytes:  4096,
-			StorageGibibytes: 20,
-		},
+	offer := testkit.Must(normalizeRuntimePublicOffer(model.RuntimePublicOffer{
+		ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20},
 		ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	publicRuntime := model.Runtime{
 		ID:          "runtime_public",
@@ -33,52 +28,27 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		AccessMode:  model.RuntimeAccessModePublic,
 		PublicOffer: &offer,
 	}
-	managedRuntime := model.Runtime{
-		ID:   model.DefaultManagedRuntimeID,
-		Name: "managed-shared",
-		Type: model.RuntimeTypeManagedShared,
-	}
+	managedRuntime := model.Runtime{ID: model.DefaultManagedRuntimeID, Name: "managed-shared", Type: model.RuntimeTypeManagedShared}
 
-	publicResources := model.ResourceSpec{
-		CPUMilliCores:   250,
-		MemoryMebibytes: 512,
-	}
+	publicResources := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}
 	publicApp := model.App{
-		ID:       "app_public",
-		TenantID: consumerTenantID,
-		Spec: model.AppSpec{
-			Resources: &publicResources,
-			RuntimeID: publicRuntime.ID,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: publicRuntime.ID,
-			CurrentReplicas:  2,
-		},
+		ID:        "app_public",
+		TenantID:  consumerTenantID,
+		Spec:      model.AppSpec{Resources: &publicResources, RuntimeID: publicRuntime.ID},
+		Status:    model.AppStatus{CurrentRuntimeID: publicRuntime.ID, CurrentReplicas: 2},
 		CreatedAt: now,
 	}
 
-	managedResources := model.ResourceSpec{
-		CPUMilliCores:   500,
-		MemoryMebibytes: 1024,
-	}
+	managedResources := model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
 	managedApp := model.App{
-		ID:       "app_managed",
-		TenantID: consumerTenantID,
-		Spec: model.AppSpec{
-			Resources: &managedResources,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: model.DefaultManagedRuntimeID,
-			CurrentReplicas:  1,
-		},
+		ID:        "app_managed",
+		TenantID:  consumerTenantID,
+		Spec:      model.AppSpec{Resources: &managedResources, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:    model.AppStatus{CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1},
 		CreatedAt: now.Add(time.Second),
 	}
 
-	serviceResources := model.ResourceSpec{
-		CPUMilliCores:   100,
-		MemoryMebibytes: 256,
-	}
+	serviceResources := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256}
 	service := model.BackingService{
 		ID:          "svc_postgres",
 		TenantID:    consumerTenantID,
@@ -86,13 +56,8 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		Type:        model.BackingServiceTypePostgres,
 		Provisioner: model.BackingServiceProvisionerManaged,
 		Status:      model.BackingServiceStatusActive,
-		Spec: model.BackingServiceSpec{
-			Postgres: &model.AppPostgresSpec{
-				Resources:   &serviceResources,
-				StorageSize: "2Gi",
-			},
-		},
-		CreatedAt: now,
+		Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Resources: &serviceResources, StorageSize: "2Gi"}},
+		CreatedAt:   now,
 	}
 
 	state := &storeProjection{
@@ -105,12 +70,8 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		},
 	}
 	record := model.TenantBilling{
-		TenantID: consumerTenantID,
-		ManagedCap: model.BillingResourceSpec{
-			CPUMilliCores:    2000,
-			MemoryMebibytes:  4096,
-			StorageGibibytes: 20,
-		},
+		TenantID:          consumerTenantID,
+		ManagedCap:        model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20},
 		PriceBook:         model.DefaultBillingPriceBook(),
 		BalanceMicroCents: 1000 * microCentsPerCent,
 		LastAccruedAt:     now,

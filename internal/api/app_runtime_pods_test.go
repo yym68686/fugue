@@ -17,15 +17,9 @@ import (
 func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	t.Parallel()
 
-	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	selector, containerName, err := runtimeLogTarget(app, "app")
-	mustNoErr(t, err)
+	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 
 	fake := newFakeAppLogsClient()
 	currentPod := fakePod("demo-8c9f6d74f7-abc12", "Running", time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC), containerName)
@@ -64,17 +58,9 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 			},
 			Spec: appsv1.ReplicaSetSpec{
 				Replicas: &oldReplicas,
-				Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{
-						Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}},
-					},
-				},
+				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}}}},
 			},
-			Status: appsv1.ReplicaSetStatus{
-				Replicas:          0,
-				ReadyReplicas:     0,
-				AvailableReplicas: 0,
-			},
+			Status: appsv1.ReplicaSetStatus{Replicas: 0, ReadyReplicas: 0, AvailableReplicas: 0},
 		},
 		{
 			ObjectMeta: metav1.ObjectMeta{
@@ -86,17 +72,9 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 			},
 			Spec: appsv1.ReplicaSetSpec{
 				Replicas: &newReplicas,
-				Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{
-						Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}},
-					},
-				},
+				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}}}},
 			},
-			Status: appsv1.ReplicaSetStatus{
-				Replicas:          1,
-				ReadyReplicas:     1,
-				AvailableReplicas: 1,
-			},
+			Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 		},
 	})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
@@ -117,12 +95,8 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	}
 	containers := response.Groups[0].Pods[0].Containers
 	testkit.Requiref(t, len(containers) == 1, "expected one runtime container, got %+v", containers)
-	if containers[0].Image != "ghcr.io/example/demo:v2" {
-		t.Fatalf("expected runtime pod container image to use spec image, got %q", containers[0].Image)
-	}
-	if containers[0].ImageID != "docker-pullable://ghcr.io/example/demo@sha256:abc123" {
-		t.Fatalf("expected runtime pod container image_id, got %q", containers[0].ImageID)
-	}
+	testkit.Requiref(t, containers[0].Image == "ghcr.io/example/demo:v2", "expected runtime pod container image to use spec image, got %q", containers[0].Image)
+	testkit.Requiref(t, containers[0].ImageID == "docker-pullable://ghcr.io/example/demo@sha256:abc123", "expected runtime pod container image_id, got %q", containers[0].ImageID)
 }
 
 func TestRuntimePodContainerPrefersSpecImageOverStatusDigest(t *testing.T) {
@@ -140,10 +114,6 @@ func TestRuntimePodContainerPrefersSpecImageOverStatusDigest(t *testing.T) {
 
 	containers := logPodContainers(pod)
 	testkit.Requiref(t, len(containers) == 1, "expected one container, got %+v", containers)
-	if containers[0].Image != "registry.pull.example/fugue-apps/demo@sha256:expected" {
-		t.Fatalf("expected spec image for rollout comparison, got %q", containers[0].Image)
-	}
-	if containers[0].ImageID != "docker-pullable://registry.pull.example/fugue-apps/demo@sha256:expected" {
-		t.Fatalf("expected image_id to preserve runtime image id, got %q", containers[0].ImageID)
-	}
+	testkit.Requiref(t, containers[0].Image == "registry.pull.example/fugue-apps/demo@sha256:expected", "expected spec image for rollout comparison, got %q", containers[0].Image)
+	testkit.Requiref(t, containers[0].ImageID == "docker-pullable://registry.pull.example/fugue-apps/demo@sha256:expected", "expected image_id to preserve runtime image id, got %q", containers[0].ImageID)
 }

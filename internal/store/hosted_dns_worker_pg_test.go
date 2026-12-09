@@ -17,11 +17,8 @@ import (
 
 func installHostedDNSWorkerFunctions(t *testing.T, api *Store) {
 	t.Helper()
-	script, err := os.ReadFile("../schemamigrate/hosted_dns_flatten_worker.sql")
-	mustNoErr(t, err)
-	if _, err := api.db.ExecContext(t.Context(), string(script)); err != nil {
-		t.Fatalf("install hosted DNS capability: %v", err)
-	}
+	script := testkit.Must(os.ReadFile("../schemamigrate/hosted_dns_flatten_worker.sql"))(t)
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(t.Context(), string(script))), "install hosted DNS capability")
 }
 
 func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
@@ -33,20 +30,16 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 	mustNoErr(t, err)
 	roleName := "dns_refresh_" + dsn.Path[1:]
 	role := pgx.Identifier{roleName}.Sanitize()
-	if _, err := api.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'")))
 	t.Cleanup(func() {
 		if _, err := api.db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
 			t.Error(err)
 		}
 	})
-	if _, err := api.db.ExecContext(ctx, "GRANT USAGE ON SCHEMA fugue_hosted_dns_maintenance TO "+role+
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "GRANT USAGE ON SCHEMA fugue_hosted_dns_maintenance TO "+role+
 		"; GRANT EXECUTE ON FUNCTION fugue_hosted_dns_maintenance.progress_v1(integer,text), "+
 		"fugue_hosted_dns_maintenance.records_v1(text), "+
-		"fugue_hosted_dns_maintenance.commit_v1(text,text,text,text,timestamptz,timestamptz,jsonb,jsonb,text,text,timestamptz,text,text) TO "+role); err != nil {
-		t.Fatal(err)
-	}
+		"fugue_hosted_dns_maintenance.commit_v1(text,text,text,text,timestamptz,timestamptz,jsonb,jsonb,text,text,timestamptz,text,text) TO "+role)))
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")
 	restricted, err := openPostgresDatabase(dsn.String())
 	mustNoErr(t, err)
@@ -58,9 +51,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		"SELECT id FROM public.fugue_tenants LIMIT 1",
 		"SELECT fugue_hosted_dns_maintenance.public_answers_v1('[]',4)",
 	} {
-		if _, err := restricted.ExecContext(ctx, query); err == nil {
-			t.Fatalf("worker had general database privileges: %q", query)
-		}
+		testkit.WantErrf(t, testkit.Err(restricted.ExecContext(ctx, query)), "worker had general database privileges: %q", query)
 	}
 	for _, raw := range []string{
 		"8.8.8.8", "1.1.1.1", "0.0.0.1", "10.0.1.1", "100.127.0.1", "127.8.9.1", "169.254.169.254",
@@ -75,8 +66,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		if ip.Is6() {
 			family = 6
 		}
-		answer, err := json.Marshal([]string{raw})
-		mustNoErr(t, err)
+		answer := testkit.Must(json.Marshal([]string{raw}))(t)
 		var allowed bool
 		if err := api.db.QueryRowContext(ctx, "SELECT fugue_hosted_dns_maintenance.public_answers_v1($1::jsonb,$2)", string(answer), family).Scan(&allowed); err != nil || allowed != expected {
 			t.Fatalf("SQL address boundary disagrees with resolver for %q: allowed=%t expected=%t err=%v", raw, allowed, expected, err)
@@ -87,9 +77,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"valid.example.net"},
 		Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive,
 	})
-	if _, err := api.db.ExecContext(ctx, `UPDATE fugue_dns_records SET flatten_target='',values_json='[]' WHERE id=$1`, record.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, `UPDATE fugue_dns_records SET flatten_target='',values_json='[]' WHERE id=$1`, record.ID)))
 	worker, err := hosteddns.OpenPostgresWorker(ctx, dsn.String())
 	mustNoErr(t, err)
 	defer worker.Close()
@@ -102,19 +90,15 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 	if err := restricted.QueryRowContext(ctx, "SELECT count(*) FROM fugue_hosted_dns_maintenance.records_v1('')").Scan(&zones); err != nil || zones != 0 {
 		t.Fatalf("standby read production input: %d %v", zones, err)
 	}
-	if _, err := api.db.ExecContext(ctx, "INSERT INTO fugue_meta (key,value) VALUES('hosted-dns-flatten/v1/writer','worker')"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, "INSERT INTO fugue_meta (key,value) VALUES('hosted-dns-flatten/v1/writer','worker')")))
 	for _, unsafe := range []string{"[false]", "[null]", "[\"fd00::1\"]", "[\"169.254.169.254\"]", "[\"2606:4700:4700::1111\"]"} {
 		const attempt = "SELECT fugue_hosted_dns_maintenance.commit_v1(" +
 			"$1,$2,$3,$4,$5,$6,$7::jsonb,'[]','resolved','active',now(),'','')"
-		if _, err := restricted.ExecContext(ctx, attempt, zone.ID, zone.TenantID, zone.ProjectID, record.ID, record.CreatedAt, record.UpdatedAt, unsafe); err == nil {
-			t.Fatalf("worker accepted invalid A answers %s", unsafe)
-		}
+		testkit.WantErrf(t, testkit.Err(restricted.ExecContext(ctx, attempt, zone.ID, zone.TenantID, zone.ProjectID, record.ID, record.CreatedAt, record.UpdatedAt, unsafe)), "worker accepted invalid A answers %s", unsafe)
 	}
 	// Fail the cursor write after the worker computes and writes an answer.
 	// This models a page interrupted before its durable checkpoint.
-	if _, err := api.db.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, `
 CREATE FUNCTION hosted_dns_test_reject_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'fixture rejected hosted DNS checkpoint';
@@ -122,9 +106,7 @@ END $$;
 CREATE TRIGGER hosted_dns_test_reject_checkpoint BEFORE INSERT OR UPDATE ON fugue_meta
 FOR EACH ROW WHEN (NEW.key = 'hosted-dns-flatten/v1/progress')
 EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
-`); err != nil {
-		t.Fatal(err)
-	}
+`)))
 	if more, err := worker.Reconcile(ctx); err == nil || more {
 		t.Fatalf("failed checkpoint unexpectedly committed: more=%t err=%v", more, err)
 	}
@@ -132,9 +114,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 	testkit.Requiref(t, !(err != nil || unchanged.ResolveError != ""), "answer was written without its checkpoint: %+v %v", unchanged, err)
 	progress, err = worker.Progress(ctx)
 	testkit.Requiref(t, !(err != nil || progress.Owner != "worker" || progress.CompletedAt.Valid || progress.Cursor != ""), "failed checkpoint changed progress: %+v %v", progress, err)
-	if _, err := api.db.ExecContext(ctx, `DROP TRIGGER hosted_dns_test_reject_checkpoint ON fugue_meta`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, `DROP TRIGGER hosted_dns_test_reject_checkpoint ON fugue_meta`)))
 	if more, err := worker.Reconcile(ctx); err != nil || !more {
 		t.Fatalf("processed page did not advance the cursor: more=%t err=%v", more, err)
 	}
@@ -148,9 +128,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 	old, err := restricted.Conn(ctx)
 	mustNoErr(t, err)
 	defer old.Close()
-	if _, err := old.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended('hosted-dns-flatten/v1/run',0))`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(old.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended('hosted-dns-flatten/v1/run',0))`)))
 	replacement, err := hosteddns.OpenPostgresWorker(ctx, dsn.String())
 	mustNoErr(t, err)
 	defer replacement.Close()

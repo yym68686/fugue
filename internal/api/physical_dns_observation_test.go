@@ -23,8 +23,7 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 	reads := 0
 	exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
 		now := time.Now().UTC()
-		wire, err := query.Pack()
-		mustNoErr(t, err)
+		wire := testkit.Must(query.Pack())(t)
 		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": now, "max_stale_seconds": 3600,
 			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 			"zone":        "example.test", "record_name": "app.example.test", "exists": true, "query_at": now,
@@ -50,8 +49,7 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 		response.SetReply(query)
 		response.Authoritative = true
 		for _, raw := range receipt.RRSet {
-			record, err := dns.NewRR(raw)
-			mustNoErr(t, err)
+			record := testkit.Must(dns.NewRR(raw))(t)
 			response.Answer = append(response.Answer, record)
 		}
 		return response, 0, nil
@@ -91,9 +89,7 @@ func TestPhysicalDNSProbeRequiresFreshUniquePublicConsumer(t *testing.T) {
 			case "stale":
 				values[0].ObservedAt = now.Add(-3 * time.Minute)
 			}
-			if _, err := physicalDNSObservationAddress(values, consumer.NodeID, now); err == nil {
-				t.Fatal("untrusted observation became a probe destination")
-			}
+			testkit.WantErr(t, testkit.Err(physicalDNSObservationAddress(values, consumer.NodeID, now)), "untrusted observation became a probe destination")
 		})
 	}
 }
@@ -179,9 +175,7 @@ func TestPhysicalDNSProbeRejectsUnreplayableAndUnavailableAnswers(t *testing.T) 
 
 func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *testing.T) {
 	now := time.Now().UTC()
-	consumers := []platformconfig.DNSConsumerObservation{
-		{NodeID: "dns-a", ObservedAt: now, A: []string{"8.8.4.4"}},
-	}
+	consumers := []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", ObservedAt: now, A: []string{"8.8.4.4"}}}
 	jobs := []dynamicQualityJob{
 		{NodeID: "dns-a", Key: "dns-a\x00one.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "one.example.test"}},
 		{NodeID: "dns-a", Key: "dns-a\x00two.example.test", Route: platformconfig.PhysicalQualityRoute{Hostname: "two.example.test"}},
@@ -195,8 +189,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 		if len(hostname) > 0 && hostname[len(hostname)-1] == '.' {
 			hostname = hostname[:len(hostname)-1]
 		}
-		wire, err := query.Pack()
-		mustNoErr(t, err)
+		wire := testkit.Must(query.Pack())(t)
 		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": ts, "max_stale_seconds": 3600,
 			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 			"zone":        "example.test", "record_name": hostname, "exists": true, "query_at": ts,
@@ -222,8 +215,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 		response.SetReply(query)
 		response.Authoritative = true
 		for _, raw := range receipt.RRSet {
-			record, err := dns.NewRR(raw)
-			mustNoErr(t, err)
+			record := testkit.Must(dns.NewRR(raw))(t)
 			response.Answer = append(response.Answer, record)
 		}
 		return response, 0, nil
@@ -246,9 +238,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 		exchange,
 		readNode,
 	)
-	if reads.Load() != 1 {
-		t.Fatalf("expected 1 batched decision journal read for 3 queries, got %d", reads.Load())
-	}
+	testkit.Requiref(t, reads.Load() == 1, "expected 1 batched decision journal read for 3 queries, got %d", reads.Load())
 	for _, job := range jobs {
 		receipt, err, ok := prefetch.lookup(job.Key)
 		testkit.Requiref(t, !(!ok || err != nil || receipt.Hostname != job.Route.Hostname), "expected prefetched receipt for %s, got ok=%v err=%v receipt=%+v", job.Key, ok, err, receipt)

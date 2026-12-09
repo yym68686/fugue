@@ -69,15 +69,11 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 	}
 	newStored, err := state.GetEdgeTLSCertificate(host)
 	testkit.Requiref(t, !(err != nil || newStored.CertificateSHA256 == stored.CertificateSHA256), "renewal did not replace material: %v", err)
-	if _, err := state.PutEdgeTLSCertificate(stored); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.PutEdgeTLSCertificate(stored)))
 	current, err := state.GetEdgeTLSCertificate(host)
 	testkit.Requiref(t, !(err != nil || current.CertificateSHA256 != newStored.CertificateSHA256), "older edge report replaced a newer import: %v", err)
 	metadata := performJSONRequest(t, server, http.MethodGet, path, tlsKey, nil)
-	if metadata.Code != http.StatusOK || strings.Contains(metadata.Body.String(), "PRIVATE KEY") || strings.Contains(metadata.Body.String(), "certificate_pem") {
-		t.Fatalf("metadata leaked certificate material: %d %s", metadata.Code, metadata.Body.String())
-	}
+	testkit.Requiref(t, !(metadata.Code != http.StatusOK || strings.Contains(metadata.Body.String(), "PRIVATE KEY") || strings.Contains(metadata.Body.String(), "certificate_pem")), "metadata leaked certificate material: %d %s", metadata.Code, metadata.Body.String())
 }
 
 func TestAppDomainCertificateImportRejectsUntrustedAndWrongName(t *testing.T) {
@@ -115,23 +111,19 @@ func TestAppDomainCertificateImportRejectsUntrustedAndWrongName(t *testing.T) {
 
 func testCertificateWithNames(t *testing.T, names []string) (string, string, *x509.Certificate) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	mustNoErr(t, err)
+	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	template := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, NotBefore: time.Now().Add(-time.Hour),
 		NotAfter: time.Now().Add(30 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	mustNoErr(t, err)
-	privateDER, err := x509.MarshalECPrivateKey(key)
-	mustNoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key))(t)
+	privateDER := testkit.Must(x509.MarshalECPrivateKey(key))(t)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateDER})), mustParseCertificate(t, der)
 }
 
 func mustParseCertificate(t *testing.T, der []byte) *x509.Certificate {
 	t.Helper()
-	cert, err := x509.ParseCertificate(der)
-	mustNoErr(t, err)
+	cert := testkit.Must(x509.ParseCertificate(der))(t)
 	return cert
 }

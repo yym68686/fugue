@@ -77,18 +77,12 @@ func TestReleaseProjectionRequiresSignedParentAndExactBinding(t *testing.T) {
 			testkit.NoErr(t, err)
 			b := snapshot.TrafficRelease
 			testkit.Require(t, !(b.ReleaseSetDigest != p.ContentHash || b.RouteArtifactDigest != c.ContentHash || b.FencingToken != r.FencingToken || b.CanaryRuleRef != r.CanaryRuleRef), "provenance lost")
-			if _, err := MaterializeSnapshotForGroup(snapshot, "edge-group-test-a"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := MaterializeSnapshotForGroup(snapshot, "edge-group-test-b"); err == nil {
-				t.Fatal("canary escaped group")
-			}
+			testkit.NoErr(t, testkit.Err(MaterializeSnapshotForGroup(snapshot, "edge-group-test-a")))
+			testkit.WantErr(t, testkit.Err(MaterializeSnapshotForGroup(snapshot, "edge-group-test-b")), "canary escaped group")
 			after, _ := json.Marshal([]any{p, c, a, r})
 			testkit.Require(t, string(before) == string(after), "projection changed immutable inputs")
 			snapshot.Routes[0].Hostname = "other.example.test"
-			if _, err := MaterializeSnapshotForGroup(snapshot, "edge-group-test-a"); err == nil {
-				t.Fatal("mutated projection accepted")
-			}
+			testkit.WantErr(t, testkit.Err(MaterializeSnapshotForGroup(snapshot, "edge-group-test-a")), "mutated projection accepted")
 		})
 	}
 }

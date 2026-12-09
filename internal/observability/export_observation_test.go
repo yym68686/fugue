@@ -32,8 +32,7 @@ func (exportObservationTimeout) Temporary() bool { return true }
 
 func exportObservationRows(t *testing.T, p *Pipeline) map[string]exportAttemptSnapshot {
 	t.Helper()
-	value, err := p.DiagnosticExports(t.Context())
-	mustNoErr(t, err)
+	value := testkit.Must(p.DiagnosticExports(t.Context()))(t)
 	snapshot := value.(exportObservationSnapshot)
 	testkit.Require(t, !(snapshot.Schema != "fugue.telemetry-export-observation/v1" || len(snapshot.Exporters) != 5 || snapshot.ObservedAt.IsZero()), "invalid bounded snapshot", snapshot)
 	rows := map[string]exportAttemptSnapshot{}
@@ -124,15 +123,11 @@ func TestExportObservationsPreserveMultiRetryAndSinglePipelineSemantics(t *testi
 				p.exporter = MultiExporter{exporters: []Exporter{good, flaky}}
 			}
 			p.exportBatch([]Event{{Kind: EventKindLog}})
-			if flaky.calls != 2 || (multi && good.calls != 1) || p.Snapshot().Exported != 1 || p.Snapshot().ExportErrors != 0 {
-				t.Fatal("instrumentation changed batch or retry semantics", flaky.calls, good.calls, p.Snapshot())
-			}
+			testkit.Require(t, !(flaky.calls != 2 || (multi && good.calls != 1) || p.Snapshot().Exported != 1 || p.Snapshot().ExportErrors != 0), "instrumentation changed batch or retry semantics", flaky.calls, good.calls, p.Snapshot())
 			rows := exportObservationRows(t, p)
 			row := rows["analytics"]
 			testkit.Require(t, !(row.Started != 2 || row.Completed != 2 || row.AttemptEvents != 2 || row.Retries != 1 || row.Failed != 1 || row.Success != 1), "retry evidence missing", row)
-			if multi && (rows["metrics"].Started != 1 || rows["metrics"].Retries != 0) {
-				t.Fatal("successful exporter was retried", rows["metrics"])
-			}
+			testkit.Require(t, !(multi && (rows["metrics"].Started != 1 || rows["metrics"].Retries != 0)), "successful exporter was retried", rows["metrics"])
 		})
 	}
 }

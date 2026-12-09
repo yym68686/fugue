@@ -40,14 +40,13 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "token", "--json",
 		"service", "postgres", "resize", "main-db",
 		"--cpu-millicores", "250", "--memory-mebibytes", "768",
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	want := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1280}
 	testkit.Requiref(t, request.RuntimeResources == want, "resize request=%+v want=%+v", request.RuntimeResources, want)
 	testkit.Requiref(t, !(strings.Contains(stdout.String(), "service-password-123") || strings.Contains(stdout.String(), "operation-password-456")), "resize JSON leaked a secret: %s", stdout.String())
@@ -91,16 +90,9 @@ func TestRunServicePostgresResizeRejectsIncompleteEnvelopeBeforeHTTP(t *testing.
 		var stdout, stderr bytes.Buffer
 		testkit.Requiref(t, runWithStreams(args, &stdout, &stderr) != nil, "invalid flags unexpectedly succeeded: %v", flags)
 	}
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	mustNoErr(t, err)
-	if _, err := client.ResizeBackingService("svc_pg", model.ResourceSpec{
-		CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200,
-	}); err == nil {
-		t.Fatal("client accepted an incomplete four-field envelope")
-	}
-	if requests.Load() != 0 {
-		t.Fatalf("invalid local envelope made %d HTTP requests", requests.Load())
-	}
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true}))(t)
+	testkit.WantErr(t, testkit.Err(client.ResizeBackingService("svc_pg", model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200})), "client accepted an incomplete four-field envelope")
+	testkit.Requiref(t, requests.Load() == 0, "invalid local envelope made %d HTTP requests", requests.Load())
 }
 
 func TestRunServicePostgresResizeSanitizes409Body(t *testing.T) {
@@ -164,15 +156,12 @@ func TestRunServicePostgresResizeWaitsThroughDeferredAndInfeasibleUntilCompleted
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "resize", "main-db",
 		"--cpu-millicores", "250", "--memory-mebibytes", "768",
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280", "--wait",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
-	if operationReads.Load() != 3 {
-		t.Fatalf("wait returned before terminal status after %d reads", operationReads.Load())
-	}
+	}, &stdout, &stderr))
+	testkit.Requiref(t, operationReads.Load() == 3, "wait returned before terminal status after %d reads", operationReads.Load())
 	var payload struct {
 		Operation model.Operation `json:"operation"`
 		NextStep  string          `json:"next_step"`
@@ -265,9 +254,7 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 
 	var jsonOut, jsonErr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "show", "main-db"}, &jsonOut, &jsonErr))
-	if strings.Contains(jsonOut.String(), "service-password-123") {
-		t.Fatalf("service show leaked password: %s", jsonOut.String())
-	}
+	testkit.Requiref(t, !(strings.Contains(jsonOut.String(), "service-password-123")), "service show leaked password: %s", jsonOut.String())
 	var payload struct {
 		Resources backingServicePostgresResourcesOutput `json:"postgres_resources"`
 	}
@@ -284,9 +271,7 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 		"runtime_resources_status=unknown",
 		"live_resources_status=unknown",
 	} {
-		if !strings.Contains(textOut.String(), line) {
-			t.Fatalf("missing %q in service status:\n%s", line, textOut.String())
-		}
+		testkit.Requiref(t, strings.Contains(textOut.String(), line), "missing %q in service status:\n%s", line, textOut.String())
 	}
 }
 
@@ -308,8 +293,6 @@ func TestResizeBackingServiceSendsExplicitUnlimitedCPULimit(t *testing.T) {
 		_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg"},"operation":{"id":"op_resize","service_id":"svc_pg","type":"database-resize"}}`))
 	}))
 	defer server.Close()
-	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	mustNoErr(t, err)
-	_, err = client.ResizeBackingService("svc_pg", model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048})
-	mustNoErr(t, err)
+	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true}))(t)
+	testkit.NoErr(t, testkit.Err(client.ResizeBackingService("svc_pg", model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048})))
 }

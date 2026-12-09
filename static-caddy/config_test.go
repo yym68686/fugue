@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"github.com/caddyserver/caddy/v2"
 	"golang.org/x/net/http2"
 	"io"
@@ -24,9 +25,7 @@ func TestActualCaddyConfigWithObservedHTTPTransport(t *testing.T) {
 	}))
 	defer backend.Close()
 	reserved, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	addr := reserved.Addr().String()
 	reserved.Close()
 	cfg := map[string]any{"admin": map[string]any{"disabled": true, "config": map[string]any{"persist": false}}, "apps": map[string]any{"http": map[string]any{"servers": map[string]any{"fixture": map[string]any{
@@ -38,9 +37,7 @@ func TestActualCaddyConfigWithObservedHTTPTransport(t *testing.T) {
 	// otherwise outlive Caddy's asynchronous Stop and race TempDir cleanup.
 	cfg["apps"].(map[string]any)["tls"] = map[string]any{"disable_storage_clean": true}
 	raw, e := json.Marshal(cfg)
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	if e = caddy.Load(raw, true); e != nil {
 		t.Fatal(e)
 	}
@@ -51,9 +48,7 @@ func TestActualCaddyConfigWithObservedHTTPTransport(t *testing.T) {
 	defer tr.CloseIdleConnections()
 	client := &http.Client{Transport: tr, Timeout: 5 * time.Second}
 	resp, e := client.Post("http://"+addr, "application/octet-stream", strings.NewReader("config-body"))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.Require(t, e == nil, e)
 	body, e := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if e != nil || string(body) != "config-body" || resp.ProtoMajor != 2 {
@@ -74,7 +69,5 @@ func TestActualCaddyConfigWithObservedHTTPTransport(t *testing.T) {
 			time.Sleep(5 * time.Millisecond)
 		}
 	}
-	if !found {
-		t.Fatal("real Caddy server did not install protocol hook")
-	}
+	testkit.Require(t, found, "real Caddy server did not install protocol hook")
 }

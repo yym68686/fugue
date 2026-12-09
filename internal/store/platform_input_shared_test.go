@@ -24,14 +24,12 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 	for _, raw := range [][]byte{[]byte(`"x"`), []byte(fmt.Sprintf("%q", random[:60000])), []byte(fmt.Sprintf("%q", bytes.Repeat([]byte("repeatable-proof-"), 15000)))} {
 		var refs []sharedRecipeRef
 		var rebuilt []byte
-		if err := sharedBlocks(raw, func(b []byte) error {
+		testkit.NoErr(t, sharedBlocks(raw, func(b []byte) error {
 			testkit.Require(t, len(b) <= sharedBlockMax, "unbounded block")
 			refs = append(refs, sharedRecipeRef{ID: int64(len(refs) + 1), Size: len(b)})
 			rebuilt = append(rebuilt, b...)
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 		testkit.Require(t, bytes.Equal(raw, rebuilt), "chunking changed bytes")
 		recipe, err := encodeSharedRecipe(refs, len(raw))
 		mustNoErr(t, err)
@@ -39,13 +37,9 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 		got, err := decodeSharedRecipe(recipe, len(raw))
 		testkit.Require(t, !(err != nil || len(got) != len(refs)), err)
 		for _, bad := range [][]byte{nil, recipe[:len(recipe)-1], append(append([]byte(nil), recipe...), 0)} {
-			if _, err := decodeSharedRecipe(bad, len(raw)); err == nil {
-				t.Fatal("invalid recipe accepted")
-			}
+			testkit.WantErr(t, testkit.Err(decodeSharedRecipe(bad, len(raw))), "invalid recipe accepted")
 		}
-		if _, err := decodeSharedRecipe(recipe, len(raw)+1); err == nil {
-			t.Fatal("wrong decoded length accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeSharedRecipe(recipe, len(raw)+1)), "wrong decoded length accepted")
 	}
 }
 
@@ -144,9 +138,7 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 				sqlText = `UPDATE fugue_platform_input_shared_packs SET data=set_byte(data,5,(get_byte(data,5)+1)%256),stored_hash=sha256(set_byte(data,5,(get_byte(data,5)+1)%256)) WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_objects WHERE object_hash=$1)`
 			case "missing_object":
 				sqlText = `DELETE FROM fugue_platform_input_shared_refs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_shared_objects WHERE object_hash=$1)`
-				if _, err = tx.Exec(sqlText, key); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(sqlText, key)))
 				sqlText = `DELETE FROM fugue_platform_input_shared_objects WHERE object_hash=$1`
 			case "recipe":
 				sqlText = `UPDATE fugue_platform_input_shared_recipes SET recipe=set_byte(recipe,9,(get_byte(recipe,9)+1)%256) WHERE content_hash=$1 AND ordinal=0`
@@ -161,9 +153,7 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 				sqlText = `UPDATE fugue_platform_input_manifests SET size_bytes=size_bytes-1 WHERE content_hash=$1`
 				args = []any{digest}
 			}
-			if _, err = tx.Exec(sqlText, args...); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(tx.Exec(sqlText, args...)))
 			m, err := readInputManifest(t.Context(), tx, digest)
 			if err == nil {
 				var r *sharedInputReader
@@ -190,9 +180,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 	snapshot := sharedSnapshot(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
-	if _, err := s.GetPlatformCompilerInputDNSSelections(digest, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInputDNSSelections(digest, nil)))
 	c := s.compilerDNSInputs.Get(digest)
 	testkit.Require(t, c != nil, "missing cache")
 	for _, mutation := range []string{
@@ -251,15 +239,11 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 	tx, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if _, err = tx.Exec(`SAVEPOINT shared_input_budget`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`SAVEPOINT shared_input_budget`)))
 	snapshot := sharedSnapshot(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	testkit.NoErr(t, s.pgWriteSharedInput(t.Context(), tx, snapshot, digest))
-	if _, err = tx.Exec(`ROLLBACK TO SAVEPOINT shared_input_budget`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`ROLLBACK TO SAVEPOINT shared_input_budget`)))
 	var exists bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM fugue_platform_input_manifests WHERE content_hash=$1)`, digest).Scan(&exists); err != nil || exists {
 		t.Fatal("partial shared input remained", err)
@@ -285,7 +269,7 @@ func BenchmarkSharedInputEncode(b *testing.B) {
 		stored := 0
 		for offset := 0; offset < len(raw); offset += inputChunkBytes {
 			part := raw[offset:min(offset+inputChunkBytes, len(raw))]
-			err := splitter.blocks(part, func(p []byte) error {
+			testkit.NoErr(b, splitter.blocks(part, func(p []byte) error {
 				h := sha256.Sum256(p)
 				if !unique[h] {
 					data, err := encoder.encode(p)
@@ -296,8 +280,7 @@ func BenchmarkSharedInputEncode(b *testing.B) {
 					unique[h] = true
 				}
 				return nil
-			})
-			testkit.NoErr(b, err)
+			}))
 		}
 		b.ReportMetric(float64(stored), "object-bytes/op")
 	}

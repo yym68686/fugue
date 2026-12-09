@@ -12,14 +12,10 @@ import (
 
 func TestObserveCSIAttachment(t *testing.T) {
 	e, pod, claim, volume := nodeFileVolumeFixture()
-	admitted, err := AdmitDedicatedVolume(e, pod, claim, volume)
-	testkit.NoErr(t, err)
+	admitted := testkit.Must(AdmitDedicatedVolume(e, pod, claim, volume))(t)
 	driver := &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{Name: admitted.CSIDriver}}
 	attachment := &storagev1.VolumeAttachment{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "csi-a080aa42c63bb1c8bd5fcef054b905d42bbe169d50df51ceb92f0b2b3f1ca936",
-			UID:  "attachment-incarnation",
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: "csi-a080aa42c63bb1c8bd5fcef054b905d42bbe169d50df51ceb92f0b2b3f1ca936", UID: "attachment-incarnation"},
 		Spec: storagev1.VolumeAttachmentSpec{
 			Attacher: admitted.CSIDriver, NodeName: admitted.Target.Node,
 			Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &volume.Name},

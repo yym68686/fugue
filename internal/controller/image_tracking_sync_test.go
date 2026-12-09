@@ -33,22 +33,18 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		DetectedProvider: "dockerfile",
 		DetectedStack:    "python",
 	}
-	app, err := s.UpdateAppOriginSource(app.ID, uploadSource)
-	mustNoErr(t, err)
-	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
+	app = testkit.Must(s.UpdateAppOriginSource(app.ID, uploadSource))(t)
+	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID:           tenant.ID,
 		AppID:              app.ID,
 		ImageRef:           "ghcr.io/acme/api:main",
 		Enabled:            true,
 		LastDeployedDigest: "sha256:abc123",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	svc := &Service{
-		Store: s,
-		Config: config.ControllerConfig{
-			ImageTrackingTimeout: time.Second,
-		},
+		Store:  s,
+		Config: config.ControllerConfig{ImageTrackingTimeout: time.Second},
 		Logger: log.New(io.Discard, "", 0),
 		resolveRemoteImageDigest: func(context.Context, string) (string, error) {
 			return "sha256:abc123", nil
@@ -60,28 +56,24 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
-	queued, found, err := s.ClaimNextPendingGitHubSyncImportOperation()
-	mustNoErr(t, err)
+	queued, found := testkit.Must2(s.ClaimNextPendingGitHubSyncImportOperation())(t)
 	testkit.Require(t, found, "expected image tracking import to be queued")
 	testkit.Requiref(t, queued.RequestedByID == model.OperationRequestedByImageTracking, "expected image tracking requested_by_id, got %q", queued.RequestedByID)
 	if queued.DesiredSource == nil || queued.DesiredSource.ImageRef != tracking.ImageRef {
 		t.Fatalf("expected desired image ref %q, got %+v", tracking.ImageRef, queued.DesiredSource)
 	}
 
-	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	mustNoErr(t, err)
+	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastQueuedDigest == "sha256:abc123", "expected digest to be queued, got %q", updated.LastQueuedDigest)
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
 	testkit.Requiref(t, check.Decision == model.AppImageTrackingDecisionQueued, "expected queued decision, got %+v", check)
 	testkit.Requiref(t, check.OperationID != "", "expected queued decision to include operation id, got %+v", check)
-	attempts, err := s.ListReleaseAttempts(model.ReleaseAttemptFilter{TenantID: tenant.ID, AppID: app.ID})
-	mustNoErr(t, err)
+	attempts := testkit.Must(s.ListReleaseAttempts(model.ReleaseAttemptFilter{TenantID: tenant.ID, AppID: app.ID}))(t)
 	testkit.Requiref(t, len(attempts) == 1, "expected one release attempt, got %+v", attempts)
 	if attempts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingAuto || attempts[0].SourceOperationID != queued.ID || attempts[0].TargetDigest != "sha256:abc123" {
 		t.Fatalf("unexpected release attempt: %+v", attempts[0])
 	}
-	steps, err := s.ListReleaseSteps(tenant.ID, false, attempts[0].ID)
-	mustNoErr(t, err)
+	steps := testkit.Must(s.ListReleaseSteps(tenant.ID, false, attempts[0].ID))(t)
 	for _, want := range []string{model.ReleaseStepTypeTriggerReceived, model.ReleaseStepTypeImageTrackingCheck, model.ReleaseStepTypeImageImport} {
 		testkit.Requiref(t, releaseStepHasType(steps, want), "expected release step %s, got %+v", want, steps)
 	}
@@ -101,27 +93,23 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		ComposeService:   "api",
 		DetectedProvider: "docker-image",
 	}
-	app, err := s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-api", "", model.AppSpec{
+	app := testkit.Must(s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-api", "", model.AppSpec{
 		Image:     "registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-api:image-2fb05ebe4e37",
 		Ports:     []int{8000},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
-	}, trackedSource)
-	mustNoErr(t, err)
-	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
+	}, trackedSource))(t)
+	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID:         tenant.ID,
 		AppID:            app.ID,
 		ImageRef:         trackingImageRef,
 		Enabled:          true,
 		LastQueuedDigest: fullDigest,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	svc := &Service{
-		Store: s,
-		Config: config.ControllerConfig{
-			ImageTrackingTimeout: time.Second,
-		},
+		Store:  s,
+		Config: config.ControllerConfig{ImageTrackingTimeout: time.Second},
 		Logger: log.New(io.Discard, "", 0),
 		resolveRemoteImageDigest: func(context.Context, string) (string, error) {
 			return fullDigest, nil
@@ -138,8 +126,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		t.Fatalf("expected no image tracking import, got %s", queued.ID)
 	}
 
-	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	mustNoErr(t, err)
+	updated := testkit.Must(s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, updated.LastSeenDigest == fullDigest, "expected digest check to be recorded, got %q", updated.LastSeenDigest)
 	testkit.Requiref(t, updated.LastOperationID == tracking.LastOperationID, "expected no queued operation, got last operation %q", updated.LastOperationID)
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
@@ -150,24 +137,18 @@ func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
 	t.Parallel()
 
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		ImageRef: "ghcr.io/acme/api:main",
-		Enabled:  true,
-	}); err != nil {
+	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
 		t.Fatalf("upsert tracking: %v", err)
 	}
 	desiredSpec := app.Spec
-	activeOp, err := s.CreateOperation(model.Operation{
+	activeOp := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeBootstrap,
 		RequestedByID:   "test",
 		DesiredSpec:     &desiredSpec,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 
 	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
@@ -181,12 +162,7 @@ func TestSyncTrackedAppImagesRecordsResolverError(t *testing.T) {
 	t.Parallel()
 
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		ImageRef: "ghcr.io/acme/api:main",
-		Enabled:  true,
-	}); err != nil {
+	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
 		t.Fatalf("upsert tracking: %v", err)
 	}
 	svc := newImageTrackingSyncTestService(s, "")
@@ -207,13 +183,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
 	scaledSpec := app.Spec
 	scaledSpec.Replicas = 0
-	scaleOp, err := s.CreateOperation(model.Operation{
-		TenantID:    tenant.ID,
-		AppID:       app.ID,
-		Type:        model.OperationTypeDeploy,
-		DesiredSpec: &scaledSpec,
-	})
-	mustNoErr(t, err)
+	scaleOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &scaledSpec}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim scale operation: %v", err)
 	} else if !found {
@@ -222,15 +192,9 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(scaleOp.ID, "/tmp/api.yaml", "scaled to zero"); err != nil {
 		t.Fatalf("complete scale operation: %v", err)
 	}
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Spec.Replicas == 0, "expected replicas=0 after scale, got %d", app.Spec.Replicas)
-	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		ImageRef: "ghcr.io/acme/api:main",
-		Enabled:  true,
-	}); err != nil {
+	if _, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}); err != nil {
 		t.Fatalf("upsert tracking: %v", err)
 	}
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
@@ -271,13 +235,7 @@ func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) 
 	t.Parallel()
 
 	s, tenant, _, app := newImageTrackingSyncTestStore(t)
-	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		ImageRef: "ghcr.io/acme/api:main",
-		Enabled:  true,
-	})
-	mustNoErr(t, err)
+	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: "ghcr.io/acme/api:main", Enabled: true}))(t)
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 	decisions := []string{
 		model.AppImageTrackingDecisionQueued,
@@ -291,19 +249,9 @@ func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) 
 		model.AppImageTrackingDecisionQueueError,
 	}
 	for _, decision := range decisions {
-		svc.imageTrackingPoller().RecordDecision(imagetracking.DecisionInput{
-			App:       app,
-			Tracking:  tracking,
-			Decision:  decision,
-			StartedAt: time.Now().UTC(),
-		})
+		svc.imageTrackingPoller().RecordDecision(imagetracking.DecisionInput{App: app, Tracking: tracking, Decision: decision, StartedAt: time.Now().UTC()})
 	}
-	checks, err := s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{
-		TenantID: tenant.ID,
-		AppID:    app.ID,
-		Limit:    len(decisions),
-	})
-	mustNoErr(t, err)
+	checks := testkit.Must(s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: tenant.ID, AppID: app.ID, Limit: len(decisions)}))(t)
 	seen := map[string]bool{}
 	for _, check := range checks {
 		seen[check.Decision] = true
@@ -319,17 +267,8 @@ func newImageTrackingSyncTestStore(t *testing.T) (*store.Store, model.Tenant, mo
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Acme")
 	project := mustCreateProject(t, s, tenant.ID, "api", "api project")
-	app, err := s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
-		Image:     "registry.fugue.local/acme/api:upload-abc123",
-		Ports:     []int{8000},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores:   500,
-		MemoryMebibytes: 1024,
-	}); err != nil {
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "registry.fugue.local/acme/api:upload-abc123", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
+	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
 	return s, tenant, project, app
@@ -337,10 +276,8 @@ func newImageTrackingSyncTestStore(t *testing.T) (*store.Store, model.Tenant, mo
 
 func newImageTrackingSyncTestService(s *store.Store, digest string) *Service {
 	return &Service{
-		Store: s,
-		Config: config.ControllerConfig{
-			ImageTrackingTimeout: time.Second,
-		},
+		Store:  s,
+		Config: config.ControllerConfig{ImageTrackingTimeout: time.Second},
 		Logger: log.New(io.Discard, "", 0),
 		resolveRemoteImageDigest: func(context.Context, string) (string, error) {
 			return digest, nil
@@ -353,12 +290,7 @@ func newImageTrackingSyncTestService(s *store.Store, digest string) *Service {
 
 func latestImageTrackingCheckForTest(t *testing.T, s *store.Store, tenantID, appID string) model.AppImageTrackingCheck {
 	t.Helper()
-	checks, err := s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{
-		TenantID: tenantID,
-		AppID:    appID,
-		Limit:    1,
-	})
-	mustNoErr(t, err)
+	checks := testkit.Must(s.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: tenantID, AppID: appID, Limit: 1}))(t)
 	testkit.Require(t, len(checks) != 0, "expected image tracking check")
 	return checks[0]
 }

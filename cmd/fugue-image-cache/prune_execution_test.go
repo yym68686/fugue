@@ -38,13 +38,11 @@ func newPruneExecutionFixture(t *testing.T) (*imageCache, string, []string) {
 
 func fixturePrunePlan(t *testing.T, c *imageCache, digest string) imageCachePrunePlan {
 	t.Helper()
-	records, err := c.managementManifestRecords()
-	testkit.NoErr(t, err)
-	plan, err := c.planImageCachePrune(imageCachePruneRequest{
+	records := testkit.Must(c.managementManifestRecords())(t)
+	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{
 		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
 		allowDelete: true, includeUnreferencedBlobs: true, requestMaxBytes: 1 << 30,
-	}, records, nil)
-	testkit.NoErr(t, err)
+	}, records, nil))(t)
 	return plan
 }
 
@@ -205,13 +203,11 @@ func TestPruneExecutionDoesNotSweepUnadmittedUploadBlobs(t *testing.T) {
 	c, digest, _ := newPruneExecutionFixture(t)
 	admitted := writeTestImageCacheBlob(t, c.storeDir, []byte("old-orphan"))
 	fresh := writeTestImageCacheBlob(t, c.storeDir, []byte("new-upload-awaiting-manifest"))
-	records, err := c.managementManifestRecords()
-	testkit.NoErr(t, err)
-	plan, err := c.planImageCachePrune(imageCachePruneRequest{
+	records := testkit.Must(c.managementManifestRecords())(t)
+	plan := testkit.Must(c.planImageCachePrune(imageCachePruneRequest{
 		targets:     []imageCachePruneTarget{{Repo: "fugue-apps/synthetic", Target: "build", Digest: digest}, {Repo: "fugue-apps/synthetic", Target: digest, Digest: digest}},
 		allowDelete: true, includeUnreferencedBlobs: true, unreferencedBlobDigests: []string{admitted}, requestMaxBytes: 1 << 30,
-	}, records, nil)
-	testkit.NoErr(t, err)
+	}, records, nil))(t)
 	testkit.NoErr(t, c.executeImageCachePrunePlan(&plan))
 	requirePruneBlobs(t, c, []string{admitted}, false)
 	requirePruneBlobs(t, c, []string{fresh}, true)

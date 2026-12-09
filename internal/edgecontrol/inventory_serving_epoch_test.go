@@ -14,8 +14,7 @@ import (
 
 func TestInventoryServingEpochRejectsUnboundOrMutatedObservations(t *testing.T) {
 	now, group := time.Now().UTC().Truncate(time.Second), "cell-provenance-test"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("a", 40), 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", strings.Repeat("b", 40), 7, 2, now)
 	for name, change := range map[string]func(*GroupInventorySnapshot){
@@ -46,9 +45,7 @@ func TestInventoryServingEpochRejectsUnboundOrMutatedObservations(t *testing.T) 
 		t.Run(name, func(t *testing.T) {
 			copy := cloneGroupInventorySnapshot(snapshot)
 			change(&copy)
-			if _, err := validateGroupInventory(group, copy, false, now); err == nil {
-				t.Fatal("mutated evidence supplied quorum")
-			}
+			testkit.WantErr(t, testkit.Err(validateGroupInventory(group, copy, false, now)), "mutated evidence supplied quorum")
 		})
 	}
 	if view, err := validateGroupInventory(group, snapshot, false, now); err != nil || len(view.servingEdgeIDs) != 2 {
@@ -127,10 +124,8 @@ func storeInventoryEpoch(t *testing.T, store *PersistentGroupStore, group, node,
 	h.Inventory.Instances[0].ReleaseEpoch = code
 	h.Inventory.Instances[0].FaultDomainID, h.Inventory.Instances[0].EdgePoolID = h.FaultDomainID, h.EdgePoolID
 	id := GroupInventoryProducerIdentity{CredentialID: "credential-" + node, TokenID: "token-" + node, NodeID: node, GroupID: group}
-	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now)
-	mustNoErr(t, err)
-	snapshot, err := store.ReadGroupInventory(ctx, group)
-	mustNoErr(t, err)
+	stored := testkit.Must(store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now))(t)
+	snapshot := testkit.Must(store.ReadGroupInventory(ctx, group))(t)
 	testkit.Require(t, groupInventorySemanticDigest(stored) == groupInventorySemanticDigest(snapshot), "heartbeat receipt and compiler disagree about authenticated inventory")
 	return snapshot
 }
@@ -178,12 +173,8 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 	raw, _ := json.Marshal(snapshot)
 	var network GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &network))
-	if _, err := validateGroupInventory(group, network, false, now.Add(2*time.Second)); err == nil {
-		t.Fatal("network copy supplied mixed-code quorum without local provenance")
-	}
-	if _, err := validateGroupInventory(group, snapshot, false, now.Add(maxInventoryHeartbeatTTL+2*time.Second)); err == nil {
-		t.Fatal("reading retained snapshot renewed producer evidence")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, network, false, now.Add(2*time.Second))), "network copy supplied mixed-code quorum without local provenance")
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now.Add(maxInventoryHeartbeatTTL+2*time.Second))), "reading retained snapshot renewed producer evidence")
 	// A genuine per-node code update remains an observable inventory change.
 	snapshot = storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("c", 40), 7, 2, now.Add(3*time.Second))
 	if _, err := validateGroupInventory(group, snapshot, false, now.Add(3*time.Second)); err != nil || groupInventorySemanticDigest(snapshot) == digest {
@@ -193,14 +184,11 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 
 func TestInventoryServingEpochRejectsOtherMembersOriginalFence(t *testing.T) {
 	now, group := time.Now().UTC().Truncate(time.Second), "cell-fence-test"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	code := strings.Repeat("a", 40)
 	storeInventoryEpoch(t, store, group, "node-a", code, 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", code, 8, 2, now.Add(time.Second))
-	if _, err := validateGroupInventory(group, snapshot, false, now.Add(time.Second)); err == nil {
-		t.Fatal("fence7 evidence counted toward fence8 quorum")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now.Add(time.Second))), "fence7 evidence counted toward fence8 quorum")
 	snapshot = storeInventoryEpoch(t, store, group, "node-a", code, 8, 2, now.Add(2*time.Second))
 	if view, err := validateGroupInventory(group, snapshot, false, now.Add(2*time.Second)); err != nil || len(view.servingEdgeIDs) != 2 {
 		t.Fatal("fresh original-fence observations did not restore quorum", view, err)

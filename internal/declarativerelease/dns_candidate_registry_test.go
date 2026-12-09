@@ -15,8 +15,7 @@ import (
 func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	read := func(name string) []byte {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join("../..", name))
-		mustNoErr(t, err)
+		raw := testkit.Must(os.ReadFile(filepath.Join("../..", name)))(t)
 		return raw
 	}
 	registry, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/components.json")))
@@ -27,8 +26,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	mustNoErr(t, err)
 	legacySelectors := []map[string]string{}
 	for _, group := range edges.Groups {
-		resources, err := DecodeResourceSet(bytes.NewReader(read(group.Client.ManifestPath)))
-		mustNoErr(t, err)
+		resources := testkit.Must(DecodeResourceSet(bytes.NewReader(read(group.Client.ManifestPath))))(t)
 		for _, resource := range resources.Items {
 			if stringField(resource, "kind") != "DaemonSet" {
 				continue
@@ -66,14 +64,10 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 					rolling, _ := objectField(strategy, "rollingUpdate")
 					surge, surgeOK := integerField(rolling["maxSurge"])
 					unavailable, unavailableOK := integerField(rolling["maxUnavailable"])
-					if !surgeOK || surge != 0 || !unavailableOK || unavailable != 1 {
-						t.Fatal("candidate must serialize replacement to preserve its single cache writer", component.ID)
-					}
+					testkit.Require(t, !(!surgeOK || surge != 0 || !unavailableOK || unavailable != 1), "candidate must serialize replacement to preserve its single cache writer", component.ID)
 					readiness, _ := objectField(container, "readinessProbe")
 					get, _ := objectField(readiness, "httpGet")
-					if stringField(get, "path") != "/readyz" {
-						t.Fatal("one record failure can remove the whole DNS transport backend", component.ID)
-					}
+					testkit.Require(t, stringField(get, "path") == "/readyz", "one record failure can remove the whole DNS transport backend", component.ID)
 					completeHealth, listenerHealth := false, false
 					for _, health := range component.Health {
 						completeHealth = completeHealth || health.Type == "pod-http" && health.Path == "/healthz" && health.Expected == `"healthy":true`
@@ -83,9 +77,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 						// ACME staging only ensures a checkpoint plus two bound listeners.
 						// It remains valid only while the direct job's explicit standby
 						// guard verifies that this Pod receives no traffic.
-						if !listenerHealth {
-							t.Fatal("DNS candidate has no installation health check", component.ID)
-						}
+						testkit.Require(t, listenerHealth, "DNS candidate has no installation health check", component.ID)
 						verifyUnselectedDNSACMEStage(t, component, read(filepath.Join(filepath.Dir(component.IntentPath), "unselected-dns.json")), podSpec, container)
 					}
 					ports, _ := container["ports"].([]any)
@@ -103,9 +95,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 						for key, value := range selector {
 							matches = matches && labels[key] == value
 						}
-						if matches {
-							t.Fatal("independent slot overlaps a legacy workload selector", component.ID)
-						}
+						testkit.Require(t, !(matches), "independent slot overlaps a legacy workload selector", component.ID)
 					}
 					env, _ := container["env"].([]any)
 					hasIdentity := false
@@ -118,9 +108,7 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 							hasIdentity = stringField(entry, "value") != ""
 						}
 					}
-					if !hasIdentity {
-						t.Fatal("candidate lacks explicit inventory identity", component.ID)
-					}
+					testkit.Require(t, hasIdentity, "candidate lacks explicit inventory identity", component.ID)
 					plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"internal/dnsserver/service.go", component.IntentPath, component.ManifestPath, component.Artifact.Dockerfile})
 					testkit.Require(t, !(err != nil || len(plan.Releases) != 1 || plan.Releases[0].ComponentID != component.ID), "candidate code change activates another runtime lane", err)
 				}
@@ -194,19 +182,14 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 	t.Helper()
 	account, policy := 0, 0
 	for _, item := range resources.Items {
-		identity, err := resourceIdentity(item)
-		mustNoErr(t, err)
+		identity := testkit.Must(resourceIdentity(item))(t)
 		switch identity.Kind {
 		case "DaemonSet":
-			if identity.Name != component.Workload.Name || identity.Namespace != component.Workload.Namespace {
-				t.Fatal("candidate may roll only its declared workload", component.ID)
-			}
+			testkit.Require(t, !(identity.Name != component.Workload.Name || identity.Namespace != component.Workload.Namespace), "candidate may roll only its declared workload", component.ID)
 		case "ServiceAccount":
 			account++
-			if identity.Name != stringField(podSpec, "serviceAccountName") || identity.Namespace != component.Workload.Namespace ||
-				item["automountServiceAccountToken"] != false || podSpec["automountServiceAccountToken"] != false {
-				t.Fatal("candidate must use its own account without ambient credentials", component.ID)
-			}
+			testkit.Require(t, !(identity.Name != stringField(podSpec, "serviceAccountName") || identity.Namespace != component.Workload.Namespace ||
+				item["automountServiceAccountToken"] != false || podSpec["automountServiceAccountToken"] != false), "candidate must use its own account without ambient credentials", component.ID)
 		case "NetworkPolicy":
 			policy++
 			spec, _ := objectField(item, "spec")
@@ -217,9 +200,7 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 				t.Fatal("unexpected candidate diagnostic policy", component.ID)
 			}
 			for key, val := range match {
-				if labels[key] != val {
-					t.Fatal("diagnostic policy does not select its candidate", component.ID)
-				}
+				testkit.Require(t, labels[key] == val, "diagnostic policy does not select its candidate", component.ID)
 			}
 		default:
 			t.Fatal("candidate changes unrelated resources", component.ID, identity.Kind)

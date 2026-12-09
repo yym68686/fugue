@@ -47,9 +47,7 @@ func TestAvailabilityConfigurationChangesOnlyOneExplicitHost(t *testing.T) {
 		} else {
 			candidate.DNSQueryPolicy.AvailabilityRoutes[0].Policy.RecoverySuccesses = 4
 		}
-		if err := validateDNSAvailabilityDelta(next, candidate); err != nil {
-			t.Fatal("independent configuration recovery rejected", err)
-		}
+		testkit.NoErr(t, validateDNSAvailabilityDelta(next, candidate), "independent configuration recovery rejected")
 	}
 }
 

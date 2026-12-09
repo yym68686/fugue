@@ -116,9 +116,7 @@ func TestSoak(t *testing.T) {
 	program.Quit()
 	select {
 	case err := <-finished:
-		if err != nil {
-			t.Fatal(err)
-		}
+		testkit.Require(t, err == nil, err)
 	case <-time.After(3 * time.Second):
 		t.Fatal("quit stalled")
 	}

@@ -1,6 +1,7 @@
 package imagecacheusage
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestConservativeUsedPercentCountsReservedBlocksAsUnavailable(t *testing.T) {
 	t.Parallel()
@@ -10,17 +11,13 @@ func TestConservativeUsedPercentCountsReservedBlocksAsUnavailable(t *testing.T) 
 		available = int64(100)
 		reported  = 70.0
 	)
-	if got := ConservativeUsedPercent(reported, capacity, available); got != 90 {
-		t.Fatalf("conservative used percent = %.2f, want 90", got)
-	}
+	testkit.Equal(t, ConservativeUsedPercent(reported, capacity, available), 90, "conservative used percent")
 }
 
 func TestConservativeUsedPercentNeverLowersReportedValue(t *testing.T) {
 	t.Parallel()
 
-	if got := ConservativeUsedPercent(91, 1_000, 200); got != 91 {
-		t.Fatalf("conservative used percent = %.2f, want reported 91", got)
-	}
+	testkit.Equal(t, ConservativeUsedPercent(91, 1_000, 200), 91, "conservative used percent")
 }
 
 func TestConservativeUsedPercentRejectsInvalidCapacityEvidence(t *testing.T) {
@@ -38,9 +35,7 @@ func TestConservativeUsedPercentRejectsInvalidCapacityEvidence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := ConservativeUsedPercent(42, tt.capacity, tt.available); got != 42 {
-				t.Fatalf("conservative used percent = %.2f, want unchanged 42", got)
-			}
+			testkit.Equal(t, ConservativeUsedPercent(42, tt.capacity, tt.available), 42, "conservative used percent")
 		})
 	}
 }

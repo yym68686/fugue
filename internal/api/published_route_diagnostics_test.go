@@ -18,9 +18,7 @@ func routeDiagnosticFixture(t *testing.T) *Server {
 	s := NewServer(state, auth.New(state, "diagnostic-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-route-diagnostic", BundleSigningKeyID: "key"})
 	now := time.Now().UTC()
 	for i, suffix := range []string{"a", "b"} {
-		if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-" + suffix, EdgeGroupID: "edge-group-" + suffix, Zone: "example.test", PublicIPv4: []string{"8.8.8.8", "8.8.4.4"}[i], LastSeenAt: &now}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-" + suffix, EdgeGroupID: "edge-group-" + suffix, Zone: "example.test", PublicIPv4: []string{"8.8.8.8", "8.8.4.4"}[i], LastSeenAt: &now})))
 	}
 	return s
 }
@@ -36,9 +34,7 @@ func TestAdminRouteDiagnosticsDoNotCombineFullAndGrayPublications(t *testing.T) 
 	mustNoErr(t, err)
 	for _, set := range oldSets {
 		set.ID, set.ArtifactReleaseID, set.Revision = model.NewID("expectedset"), full.ID, set.Revision+1
-		if _, err := s.store.CreatePlatformExpectedConsumerSet(set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.store.CreatePlatformExpectedConsumerSet(set)))
 	}
 	// A newer full release of the same parent supersedes the old gray lane.
 	if r := performJSONRequest(t, s, http.MethodGet, "/v1/admin/routes", "diagnostic-admin", nil); r.Code != 200 {
@@ -59,11 +55,8 @@ func TestAdminRouteDiagnosticsDoNotCombineFullAndGrayPublications(t *testing.T) 
 	prepare := func(release model.PlatformArtifactRelease, revision int64) {
 		t.Helper()
 		for i, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision + int64(i), Topology: topology})
-			mustNoErr(t, err)
-			if _, err := s.store.CreatePlatformExpectedConsumerSet(set); err != nil {
-				t.Fatal(err)
-			}
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision + int64(i), Topology: topology}))(t)
+			testkit.NoErr(t, testkit.Err(s.store.CreatePlatformExpectedConsumerSet(set)))
 		}
 	}
 	prepare(gray, 100)

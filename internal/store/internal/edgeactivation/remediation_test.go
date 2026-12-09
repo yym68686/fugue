@@ -25,9 +25,7 @@ func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
 	}
 	advance := model.EdgeRemediationAdvance{
 		ToPhase: model.EdgeRemediationPhasePrepared, Nonce: "test-nonce", ReleaseFence: "test-fence",
-		Target: model.EdgeRemediationTarget{
-			EdgeGroupID: epoch.EdgeGroupID, Slot: model.EdgeSlotB, ReleaseEpoch: "inactive", FailureClass: model.EdgeRemediationReasonCrashLoop,
-		},
+		Target: model.EdgeRemediationTarget{EdgeGroupID: epoch.EdgeGroupID, Slot: model.EdgeSlotB, ReleaseEpoch: "inactive", FailureClass: model.EdgeRemediationReasonCrashLoop},
 	}
 	next, err := NextRemediation(state, advance, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now)
 	testkit.NoErr(t, err)

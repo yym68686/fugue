@@ -23,15 +23,11 @@ func TestPersistentGroupStoreRejectsLegacyCandidateSequenceAfterMigrationWindow(
 	groupID := "edge-group-country-de"
 	store, _, _, _ := groupPromotionFixture(t, groupID, now)
 	path := store.groupStatePath(groupID)
-	state, err := store.readGroupState(path, groupID)
-	mustNoErr(t, err)
+	state := testkit.Must(store.readGroupState(path, groupID))(t)
 	state.Candidate.AuthorityLedgerSequence = 0
-	raw, err := json.Marshal(state)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(state))(t)
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
-	if _, _, err := store.ReadGroupCandidate(ctx, groupID); err == nil {
-		t.Fatal("legacy candidate witness was accepted after migration window")
-	}
+	testkit.WantErr(t, testkit.Err2(store.ReadGroupCandidate(ctx, groupID)), "legacy candidate witness was accepted after migration window")
 }
 
 func TestPersistentGroupStoreCompactsCandidateBundlesWithoutLosingSequence(t *testing.T) {
@@ -79,9 +75,7 @@ func TestOpenPersistentGroupStoreRemovesStaleStateTemporaries(t *testing.T) {
 	root := privateStateDir(t)
 	stale := filepath.Join(root, ".group-state-crash.tmp")
 	mustNoErr(t, os.WriteFile(stale, []byte("stale"), 0o600))
-	if _, err := OpenPersistentGroupStore(root); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(OpenPersistentGroupStore(root)))
 	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stale state temporary still exists: %v", err)
 	}
@@ -101,9 +95,7 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 		t.Fatalf("fixture is not a published candidate: candidate=%+v published=%+v", candidate, state.Published)
 	}
 	sequence := state.Published.CandidateLedgerSequence
-	if sequence == 0 {
-		t.Fatalf("published fixture has no candidate sequence: published=%+v", state.Published)
-	}
+	testkit.Requiref(t, sequence != 0, "published fixture has no candidate sequence: published=%+v", state.Published)
 	archived := state.Ledger[sequence-1]
 	archived.Bundle = nil
 	archived.BundleArchived = true
@@ -140,9 +132,7 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 		LastPublishedBundleGeneration: signed.Generation, PublishedBundleDigest: signedGroupBundleDigest(signed),
 		SigningKeyID: signed.KeyID, RecoveryEpoch: 1, RecoveryReason: "test archived published refresh",
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: refreshedAt}
-	if _, err := restarted.RecoverGroupAuthorityCAS(ctx, groupID, authority.Published.PublicationSequence, 0, entry, signed); err != nil {
-		t.Fatalf("direct archived recovery CAS: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(restarted.RecoverGroupAuthorityCAS(ctx, groupID, authority.Published.PublicationSequence, 0, entry, signed)), "direct archived recovery CAS")
 	// Repeat from the newly recovered publication to exercise the public
 	// maintenance path as production does.
 	refreshedAt = signed.ValidUntil.Add(time.Second)
@@ -165,10 +155,7 @@ func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *tes
 			EdgeGroupID: groupID,
 			Generation:  generation,
 			Issuer:      groupShadowIssuer,
-			Routes: []model.EdgeRouteBinding{{
-				Hostname:     "api.example.com",
-				StatusReason: strings.Repeat(fmt.Sprintf("%x", index%16), 7<<20),
-			}},
+			Routes:      []model.EdgeRouteBinding{{Hostname: "api.example.com", StatusReason: strings.Repeat(fmt.Sprintf("%x", index%16), 7<<20)}},
 		}
 		entry := GroupShadowLedgerEntry{
 			Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Status: GroupShadowStatusCompiled,
@@ -176,14 +163,12 @@ func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *tes
 			BundleGeneration: generation, LastSuccessfulBundleGeneration: generation, Authority: "none",
 			RecordedAt: time.Date(2026, 8, 16, 0, index, 0, 0, time.UTC), Bundle: &bundle,
 		}
-		appended, err := prepareGroupShadowLedgerAppend(groupID, uint64(index), state.Ledger, entry)
-		mustNoErr(t, err)
+		appended := testkit.Must(prepareGroupShadowLedgerAppend(groupID, uint64(index), state.Ledger, entry))(t)
 		state.Ledger = append(state.Ledger, appended)
 	}
 	compactPersistentGroupState(&state)
 	mustNoErr(t, compactPersistentGroupStateForSize(&state))
-	encoded, err := json.Marshal(state)
-	mustNoErr(t, err)
+	encoded := testkit.Must(json.Marshal(state))(t)
 	testkit.Requiref(t, len(encoded) <= targetPersistentGroupStateBytes, "compacted state bytes=%d target=%d", len(encoded), targetPersistentGroupStateBytes)
 	retained := 0
 	for _, entry := range state.Ledger {
@@ -250,14 +235,12 @@ func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryL
 	for _, path := range []string{store.groupStatePath(groupID), store.groupStatePath(groupID) + ".lock"} {
 		mustNoErr(t, os.Chmod(path, 0o660))
 	}
-	store, err = OpenPersistentGroupStore(store.root)
-	mustNoErr(t, err)
+	store = testkit.Must(OpenPersistentGroupStore(store.root))(t)
 	heartbeat := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "heartbeat-de-bootstrap-000001")
 	heartbeat.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("5", 40)
 	heartbeat.Inventory.Instances[0].ReleaseEpoch = heartbeat.Inventory.ActiveEpoch.ReleaseEpoch
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
-	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, heartbeat, now)
-	mustNoErr(t, err)
+	stored := testkit.Must(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, heartbeat, now))(t)
 	testkit.Requiref(t, !(stored.Sequence != 1 || stored.Generation == "" || len(stored.Instances) != 1), "stored first producer inventory = %+v", stored)
 }
 
@@ -321,13 +304,10 @@ func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || first.Succeeded != 2), "initial RunOnce() = %+v, %v", first, err)
 	mustNoErr(t, os.WriteFile(store.groupStatePath("edge-group-country-de"), []byte("{corrupt"), 0o600))
 
-	second, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups)
-	mustNoErr(t, err)
+	second := testkit.Must(reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups))(t)
 	byGroup := shadowResultsByGroup(second.Results)
 	testkit.Requiref(t, !(byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || byGroup["edge-group-country-us"].LedgerSequence != 1), "US was contaminated by DE state corruption: %+v", byGroup)
-	if byGroup["edge-group-country-de"].FailureCode != GroupShadowFailureLedgerRead {
-		t.Fatalf("DE corruption classification = %+v", byGroup["edge-group-country-de"])
-	}
+	testkit.Requiref(t, byGroup["edge-group-country-de"].FailureCode == GroupShadowFailureLedgerRead, "DE corruption classification = %+v", byGroup["edge-group-country-de"])
 	if history, err := store.History(ctx, "edge-group-country-us"); err != nil || len(history) != 1 {
 		t.Fatalf("US history after DE corruption = %+v, %v", history, err)
 	}
@@ -337,8 +317,7 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	groups := []string{"edge-group-country-de", "edge-group-country-us", "edge-group-region-test"}
 	paths := make(map[string]string, len(groups))
 	for _, groupID := range groups {
@@ -352,15 +331,13 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 	}
 
 	usGroup := "edge-group-country-us"
-	usInventory, err := store.ReadGroupInventory(ctx, usGroup)
-	mustNoErr(t, err)
+	usInventory := testkit.Must(store.ReadGroupInventory(ctx, usGroup))(t)
 	usInventory.Sequence++
 	usInventory.Generation = "inventory-us-2"
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, usGroup, usInventory.Sequence-1, usInventory))
 
 	for _, groupID := range groups {
-		state, err := store.readGroupState(paths[groupID], groupID)
-		mustNoErr(t, err)
+		state := testkit.Must(store.readGroupState(paths[groupID], groupID))(t)
 		wantRevision := uint64(1)
 		if groupID == usGroup {
 			wantRevision = 2
@@ -392,8 +369,7 @@ func TestPersistentGroupStoreRejectsInventoryCASRollback(t *testing.T) {
 
 	ctx := context.Background()
 	groupID := "edge-group-country-us"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-1", false)
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); !errors.Is(err, ErrGroupInventoryCASConflict) {
@@ -412,14 +388,10 @@ func TestPersistentGroupStoreAcceptsFSGroupPrivateVolumeAndRejectsWorldAccess(t 
 
 	groupPrivate := t.TempDir()
 	mustNoErr(t, os.Chmod(groupPrivate, 0o770))
-	if _, err := OpenPersistentGroupStore(groupPrivate); err != nil {
-		t.Fatalf("fsGroup-private state directory rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(OpenPersistentGroupStore(groupPrivate)), "fsGroup-private state directory rejected")
 	worldAccessible := t.TempDir()
 	mustNoErr(t, os.Chmod(worldAccessible, 0o777))
-	if _, err := OpenPersistentGroupStore(worldAccessible); err == nil {
-		t.Fatal("world-accessible state directory unexpectedly accepted")
-	}
+	testkit.WantErr(t, testkit.Err(OpenPersistentGroupStore(worldAccessible)), "world-accessible state directory unexpectedly accepted")
 }
 
 func TestPersistentGroupStoreRejectsWorldAccessibleStateAndLock(t *testing.T) {
@@ -427,8 +399,7 @@ func TestPersistentGroupStoreRejectsWorldAccessibleStateAndLock(t *testing.T) {
 
 	ctx := context.Background()
 	groupID := "edge-group-country-de"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotA, "epoch-de-a", "inventory-de-1", false)
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	statePath := store.groupStatePath(groupID)
@@ -449,18 +420,13 @@ func TestPersistentGroupStoreRevalidatesChangedStateBytesAfterWarmRead(t *testin
 
 	ctx := context.Background()
 	groupID := "edge-group-country-de"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotA, "epoch-de-a", "inventory-de-1", false)
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
-	if _, err := store.ReadGroupInventory(ctx, groupID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(store.ReadGroupInventory(ctx, groupID)))
 	path := store.groupStatePath(groupID)
-	raw, err := os.ReadFile(path)
-	mustNoErr(t, err)
-	info, err := os.Stat(path)
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(path))(t)
+	info := testkit.Must(os.Stat(path))(t)
 	tampered := bytes.Replace(raw, []byte("inventory-de-1"), []byte("inventory-de-2"), 1)
 	testkit.Require(t, !(bytes.Equal(tampered, raw) || len(tampered) != len(raw)), "fixture must alter content without changing file size")
 	mustNoErr(t, os.WriteFile(path, tampered, 0o600))
@@ -566,13 +532,9 @@ func TestPersistentGroupCacheFingerprintReadsSameSizeMutation(t *testing.T) {
 	group := "edge-group-fingerprint"
 	store, _, _, _ := groupPromotionFixture(t, group, time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC))
 	path := store.groupStatePath(group)
-	if _, err := store.readGroupStateSnapshot(path, group, false); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Stat(path)
-	mustNoErr(t, err)
-	raw, err := os.ReadFile(path)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(store.readGroupStateSnapshot(path, group, false)))
+	before := testkit.Must(os.Stat(path))(t)
+	raw := testkit.Must(os.ReadFile(path))(t)
 	// Preserve size and mtime: metadata-only cache validation would miss this.
 	needle := []byte(`"revision":`)
 	index := bytes.Index(raw, needle) + len(needle)
@@ -596,15 +558,12 @@ func BenchmarkPersistentGroupReadFingerprint(b *testing.B) {
 	raw[0] = '{'
 	raw[len(raw)-1] = '}'
 	testkit.NoErr(b, os.WriteFile(path, raw, 0600))
-	store, err := OpenPersistentGroupStore(root)
-	testkit.NoErr(b, err)
+	store := testkit.Must(OpenPersistentGroupStore(root))(b)
 	store.cacheValidatedGroupState("group", sha256.Sum256(raw), persistentGroupState{GroupID: "group"})
 	b.ReportAllocs()
 	b.SetBytes(int64(len(raw)))
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := store.readGroupStateSnapshot(path, "group", false); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, testkit.Err(store.readGroupStateSnapshot(path, "group", false)))
 	}
 }

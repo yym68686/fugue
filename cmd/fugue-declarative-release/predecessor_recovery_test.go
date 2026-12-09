@@ -51,11 +51,7 @@ func TestPlanRecoveryRequiresExplicitFailedAtomAndLivePredecessor(t *testing.T) 
 	for _, test := range []struct {
 		name, supersedes string
 		pass             bool
-	}{
-		{"implicit_ancestor", "", false},
-		{"explicit_failed", failed, true},
-		{"wrong_failed", live, false},
-	} {
+	}{{"implicit_ancestor", "", false}, {"explicit_failed", failed, true}, {"wrong_failed", live, false}} {
 		t.Run(test.name, func(t *testing.T) {
 			runGit(t, "checkout", "-b", test.name, failed)
 			intent.Generation = 4

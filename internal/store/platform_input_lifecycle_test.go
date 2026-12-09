@@ -41,8 +41,7 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	bad.Facts = map[string]any{"unexpected": true}
 	testkit.Require(t, s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &bad, runtimeDigest) != nil, "non-equivalent operational input registered")
 	for _, days := range []int{0, 1, 30} {
-		plan, err := s.PlanCompilerInputAuditRetention(t.Context(), days)
-		mustNoErr(t, err)
+		plan := testkit.Must(s.PlanCompilerInputAuditRetention(t.Context(), days))(t)
 		testkit.Require(t, !(plan.ExecutionAuthorized || len(plan.Entries) != 1), "preview granted deletion", plan)
 		testkit.Require(t, !(days == 0 && (plan.Entries[0].ExpiresAt != nil || plan.Entries[0].State != "retain-indefinitely")), "zero expires immediately")
 	}

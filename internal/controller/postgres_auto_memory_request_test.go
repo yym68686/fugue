@@ -128,8 +128,7 @@ func TestManagedPostgresAutoMemoryFencesIdentityAndEnvelope(t *testing.T) {
 	for _, bad := range []string{"", managedPostgresAutoMemoryActor + "/hash/not-a-number", managedPostgresAutoMemoryActor + "/hash/0"} {
 		testkit.Require(t, validateManagedPostgresAutomaticMemoryTarget(bad, f.snapshot, target) != nil, "malformed actor accepted")
 	}
-	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks()))(t)
 	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, final, target))
 	testkit.Require(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount || final.Observation.ContainerStartedAt != f.initialStartedAt), "memory resize changed Pod/process identity")
 }
@@ -144,8 +143,7 @@ func TestManagedPostgresAutoMemoryPreservesUnlimitedCPU(t *testing.T) {
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["memory"] = "768Mi"
 	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, target))
-	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks()))(t)
 	if _, set := final.Observation.DesiredResources.Limits["cpu"]; set {
 		t.Fatal("memory resize synthesized a CPU limit")
 	}
@@ -166,17 +164,15 @@ func TestManagedPostgresAutoMemoryRecoveryWaitsWithoutRepatch(t *testing.T) {
 	f.snapshot.Observation.Containers[0].Resources = cloneKubeResourceRequirements(target)
 	f.snapshot.Observation.Generation++
 	f.snapshot.Observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: "Deferred", Message: "node memory capacity unavailable"}}
-	baseline, err := captureManagedPostgresResizeInvariantBaseline(f.snapshot.Observation.Namespace, f.snapshot.Cluster.Metadata.Name, f.snapshot.Cluster, func() managedPostgresResizeObservation {
+	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline(f.snapshot.Observation.Namespace, f.snapshot.Cluster.Metadata.Name, f.snapshot.Cluster, func() managedPostgresResizeObservation {
 		o := f.snapshot.Observation
 		o.Conditions = nil
 		o.ObservedGeneration = o.Generation
 		return o
-	}())
-	mustNoErr(t, err)
+	}()))(t)
 	hooks := f.hooks()
 	hooks.AcceptedBaseline = &baseline
-	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks)
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks))(t)
 	testkit.Require(t, !(f.patchCalls != 0 || f.waitCalls == 0 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "recovery replayed resize or changed process identity")
 }
 
@@ -223,24 +219,18 @@ func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 			"restart_count": o.RestartCount, "container_started_at": o.ContainerStartedAt},
 	}
 	// Round-trip through generic JSON exactly as the evidence store does.
-	encoded, err := json.Marshal(evidence)
-	mustNoErr(t, err)
+	encoded := testkit.Must(json.Marshal(evidence))(t)
 	mustNoErr(t, json.Unmarshal(encoded, &evidence))
-	baseline, err := managedPostgresResizeAcceptedBaseline(evidence)
-	mustNoErr(t, err)
+	baseline := testkit.Must(managedPostgresResizeAcceptedBaseline(evidence))(t)
 	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, f.snapshot.Cluster, o))
 	delete(evidence.Payload, "pod_generation")
-	if _, err := managedPostgresResizeAcceptedBaseline(evidence); err == nil {
-		t.Fatal("incomplete evidence accepted")
-	}
+	testkit.WantErr(t, testkit.Err(managedPostgresResizeAcceptedBaseline(evidence)), "incomplete evidence accepted")
 }
 
 func TestManagedPostgresAutoMemoryWithoutEligibleServicesSkipsStore(t *testing.T) {
 	s := &Service{Config: config.ControllerConfig{
-		KubectlApply: true,
-		ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{
-			Enabled: true, AutoMemoryRequestResizeEnabled: true, MemoryRequestUpscaleEnabled: true,
-		},
+		KubectlApply:                 true,
+		ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, AutoMemoryRequestResizeEnabled: true, MemoryRequestUpscaleEnabled: true},
 	}}
 	app := model.App{ID: "app-a", TenantID: "tenant-a", BackingServices: []model.BackingService{
 		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged},
@@ -279,9 +269,7 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 	st := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, st, "memory policy")
 	project := mustCreateProject(t, st, tenant.ID, "database", "")
-	if _, err := st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20})))
 	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled}, Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, CPULimitMilliCores: 200, MemoryLimitMebibytes: 1536}}})
 	mustNoErr(t, err)
 	service := app.BackingServices[0]

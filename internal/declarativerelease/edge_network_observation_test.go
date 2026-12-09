@@ -12,13 +12,10 @@ import (
 )
 
 func TestPublicFrontObservationMountsDoNotGrantWorkerActivationAuthority(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
@@ -61,13 +58,10 @@ func TestPublicFrontObservationMountsDoNotGrantWorkerActivationAuthority(t *test
 }
 
 func TestPublicFrontObservationManifestSurvivesKubernetesSerialization(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(bytes.NewReader(materialized))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(bytes.NewReader(materialized)))(t)
 	for _, desired := range set.Items {
 		if desired["kind"] != "DaemonSet" {
 			continue
@@ -80,8 +74,6 @@ func TestPublicFrontObservationManifestSurvivesKubernetesSerialization(t *testin
 		decoder := json.NewDecoder(bytes.NewReader(returned))
 		decoder.UseNumber()
 		mustNoErr(t, decoder.Decode(&actual))
-		if mismatch := ResourceDesiredMismatch(desired, actual); mismatch != "" {
-			t.Fatal("server serialization creates false convergence failure", mismatch)
-		}
+		testkit.Equal(t, ResourceDesiredMismatch(desired, actual), "")
 	}
 }

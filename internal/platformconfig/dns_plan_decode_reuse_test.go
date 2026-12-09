@@ -20,10 +20,8 @@ func (c countedDNSPlanJSON) MarshalJSON() ([]byte, error) {
 }
 
 func TestDNSCellPlanSerializesContentOnce(t *testing.T) {
-	compiled, err := Compile(dnsReadinessFixture())
-	mustNoErr(t, err)
-	raw, err := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(dnsReadinessFixture()))(t)
+	raw := testkit.Must(json.Marshal(compiled.DNSArtifact.Content["readiness_plan"]))(t)
 	calls := 0
 	compiled.DNSArtifact.Content["readiness_plan"] = countedDNSPlanJSON{raw: raw, calls: &calls}
 	mustNoErr(t, ValidateDNSCellPlan(compiled.DNSArtifact))
@@ -38,12 +36,10 @@ func BenchmarkDNSCellPlanOrdinaryDecode(b *testing.B) {
 			for i := range req.Intent.DNS {
 				req.Intent.DNS[i] = DNSIntent{Hostname: fmt.Sprintf("record-%d.example.test", i), Type: "A", Values: []string{"192.0.2.1"}, TTL: 60}
 			}
-			compiled, err := Compile(req)
-			testkit.NoErr(b, err)
+			compiled := testkit.Must(Compile(req))(b)
 			artifact := compiled.DNSArtifact
 			testkit.NoErr(b, ValidateDNSCellPlan(artifact))
-			raw, err := json.Marshal(artifact.Content)
-			testkit.NoErr(b, err)
+			raw := testkit.Must(json.Marshal(artifact.Content))(b)
 			b.SetBytes(int64(len(raw)))
 			b.ReportAllocs()
 			b.ResetTimer()

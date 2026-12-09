@@ -207,9 +207,7 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 			observer.client = c
 			testkit.Require(t, !observer.candidateConfigurationAdvanced(context.Background(), stage), "configuration advancement retired an in-flight or committed code transaction")
 			for _, action := range c.Actions() {
-				if action.GetVerb() != "get" {
-					t.Fatal("transaction observation mutated authority", action.GetVerb())
-				}
+				testkit.Require(t, action.GetVerb() == "get", "transaction observation mutated authority", action.GetVerb())
 			}
 		})
 	}
@@ -250,14 +248,10 @@ func TestWaitCurrentAuthorityReadsSupersessionWithoutWritingTraffic(t *testing.T
 		testkit.NoErr(t, observer.WaitCurrentAuthority(context.Background(), staged), "in-flight exact commit became a restage/rollback error")
 		testkit.Requiref(t, currentReads == 2, "expected fresh observation of exact commit, got %d reads", currentReads)
 		for _, action := range c.Actions() {
-			if action.GetVerb() != "get" {
-				t.Fatal("commit observation mutated authority", action.GetVerb())
-			}
+			testkit.Require(t, action.GetVerb() == "get", "commit observation mutated authority", action.GetVerb())
 		}
 	})
 	for _, action := range client.Actions() {
-		if action.GetVerb() != "get" {
-			t.Fatal("progress mutated authority", action.GetVerb())
-		}
+		testkit.Require(t, action.GetVerb() == "get", "progress mutated authority", action.GetVerb())
 	}
 }

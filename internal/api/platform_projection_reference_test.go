@@ -34,9 +34,7 @@ func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {
 		{"?producer_policy_artifact_id=" + base.ID, 503},
 	} {
 		r := performJSONRequest(t, s, http.MethodGet, "/v1/admin/platform-config/routes/project"+tc.query, admin, nil)
-		if r.Code != tc.status || strings.Contains(r.Body.String(), "unapproved:8080") {
-			t.Fatal(tc.query, r.Code, r.Body.String())
-		}
+		testkit.Require(t, !(r.Code != tc.status || strings.Contains(r.Body.String(), "unapproved:8080")), tc.query, r.Code, r.Body.String())
 	}
 	after, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(before, after)), "rejected preview wrote configuration", err)
@@ -46,9 +44,7 @@ func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {
 	}
 	// A retired selector must fail even when called internally with ambient
 	// inputs available; an unsupported source cannot choose a legacy capture.
-	if _, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), platformproducer.Policy{InputSource: "business-migration"}); err == nil {
-		t.Fatal("retired producer read environment")
-	}
+	testkit.WantErr(t, testkit.Err(s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), platformproducer.Policy{InputSource: "business-migration"})), "retired producer read environment")
 }
 
 func TestRetiredProducerPolicyCannotActivateButRemainsReadable(t *testing.T) {

@@ -13,8 +13,7 @@ import (
 )
 
 func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing.T) {
-	temporary, err := os.CreateTemp("/tmp", "fugue-diagnostics-*.sock")
-	testkit.NoErr(t, err)
+	temporary := testkit.Must(os.CreateTemp("/tmp", "fugue-diagnostics-*.sock"))(t)
 	socketPath := temporary.Name()
 	testkit.NoErr(t, temporary.Close())
 	testkit.NoErr(t, os.Remove(socketPath))
@@ -22,29 +21,23 @@ func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	testkit.NoErr(t, startRuntimeEndpointAt(ctx, "api", socketPath))
-	info, err := os.Stat(socketPath)
-	testkit.NoErr(t, err)
-	if info.Mode().Perm() != runtimeSocketMode() {
-		t.Fatalf("socket permissions=%o, want %o", info.Mode().Perm(), runtimeSocketMode())
-	}
+	info := testkit.Must(os.Stat(socketPath))(t)
+	testkit.Requiref(t, info.Mode().Perm() == runtimeSocketMode(), "socket permissions=%o, want %o", info.Mode().Perm(), runtimeSocketMode())
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "unix", socketPath)
 	}}
 	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
 	defer transport.CloseIdleConnections()
 
-	response, err := client.Get("http://runtime/v1/status")
-	testkit.NoErr(t, err)
+	response := testkit.Must(client.Get("http://runtime/v1/status"))(t)
 	defer response.Body.Close()
 	var status map[string]any
 	testkit.NoErr(t, json.NewDecoder(response.Body).Decode(&status))
 	testkit.Requiref(t, status["component"] == "api", "unexpected status: %+v", status)
 
-	profileResponse, err := client.Get("http://runtime/v1/profile/heap")
-	testkit.NoErr(t, err)
+	profileResponse := testkit.Must(client.Get("http://runtime/v1/profile/heap"))(t)
 	defer profileResponse.Body.Close()
-	profile, err := io.ReadAll(io.LimitReader(profileResponse.Body, 4<<20))
-	testkit.NoErr(t, err)
+	profile := testkit.Must(io.ReadAll(io.LimitReader(profileResponse.Body, 4<<20)))(t)
 	testkit.Requiref(t, !(profileResponse.StatusCode != http.StatusOK || len(profile) == 0), "heap profile status=%d bytes=%d", profileResponse.StatusCode, len(profile))
 
 	cancel()

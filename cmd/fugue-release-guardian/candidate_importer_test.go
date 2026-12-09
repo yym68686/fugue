@@ -40,9 +40,7 @@ func TestCandidateImporterBootstrapsExactGroupPointersIdempotently(t *testing.T)
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, err := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	testkit.NoErr(t, err)
@@ -60,9 +58,7 @@ func TestCandidateImporterBootstrapsExactGroupPointersIdempotently(t *testing.T)
 		}
 		object.UID = types.UID("test-" + object.Name)
 		object.ResourceVersion = "10"
-		if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{})))
 	}
 	current, _, _, err := store.LoadCurrent(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || current.CurrentRecordDigest != envelope.CurrentRecord.RecordDigest || current.CurrentWorkerSlot != envelope.CurrentWorkerSlot ||
@@ -81,9 +77,7 @@ func TestCandidateImporterBootstrapsExactGroupPointersIdempotently(t *testing.T)
 func TestCandidateImportEdgeIDSupportsMultipleGroupNodes(t *testing.T) {
 	groupID := "edge-pool-a"
 	pod := func(name, node, group string) *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", Labels: map[string]string{
-			"fugue.io/edge-group-id": group, "fugue.io/edge-control-client": "true",
-		}}, Spec: corev1.PodSpec{NodeName: node}}
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: node}}
 	}
 	terminating := pod("old-worker", "edge-node-0", groupID)
 	now := metav1.Now()
@@ -96,9 +90,7 @@ func TestCandidateImportEdgeIDSupportsMultipleGroupNodes(t *testing.T) {
 	)
 	got, err := candidateImportEdgeID(context.Background(), client, groupID)
 	testkit.Requiref(t, !(err != nil || got != "edge-node-a"), "group reader selection: edge=%q err=%v", got, err)
-	if _, err := candidateImportEdgeID(context.Background(), client, "edge-pool-missing"); err == nil {
-		t.Fatal("missing group obtained a reader identity")
-	}
+	testkit.WantErr(t, testkit.Err(candidateImportEdgeID(context.Background(), client, "edge-pool-missing")), "missing group obtained a reader identity")
 }
 
 func TestCandidateImporterTreatsEmptyCandidateAsNoop(t *testing.T) {
@@ -110,9 +102,7 @@ func TestCandidateImporterTreatsEmptyCandidateAsNoop(t *testing.T) {
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, err := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	testkit.NoErr(t, err)
@@ -129,17 +119,13 @@ func TestCandidateImporterNeverRefreshesAnExistingCurrentAuthority(t *testing.T)
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: groupID, CurrentRecordDigest: "sha256:" + strings.Repeat("8", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotB,
 		PreviousRecordDigest: "sha256:" + strings.Repeat("9", 64), PreviousWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 20}
-	if _, _, err := store.SwitchCurrent(context.Background(), current, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(context.Background(), current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+groupID, "current-authority", "20")
 	config := candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}
 	if changed, err := importCandidateOnce(context.Background(), store, client, config, now); err != nil || !changed {
@@ -167,17 +153,11 @@ func TestCandidateImporterAcceptsExactServingAuthorityWitness(t *testing.T) {
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
+	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
-	if _, _, err := store.SwitchCurrent(context.Background(), current, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(context.Background(), current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+groupID, envelope.ServingAuthority.CurrentAuthorityUID, envelope.ServingAuthority.CurrentAuthorityRV)
-	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now)
+	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now)
 	testkit.Requiref(t, !(err != nil || !changed), "serving-witness import: changed=%v err=%v", changed, err)
 	loaded, uid, rv, err := store.LoadCurrent(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || loaded != current || string(uid) != envelope.ServingAuthority.CurrentAuthorityUID || rv != envelope.ServingAuthority.CurrentAuthorityRV), "importer changed serving authority: current=%+v uid=%s rv=%s err=%v", loaded, uid, rv, err)
@@ -186,9 +166,7 @@ func TestCandidateImporterAcceptsExactServingAuthorityWitness(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !candidate.AllowDegradedPrevious), "importer omitted degraded previous authorization: candidate=%+v err=%v", candidate, err)
 	envelope.AllowDegradedPrevious = false
 	envelope.StandbyOnly = true
-	changed, err = importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now.Add(time.Second))
+	changed, err = importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now.Add(time.Second))
 	testkit.Requiref(t, !(err != nil || changed), "standby import changed promotable state: changed=%v err=%v", changed, err)
 	unchanged, _, _, err := store.LoadCandidate(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || unchanged != candidate), "standby import replaced candidate: before=%+v after=%+v err=%v", candidate, unchanged, err)
@@ -224,8 +202,7 @@ func TestCandidateImporterAcceptsCommittedFrontPreviousLKGRecoveryWitness(t *tes
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
@@ -256,8 +233,7 @@ func TestCandidateImporterAcceptsCommittedFrontDeclaredLKGRecoveryWitness(t *tes
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotB,
@@ -291,8 +267,7 @@ func TestCandidateImporterAcceptsSameSlotAfterRepeatedFrontRecovery(t *testing.T
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotB,
@@ -324,8 +299,7 @@ func TestCandidateImporterAcceptsExplicitCrossFamilyRuntimeRecovery(t *testing.T
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: envelope.GroupID, CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
@@ -361,17 +335,11 @@ func TestCandidateImporterPersistsRecordsBeforeRejectingServingAuthorityCASDrift
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
+	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
-	if _, _, err := store.SwitchCurrent(context.Background(), current, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(context.Background(), current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+groupID, "current-authority", "42")
-	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now)
+	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now)
 	testkit.Requiref(t, !(err == nil || changed), "stale serving witness was imported: changed=%v err=%v", changed, err)
 	if _, _, _, err := store.LoadCandidate(context.Background(), groupID); !apierrors.IsNotFound(err) {
 		t.Fatalf("stale serving witness wrote candidate authority: %v", err)
@@ -401,9 +369,7 @@ func TestCandidateImporterTreatsPromotedServingWitnessAsSettled(t *testing.T) {
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-b", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
+	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-b", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: groupID, CurrentRecordDigest: envelope.Record.RecordDigest, CurrentWorkerSlot: envelope.WorkerSlot,
@@ -413,13 +379,9 @@ func TestCandidateImporterTreatsPromotedServingWitnessAsSettled(t *testing.T) {
 		PreviousFrontGeneration: envelope.ServingAuthority.FrontGeneration, PreviousBundleGeneration: envelope.ServingAuthority.BundleVersion,
 		PreviousWorkerSourceSHA: previousSource, PreviousWorkerImageDigest: previousImage,
 		AuthorityEpoch: envelope.ServingAuthority.AuthorityEpoch + 1}
-	if _, _, err := store.SwitchCurrent(context.Background(), current, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(context.Background(), current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+groupID, "settled-current", "52")
-	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now)
+	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now)
 	testkit.Requiref(t, !(err != nil || changed), "settled candidate import changed=%v err=%v", changed, err)
 	if _, _, _, err := store.LoadCandidate(context.Background(), groupID); !apierrors.IsNotFound(err) {
 		t.Fatalf("settled candidate recreated promotable state: %v", err)
@@ -430,9 +392,7 @@ func TestCandidateImporterTreatsPromotedServingWitnessAsSettled(t *testing.T) {
 	if record, err := store.LoadRouteBundleRecord(context.Background(), groupID, envelope.Record.RecordDigest); err != nil || record != envelope.Record {
 		t.Fatalf("settled candidate did not preserve immutable candidate record: record=%+v err=%v", record, err)
 	}
-	changed, err = importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now.Add(time.Second))
+	changed, err = importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now.Add(time.Second))
 	testkit.Requiref(t, !(err != nil || changed), "settled candidate record repair was not idempotent: changed=%v err=%v", changed, err)
 }
 
@@ -481,9 +441,7 @@ func TestCandidateImporterRejectsDigestDriftWithoutChangingPointers(t *testing.T
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(strings.Repeat("t", 48)), 0o600))
-	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
+	client := fake.NewSimpleClientset(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}})
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	config := candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}
 	if changed, err := importCandidateOnce(context.Background(), store, client, config, now); err == nil || changed {
@@ -502,14 +460,12 @@ func TestCandidateImporterAcceptsExpiredSignedCurrentLKGButRejectsExpiredCandida
 	envelope.CurrentBundle.GeneratedAt = now.Add(-5 * time.Hour)
 	envelope.CurrentBundle.ValidUntil = now.Add(-4 * time.Hour)
 	envelope.CurrentRecord.BundleDigest = candidateBundleDigest(*envelope.CurrentBundle)
-	current, err := envelope.CurrentRecord.Seal()
-	testkit.NoErr(t, err)
+	current := testkit.Must(envelope.CurrentRecord.Seal())(t)
 	envelope.CurrentRecord = &current
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "signed expired current LKG was rejected")
 	envelope.Bundle.ValidUntil = now.Add(-time.Second)
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	candidate, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	candidate := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = candidate
 	testkit.Require(t, validateCandidateEnvelope(envelope.GroupID, envelope, now) != nil, "expired candidate authority was accepted")
 }
@@ -536,8 +492,7 @@ func TestCandidateImporterAcceptsDegradedServingAuthorityAcrossRecoveryEpochs(t 
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 23,
 		CurrentAuthorityUID: "current-authority", CurrentAuthorityRV: "41", FrontGeneration: 8,
@@ -563,8 +518,7 @@ func TestCandidateImporterAcceptsNormalizedServingAuthorityAheadOfControl(t *tes
 	envelope.Bundle.Version = envelope.Bundle.Generation + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	record, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	record := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = record
 	envelope.ServingAuthority = &candidateServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 24,
 		CurrentAuthorityUID: "normalized-current", CurrentAuthorityRV: "51", FrontGeneration: 132,
@@ -592,14 +546,12 @@ func TestCandidateImporterBindsCrossRecoveryWitnessToExactGuardianCurrent(t *tes
 	envelope.Bundle.PreviousGeneration = envelope.CurrentBundle.Generation
 	envelope.CurrentRecord.Epoch = 26640
 	envelope.CurrentRecord.BundleDigest = candidateBundleDigest(*envelope.CurrentBundle)
-	currentRecord, err := envelope.CurrentRecord.Seal()
-	testkit.NoErr(t, err)
+	currentRecord := testkit.Must(envelope.CurrentRecord.Seal())(t)
 	envelope.CurrentRecord = &currentRecord
 	envelope.Epoch = 26641
 	envelope.Record.Epoch = 26641
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	candidateRecord, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	candidateRecord := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = candidateRecord
 	envelope.ServingAuthority = &candidateServingAuthorityWitness{
 		CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26082,
@@ -630,12 +582,10 @@ func TestCandidateImporterAcceptsSameFrontGenerationAfterSignedBundleRepublish(t
 	envelope.Bundle.Version = newGeneration + ".p5.r0"
 	envelope.Bundle.PreviousGeneration = newGeneration
 	envelope.CurrentRecord.BundleDigest = candidateBundleDigest(*envelope.CurrentBundle)
-	currentRecord, err := envelope.CurrentRecord.Seal()
-	testkit.NoErr(t, err)
+	currentRecord := testkit.Must(envelope.CurrentRecord.Seal())(t)
 	envelope.CurrentRecord = &currentRecord
 	envelope.Record.BundleDigest = candidateBundleDigest(envelope.Bundle)
-	candidateRecord, err := envelope.Record.Seal()
-	testkit.NoErr(t, err)
+	candidateRecord := testkit.Must(envelope.Record.Seal())(t)
 	envelope.Record = candidateRecord
 	envelope.ServingAuthority = &candidateServingAuthorityWitness{
 		CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), AuthorityEpoch: 26086,
@@ -678,9 +628,7 @@ func TestCandidateImporterMigratesLoadedPointerToSignedBundleIdentity(t *testing
 	defer server.Close()
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	testkit.NoErr(t, os.WriteFile(tokenFile, []byte(token), 0o600))
-	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{
-		"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true",
-	}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", Namespace: "fugue-system", Labels: map[string]string{"fugue.io/edge-group-id": groupID, "fugue.io/edge-control-client": "true"}}, Spec: corev1.PodSpec{NodeName: "edge-node-a"}}
 	client := fake.NewSimpleClientset(pod)
 	store, _ := releaseguardian.NewAuthorityStore(client, "fugue-system")
 	legacy := releaseguardian.CandidateAuthority{
@@ -688,13 +636,9 @@ func TestCandidateImporterMigratesLoadedPointerToSignedBundleIdentity(t *testing
 		RecordDigest: envelope.Record.RecordDigest, WorkerSlot: envelope.WorkerSlot, ReleaseRecordDigest: envelope.ReleaseRecordDigest,
 		State: releaseguardian.CandidateAuthorityLoaded, Generation: 11,
 	}
-	if _, _, err := store.PutCandidate(context.Background(), legacy, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.PutCandidate(context.Background(), legacy, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-candidate-authority-"+groupID, "legacy-candidate", "40")
-	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{
-		GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile,
-	}, now)
+	changed, err := importCandidateOnce(context.Background(), store, client, candidateImportConfig{GroupID: groupID, Endpoint: server.URL + edgeCandidateEnvelopePathV1, TokenFile: tokenFile}, now)
 	testkit.Requiref(t, !(err != nil || !changed), "legacy candidate migration: changed=%v err=%v", changed, err)
 	migrated, _, _, err := store.LoadCandidate(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || migrated.BundleGeneration != envelope.Bundle.Version || migrated.Generation != legacy.Generation+1 ||
@@ -704,12 +648,9 @@ func TestCandidateImporterMigratesLoadedPointerToSignedBundleIdentity(t *testing
 
 func setMutableAuthorityFixture(t *testing.T, client *fake.Clientset, name, uid, rv string) {
 	t.Helper()
-	object, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), name, metav1.GetOptions{})
-	testkit.NoErr(t, err)
+	object := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), name, metav1.GetOptions{}))(t)
 	object.UID, object.ResourceVersion = types.UID(uid), rv
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{})))
 }
 
 func TestParseCandidateImportsRequiresExactEndpointAndPrivateTokenPath(t *testing.T) {
@@ -722,9 +663,7 @@ func TestParseCandidateImportsRequiresExactEndpointAndPrivateTokenPath(t *testin
 		"edge-pool-a,http://edge-control-a/v1/edge/candidate-envelope,relative/token",
 		valid + ";" + valid,
 	} {
-		if _, err := parseCandidateImports(invalid); err == nil {
-			t.Fatalf("invalid candidate import accepted: %s", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err(parseCandidateImports(invalid)), "invalid candidate import accepted: %s", invalid)
 	}
 }
 
@@ -732,9 +671,7 @@ func TestParseAuthorityBundleVersionBindsPublicationAndRecovery(t *testing.T) {
 	sequence, recovery, err := parseAuthorityBundleVersion("edgegroupbundle_abc", "edgegroupbundle_abc.p11314.r79")
 	testkit.Requiref(t, !(err != nil || sequence != 11314 || recovery != 79), "authority version parsed as sequence=%d recovery=%d err=%v", sequence, recovery, err)
 	for _, invalid := range []string{"edgegroupbundle_abc.p0.r1", "edgegroupbundle_other.p1.r0", "edgegroupbundle_abc.p1", "edgegroupbundle_abc.px.r0"} {
-		if _, _, err := parseAuthorityBundleVersion("edgegroupbundle_abc", invalid); err == nil {
-			t.Fatalf("invalid authority version accepted: %s", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err2(parseAuthorityBundleVersion("edgegroupbundle_abc", invalid)), "invalid authority version accepted: %s", invalid)
 	}
 }
 
@@ -750,10 +687,8 @@ func candidateImporterEnvelopeFixture(t *testing.T, groupID string, now time.Tim
 	controlImage := "sha256:" + strings.Repeat("2", 64)
 	manifest := "sha256:" + strings.Repeat("3", 64)
 	health := "sha256:" + strings.Repeat("4", 64)
-	current, err := (releaseguardian.RouteBundleRecord{GroupID: groupID, Epoch: 4, BundleDigest: candidateBundleDigest(currentBundle), SourceSHA: source, ControlImageDigest: controlImage, InventoryDigest: "sha256:" + strings.Repeat("5", 64), ManifestDigest: manifest, HealthContractDigest: health, IssuedAt: now.Add(-time.Minute).Format(time.RFC3339Nano), KeyID: currentBundle.KeyID, Signature: currentBundle.Signature}).Seal()
-	testkit.NoErr(t, err)
-	candidate, err := (releaseguardian.RouteBundleRecord{GroupID: groupID, Epoch: 5, BundleDigest: candidateBundleDigest(candidateBundle), SourceSHA: source, ControlImageDigest: controlImage, InventoryDigest: "sha256:" + strings.Repeat("6", 64), ManifestDigest: manifest, HealthContractDigest: health, IssuedAt: now.Format(time.RFC3339Nano), KeyID: candidateBundle.KeyID, Signature: candidateBundle.Signature}).Seal()
-	testkit.NoErr(t, err)
+	current := testkit.Must((releaseguardian.RouteBundleRecord{GroupID: groupID, Epoch: 4, BundleDigest: candidateBundleDigest(currentBundle), SourceSHA: source, ControlImageDigest: controlImage, InventoryDigest: "sha256:" + strings.Repeat("5", 64), ManifestDigest: manifest, HealthContractDigest: health, IssuedAt: now.Add(-time.Minute).Format(time.RFC3339Nano), KeyID: currentBundle.KeyID, Signature: currentBundle.Signature}).Seal())(t)
+	candidate := testkit.Must((releaseguardian.RouteBundleRecord{GroupID: groupID, Epoch: 5, BundleDigest: candidateBundleDigest(candidateBundle), SourceSHA: source, ControlImageDigest: controlImage, InventoryDigest: "sha256:" + strings.Repeat("6", 64), ManifestDigest: manifest, HealthContractDigest: health, IssuedAt: now.Format(time.RFC3339Nano), KeyID: candidateBundle.KeyID, Signature: candidateBundle.Signature}).Seal())(t)
 	return candidateEnvelope{Schema: edgeCandidateEnvelopeSchemaV1, GroupID: groupID, Epoch: 5, AuthorityLedgerSequence: 7, CandidateLedgerSequence: 9, RouteIntentGeneration: "route-intent-5", InventoryGeneration: "inventory-5", ReleaseRecordDigest: "sha256:" + strings.Repeat("7", 64), WorkerSourceSHA: strings.Repeat("8", 40), WorkerImageDigest: "sha256:" + strings.Repeat("9", 64), WorkerSlot: releaseguardian.AuthoritySlotB, PublishedAt: now, CurrentRecord: &current, CurrentBundle: &currentBundle, CurrentWorkerSlot: releaseguardian.AuthoritySlotA, Record: candidate, Bundle: candidateBundle}
 }
 
@@ -769,7 +704,5 @@ func TestCandidateImporterKeepsExistingReaderWhenManagedNodesJoin(t *testing.T) 
 	got, err := candidateImportEdgeID(context.Background(), client, group)
 	testkit.Requiref(t, !(err != nil || got != "legacy-reader"), "existing credential was rebound by membership: %q %v", got, err)
 	testkit.NoErr(t, client.CoreV1().Pods("fugue-system").Delete(context.Background(), "existing-reader", metav1.DeleteOptions{}))
-	if _, err = candidateImportEdgeID(context.Background(), client, group); err == nil {
-		t.Fatal("managed node substituted for unavailable credential owner")
-	}
+	testkit.WantErr(t, testkit.Err(candidateImportEdgeID(context.Background(), client, group)), "managed node substituted for unavailable credential owner")
 }

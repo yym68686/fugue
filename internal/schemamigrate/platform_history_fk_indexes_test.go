@@ -29,9 +29,7 @@ func TestPlatformHistoryFKIndexesPostgres(t *testing.T) {
 	defer cancel()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 	exec(`
 CREATE TABLE fugue_platform_artifact_contents (content_hash text PRIMARY KEY);
@@ -59,17 +57,13 @@ ANALYZE fugue_platform_release_messages;`)
 	writer, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_ref_hash=NULL WHERE id='inline'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET content_ref_hash=NULL WHERE id='inline'`)))
 	buildCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	done := make(chan error, 1)
 	go func() { done <- MigratePlatformHistoryFKIndexes(buildCtx, dsn) }()
 	waitForIndexBuild(t, ctx, db)
-	if _, err := writer.ExecContext(ctx, `INSERT INTO fugue_platform_artifacts VALUES ('other-inline',NULL)`); err != nil {
-		t.Fatalf("online build blocked a writer: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.ExecContext(ctx, `INSERT INTO fugue_platform_artifacts VALUES ('other-inline',NULL)`)), "online build blocked a writer")
 	stop()
 	testkit.Require(t, <-done != nil, "canceled index build unexpectedly succeeded")
 	testkit.NoErr(t, writer.Rollback())
@@ -92,8 +86,7 @@ ANALYZE fugue_platform_release_messages;`)
 		var plan string
 		// This is the equality/row lock used by the FK restrict check.
 		q := "EXPLAIN SELECT 1 FROM ONLY public." + index.table + " WHERE " + index.column + " = 'absent' FOR KEY SHARE"
-		rows, err := db.QueryContext(ctx, q)
-		testkit.NoErr(t, err)
+		rows := testkit.Must(db.QueryContext(ctx, q))(t)
 		for rows.Next() {
 			var line string
 			if err := rows.Scan(&line); err != nil {
@@ -109,10 +102,7 @@ ANALYZE fugue_platform_release_messages;`)
 		rows.Close()
 		testkit.Requiref(t, strings.Contains(plan, index.name), "FK lookup did not use %s: %s", index.name, plan)
 	}
-	for _, query := range []string{
-		`DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-1'`,
-		`DELETE FROM fugue_platform_artifacts WHERE id='artifact-1'`,
-	} {
+	for _, query := range []string{`DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-1'`, `DELETE FROM fugue_platform_artifacts WHERE id='artifact-1'`} {
 		_, err := db.ExecContext(ctx, query)
 		var pgErr *pgconn.PgError
 		testkit.Requiref(t, !(!errors.As(err, &pgErr) || pgErr.Code != "23503"), "foreign-key protection not preserved: %v", err)

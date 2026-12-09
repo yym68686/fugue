@@ -21,9 +21,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "migration-agent")
 	project := mustCreateProject(t, s, tenant.ID, "project", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{
-		Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
 	mustNoErr(t, err)
 	token, secret, err := s.CreateEnrollmentToken(tenant.ID, "target", time.Hour)
 	mustNoErr(t, err)
@@ -63,12 +61,8 @@ func TestAgentMigrationCompletionRequiresEvidenceAndRecordsFailure(t *testing.T)
 func TestAgentMigrationCompletionAcceptsVerifiedEvidence(t *testing.T) {
 	t.Parallel()
 	s, server, app, op, targetID, runtimeKey := migrationAgentFixture(t)
-	if _, err := s.UpdateRuntimeHeartbeatWithLabels(op.SourceRuntimeID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-old"}); err != nil {
-		t.Fatalf("record source cluster identity: %v", err)
-	}
-	if _, err := s.UpdateRuntimeHeartbeatWithLabels(targetID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-new"}); err != nil {
-		t.Fatalf("record target cluster identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(op.SourceRuntimeID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-old"})), "record source cluster identity")
+	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(targetID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-new"})), "record target cluster identity")
 	ready := true
 	physical := 1
 	ledger := model.AppMigrationLedger{
@@ -100,12 +94,8 @@ func TestAgentMigrationCompletionAcceptsVerifiedEvidence(t *testing.T) {
 func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
 	t.Parallel()
 	s, server, app, op, targetID, runtimeKey := migrationAgentFixture(t)
-	if _, err := s.UpdateRuntimeHeartbeatWithLabels(op.SourceRuntimeID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-old-authoritative"}); err != nil {
-		t.Fatalf("record source cluster identity: %v", err)
-	}
-	if _, err := s.UpdateRuntimeHeartbeatWithLabels(targetID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-new"}); err != nil {
-		t.Fatalf("record target cluster identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(op.SourceRuntimeID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-old-authoritative"})), "record source cluster identity")
+	testkit.NoErr(t, testkit.Err(s.UpdateRuntimeHeartbeatWithLabels(targetID, "", map[string]string{runtime.CellRuntimeLabelClusterID: "cluster-new"})), "record target cluster identity")
 	physical := 1
 	ledger := model.AppMigrationLedger{
 		OldRuntimeID: op.SourceRuntimeID, NewRuntimeID: targetID,
@@ -134,10 +124,6 @@ func TestAgentMigrationTaskDoesNotUseTargetObservationAsSourceCluster(t *testing
 	t.Parallel()
 	_, server, app, op, _, _ := migrationAgentFixture(t)
 	now := time.Now().UTC()
-	server.managedAppStatusCache.SetApp(managedAppStatusCacheKey(app), managedAppStatusCacheEntry{
-		OK: true, Found: true, ClusterID: "cluster-target", RefreshedAt: now, ExpiresAt: now.Add(time.Minute),
-	})
-	if clusterID := server.sourceClusterIDForAgentTask(context.Background(), op); clusterID != "" {
-		t.Fatalf("target-side observation was reused as source cluster identity: %q", clusterID)
-	}
+	server.managedAppStatusCache.SetApp(managedAppStatusCacheKey(app), managedAppStatusCacheEntry{OK: true, Found: true, ClusterID: "cluster-target", RefreshedAt: now, ExpiresAt: now.Add(time.Minute)})
+	testkit.Equal(t, server.sourceClusterIDForAgentTask(context.Background(), op), "", "target-side observation was reused as source cluster identity")
 }

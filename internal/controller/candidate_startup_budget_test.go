@@ -20,8 +20,7 @@ import (
 func startupBudgetFixture(t *testing.T) (*Service, model.App, model.Operation, kubeDeployment, kubePod) {
 	t.Helper()
 	st, _, _, app := newImageTrackingSyncTestStore(t)
-	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	mustNoErr(t, err)
+	op := testkit.Must(st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
 	s := &Service{Store: st}
 	deployment, found := s.expectedManagedAppRevisionDeployment(app, runtime.SchedulingConstraints{}, safeRolloutCandidateRevision("release"))
 	testkit.Require(t, found, "missing candidate deployment")
@@ -119,8 +118,7 @@ func TestCandidateStartupBudgetPreservesOtherFailureGates(t *testing.T) {
 				pod.Status.ContainerStatuses[0].State = kubeRuntimeState{Running: &kubeStateDetail{StartedAt: time.Now().Format(time.RFC3339)}}
 			}
 			memory := candidateStartupObservation{}
-			message, err := s.candidateStartupFailureMessage(context.Background(), app, op.ID, deployment, []kubePod{pod}, &memory)
-			mustNoErr(t, err)
+			message := testkit.Must(s.candidateStartupFailureMessage(context.Background(), app, op.ID, deployment, []kubePod{pod}, &memory))(t)
 			wantFailure := scenario == "image" || scenario == "init" || scenario == "sidecar" || scenario == "fatal-pod"
 			testkit.Requiref(t, (message != "") == wantFailure, "unexpected failure gate: %q", message)
 			testkit.Require(t, !((scenario == "foreign" || scenario == "deleting") && memory.Failures != 0), "unowned/deleting Pod consumed budget")
@@ -133,15 +131,11 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	ctx := context.Background()
 	digest := "sha256:" + strings.Repeat("a", 64)
 	app.Spec.Env = map[string]string{"SETTING": "private-setting"}
-	if _, err := s.Store.FailOperation(first.ID, "fixture complete"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Store.FailOperation(first.ID, "fixture complete")))
 	makeOperation := func(actor, requested string) model.Operation {
 		t.Helper()
-		op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: actor, RequestedByID: requested, DesiredSpec: &app.Spec})
-		mustNoErr(t, err)
-		_, err = s.Store.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, ProjectID: app.ProjectID, SourceOperationID: op.ID, RootOperationID: op.ID, TargetDigest: digest, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto})
-		mustNoErr(t, err)
+		op := testkit.Must(s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: actor, RequestedByID: requested, DesiredSpec: &app.Spec}))(t)
+		testkit.NoErr(t, testkit.Err(s.Store.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, ProjectID: app.ProjectID, SourceOperationID: op.ID, RootOperationID: op.ID, TargetDigest: digest, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto})))
 		return op
 	}
 	for i := 0; i < 3; i++ {
@@ -149,9 +143,7 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 		for duplicate := 0; duplicate < 2; duplicate++ {
 			mustNoErr(t, s.updateCandidateStartupFailures(ctx, app, op, false))
 		}
-		if _, err := s.Store.FailOperation(op.ID, "candidate startup budget exhausted"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.Store.FailOperation(op.ID, "candidate startup budget exhausted")))
 		reason, err := s.candidateStartupRetrySuppression(ctx, app, digest)
 		testkit.Requiref(t, !(err != nil || (reason != "") != (i == 2)), "failed releases=%d suppression=%q err=%v", i+1, reason, err)
 	}

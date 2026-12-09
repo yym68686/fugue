@@ -15,10 +15,7 @@ func TestEvidenceInputsAndPublicationSnapshotsCannotChangeStoredState(t *testing
 	now := time.Unix(10_000, 0)
 	policy := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}
 	var state State
-	entry := Entry{ContextDigest: "digest", Compiled: CompiledSelection{
-		Selection: &model.DNSPhysicalSelection{CapturedAt: now, OrderedEdgeIDs: []string{"edge-a"}},
-		Evidence:  json.RawMessage(`{"id":1}`),
-	}}
+	entry := Entry{ContextDigest: "digest", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now, OrderedEdgeIDs: []string{"edge-a"}}, Evidence: json.RawMessage(`{"id":1}`)}}
 	state.Finished("key", entry, policy, now)
 	entry.Compiled.Selection.OrderedEdgeIDs[0] = "unowned"
 	entry.Compiled.Evidence[0] = '!'
@@ -34,14 +31,10 @@ func TestRestoreKeepsFresherCacheAndOriginalAttempt(t *testing.T) {
 	now := time.Unix(10_000, 0)
 	policy := model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}
 	var state State
-	state.Finished("key", Entry{Attempted: now, ContextDigest: "old", Compiled: CompiledSelection{
-		Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-30 * time.Second)},
-	}}, policy, now)
+	state.Finished("key", Entry{Attempted: now, ContextDigest: "old", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-30 * time.Second)}}}, policy, now)
 	requested := map[string]Job{"key": {Route: platformconfig.PhysicalQualityRoute{Policy: policy}}}
 	record := func(at time.Time) map[string]Entry {
-		return map[string]Entry{"key": {ContextDigest: "restored", Compiled: CompiledSelection{
-			Selection: &model.DNSPhysicalSelection{CapturedAt: at},
-		}}}
+		return map[string]Entry{"key": {ContextDigest: "restored", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: at}}}}
 	}
 	clock := func() time.Time { return now }
 	state.Restore(context.Background(), record(now.Add(-time.Minute)), requested, clock)

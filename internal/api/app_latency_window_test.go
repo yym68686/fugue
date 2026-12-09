@@ -32,12 +32,10 @@ func TestAppContinuityKeepsExplicitLatencyHistoryInQueuedIntent(t *testing.T) {
 			ZeroDowntime *model.AppZeroDowntimePolicy `json:"zero_downtime"`
 		}
 		mustDecodeJSON(t, rec, &response)
-		op, err := s.GetOperation(response.Operation.ID)
-		mustNoErr(t, err)
+		op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 		gate := op.DesiredSpec.Continuity.ZeroDowntime.Gate
 		testkit.Requiref(t, !(!gate.LatencyCohortModel || !response.ZeroDowntime.Gate.LatencyCohortModel || gate.LatencyComparisonWindowSeconds != 1800 || gate.WindowSeconds != 600 || gate.MinCandidateRequests != 20 || gate.Max5xxRate != .01 || response.ZeroDowntime.Gate.LatencyComparisonWindowSeconds != 1800), "policy lost or gates changed: %+v", gate)
-		current, err := s.GetApp(app.ID)
-		mustNoErr(t, err)
+		current := testkit.Must(s.GetApp(app.ID))(t)
 		testkit.Require(t, !(current.Spec.Continuity != nil || current.Spec.Image != app.Spec.Image), "queueing intent rewrote serving app")
 	}
 }

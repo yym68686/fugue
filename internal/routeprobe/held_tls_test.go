@@ -35,8 +35,7 @@ func TestHeldTLSNeverReconnects(t *testing.T) {
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
 	address := netip.MustParseAddrPort(srv.Listener.Addr().String())
-	conn, err := OpenHeldTLS(context.Background(), address, address.Addr().String(), roots)
-	testkit.NoErr(t, err)
+	conn := testkit.Must(OpenHeldTLS(context.Background(), address, address.Addr().String(), roots))(t)
 	defer conn.Close()
 	source := conn.Source()
 	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(body)))
@@ -67,11 +66,8 @@ func TestHeldTLSRequiresTrustedCertificateAndExactBody(t *testing.T) {
 		conn.Close()
 		t.Fatal("wrong SNI accepted")
 	}
-	conn, err := OpenHeldTLS(context.Background(), addr, addr.Addr().String(), roots)
-	testkit.NoErr(t, err)
+	conn := testkit.Must(OpenHeldTLS(context.Background(), addr, addr.Addr().String(), roots))(t)
 	defer conn.Close()
 	testkit.Require(t, conn.Serving(context.Background(), "/", fmt.Sprintf("sha256:%x", sha256.Sum256([]byte("expected")))) != nil, "incorrect body accepted")
-	if _, err := conn.ActiveProof(context.Background(), "/", "node", "group"); err == nil {
-		t.Fatal("ordinary HTTP success accepted as active route evidence")
-	}
+	testkit.WantErr(t, testkit.Err(conn.ActiveProof(context.Background(), "/", "node", "group")), "ordinary HTTP success accepted as active route evidence")
 }

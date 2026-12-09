@@ -150,9 +150,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 	ch := NewClickHouseExporter(cfg.ClickHouseDSN, client)
 	ch.observations = &o
 	before, _ := json.Marshal(o.httpSnapshot())
-	if _, err := ch.QueryJSONEachRow(t.Context(), "SELECT 1 FORMAT JSONEachRow", 1024); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ch.QueryJSONEachRow(t.Context(), "SELECT 1 FORMAT JSONEachRow", 1024)))
 	after, _ := json.Marshal(o.httpSnapshot())
 	testkit.Require(t, !(calls != 5 || string(before) != string(after)), "query contaminated export observation")
 	for i, table := range []string{"request_facts", "request_spans", "app_events", "edge_route_decisions", "edge_route_decision_missing_links", "private custom table"} {
@@ -164,17 +162,11 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 	for _, exporter := range p.exporter.(MultiExporter).exporters {
 		switch v := exporter.(type) {
 		case *PrometheusRemoteWriteExporter:
-			if v.observations != &p.exportObservations {
-				t.Fatal("missing pipeline recorder")
-			}
+			testkit.Require(t, v.observations == &p.exportObservations, "missing pipeline recorder")
 		case LokiExporter:
-			if v.observations != &p.exportObservations {
-				t.Fatal("missing pipeline recorder")
-			}
+			testkit.Require(t, v.observations == &p.exportObservations, "missing pipeline recorder")
 		case ClickHouseExporter:
-			if v.observations != &p.exportObservations {
-				t.Fatal("missing pipeline recorder")
-			}
+			testkit.Require(t, v.observations == &p.exportObservations, "missing pipeline recorder")
 		default:
 			t.Fatal("unexpected exporter")
 		}

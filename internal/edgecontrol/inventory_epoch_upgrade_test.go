@@ -18,9 +18,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	store, err := OpenPersistentGroupStoreWithOptions(root, PersistentGroupStoreOptions{DeferInventoryEpochWrite: true})
 	mustNoErr(t, err)
 	snapshot := storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("a", 40), 7, 1, now)
-	if _, err := validateGroupInventory(group, snapshot, false, now); err != nil {
-		t.Fatal("single authenticated legacy envelope lost readiness", err)
-	}
+	testkit.NoErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now)), "single authenticated legacy envelope lost readiness")
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: &fixtureGroupSigner{keys: map[string][]byte{group: bytes.Repeat([]byte{0x58}, 32)}, validFor: time.Hour}, Now: func() time.Time { return now }}
 	intent := routeIntentFixture()
@@ -47,9 +45,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	checkPositive(writer)
 	legacy, err := writer.ReadGroupInventory(ctx, group)
 	mustNoErr(t, err)
-	if _, err := validateGroupInventory(group, legacy, false, now); err == nil {
-		t.Fatal("normal writer inferred a missing original epoch")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, legacy, false, now)), "normal writer inferred a missing original epoch")
 	storeInventoryEpoch(t, writer, group, "node-a", strings.Repeat("a", 40), 7, 1, now.Add(time.Second))
 	checkPositive(writer)
 
@@ -59,9 +55,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	mustNoErr(t, err)
 	checkPositive(rollback)
 	snapshot = storeInventoryEpoch(t, rollback, group, "node-a", strings.Repeat("a", 40), 7, 1, now.Add(2*time.Second))
-	if _, err := validateGroupInventory(group, snapshot, false, now.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now.Add(2*time.Second))))
 	producer, _, err := rollback.ReadGroupInventoryProducerState(ctx, group)
 	testkit.Require(t, !(err != nil || producer.Observations[0].ServingEpoch == nil), "rollback stripped durable epoch", err)
 	checkPositive(rollback)
@@ -78,9 +72,7 @@ func TestInventoryEpochDeferredWriterRejectsMembershipExpansionWithoutChangingSt
 		heartbeat := authorityInventoryHeartbeatFixture(group, "node-b", snapshot.Sequence, 2, now, "second-producer-not-admitted")
 		heartbeat.Inventory.ActiveEpoch.MinHealthyInstances = minimum
 		identity := GroupInventoryProducerIdentity{CredentialID: "credential-b", TokenID: "token-b", NodeID: "node-b", GroupID: group}
-		if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, heartbeat, now); err == nil {
-			t.Fatal("compatibility writer admitted another producer")
-		}
+		testkit.WantErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, heartbeat, now)), "compatibility writer admitted another producer")
 	}
 	after, err := os.ReadFile(store.groupStatePath(group))
 	testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "failed admission changed durable state", err)
@@ -107,7 +99,5 @@ func TestInventoryEpochDeferredWriterRejectsMembershipExpansionWithoutChangingSt
 	if err := json.Unmarshal(raw, &decoded); err != nil || decoded.allowLegacySingleProducer || decoded.verifiedProducer != nil {
 		t.Fatal("untrusted JSON enabled compatibility", err)
 	}
-	if _, err := validateGroupInventory(group, snapshot, false, now.Add(maxInventoryHeartbeatTTL)); err == nil {
-		t.Fatal("stale legacy evidence counted")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now.Add(maxInventoryHeartbeatTTL))), "stale legacy evidence counted")
 }

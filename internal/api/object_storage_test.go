@@ -84,9 +84,7 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 				Name string `json:"name"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			if strings.Contains(req.Name, "backup") {
-				t.Error("backup namespace used")
-			}
+			testkit.Check(t, !(strings.Contains(req.Name, "backup")), "backup namespace used")
 			buckets[req.Name] = true
 		case strings.HasPrefix(path, "/r2/buckets/"):
 			name := strings.TrimPrefix(path, "/r2/buckets/")
@@ -109,9 +107,7 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 				} `json:"policies"`
 			}
 			_ = json.NewDecoder(r.Body).Decode(&req)
-			if len(req.Policies) != 1 || len(req.Policies[0].Resources) != 1 || req.Policies[0].Permissions[0].ID != objectstorage.ReadPermission {
-				t.Error("credential not scoped to a single read-only bucket")
-			}
+			testkit.Check(t, !(len(req.Policies) != 1 || len(req.Policies[0].Resources) != 1 || req.Policies[0].Permissions[0].ID != objectstorage.ReadPermission), "credential not scoped to a single read-only bucket")
 			for k := range req.Policies[0].Resources {
 				testkit.Check(t, strings.HasPrefix(k, "com.cloudflare.edge.r2.bucket."), "account-wide grant")
 			}

@@ -24,8 +24,7 @@ func TestBusinessDNSQueryRequiresExplicitPolicyAndExactPath(t *testing.T) {
 	exploration := businessPolicyForTest(time.Now().UTC())
 	policy.PhysicalRoutes[0].BusinessExploration = &exploration
 	policy.PhysicalRoutes[0].PathPrefix = "/"
-	raw, err := json.Marshal(policy)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(policy))(t)
 	var decoded DNSQueryPolicy
 	mustNoErr(t, json.Unmarshal(raw, &decoded))
 	copy := NormalizePolicySnapshot(PolicySnapshot{DNSQueryPolicy: &policy})
@@ -46,8 +45,7 @@ func TestBusinessDNSQueryRequiresExplicitPolicyAndExactPath(t *testing.T) {
 
 func TestBusinessDNSCompilerRequiresMatchingProducerIntent(t *testing.T) {
 	policy := businessPolicyForTest(time.Now().UTC())
-	record := model.EdgeDNSRecord{Name: "app.example.test", Type: "A", AnswerPolicy: model.DNSAnswerPolicy{
-		PhysicalSelection: &model.DNSPhysicalSelection{BusinessAllocation: &model.DNSBusinessAllocation{Policy: policy}}}}
+	record := model.EdgeDNSRecord{Name: "app.example.test", Type: "A", AnswerPolicy: model.DNSAnswerPolicy{PhysicalSelection: &model.DNSPhysicalSelection{BusinessAllocation: &model.DNSBusinessAllocation{Policy: policy}}}}
 	testkit.Require(t, validateDNSBusinessIntent(record, PolicySnapshot{}, "dns-a") != nil, "accepted allocation without independent producer intent")
 	declared := PolicySnapshot{DNSQueryPolicy: &DNSQueryPolicy{PhysicalRoutes: []PhysicalQualityRoute{{Hostname: record.Name, PathPrefix: "/", BusinessExploration: &policy}}}}
 	mustNoErr(t, validateDNSBusinessIntent(record, declared, "dns-a"))
@@ -62,10 +60,8 @@ func TestBusinessDNSCompilerBindsBaselineToExactNode(t *testing.T) {
 	anchor := policy.InitialDNSPublications["dns-a"]
 	anchor.BaselineEdgeID = "edge-b"
 	policy.InitialDNSPublications["dns-b"] = anchor
-	resolved, err := model.BusinessExplorationPolicyForDNS(policy, "dns-b")
-	mustNoErr(t, err)
-	record := model.EdgeDNSRecord{Name: "app.example.test", Type: "A", AnswerPolicy: model.DNSAnswerPolicy{
-		PhysicalSelection: &model.DNSPhysicalSelection{BusinessAllocation: &model.DNSBusinessAllocation{Policy: resolved}}}}
+	resolved := testkit.Must(model.BusinessExplorationPolicyForDNS(policy, "dns-b"))(t)
+	record := model.EdgeDNSRecord{Name: "app.example.test", Type: "A", AnswerPolicy: model.DNSAnswerPolicy{PhysicalSelection: &model.DNSPhysicalSelection{BusinessAllocation: &model.DNSBusinessAllocation{Policy: resolved}}}}
 	declared := PolicySnapshot{DNSQueryPolicy: &DNSQueryPolicy{PhysicalRoutes: []PhysicalQualityRoute{{Hostname: record.Name, PathPrefix: "/", BusinessExploration: &policy}}}}
 	mustNoErr(t, validateDNSBusinessIntent(record, declared, "dns-b"))
 	for _, wrongNode := range []string{"dns-a", "unknown"} {

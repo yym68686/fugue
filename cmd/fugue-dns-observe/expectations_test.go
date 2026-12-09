@@ -68,9 +68,7 @@ func TestExpectationsBindDeclarationServersQueriesAndTime(t *testing.T) {
 			case "static-fallback":
 				config.Queries = append([]queryIntent(nil), config.Queries...)
 				config.Queries[0].Allowed = []string{"192.0.2.99"}
-				if validate(config) == nil {
-					t.Fatal("static fallback accepted")
-				}
+				testkit.Require(t, validate(config) != nil, "static fallback accepted")
 				return
 			}
 			testkit.Require(t, validateExpectations(changed, declaration, config, now) != nil, "invalid expectations accepted")
@@ -79,9 +77,7 @@ func TestExpectationsBindDeclarationServersQueriesAndTime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "expected.json")
 	raw, _ := json.Marshal(expected)
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
-	if _, err := loadExpectations(path, expected.DeclarationDigest, config, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(loadExpectations(path, expected.DeclarationDigest, config, now)))
 }
 
 func TestExpectationsKeepAuthoritativeScopesSeparateAndRecursiveUnionExplicit(t *testing.T) {

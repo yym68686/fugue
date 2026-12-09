@@ -20,15 +20,13 @@ func TestStorageObservationReportsCommittedWorkerHeartbeatProgress(t *testing.T)
 	mustNoErr(t, os.WriteFile(filepath.Join(path, "observation-retention.json"), raw, 0600))
 	for _, owner := range []string{"worker", "api"} {
 		t.Run(owner, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 			rows := sqlmock.NewRows([]string{"owner", "completed_at", "completed_passes", "total_deleted", "integrity_failures"})
 			mock.ExpectQuery(regexp.QuoteMeta(heartbeatRetentionStatusSQL)).WillReturnRows(rows.AddRow(owner, at, 7, 3, 1))
 			s := &Store{db: db}
-			observation, err := s.StorageObservation(t.Context(), filepath.Join(path, "storage-policy.json"))
-			mustNoErr(t, err)
+			observation := testkit.Must(s.StorageObservation(t.Context(), filepath.Join(path, "storage-policy.json")))(t)
 			status := observation.(map[string]any)["observation_retention"].(map[string]any)
 			testkit.Requiref(t, !(status["policy"] != policy || status["policy_read_failed"] != false || len(status["process_deleted_rows"].(map[string]int64)) != 0), "diagnostic compatibility or API attribution changed: %v", status)
 			if owner == "worker" {

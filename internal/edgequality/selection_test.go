@@ -16,8 +16,7 @@ func selectionFixture(t *testing.T) (Receipt, DNSBinding) {
 	for index := range snapshot.Observations {
 		snapshot.Observations[index].Scope = snapshot.Scope
 	}
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	return receipt, DNSBinding{ReceiptID: "actual-answer-1", LoadedDigest: digest, PolicyDigest: digest,
 		Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: snapshot.CurrentEdgeID,
@@ -45,14 +44,10 @@ func TestCompilePhysicalSelectionRequiresBoundEvidence(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			modified := binding
 			test.edit(&modified)
-			if _, err := CompileSelection(receipt, modified, receipt.Snapshot.CapturedAt); err == nil {
-				t.Fatal("accepted unbound evidence")
-			}
+			testkit.WantErr(t, testkit.Err(CompileSelection(receipt, modified, receipt.Snapshot.CapturedAt)), "accepted unbound evidence")
 		})
 	}
-	if _, err := CompileSelection(receipt, binding, receipt.Snapshot.CapturedAt.Add(time.Hour)); err == nil {
-		t.Fatal("compiled stale evidence")
-	}
+	testkit.WantErr(t, testkit.Err(CompileSelection(receipt, binding, receipt.Snapshot.CapturedAt.Add(time.Hour))), "compiled stale evidence")
 }
 
 func TestCompilePhysicalSelectionCannotPromoteIncompleteShadow(t *testing.T) {
@@ -66,11 +61,8 @@ func TestCompilePhysicalSelectionCannotPromoteIncompleteShadow(t *testing.T) {
 	} {
 		receipt, binding := selectionFixture(t)
 		mutation(&receipt.Snapshot)
-		modified, err := Capture(receipt.Snapshot)
-		testkit.NoErr(t, err)
-		if _, err := CompileSelection(modified, binding, receipt.Snapshot.CapturedAt); err == nil {
-			t.Fatal("promoted incomplete evidence")
-		}
+		modified := testkit.Must(Capture(receipt.Snapshot))(t)
+		testkit.WantErr(t, testkit.Err(CompileSelection(modified, binding, receipt.Snapshot.CapturedAt)), "promoted incomplete evidence")
 	}
 }
 

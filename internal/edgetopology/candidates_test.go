@@ -27,8 +27,7 @@ func candidateFixture(t *testing.T) (Intent, RouteGrant, []RouteFact, time.Time)
 	proofs := map[string][]string{}
 	for _, cell := range intent.Cells {
 		for _, path := range []string{"/", "/api"} {
-			digest, err := routeproof.Digest(routebinding.FromIntent(model.EdgeRouteIntent{Hostname: "app.example.test", PathPrefix: path}, cell.ServingGroupID()))
-			testkit.NoErr(t, err)
+			digest := testkit.Must(routeproof.Digest(routebinding.FromIntent(model.EdgeRouteIntent{Hostname: "app.example.test", PathPrefix: path}, cell.ServingGroupID())))(t)
 			proofs[cell.ID] = append(proofs[cell.ID], digest)
 		}
 		slices.Sort(proofs[cell.ID])

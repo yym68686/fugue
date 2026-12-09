@@ -54,9 +54,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			seedState, acquired, err := source.acquire(ctx, now)
 			testkit.Requiref(t, !(err != nil || !acquired), "cannot initialize fixture predecessor: %v", err)
 			source.directory = privateDir()
-			seedState.Sources[logCheckpointKey("retained-fixture-source")] = logCheckpointPosition{
-				Time: now.Add(-time.Minute).UnixNano(), Visited: now.Unix(),
-			}
+			seedState.Sources[logCheckpointKey("retained-fixture-source")] = logCheckpointPosition{Time: now.Add(-time.Minute).UnixNano(), Visited: now.Unix()}
 			mustNoErr(t, source.save(ctx, seedState, now, true))
 			b := logCheckpointSeedBinding{LeaseUID: source.lease.UID, ResourceVersion: source.lease.ResourceVersion,
 				Pointer: source.lease.Annotations[logCheckpointPointerAnnotation], NodeName: node.Name, NodeUID: node.UID}
@@ -83,10 +81,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			seed, err := source.readStagedCohortSeed(b)
 			mustNoErr(t, err)
 			empty := ""
-			lease, err := api.Create(ctx, &coordinationv1.Lease{
-				ObjectMeta: metav1.ObjectMeta{Name: "receiver-" + scenario},
-				Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-			}, metav1.CreateOptions{})
+			lease, err := api.Create(ctx, &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "receiver-" + scenario}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}, metav1.CreateOptions{})
 			mustNoErr(t, err)
 			receiver, err := newLogCheckpoint(api, namespace, lease.Name)
 			mustNoErr(t, err)

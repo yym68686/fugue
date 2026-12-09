@@ -14,8 +14,7 @@ func benchmarkPersistentStore(b *testing.B, entries int) (*PersistentGroupStore,
 	b.Helper()
 	root := b.TempDir()
 	testkit.NoErr(b, os.Chmod(root, 0o700))
-	store, err := OpenPersistentGroupStore(root)
-	testkit.NoErr(b, err)
+	store := testkit.Must(OpenPersistentGroupStore(root))(b)
 	groupID := "edge-group-benchmark"
 	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1,
 		Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1"}}
@@ -37,15 +36,11 @@ func BenchmarkPersistentGroupInventory(b *testing.B) {
 		b.Run(fmt.Sprintf("rows-%d", entries), func(b *testing.B) {
 			store, group := benchmarkPersistentStore(b, entries)
 			ctx := context.Background()
-			if _, err := store.ReadGroupInventory(ctx, group); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, testkit.Err(store.ReadGroupInventory(ctx, group)))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				if _, err := store.ReadGroupInventory(ctx, group); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(store.ReadGroupInventory(ctx, group)))
 			}
 		})
 	}
@@ -54,15 +49,11 @@ func BenchmarkPersistentGroupInventory(b *testing.B) {
 func BenchmarkPersistentGroupInventoryWrite(b *testing.B) {
 	store, group := benchmarkPersistentStore(b, 35000)
 	ctx := context.Background()
-	if _, err := store.ReadGroupInventory(ctx, group); err != nil {
-		b.Fatal(err)
-	}
+	testkit.NoErr(b, testkit.Err(store.ReadGroupInventory(ctx, group)))
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		sequence := uint64(i + 1)
-		err := store.StoreGroupInventoryCAS(ctx, group, sequence, GroupInventorySnapshot{
-			Schema: GroupInventorySchemaV1, GroupID: group, Sequence: sequence + 1, Generation: "inventory-next"})
-		testkit.NoErr(b, err)
+		testkit.NoErr(b, store.StoreGroupInventoryCAS(ctx, group, sequence, GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: group, Sequence: sequence + 1, Generation: "inventory-next"}))
 	}
 }

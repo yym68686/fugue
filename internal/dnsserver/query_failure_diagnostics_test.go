@@ -34,8 +34,7 @@ func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
 				w.Digest = ""
 				w.Digest, err = platformconfig.Digest(w)
 				mustNoErr(t, err)
-				raw, err := json.Marshal(w)
-				mustNoErr(t, err)
+				raw := testkit.Must(json.Marshal(w))(t)
 				return raw
 			}
 			if matched, err := ReplayDNSQueryFailure(encode()); err != nil || !matched {
@@ -46,9 +45,7 @@ func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
 				t.Fatal("v2 replay used the retired classification or authorization boundary")
 			}
 			if invalidOriginal {
-				if _, err := materializeDNSQueries(view, &plan, &policy, nil, now); err == nil {
-					t.Fatal("historical replay weakened live admission")
-				}
+				testkit.WantErr(t, testkit.Err(materializeDNSQueries(view, &plan, &policy, nil, now)), "historical replay weakened live admission")
 			}
 		})
 	}
@@ -92,9 +89,7 @@ func TestQueryFailureWitnessReplaysMissingRecoveryWithoutAuthorizingServing(t *t
 			testkit.Require(t, changed.Schema == dnsQueryFailureSchema, "current failure written under historical semantics")
 			changed.Facts[0].Ready = !changed.Facts[0].Ready
 			raw, _ = json.Marshal(changed)
-			if _, err := ReplayDNSQueryFailure(raw); err == nil {
-				t.Fatal("modified witness accepted")
-			}
+			testkit.WantErr(t, testkit.Err(ReplayDNSQueryFailure(raw)), "modified witness accepted")
 			if _, err = os.Stat(s.Config.CachePath + ".platform-serving.json"); !os.IsNotExist(err) {
 				t.Fatal("diagnostics created checkpoint")
 			}

@@ -17,10 +17,8 @@ func TestRISLookupRequiresCompleteUnambiguousPrefix(t *testing.T) {
 		"6453\t11.2.1.0/24\t100\n{3356,1299}\t11.2.1.0/24\t1\n" +
 		"6453\t0.0.0.0/0\t200\n3356\t12.0.0.0/25\t50\n"
 	input6 := "3356\t2001:500::/32\t290\n3356\t2001:500:1::/48\t120\n3356\t2001:500:1::/56\t55\n"
-	v4, err := parseRIS(strings.NewReader(input4), true, 100)
-	testkit.NoErr(t, err)
-	v6, err := parseRIS(strings.NewReader(input6), false, 100)
-	testkit.NoErr(t, err)
+	v4 := testkit.Must(parseRIS(strings.NewReader(input4), true, 100))(t)
+	v6 := testkit.Must(parseRIS(strings.NewReader(input6), false, 100))(t)
 	index := &Index{v4: v4, v6: v6}
 	for prefix, want := range map[string]uint32{
 		"0.0.0.0/0": 0, "11.12.1.0/24": 6453, "11.1.1.0/24": 0, "11.1.1.96/27": 6453,
@@ -34,12 +32,7 @@ func TestRISLookupRequiresCompleteUnambiguousPrefix(t *testing.T) {
 }
 
 func TestRISParserRejectsMalformedAndExcessRows(t *testing.T) {
-	for _, text := range []string{
-		"12\t19.1.1.5/24\t11\n",
-		"12\t2001:500::/32\t11\n",
-		"{bad}\t19.1.1.0/24\t11\n",
-		"12\t19.1.1.0/24\t11\n12\t19.2.1.0/24\t11\n",
-	} {
+	for _, text := range []string{"12\t19.1.1.5/24\t11\n", "12\t2001:500::/32\t11\n", "{bad}\t19.1.1.0/24\t11\n", "12\t19.1.1.0/24\t11\n12\t19.2.1.0/24\t11\n"} {
 		if _, err := parseRIS(strings.NewReader(text), true, 1); err == nil {
 			t.Errorf("accepted %q", text)
 		}
@@ -52,7 +45,6 @@ func TestRISPublicDumpIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	i, err := FetchRIS(ctx, time.Now())
-	testkit.NoErr(t, err)
+	i := testkit.Must(FetchRIS(ctx, time.Now()))(t)
 	fmt.Printf("RIS IPv4=%d IPv6=%d source=%s\n", len(i.v4), len(i.v6), i.SourceAt)
 }

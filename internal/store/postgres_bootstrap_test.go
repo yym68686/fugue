@@ -35,15 +35,13 @@ func TestStoreStartupRequiresPostgres(t *testing.T) {
 func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -51,8 +49,7 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 		WithArgs(postgresSchemaFingerprintMetaKey).
 		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(postgresSchemaFingerprint()))
 
-	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
-	mustNoErr(t, err)
+	applied := testkit.Must(s.applyPostgresSchemaTx(context.Background(), tx))(t)
 	testkit.Require(t, !applied, "expected schema bootstrap to skip DDL when fingerprint matches")
 
 	mock.ExpectRollback()
@@ -61,12 +58,10 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 }
 
 func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
 		WithArgs(postgresSchemaFingerprintMetaKey).
@@ -85,15 +80,13 @@ func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
 func TestApplyPostgresSchemaTxAppliesDDLAndStoresFingerprintWhenMissing(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -114,8 +107,7 @@ SET value = EXCLUDED.value, updated_at = NOW()
 		WithArgs(postgresSchemaFingerprintMetaKey, postgresSchemaFingerprint()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
-	mustNoErr(t, err)
+	applied := testkit.Must(s.applyPostgresSchemaTx(context.Background(), tx))(t)
 	testkit.Require(t, applied, "expected schema bootstrap to apply DDL when fingerprint is missing")
 
 	mock.ExpectRollback()

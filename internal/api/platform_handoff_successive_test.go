@@ -127,8 +127,7 @@ func TestSuccessiveManagedHandoffRequiresAutomaticSelectionAndExactAuthority(t *
 			// Other negative origins may carry a partition but must still close
 			// at compilation; a handoff never overrides unrelated runtime failure.
 			if scenario == "unrelated origin" {
-				compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-				mustNoErr(t, err)
+				compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 				var routes []platformconfig.CompiledRoute
 				raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(raw, &routes)

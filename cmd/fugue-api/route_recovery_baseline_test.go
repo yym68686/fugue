@@ -20,11 +20,8 @@ func TestRouteRecoveryInstallerRequiresSignaturesAndSeparateSettings(t *testing.
 	if got, err := readRouteRecoveryEnvelope(bytes.NewReader(envelope)); err != nil || !bytes.Equal(got.Body, signed.Body) {
 		t.Fatalf("well-formed stdin was rejected: %v", err)
 	}
-	for _, raw := range []string{"{}", string(envelope) + "{}", strings.Repeat(" ", 353<<10) + string(envelope),
-		`{"body":"Zml4dHVyZQ==","signature":"","extra":true}`} {
-		if _, err := readRouteRecoveryEnvelope(strings.NewReader(raw)); err == nil {
-			t.Fatal("invalid stdin was accepted")
-		}
+	for _, raw := range []string{"{}", string(envelope) + "{}", strings.Repeat(" ", 353<<10) + string(envelope), `{"body":"Zml4dHVyZQ==","signature":"","extra":true}`} {
+		testkit.WantErr(t, testkit.Err(readRouteRecoveryEnvelope(strings.NewReader(raw))), "invalid stdin was accepted")
 	}
 	var output bytes.Buffer
 	err = runAuthorizedRouteRecoveryProjectionInstaller("", nil, bytes.NewReader(envelope), &output)
@@ -38,8 +35,7 @@ func TestRouteRecoverySignerReadsOnlyCanonicalPrivateSeed(t *testing.T) {
 		got, err := readRouteRecoverySigningKey(strings.NewReader(raw))
 		testkit.Requiref(t, !(err != nil || !bytes.Equal(got, ed25519.NewKeyFromSeed(seed))), "valid seed did not load: %v", err)
 	}
-	for _, raw := range []string{"", encoded + "=", encoded + "\n\n", " " + encoded,
-		encoded[:len(encoded)-1] + "p", strings.Repeat("a", 1024)} {
+	for _, raw := range []string{"", encoded + "=", encoded + "\n\n", " " + encoded, encoded[:len(encoded)-1] + "p", strings.Repeat("a", 1024)} {
 		got, err := readRouteRecoverySigningKey(strings.NewReader(raw))
 		testkit.Require(t, !(err == nil || got != nil || strings.Contains(err.Error(), encoded)), "invalid seed was accepted or leaked")
 	}

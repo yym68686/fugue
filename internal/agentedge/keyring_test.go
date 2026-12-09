@@ -30,32 +30,21 @@ func TestKeyConfigurationSeparatesPrivateAuthorityFromPublicTrust(t *testing.T) 
 	testkit.NoErr(t, err)
 	verified, err := trust.PublicKeys()
 	testkit.Require(t, !(err != nil || !verified["key-one"].PublicKey.Equal(anchor.PublicKey)), "public trust projection changed", err)
-	if _, err := LoadPrivateKeyring(path); err == nil {
-		t.Fatal("public trust could mint grants")
-	}
+	testkit.WantErr(t, testkit.Err(LoadPrivateKeyring(path)), "public trust could mint grants")
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
-	if _, err := LoadTrustKeyring(path); err == nil {
-		t.Fatal("client loaded a private key configuration")
-	}
+	testkit.WantErr(t, testkit.Err(LoadTrustKeyring(path)), "client loaded a private key configuration")
 	testkit.NoErr(t, os.Chmod(path, 0644))
-	if _, err := LoadPrivateKeyring(path); err == nil {
-		t.Fatal("world-readable private key accepted")
-	}
+	testkit.WantErr(t, testkit.Err(LoadPrivateKeyring(path)), "world-readable private key accepted")
 	k.Keys[0].Revoked = true
 	k.Keys[0].PrivateKey = ""
-	if err := k.Validate(); err != nil {
-		t.Fatal("revocation required retaining private material", err)
-	}
-	if _, _, err := k.SigningKey("key-one", now); err == nil {
-		t.Fatal("revoked key can sign")
-	}
+	testkit.NoErr(t, k.Validate(), "revocation required retaining private material")
+	testkit.WantErr(t, testkit.Err2(k.SigningKey("key-one", now)), "revoked key can sign")
 }
 
 func TestKeyConfigurationRejectsCorruptionAndAmbiguity(t *testing.T) {
 	_, private, keys, _ := grantFixture(t)
 	key := keys["key-one"]
-	k := PrivateKeyring{Schema: PrivateKeyringSchema, Generation: 1, Keys: []PrivateKeyConfig{{PublicKeyConfig: PublicKeyConfig{
-		KeyID: "key-one", PublicKey: base64.RawURLEncoding.EncodeToString(key.PublicKey), NotBefore: key.NotBefore, NotAfter: key.NotAfter}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
+	k := PrivateKeyring{Schema: PrivateKeyringSchema, Generation: 1, Keys: []PrivateKeyConfig{{PublicKeyConfig: PublicKeyConfig{KeyID: "key-one", PublicKey: base64.RawURLEncoding.EncodeToString(key.PublicKey), NotBefore: key.NotBefore, NotAfter: key.NotAfter}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
 	for _, scenario := range []string{"bad pair", "duplicate", "future order", "zero generation", "private missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(k)

@@ -28,12 +28,10 @@ func TestSummarizeLatestPodStateIgnoresHistoricalFailuresAndInitImageMismatches(
 						},
 					},
 					{
-						Name:  "demo-evicted",
-						Phase: "Failed",
-						Ready: false,
-						Containers: []model.ClusterPodContainer{
-							{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "terminated", Reason: "Evicted"},
-						},
+						Name:       "demo-evicted",
+						Phase:      "Failed",
+						Ready:      false,
+						Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "terminated", Reason: "Evicted"}},
 					},
 				},
 			},
@@ -50,12 +48,10 @@ func TestDescribePodIssueReportsExpectedImageMismatchWhenNoContainerMatches(t *t
 	t.Parallel()
 
 	pod := model.ClusterPod{
-		Name:  "demo-pending",
-		Phase: "Running",
-		Ready: false,
-		Containers: []model.ClusterPodContainer{
-			{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "running"},
-		},
+		Name:       "demo-pending",
+		Phase:      "Running",
+		Ready:      false,
+		Containers: []model.ClusterPodContainer{{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-old", Ready: false, State: "running"}},
 	}
 
 	issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo:git-newcommit")
@@ -112,17 +108,10 @@ func TestDescribePodIssueIgnoresNonComparableRuntimeImageIDs(t *testing.T) {
 		"docker://runtime-id",
 	} {
 		pod := model.ClusterPod{
-			Name:  "demo-ready",
-			Phase: "Running",
-			Ready: true,
-			Containers: []model.ClusterPodContainer{
-				{
-					Name:  "demo",
-					Image: image,
-					Ready: true,
-					State: "running",
-				},
-			},
+			Name:       "demo-ready",
+			Phase:      "Running",
+			Ready:      true,
+			Containers: []model.ClusterPodContainer{{Name: "demo", Image: image, Ready: true, State: "running"}},
 		}
 
 		issue := describePodIssue(pod, "registry.pull.example/fugue-apps/demo@sha256:expected")
@@ -138,18 +127,8 @@ func TestDescribePodIssueIgnoresCompletedInitLikeContainers(t *testing.T) {
 		Phase: "Running",
 		Ready: true,
 		Containers: []model.ClusterPodContainer{
-			{
-				Name:   "wait-postgres",
-				Image:  "busybox:1.36",
-				State:  "terminated",
-				Reason: "Completed",
-			},
-			{
-				Name:  "demo",
-				Image: "registry.pull.example/fugue-apps/demo:git-abc123",
-				Ready: true,
-				State: "running",
-			},
+			{Name: "wait-postgres", Image: "busybox:1.36", State: "terminated", Reason: "Completed"},
+			{Name: "demo", Image: "registry.pull.example/fugue-apps/demo:git-abc123", Ready: true, State: "running"},
 		},
 	}
 
@@ -163,13 +142,10 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 	managedRef := "registry.push.example/fugue-apps/demo:git-abc123"
 	runtimeRef := "registry.pull.example/fugue-apps/demo:git-abc123"
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Source: &model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			ResolvedImageRef: managedRef,
-		},
-		Spec: model.AppSpec{Image: runtimeRef},
+		ID:     "app_123",
+		Name:   "demo",
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, ResolvedImageRef: managedRef},
+		Spec:   model.AppSpec{Image: runtimeRef},
 	}
 	createdAt := time.Date(2026, 6, 12, 9, 45, 0, 0, time.UTC)
 	operations := []model.Operation{
@@ -181,11 +157,7 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 			CreatedAt: createdAt,
 		},
 	}
-	images := &appImageInventoryResponse{
-		Versions: []appImageVersion{
-			{ImageRef: managedRef, RuntimeImageRef: runtimeRef, Status: "available", Current: true},
-		},
-	}
+	images := &appImageInventoryResponse{Versions: []appImageVersion{{ImageRef: managedRef, RuntimeImageRef: runtimeRef, Status: "available", Current: true}}}
 	pods := &model.AppRuntimePodInventory{
 		Groups: []model.AppRuntimePodGroup{
 			{
@@ -193,12 +165,10 @@ func TestSummarizeAppBuildArtifactFallsBackToCurrentAppImageRefs(t *testing.T) {
 				OwnerName: "demo-abc123",
 				Pods: []model.ClusterPod{
 					{
-						Name:  "demo-ready",
-						Phase: "Running",
-						Ready: true,
-						Containers: []model.ClusterPodContainer{
-							{Name: "demo", Image: runtimeRef, Ready: true, State: "running"},
-						},
+						Name:       "demo-ready",
+						Phase:      "Running",
+						Ready:      true,
+						Containers: []model.ClusterPodContainer{{Name: "demo", Image: runtimeRef, Ready: true, State: "running"}},
 					},
 				},
 			},
@@ -234,12 +204,8 @@ func TestSummarizeAppOverviewDiagnosisIgnoresMissingInventoryWhenRuntimeReady(t 
 
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
 	testkit.Requiref(t, diagnosis == nil, "expected ready runtime to suppress missing inventory diagnosis, got %+v", diagnosis)
-	if category := statusCategoryFromReport(report); category != "" {
-		t.Fatalf("expected project status category to be empty for ready runtime, got %q", category)
-	}
-	if summary := preferredBuildLogsSummary(buildLogsResponse{ArtifactSummary: report, Summary: "import build completed"}); summary != "import build completed" {
-		t.Fatalf("expected build logs to keep normal summary for ready runtime, got %q", summary)
-	}
+	testkit.Equal(t, statusCategoryFromReport(report), "", "expected project status category to be empty for ready runtime, got")
+	testkit.Equal(t, preferredBuildLogsSummary(buildLogsResponse{ArtifactSummary: report, Summary: "import build completed"}), "import build completed", "expected build logs to keep normal summary for ready runtime, got")
 }
 
 func TestSummarizeAppOverviewDiagnosisWaitsForLinkedDeployBeforeImageMissing(t *testing.T) {
@@ -260,7 +226,5 @@ func TestSummarizeAppOverviewDiagnosisWaitsForLinkedDeployBeforeImageMissing(t *
 	diagnosis := summarizeAppOverviewDiagnosis(model.App{}, nil, latestDeploy, nil, report)
 	testkit.Require(t, diagnosis != nil, "expected deploy progress diagnosis")
 	testkit.Requiref(t, diagnosis.Category == "deploy-pending", "expected deploy-pending, got %+v", diagnosis)
-	if category := statusCategoryFromReport(report); category != "" {
-		t.Fatalf("expected project status to suppress image-missing while deploy is pending, got %q", category)
-	}
+	testkit.Equal(t, statusCategoryFromReport(report), "", "expected project status to suppress image-missing while deploy is pending, got")
 }

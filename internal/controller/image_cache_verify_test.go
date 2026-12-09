@@ -44,17 +44,11 @@ func TestDestinationImageCacheVerifierPreservesBoundedRedactedFailure(t *testing
 			testkit.Requiref(t, !(strings.Contains(err.Error(), imageCacheVerifyTestAuthToken) || strings.Contains(err.Error(), "secret-value")), "unredacted error: %v", err)
 			switch scenario {
 			case "manifest-missing":
-				if !strings.Contains(failure.Detail, "MANIFEST_UNKNOWN") {
-					t.Fatalf("missing cause: %v", err)
-				}
+				testkit.Requiref(t, strings.Contains(failure.Detail, "MANIFEST_UNKNOWN"), "missing cause: %v", err)
 			case "blob-missing":
-				if !strings.Contains(failure.Detail, imageCacheVerifyTestBlob) {
-					t.Fatalf("missing blob: %v", err)
-				}
+				testkit.Requiref(t, strings.Contains(failure.Detail, imageCacheVerifyTestBlob), "missing blob: %v", err)
 			case "wrong-identity", "proxy-error":
-				if failure.Detail != "" {
-					t.Fatalf("untrusted body retained: %v", err)
-				}
+				testkit.Requiref(t, failure.Detail == "", "untrusted body retained: %v", err)
 			case "oversized-detail":
 				if len(failure.Detail) > 2100 || !strings.HasSuffix(failure.Detail, "[truncated]") {
 					t.Fatalf("unbounded detail: %d", len(failure.Detail))
@@ -89,8 +83,7 @@ func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *tes
 	}))
 	t.Cleanup(server.Close)
 
-	result, err := newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), server.URL, imageCacheVerifyTestRef)
-	mustNoErr(t, err)
+	result := testkit.Must(newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), server.URL, imageCacheVerifyTestRef))(t)
 	testkit.Requiref(t, !(!result.Available || result.CanonicalDigest != imageCacheVerifyTestDigest || len(result.ReferencedBlobs) != 1), "verification result = %+v", result)
 }
 
@@ -119,9 +112,7 @@ func TestDestinationImageCacheVerifierRejectsMissingManagementCredential(t *test
 		_, err := newDestinationImageCacheVerifier(token)(context.Background(), server.URL, imageCacheVerifyTestRef)
 		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "management token is unavailable")), "missing management credential error = %v", err)
 	}
-	if got := hits.Load(); got != 0 {
-		t.Fatalf("missing management credential made %d HTTP request(s)", got)
-	}
+	testkit.Equal(t, hits.Load(), 0, "missing management credential made")
 }
 
 func TestImageCacheManagementTokenFromEnvFailsClosed(t *testing.T) {
@@ -163,8 +154,7 @@ func testDestinationImageCacheVerifierRejectsCrossHostRedirect(t *testing.T, sch
 	t.Cleanup(upstream.Close)
 	location := upstream.URL + "/fugue/cache/v1/verify"
 	if schemeRelative {
-		parsed, err := url.Parse(location)
-		mustNoErr(t, err)
+		parsed := testkit.Must(url.Parse(location))(t)
 		location = "//" + parsed.Host + parsed.Path
 	}
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -174,9 +164,7 @@ func testDestinationImageCacheVerifierRejectsCrossHostRedirect(t *testing.T, sch
 
 	_, err := newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), redirect.URL, imageCacheVerifyTestRef)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "redirect rejected")), "redirect verification error = %v", err)
-	if got := upstreamHits.Load(); got != 0 {
-		t.Fatalf("cross-host redirect reached upstream %d times", got)
-	}
+	testkit.Equal(t, upstreamHits.Load(), 0, "cross-host redirect reached upstream")
 }
 
 func TestDestinationImageCacheVerifierRejectsNonOriginEndpoint(t *testing.T) {
@@ -188,8 +176,6 @@ func TestDestinationImageCacheVerifierRejectsNonOriginEndpoint(t *testing.T) {
 		"ftp://127.0.0.1:5000",
 		"http://user@127.0.0.1:5000",
 	} {
-		if _, err := destinationImageCacheVerifyURL(endpoint); err == nil {
-			t.Fatalf("non-origin endpoint was accepted: %q", endpoint)
-		}
+		testkit.WantErrf(t, testkit.Err(destinationImageCacheVerifyURL(endpoint)), "non-origin endpoint was accepted: %q", endpoint)
 	}
 }

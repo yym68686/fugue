@@ -117,12 +117,8 @@ func TestAdminOrphanManifestCleanupPreviewsAndRechecksBeforeDelete(t *testing.T)
 			var stdout, stderr bytes.Buffer
 			err := runWithStreams(args, &stdout, &stderr)
 			testkit.Require(t, !(test.wantError && err == nil), "cleanup command unexpectedly succeeded")
-			if !test.wantError && err != nil {
-				t.Fatalf("cleanup command failed: %v; stderr=%s", err, stderr.String())
-			}
-			if requests != test.wantRequests {
-				t.Fatalf("requests=%d, want %d; stdout=%s", requests, test.wantRequests, stdout.String())
-			}
+			testkit.Requiref(t, !(!test.wantError && err != nil), "cleanup command failed: %v; stderr=%s", err, stderr.String())
+			testkit.Requiref(t, requests == test.wantRequests, "requests=%d, want %d; stdout=%s", requests, test.wantRequests, stdout.String())
 			want := `"executed": ` + fmt.Sprint(test.wantExecuted)
 			testkit.Requiref(t, strings.Contains(stdout.String(), want), "output missing %s: %s", want, stdout.String())
 		})

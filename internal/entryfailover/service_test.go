@@ -18,18 +18,14 @@ import (
 
 func testService(t *testing.T) (*Service, ed25519.PrivateKey) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(nil)
-	testkit.NoErr(t, err)
-	signed, err := Sign(testPolicy(), "signer", priv)
-	testkit.NoErr(t, err)
-	raw, err := json.Marshal(signed)
-	testkit.NoErr(t, err)
+	pub, priv := testkit.Must2(ed25519.GenerateKey(nil))(t)
+	signed := testkit.Must(Sign(testPolicy(), "signer", priv))(t)
+	raw := testkit.Must(json.Marshal(signed))(t)
 	dir := t.TempDir()
 	policyPath := filepath.Join(dir, "policy.json")
 	testkit.NoErr(t, os.WriteFile(policyPath, raw, 0600))
 	vault := CredentialVault{StateDir: filepath.Join(dir, "state"), Key: bytes.Repeat([]byte{1}, 32)}
-	service, err := NewService(policyPath, map[string]ed25519.PublicKey{"signer": pub}, vault, "")
-	testkit.NoErr(t, err)
+	service := testkit.Must(NewService(policyPath, map[string]ed25519.PublicKey{"signer": pub}, vault, ""))(t)
 	return service, priv
 }
 
@@ -54,16 +50,13 @@ func TestServiceManagementGrantsAndSecretRedaction(t *testing.T) {
 	}
 	admin := service.Handler(func(*http.Request) (string, string, error) { return "admin", "admin", nil })
 	got := callService(admin, "POST", "/v1/entry-failover/credential", `{"token":"secret-test"}`)
-	if got.Code != 200 || strings.Contains(got.Body.String(), "secret-test") {
-		t.Fatalf("credential response leaked or failed: %d %s", got.Code, got.Body.String())
-	}
+	testkit.Requiref(t, !(got.Code != 200 || strings.Contains(got.Body.String(), "secret-test")), "credential response leaked or failed: %d %s", got.Code, got.Body.String())
 	stored, err := os.ReadFile(service.vault.path())
 	testkit.Requiref(t, !(err != nil || strings.Contains(string(stored), "secret-test")), "credential stored plaintext: %v", err)
 	next := testPolicy()
 	next.Generation = 2
 	next.Mode = "off"
-	signed, err := Sign(next, "signer", priv)
-	testkit.NoErr(t, err)
+	signed := testkit.Must(Sign(next, "signer", priv))(t)
 	raw, _ := json.Marshal(signed)
 	got = callService(admin, "POST", "/v1/entry-failover/policy", string(raw))
 	if got.Code != 200 || service.signed.Policy.Mode != "off" {
@@ -83,8 +76,7 @@ func TestServiceManagementGrantsAndSecretRedaction(t *testing.T) {
 func TestServiceRestartRetainsSignedLKGWhenCurrentPolicyCorrupt(t *testing.T) {
 	service, _ := testService(t)
 	testkit.NoErr(t, os.WriteFile(service.policyPath, []byte(`{"corrupt":true}`), 0600))
-	restarted, err := NewService(service.policyPath, service.keys, service.vault, "")
-	testkit.NoErr(t, err)
+	restarted := testkit.Must(NewService(service.policyPath, service.keys, service.vault, ""))(t)
 	testkit.Requiref(t, !(restarted.signed.Digest != service.signed.Digest || restarted.signed.Policy.Mode != "shadow"), "signed LKG not retained: %+v", restarted.signed)
 }
 
@@ -124,16 +116,11 @@ func TestExpiredPolicyStartsForConfigurationRecoveryButCannotSwitch(t *testing.T
 	vault := CredentialVault{StateDir: filepath.Join(dir, "state"), Key: bytes.Repeat([]byte{1}, 32)}
 	service, err := NewService(policyPath, map[string]ed25519.PublicKey{"signer": pub}, vault, "")
 	testkit.NoErrf(t, err, "expired policy blocked management recovery: %v", err)
-	if _, err = service.Cycle(context.Background()); err == nil {
-		t.Fatal("expired policy allowed automatic cycle")
-	}
-	if _, err = service.executor.Switch(context.Background(), "managed", false); err == nil {
-		t.Fatal("expired policy allowed a manual DNS write")
-	}
+	testkit.WantErr(t, testkit.Err(service.Cycle(context.Background())), "expired policy allowed automatic cycle")
+	testkit.WantErr(t, testkit.Err(service.executor.Switch(context.Background(), "managed", false)), "expired policy allowed a manual DNS write")
 	policy.ExpiresAt = time.Now().Add(time.Hour)
 	policy.Generation++
-	renewed, err := Sign(policy, "signer", private)
-	testkit.NoErr(t, err)
+	renewed := testkit.Must(Sign(policy, "signer", private))(t)
 	raw, _ = json.Marshal(renewed)
 	testkit.NoErr(t, service.applyPolicy(raw), "renewal failed after expired-policy start")
 }

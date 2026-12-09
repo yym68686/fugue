@@ -25,8 +25,7 @@ func TestLegacyCheckpointRoundTrip(t *testing.T) {
 		len(state.Cohorts) != 1 || state.Cohorts[0].ASN != 64496 || len(state.FleetLive) != 1 {
 		t.Fatalf("legacy evidence did not decode: %+v", state)
 	}
-	raw, err := json.Marshal(state)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(state))(t)
 	var want, got map[string]any
 	testkit.NoErr(t, json.Unmarshal([]byte(legacy), &want))
 	testkit.NoErr(t, json.Unmarshal(raw, &got))

@@ -11,11 +11,7 @@ import (
 )
 
 func TestDNSPublicationDecodeReportsPolicyFailureWithoutCellReferences(t *testing.T) {
-	artifact := model.PlatformArtifact{Content: map[string]any{
-		"policy": map[string]any{
-			"dns_query_policy": map[string]any{"ranking_mode": "active"},
-		},
-	}}
+	artifact := model.PlatformArtifact{Content: map[string]any{"policy": map[string]any{"dns_query_policy": map[string]any{"ranking_mode": "active"}}}}
 	_, err := DecodeCellRoutePublications(artifact)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "DNS artifact policy cannot be decoded") ||
 		!strings.Contains(err.Error(), "DNS query strategy requires complete explicit fields")), "policy failure was hidden or blamed on absent Cell references: %v", err)
@@ -43,12 +39,8 @@ func TestDNSPublicationDecodeStillEnforcesAuthorityBoundary(t *testing.T) {
 		content    map[string]any
 	}{
 		{"ordinary DNS", "", map[string]any{"policy": map[string]any{}}},
-		{"foreign references", "Cell references require DNS publication authority", map[string]any{
-			"policy": map[string]any{}, "cell_route_publications": []any{map[string]any{}},
-		}},
-		{"missing references", "DNS Cell references must be nonempty and bounded", map[string]any{
-			"policy": map[string]any{"publication_role": PublicationRoleCellDNS},
-		}},
+		{"foreign references", "Cell references require DNS publication authority", map[string]any{"policy": map[string]any{}, "cell_route_publications": []any{map[string]any{}}}},
+		{"missing references", "DNS Cell references must be nonempty and bounded", map[string]any{"policy": map[string]any{"publication_role": PublicationRoleCellDNS}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			publications, err := DecodeCellRoutePublications(model.PlatformArtifact{Content: test.content})

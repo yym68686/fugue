@@ -57,8 +57,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	app = deployAppForEdgeRouteTest(t, storeState, app)
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-us-1", "edge-group-country-us", "15.204.94.71")
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-de-1", "edge-group-country-de", "51.38.126.103")
-	instances, _, err := storeState.ListEdgeNodeInstances("")
-	mustNoErr(t, err)
+	instances, _ := testkit.Must2(storeState.ListEdgeNodeInstances(""))(t)
 	active := make([]model.EdgeNodeInstance, 0, 2)
 	for _, instance := range instances {
 		if instance.Slot == model.EdgeSlotDirect && (instance.EdgeID == "edge-us-1" || instance.EdgeID == "edge-de-1") {
@@ -94,9 +93,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,
 		"expected_exclusion_fence": created.Policy.ExclusionFence,
 	})
-	if defaultOff.Code != 409 || !strings.Contains(defaultOff.Body.String(), "clear is disabled") {
-		t.Fatalf("default-off clear did not fail closed: %d %s", defaultOff.Code, defaultOff.Body.String())
-	}
+	testkit.Requiref(t, !(defaultOff.Code != 409 || !strings.Contains(defaultOff.Body.String(), "clear is disabled")), "default-off clear did not fail closed: %d %s", defaultOff.Code, defaultOff.Body.String())
 	t.Setenv("FUGUE_EDGE_EXCLUSION_CLEAR_ENABLED", "true")
 	for _, instance := range active {
 		if instance.EdgeID != "edge-de-1" {
@@ -104,9 +101,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 		}
 		instance.Node.TLSStatus = model.EdgeTLSStatusPending
 		for i := 0; i < 2; i++ {
-			if _, err := storeState.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 		}
 	}
 	tlsBlocked := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
@@ -114,18 +109,14 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 		"exclusion_reason": "tls failure", "expected_exclusion_generation": created.Policy.ExclusionGeneration,
 		"expected_exclusion_fence": created.Policy.ExclusionFence,
 	})
-	if tlsBlocked.Code != 409 || !strings.Contains(tlsBlocked.Body.String(), "TLS-ready") {
-		t.Fatalf("TLS-not-ready clear did not fail closed: %d %s", tlsBlocked.Code, tlsBlocked.Body.String())
-	}
+	testkit.Requiref(t, !(tlsBlocked.Code != 409 || !strings.Contains(tlsBlocked.Body.String(), "TLS-ready")), "TLS-not-ready clear did not fail closed: %d %s", tlsBlocked.Code, tlsBlocked.Body.String())
 	for _, instance := range active {
 		if instance.EdgeID != "edge-de-1" {
 			continue
 		}
 		instance.Node.TLSStatus = model.EdgeTLSStatusReady
 		for i := 0; i < 2; i++ {
-			if _, err := storeState.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 		}
 	}
 
@@ -155,8 +146,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	expired := partial.Policy
 	past := time.Now().UTC().Add(-time.Hour)
 	expired.ExclusionExpiresAt = &past
-	expired, err = storeState.PutEdgeRoutePolicyCAS(expired, partial.Policy.ExclusionGeneration, partial.Policy.ExclusionFence)
-	mustNoErr(t, err)
+	expired = testkit.Must(storeState.PutEdgeRoutePolicyCAS(expired, partial.Policy.ExclusionGeneration, partial.Policy.ExclusionFence))(t)
 	testkit.Requiref(t, model.EdgeRoutePolicyExclusionLifecycleAt(expired, time.Now().UTC()) == model.EdgeExclusionLifecycleExpiredHold, "expiry did not enter hold: %+v", expired)
 	shownRecorder := performJSONRequest(t, server, "GET", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, nil)
 	if shownRecorder.Code != 200 {
@@ -220,13 +210,12 @@ func TestExpiredHoldRetainsRoutesWhileDNSExclusionsAccumulate(t *testing.T) {
 
 func enforceExactEpochForExclusionTest(t *testing.T, storeState *store.Store, instances ...model.EdgeNodeInstance) {
 	t.Helper()
-	state, err := storeState.GetEdgeActivationState()
-	mustNoErr(t, err)
+	state := testkit.Must(storeState.GetEdgeActivationState())(t)
 	expected := make([]model.EdgeExpectedInstance, 0, len(instances))
 	for _, instance := range instances {
 		expected = append(expected, model.EdgeExpectedInstance{EdgeID: instance.EdgeID, EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, InstanceUID: instance.InstanceUID, ReleaseEpoch: instance.ReleaseEpoch})
 	}
-	_, err = storeState.AdvanceEdgeActivation(model.EdgeActivationAdvance{
+	testkit.NoErr(t, testkit.Err(storeState.AdvanceEdgeActivation(model.EdgeActivationAdvance{
 		ExpectedGeneration: state.Generation, ToPhase: model.EdgeActivationPhaseEnforced,
 		PlanDigest: state.PlanDigest, EvidenceDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		ReleaseID: state.ReleaseID, ReleaseRecordUID: state.ReleaseRecordUID, ReleaseRecordVersion: state.ReleaseRecordVersion, ReleaseRecordDigest: state.ReleaseRecordDigest,
@@ -234,8 +223,7 @@ func enforceExactEpochForExclusionTest(t *testing.T, storeState *store.Store, in
 		Actor: "bootstrap/test", ReleaseFence: "github:test/repo:1:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		PhaseNonce: fmt.Sprintf("sha256:%064x", state.Generation), AuthorizationDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 		AuthorizationKeyID: "test-key", AuthorizationKeyGeneration: "generation-test", AuthorizationRunnerObservedSecretUID: "secret-uid", AuthorizationRunnerObservedSecretVersion: "1",
-	})
-	mustNoErr(t, err)
+	})))
 }
 
 func TestPlatformDomainDeleteCannotBypassHeldExclusion(t *testing.T) {
@@ -245,19 +233,12 @@ func TestPlatformDomainDeleteCannotBypassHeldExclusion(t *testing.T) {
 	if putDomain.Code != 200 {
 		t.Fatalf("put domain: %d %s", putDomain.Code, putDomain.Body.String())
 	}
-	policy, err := storeState.GetEdgeRoutePolicy(hostname)
-	mustNoErr(t, err)
+	policy := testkit.Must(storeState.GetEdgeRoutePolicy(hostname))(t)
 	policy.ExcludedEdgeIDs = []string{"edge-de-1"}
 	policy.ExclusionReason = "DE TLS failure"
 	policy.ExclusionOwnerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	if _, err := storeState.PutEdgeRoutePolicyCAS(policy, policy.ExclusionGeneration, policy.ExclusionFence); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(storeState.PutEdgeRoutePolicyCAS(policy, policy.ExclusionGeneration, policy.ExclusionFence)))
 	deleted := performJSONRequest(t, server, "DELETE", "/v1/admin/domains/"+hostname, platformAdminKey, nil)
-	if deleted.Code != 409 || !strings.Contains(deleted.Body.String(), "evidence-cleared") {
-		t.Fatalf("platform domain delete bypassed exclusion: %d %s", deleted.Code, deleted.Body.String())
-	}
-	if _, err := storeState.GetAppDomain(hostname); err != nil {
-		t.Fatalf("domain was partially deleted before exclusion check: %v", err)
-	}
+	testkit.Requiref(t, !(deleted.Code != 409 || !strings.Contains(deleted.Body.String(), "evidence-cleared")), "platform domain delete bypassed exclusion: %d %s", deleted.Code, deleted.Body.String())
+	testkit.NoErr(t, testkit.Err(storeState.GetAppDomain(hostname)), "domain was partially deleted before exclusion check")
 }

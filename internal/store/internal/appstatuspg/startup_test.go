@@ -10,32 +10,24 @@ import (
 )
 
 func TestRepairFailedImportsUsesTheStartupTransaction(t *testing.T) {
-	db, err := sql.Open("pgx", testpostgres.Database(t, "failed-import-startup"))
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", testpostgres.Database(t, "failed-import-startup")))(t)
 	defer db.Close()
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
-	tx, err := db.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	for _, statement := range []string{
 		`CREATE TEMP TABLE fugue_apps (id text, status_json jsonb, updated_at timestamptz) ON COMMIT DROP`,
 		`CREATE TEMP TABLE fugue_operations (id text, app_id text, error_message text, type text, status text, updated_at timestamptz, created_at timestamptz) ON COMMIT DROP`,
 	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, statement)))
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_apps VALUES
-		('importing', '{"phase":"importing","kept":true}', $1), ('healthy', '{"phase":"running"}', $1)`, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_operations VALUES
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_apps VALUES
+		('importing', '{"phase":"importing","kept":true}', $1), ('healthy', '{"phase":"running"}', $1)`, now)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_operations VALUES
 		('old', 'importing', 'old error', 'import', 'failed', $1, $1),
 		('new', 'importing', ' ', 'import', 'failed', $2, $2),
-		('ignored', 'healthy', 'error', 'import', 'failed', $2, $2)`, now, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+		('ignored', 'healthy', 'error', 'import', 'failed', $2, $2)`, now, now.Add(time.Minute))))
 	testkit.NoErr(t, RepairFailedImports(ctx, tx))
 	var phase, operation, message string
 	var kept bool

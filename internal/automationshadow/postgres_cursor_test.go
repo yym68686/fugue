@@ -32,9 +32,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	exec("CREATE TABLE IF NOT EXISTS public.fugue_meta (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
 	exec(cursorSchema)
@@ -50,9 +48,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	testkit.NoErr(t, err)
 	defer db.Close()
 	worker := PostgresCursor{DB: db}
-	if _, err := worker.ReadAutomationShadowCursor(ctx); err == nil {
-		t.Fatal("unprovisioned worker can read cursor")
-	}
+	testkit.WantErr(t, testkit.Err(worker.ReadAutomationShadowCursor(ctx)), "unprovisioned worker can read cursor")
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_owner_v1(), fugue_automation_shadow.read_cursor_v1(), " +
 		"fugue_automation_shadow.compare_and_swap_cursor_v1(text,text), fugue_automation_shadow.read_progress_v1(), " +
@@ -63,9 +59,7 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 		"INSERT INTO public.fugue_meta(key,value) VALUES ('other-cursor','{}')",
 		"CREATE TABLE fugue_automation_shadow.unapproved (id int)",
 	} {
-		if _, err := db.ExecContext(ctx, query); err == nil {
-			t.Fatalf("worker could execute %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "worker could execute %s", query)
 	}
 	scheduler := PostgresScheduler{DB: db}
 	assertSwap := func(writer Checkpoints, previous, next []byte, want bool) {

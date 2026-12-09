@@ -25,7 +25,7 @@ func TestEdgeActivationWritesStayInTheirRepository(t *testing.T) {
 		"edgeactivationpg.ApplyNodeControlToInstances(": "internal/store/edge_nodes_pg.go",
 	}
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -52,7 +52,6 @@ func TestEdgeActivationWritesStayInTheirRepository(t *testing.T) {
 				testkit.Checkf(t, !(rel != adapter && strings.Contains(string(source), call)), "%s: %s belongs to the scoped Store adapter %s", rel, call, adapter)
 			}
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

@@ -57,8 +57,7 @@ func TestSignedGrantRequiresCurrentPolicyAndExactOperation(t *testing.T) {
 	wrong := verifier
 	wrong.Audience = "another.node.internal"
 	expectDenied("wrong audience", Authorizer{Node: target.Node, Authority: wrong}, credential, req)
-	expired, err := SignGrant(priv, "primary", verifier.Audience, binding, now.Add(-time.Minute), time.Second)
-	testkit.NoErr(t, err)
+	expired := testkit.Must(SignGrant(priv, "primary", verifier.Audience, binding, now.Add(-time.Minute), time.Second))(t)
 	expectDenied("expired", authorizer, expired, req)
 	live.ContainerID = "replacement"
 	expectDenied("replaced container", authorizer, credential, req)

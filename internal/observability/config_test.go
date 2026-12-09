@@ -10,9 +10,7 @@ func TestConfigNormalizeKeepsObservabilityDisabledByDefault(t *testing.T) {
 	cfg := (Config{}).Normalize()
 	testkit.Require(t, !cfg.Enabled, "expected observability to be disabled by default")
 	testkit.Requiref(t, cfg.Retention == 24*time.Hour, "expected default retention to be 24h, got %s", cfg.Retention)
-	if cfg.Mode() != "disabled" {
-		t.Fatalf("expected disabled mode, got %s", cfg.Mode())
-	}
+	testkit.Requiref(t, cfg.Mode() == "disabled", "expected disabled mode, got %s", cfg.Mode())
 	if cfg.QueueSize != 32768 || cfg.BatchSize != 512 || cfg.MaxPayloadBytes != DefaultMaxPayloadBytes || cfg.ClickHouseQueryMaxPayloadBytes != DefaultClickHouseQueryMaxPayloadBytes || cfg.MemoryLimitBytes != 128<<20 {
 		t.Fatalf("expected telemetry pipeline defaults, got %+v", cfg.Status())
 	}
@@ -130,10 +128,7 @@ func TestConfigStatusDoesNotExposeBackendSecrets(t *testing.T) {
 }
 
 func TestConfigBackendsIncludeMetricsQueryWithoutExporter(t *testing.T) {
-	cfg := Config{
-		Enabled:         true,
-		MetricsQueryURL: "https://metrics.example.test/api/v1/query",
-	}.Normalize()
+	cfg := Config{Enabled: true, MetricsQueryURL: "https://metrics.example.test/api/v1/query"}.Normalize()
 	if cfg.HasExporters() {
 		t.Fatalf("metrics query URL should not be treated as a write exporter: %+v", cfg.Exporters())
 	}
@@ -146,25 +141,14 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 		Retention:                 24 * time.Hour,
 		TenantEventQuotaPerMinute: -1,
 		AppEventQuotaPerMinute:    50,
-		TenantEventQuotaOverrides: map[string]int{
-			" tenant_a ": 10,
-			"tenant_b":   0,
-			"":           20,
-		},
-		AppRetentionOverrides: map[string]time.Duration{
-			" app_a ": 6 * time.Hour,
-			"app_b":   0,
-		},
+		TenantEventQuotaOverrides: map[string]int{" tenant_a ": 10, "tenant_b": 0, "": 20},
+		AppRetentionOverrides:     map[string]time.Duration{" app_a ": 6 * time.Hour, "app_b": 0},
 	}.Normalize()
 
 	testkit.Requiref(t, cfg.TenantEventQuotaPerMinute == 0, "expected negative tenant quota to be disabled, got %d", cfg.TenantEventQuotaPerMinute)
 	testkit.Requiref(t, cfg.AppEventQuotaPerMinute == 50, "expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
-	if got := cfg.TenantEventQuotaFor("tenant_a"); got != 10 {
-		t.Fatalf("expected tenant override quota, got %d", got)
-	}
-	if got := cfg.TenantEventQuotaFor("tenant_b"); got != 0 {
-		t.Fatalf("expected invalid tenant override to be dropped, got %d", got)
-	}
+	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_a"), 10, "expected tenant override quota, got")
+	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_b"), 0, "expected invalid tenant override to be dropped, got")
 	if got := cfg.RetentionForApp("app_a"); got != 6*time.Hour {
 		t.Fatalf("expected app retention override, got %s", got)
 	}
@@ -184,19 +168,13 @@ func TestConfigModeTreatsMetricsAsBaselineExporter(t *testing.T) {
 	if !cfg.HasExporters() {
 		t.Fatalf("metrics exporter should be active: %+v", cfg.Exporters())
 	}
-	if got := cfg.Mode(); got != "baseline" {
-		t.Fatalf("expected metrics-only mode to be baseline, got %s", got)
-	}
+	testkit.Equal(t, cfg.Mode(), "baseline", "expected metrics-only mode to be baseline, got")
 
 	cfg.LokiURL = "https://loki.example.test"
-	if got := cfg.Mode(); got != "baseline" {
-		t.Fatalf("expected Loki-only mode to be baseline, got %s", got)
-	}
+	testkit.Equal(t, cfg.Mode(), "baseline", "expected Loki-only mode to be baseline, got")
 
 	cfg.ClickHouseDSN = "http://clickhouse.example.test:8123?database=fugue_observability"
-	if got := cfg.Mode(); got != "instrumented" {
-		t.Fatalf("expected ClickHouse mode to be instrumented, got %s", got)
-	}
+	testkit.Equal(t, cfg.Mode(), "instrumented", "expected ClickHouse mode to be instrumented, got")
 }
 
 func TestConfigValidateRejectsBadURLs(t *testing.T) {

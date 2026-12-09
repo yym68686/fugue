@@ -41,24 +41,12 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
-	topology, err := inspectImportableTopologyFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	mustNoErr(t, err)
+	topology := testkit.Must(inspectImportableTopologyFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 
-	appHosts := map[string]string{
-		"api":    "demo-api",
-		"worker": "demo-worker",
-	}
-	managedPostgresByOwner := map[string]model.AppPostgresSpec{
-		"api": {
-			ServiceName: "demo-api-postgres",
-			Database:    "demo",
-			User:        "demo",
-			Password:    "secret-pass",
-		},
-	}
+	appHosts := map[string]string{"api": "demo-api", "worker": "demo-worker"}
+	managedPostgresByOwner := map[string]model.AppPostgresSpec{"api": {ServiceName: "demo-api-postgres", Database: "demo", User: "demo", Password: "secret-pass"}}
 
-	workerSuggestion, err := suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil)
-	mustNoErr(t, err)
+	workerSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil))(t)
 	if got := workerSuggestion.Env["API_BASE_URL"]; got != "http://demo-api:8000/v1" {
 		t.Fatalf("expected worker API_BASE_URL rewrite, got %q", got)
 	}
@@ -69,8 +57,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 		t.Fatalf("expected logical compose service selector to be preserved, got %q", got)
 	}
 
-	apiSuggestion, err := suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil)
-	mustNoErr(t, err)
+	apiSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil))(t)
 	if got := apiSuggestion.Env["DB_HOST"]; got != "demo-api-postgres" {
 		t.Fatalf("expected api DB_HOST rewrite, got %q", got)
 	}
@@ -96,15 +83,11 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 }
 
 func TestValidateNoMissingRequiredComposeEnvRejectsUnresolvedRequiredValue(t *testing.T) {
-	env := parseComposeEnvironment(map[string]any{
-		"API_KEY": "${API_KEY:?API_KEY is required}",
-	}, nil)
+	env := parseComposeEnvironment(map[string]any{"API_KEY": "${API_KEY:?API_KEY is required}"}, nil)
 
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
 	testkit.Require(t, err != nil, "expected missing required env error")
-	if got := err.Error(); got != `compose service "api" env "API_KEY" requires API_KEY, but it was not provided` {
-		t.Fatalf("unexpected error: %q", got)
-	}
+	testkit.Equal(t, err.Error(), `compose service "api" env "API_KEY" requires API_KEY, but it was not provided`, "unexpected error")
 }
 
 func TestManagedPostgresRewritesRequiredInterpolationCredentials(t *testing.T) {
@@ -124,20 +107,14 @@ func TestManagedPostgresRewritesRequiredInterpolationCredentials(t *testing.T) {
 		t.Fatalf("expected sentinel replacement, got %q", got)
 	}
 	got, _ := applyManagedPostgresBindingEnvironment("api", env, spec)
-	if got["DATABASE_URL"] != "postgres://demo:generated-password@demo-postgres:5432/demo" {
-		t.Fatalf("expected required compose interpolation credentials to be rewritten, got %q", got["DATABASE_URL"])
-	}
+	testkit.Requiref(t, got["DATABASE_URL"] == "postgres://demo:generated-password@demo-postgres:5432/demo", "expected required compose interpolation credentials to be rewritten, got %q", got["DATABASE_URL"])
 	mustNoErr(t, ValidateNoMissingRequiredComposeEnv("api", got))
 }
 
 func TestValidateNoMissingRequiredComposeEnvRejectsEmbeddedRequiredValue(t *testing.T) {
-	env := parseComposeEnvironment(map[string]any{
-		"API_URL": "https://${API_HOST:?API_HOST is required}/v1",
-	}, nil)
+	env := parseComposeEnvironment(map[string]any{"API_URL": "https://${API_HOST:?API_HOST is required}/v1"}, nil)
 
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
 	testkit.Require(t, err != nil, "expected missing required env error")
-	if got := err.Error(); got != `compose service "api" env "API_URL" requires API_HOST, but it was not provided` {
-		t.Fatalf("unexpected error: %q", got)
-	}
+	testkit.Equal(t, err.Error(), `compose service "api" env "API_URL" requires API_HOST, but it was not provided`, "unexpected error")
 }

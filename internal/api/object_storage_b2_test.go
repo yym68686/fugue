@@ -43,9 +43,7 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 		switch {
 		case r.URL.Host == "api.backblazeb2.com" && r.Method == "GET":
 			id, secret, ok := r.BasicAuth()
-			if !ok || id != keyID {
-				t.Error("wrong B2 authorization")
-			}
+			testkit.Check(t, !(!ok || id != keyID), "wrong B2 authorization")
 			if secret != key {
 				code, body = 401, map[string]string{"message": secret}
 				break

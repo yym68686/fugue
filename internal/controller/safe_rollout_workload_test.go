@@ -98,9 +98,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			case "wrong_operation":
 				op.AppID = "other"
 			case "operation_finished":
-				if _, err := st.FailOperation(op.ID, "synthetic cancellation"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(st.FailOperation(op.ID, "synthetic cancellation")))
 			}
 			reads := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

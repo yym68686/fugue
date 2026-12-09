@@ -37,8 +37,7 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	ctx := context.Background()
-	state, err := s.prepareSafeZeroDowntimeRollout(ctx, op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(s.prepareSafeZeroDowntimeRollout(ctx, op, previous, candidate))(t)
 	mustNoErr(t, s.completeSafeZeroDowntimeRollout(ctx, op, state))
 	o := &canonicalAlignmentRetryObserver{}
 	s.safeRolloutEdgeBundleObserver = o
@@ -78,9 +77,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 	op, claimed, err = st.TryClaimPendingOperation(op.ID)
 	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	restarted := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
-	restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
-		state.Candidate.ID: {"request_count": 100, "error_5xx_rate": 0.5, "p95_ttfb_ms": 120000, "p99_duration_ms": 120000},
-	}}
+	restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{state.Candidate.ID: {"request_count": 100, "error_5xx_rate": 0.5, "p95_ttfb_ms": 120000, "p99_duration_ms": 120000}}}
 	resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	testkit.Require(t, !(err != nil || resumed == nil || !resumed.AlreadyPromoted || resumed.Candidate.ID != state.Candidate.ID), "retry did not preserve identity and phase", resumed, err)
 	if err = restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed); err != nil || !resumed.ServingVerified || !resumed.StableAlignmentAllowed {

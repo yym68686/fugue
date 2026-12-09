@@ -16,8 +16,7 @@ import (
 func TestEdgeReadinessBodiesRejectMissingOrDifferentContent(t *testing.T) {
 	for _, scenario := range []string{"missing", "changed", "foreign", "duplicate", "invalid_json", "reference_failure"} {
 		t.Run(scenario, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			testkit.NoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			body := []byte(`{"id":"edge-a","edge_group_id":"edge-group-a","status":"healthy"}`)
 			if scenario == "invalid_json" {
@@ -48,9 +47,7 @@ func TestEdgeReadinessBodiesRejectMissingOrDifferentContent(t *testing.T) {
 				}
 				mock.ExpectQuery("SELECT edge_id, edge_group_id, slot, instance_uid, release_epoch, node_json::text").WithArgs("edge-a", "edge-group-a", "a", "pod-a", "release-a").WillReturnRows(rows).RowsWillBeClosed()
 			}
-			if _, err := NewReader(1<<20, 10).ReadInstances(t.Context(), db); err == nil {
-				t.Fatal("unsafe readiness body accepted")
-			}
+			testkit.WantErr(t, testkit.Err(NewReader(1<<20, 10).ReadInstances(t.Context(), db)), "unsafe readiness body accepted")
 			testkit.NoErr(t, mock.ExpectationsWereMet())
 		})
 	}

@@ -85,9 +85,7 @@ func TestCellDNSRejectsUnboundOrInsufficientInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := celldns.Request(t)
 			mutate(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("invalid independent DNS compiled")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "invalid independent DNS compiled")
 		})
 	}
 }
@@ -120,9 +118,7 @@ func TestCellDNSRetainsCellPolicyFloorWithoutDNSSelectionOverride(t *testing.T) 
 	json.Unmarshal(raw, &plan)
 	testkit.Require(t, plan.Records[0].MinimumHealthyEdges == 2, "DNS lowered referenced Cell policy floor")
 	r.RuntimeSnapshot.DNSEdgeEndpoints = r.RuntimeSnapshot.DNSEdgeEndpoints[:1]
-	if _, err := platformconfig.Compile(r); err == nil {
-		t.Fatal("one physical Edge bypassed Cell floor")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "one physical Edge bypassed Cell floor")
 }
 
 func TestCellDNSCannotDropPinnedRouteOrExcludedPhysicalEdge(t *testing.T) {
@@ -145,9 +141,7 @@ func TestCellDNSCannotDropPinnedRouteOrExcludedPhysicalEdge(t *testing.T) {
 			p.Route = celldns.Sign(t, p.Route, p.Route.ID, 1)
 			p.Reference.RouteArtifactDigest = p.Route.ContentHash
 			r.Intent.CellRoutePublications[0] = p.Reference
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatalf("DNS ignored referenced route %s", field)
-			}
+			testkit.WantErrf(t, testkit.Err(platformconfig.Compile(r)), "DNS ignored referenced route %s", field)
 		})
 	}
 }
@@ -209,9 +203,7 @@ func TestCellDNSInactiveDependenciesRespectOmitAndErrorPagePolicy(t *testing.T) 
 				return
 			}
 			testkit.Require(t, err == nil, "known inactive dependencies blocked compilation", err)
-			if err := platformconfig.ValidateDNSCellPlan(compiled.DNSArtifact); err != nil {
-				t.Fatal("offline replay rejected", err)
-			}
+			testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(compiled.DNSArtifact), "offline replay rejected")
 			var payload struct {
 				Plan    platformconfig.DNSReadinessPlan `json:"readiness_plan"`
 				Records []platformconfig.DNSIntent      `json:"records"`

@@ -84,21 +84,16 @@ func zeroDowntimeReconcilerTestApp() model.App {
 		ProjectID: "project_demo",
 		Name:      "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env:       map[string]string{"MODE": "old"},
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-				Enabled: true,
-				Mode:    model.AppZeroDowntimeModeDrainOnly,
-			}},
+			Image:      "ghcr.io/example/demo:v1",
+			Ports:      []int{8080},
+			Replicas:   1,
+			RuntimeID:  "runtime_demo",
+			Env:        map[string]string{"MODE": "old"},
+			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}},
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}

@@ -27,12 +27,8 @@ func TestCellTransitionBindsCompleteIntentsWithoutTrafficAuthority(t *testing.T)
 	testkit.Requiref(t, !(err != nil || plan.AuthorizesTraffic || plan.CellID != "cell-a" || plan.PreviousAuthority != "edge-group-a" || plan.NextAuthority != "cell-a" ||
 		!reflect.DeepEqual(plan.EdgeIDs, []string{"edge-a"}) || plan.PreviousDigest == plan.NextDigest || len(plan.PreviousDigest) != 71 || len(plan.NextDigest) != 71), "transition=%+v error=%v", plan, err)
 	testkit.Require(t, reflect.DeepEqual(previous, baseline), "planning mutated the serving topology")
-	if _, err := PlanCellTransition(next, next); err == nil {
-		t.Fatal("completed transition was silently replayed")
-	}
-	if _, err := PlanCellTransition(next, previous); err == nil {
-		t.Fatal("reverse alias installation was treated as neutral migration")
-	}
+	testkit.WantErr(t, testkit.Err(PlanCellTransition(next, next)), "completed transition was silently replayed")
+	testkit.WantErr(t, testkit.Err(PlanCellTransition(next, previous)), "reverse alias installation was treated as neutral migration")
 }
 
 func TestCellTransitionRejectsUnrelatedConfigurationChanges(t *testing.T) {
@@ -56,9 +52,7 @@ func TestCellTransitionRejectsUnrelatedConfigurationChanges(t *testing.T) {
 			next := previous.Clone()
 			next.Cells[0].LegacyGroupID = ""
 			alter(&next)
-			if _, err := PlanCellTransition(previous, next); err == nil {
-				t.Fatal("identity migration accepted an unrelated configuration change")
-			}
+			testkit.WantErr(t, testkit.Err(PlanCellTransition(previous, next)), "identity migration accepted an unrelated configuration change")
 		})
 	}
 }

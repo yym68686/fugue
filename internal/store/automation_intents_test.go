@@ -22,25 +22,22 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	otherTenant := mustCreateTenant(t, stateStore, "Other Automation Tenant")
 
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
-	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
-	mustNoErr(t, err)
+	created, wasCreated := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	testkit.Requiref(t, !(!wasCreated ||
 		!strings.HasPrefix(created.ID, "automation_intent_") ||
 		created.CreatedAt.IsZero() ||
 		!created.CreatedAt.Equal(created.UpdatedAt) ||
 		created.ProductionMutationAllowed), "unexpected created intent: %+v created=%t", created, wasCreated)
 
-	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
-	mustNoErr(t, err)
+	reused, wasCreated := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || reused.IdempotencyKey != created.IdempotencyKey), "immutable replay was not reused: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 	laterReplay := intent
 	laterReplay.Decision.EvaluatedAt = laterReplay.Decision.EvaluatedAt.Add(time.Second)
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
-	reused, wasCreated, err = stateStore.CreateAutomationActionIntent(laterReplay)
-	mustNoErr(t, err)
+	reused, wasCreated = testkit.Must2(stateStore.CreateAutomationActionIntent(laterReplay))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || !reused.Decision.EvaluatedAt.Equal(created.Decision.EvaluatedAt)), "later replay did not return the first immutable record: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 
-	listed, err := stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{
+	listed := testkit.Must(stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{
 		TenantID:  tenant.ID,
 		ProjectID: project.ID,
 		PolicyID:  policy.ID,
@@ -48,8 +45,7 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 		Source:    model.AutomationIntentSourceAdminReplay,
 		Status:    model.AutomationIntentStatusObserved,
 		Limit:     10,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != created.ID), "unexpected intent list: %+v", listed)
 	if _, err := stateStore.GetAutomationActionIntent(created.ID, otherTenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant get error=%v, want not found", err)
@@ -59,13 +55,11 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	}
 
 	listed[0].Evidence.RequestOutcomes[0].Count = 999
-	again, err := stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false)
-	mustNoErr(t, err)
+	again := testkit.Must(stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false))(t)
 	testkit.Require(t, again.Evidence.RequestOutcomes[0].Count != 999, "mutating a returned intent changed persisted evidence")
 
 	reopened := newStoreTestDatabase(t, storePath)
-	persisted, err := reopened.GetAutomationActionIntent(created.ID, tenant.ID, false)
-	mustNoErr(t, err)
+	persisted := testkit.Must(reopened.GetAutomationActionIntent(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(persisted.IdempotencyKey != created.IdempotencyKey ||
 		persisted.EvidenceHash != created.EvidenceHash), "intent changed across JSON persistence: before=%+v after=%+v", created, persisted)
 }
@@ -76,23 +70,12 @@ func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t
 	stateStore := newStoreTestDatabase(t, "")
 	tenant, _, app, policy := createAutomationIntentParents(t, stateStore, "History")
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
-	created, _, err := stateStore.CreateAutomationActionIntent(intent)
-	mustNoErr(t, err)
-	if _, err := stateStore.DeleteAutomationPolicy(policy.ID, tenant.ID, false, policy.Generation); err != nil {
-		t.Fatalf("delete source policy: %v", err)
-	}
-	if _, err := stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false); err != nil {
-		t.Fatalf("append-only intent disappeared with policy: %v", err)
-	}
+	created, _ := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.DeleteAutomationPolicy(policy.ID, tenant.ID, false, policy.Generation)), "delete source policy")
+	testkit.NoErr(t, testkit.Err(stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false)), "append-only intent disappeared with policy")
 
-	if _, err := stateStore.DeleteTenant(tenant.ID); err != nil {
-		t.Fatalf("delete tenant: %v", err)
-	}
-	intents, err := stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{
-		PlatformAdmin: true,
-		Limit:         10,
-	})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(stateStore.DeleteTenant(tenant.ID)), "delete tenant")
+	intents := testkit.Must(stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{PlatformAdmin: true, Limit: 10}))(t)
 	testkit.Requiref(t, len(intents) == 0, "tenant deletion left automation intents: %+v", intents)
 }
 
@@ -105,8 +88,7 @@ func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testin
 
 	update := policy
 	update.Description = "new generation"
-	updated, err := stateStore.UpdateAutomationPolicy(update, tenant.ID, false, policy.Generation)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.UpdateAutomationPolicy(update, tenant.ID, false, policy.Generation))(t)
 	testkit.Requiref(t, updated.Generation == policy.Generation+1, "policy generation did not advance: %+v", updated)
 	if _, _, err := stateStore.CreateAutomationActionIntent(intent); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale-generation intent error=%v, want conflict", err)
@@ -195,25 +177,15 @@ func createAutomationIntentParents(
 	t.Helper()
 	tenant := mustCreateTenant(t, stateStore, "Automation Intent "+suffix)
 	project := mustCreateProject(t, stateStore, tenant.ID, "Intent Project", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "intent-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/intent:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "intent-app", "", model.AppSpec{Image: "ghcr.io/example/intent:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	policyInput := testAutomationPolicy(tenant.ID, project.ID, "Intent Policy")
 	policyInput.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	policyInput.Mode = model.GatePolicyModeShadow
 	policyInput.Rules[0].Trigger.Source = "app_request_outcomes"
 	policyInput.Rules[0].Trigger.InvariantID = "app.request_unavailability"
-	policyInput.Rules[0].Trigger.RequiredEvidence = []string{
-		"app_request_outcomes",
-		"app_revision",
-		"app_readiness",
-	}
+	policyInput.Rules[0].Trigger.RequiredEvidence = []string{"app_request_outcomes", "app_revision", "app_readiness"}
 	policyInput.Rules[0].Trigger.MinimumFailureDomains = 1
-	policy, err := stateStore.CreateAutomationPolicy(policyInput)
-	mustNoErr(t, err)
+	policy := testkit.Must(stateStore.CreateAutomationPolicy(policyInput))(t)
 	return tenant, project, app, policy
 }
 
@@ -229,28 +201,22 @@ func testObservedAutomationIntent(
 
 func testObservedAutomationIntentFrom(t *testing.T, policy model.AutomationPolicy, app model.App, now time.Time, source string) model.AutomationActionIntent {
 	t.Helper()
-	revision, err := automationdomain.AppRevisionHash(app.Spec)
-	mustNoErr(t, err)
-	result, err := automationdomain.EvaluatePolicy(automationdomain.EvaluationInput{
+	revision := testkit.Must(automationdomain.AppRevisionHash(app.Spec))(t)
+	result := testkit.Must(automationdomain.EvaluatePolicy(automationdomain.EvaluationInput{
 		Policy: policy,
 		RuleID: policy.Rules[0].ID,
 		Evidence: model.AutomationEvaluationEvidence{
-			CollectedBy:     source,
-			Trusted:         source == model.AutomationIntentSourceControlLoop,
-			WindowStartedAt: now.Add(-2 * time.Minute),
-			WindowEndedAt:   now,
-			RequestOutcomes: []model.AutomationRequestOutcomeAggregate{
-				{StatusCode: 503, Count: 2, FailureDomain: "edge-us"},
-				{StatusCode: 504, Count: 1, FailureDomain: "edge-us"},
-			},
+			CollectedBy:            source,
+			Trusted:                source == model.AutomationIntentSourceControlLoop,
+			WindowStartedAt:        now.Add(-2 * time.Minute),
+			WindowEndedAt:          now,
+			RequestOutcomes:        []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}},
 			AppRevision:            revision,
 			AppReadiness:           "degraded",
 			AppReadinessObservedAt: now.Add(-10 * time.Second),
 		},
 		Now: now,
-	})
-	mustNoErr(t, err)
-	intent, err := automationdomain.NewObservedActionIntent(policy, result)
-	mustNoErr(t, err)
+	}))(t)
+	intent := testkit.Must(automationdomain.NewObservedActionIntent(policy, result))(t)
 	return intent
 }

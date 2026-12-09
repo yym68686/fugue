@@ -87,9 +87,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 	checkRelay := func() {
 		t.Helper()
 		handler := kubeletMetricsHandler(warm.client, base, "/fixture/warm.token", controlCADvisorLimit, false)
-		for path, family := range map[string]string{
-			"/kubelet-metrics": "kubelet_", "/kubelet-cadvisor": "container_",
-		} {
+		for path, family := range map[string]string{"/kubelet-metrics": "kubelet_", "/kubelet-cadvisor": "container_"} {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 			testkit.Requiref(t, !(response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "\n# TYPE "+family)), "direct relay %s did not deliver the expected metrics: HTTP=%d", path, response.Code)
@@ -101,11 +99,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 			client probe
 			path   string
 			status int
-		}{
-			{warm, "/pods", http.StatusForbidden},
-			{warm, "/stats/summary", http.StatusForbidden},
-			{anonymous, "/metrics", http.StatusUnauthorized},
-		} {
+		}{{warm, "/pods", http.StatusForbidden}, {warm, "/stats/summary", http.StatusForbidden}, {anonymous, "/metrics", http.StatusUnauthorized}} {
 			status, _, err := get(request.client, request.path)
 			testkit.Requiref(t, !(err != nil || status != request.status), "%s: HTTP=%d want=%d err=%v", request.path, status, request.status, err)
 		}
@@ -116,9 +110,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 	case "partition":
 		start := time.Now()
 		code, _, err := get(cold, "/metrics")
-		if err == nil && code == http.StatusOK {
-			t.Fatal("cold authorization unexpectedly succeeded during API partition")
-		}
+		testkit.Require(t, !(err == nil && code == http.StatusOK), "cold authorization unexpectedly succeeded during API partition")
 		for {
 			checkMetrics(warm)
 			if mode == "token" && time.Since(start) >= 30*time.Second && time.Since(start) < 33*time.Second {
@@ -135,9 +127,7 @@ func TestDisposableK3sKubeletMetricsAuthorization(t *testing.T) {
 			time.Sleep(wait)
 		}
 		code, _, err = get(warm, "/metrics")
-		if err == nil && code == http.StatusOK {
-			t.Fatal("kubelet served metrics after cached authorization expired")
-		}
+		testkit.Require(t, !(err == nil && code == http.StatusOK), "kubelet served metrics after cached authorization expired")
 		t.Logf("cached %s scrape survived 60 seconds and cold and expired authorizations failed closed", mode)
 	case "recovered":
 		checkMetrics(cold)

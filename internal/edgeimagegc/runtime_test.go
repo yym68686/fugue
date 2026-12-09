@@ -31,15 +31,10 @@ func TestInventoryRequiresAllEvidenceAndFollowsPagination(t *testing.T) {
 		}
 		return []byte(`{"containers":[]}`), nil
 	}}
-	evidence, err := runtime.Observe(context.Background())
-	testkit.NoErr(t, err)
+	evidence := testkit.Must(runtime.Observe(context.Background()))(t)
 	testkit.Requiref(t, !(calls != 18 || !evidence.Protected["registry.example/system:rollback"]), "incomplete history: calls=%d protection=%v", calls, evidence.Protected)
 	fail = true
-	if _, err := runtime.Observe(context.Background()); err == nil {
-		t.Fatal("forbidden history accepted")
-	}
+	testkit.WantErr(t, testkit.Err(runtime.Observe(context.Background())), "forbidden history accepted")
 	runtime.runCRI = func(context.Context, ...string) ([]byte, error) { return []byte(`{}`), nil }
-	if _, err := runtime.Observe(context.Background()); err == nil {
-		t.Fatal("missing runtime inventory accepted")
-	}
+	testkit.WantErr(t, testkit.Err(runtime.Observe(context.Background())), "missing runtime inventory accepted")
 }

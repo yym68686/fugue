@@ -15,20 +15,15 @@ func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
 				TenantID: "tenant_demo",
 				Name:     "demo",
 				Spec: model.AppSpec{
-					Image:     "ghcr.io/example/demo:latest",
-					Ports:     []int{8080},
-					Replicas:  1,
-					RuntimeID: "runtime_demo",
-					Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-						Enabled: true,
-						Mode:    mode,
-					}},
+					Image:      "ghcr.io/example/demo:latest",
+					Ports:      []int{8080},
+					Replicas:   1,
+					RuntimeID:  "runtime_demo",
+					Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: mode}},
 					PersistentStorage: &model.AppPersistentStorageSpec{
 						Mode:             model.AppPersistentStorageModeMovableRWO,
 						StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
-						Mounts: []model.AppPersistentStorageMount{
-							{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-						},
+						Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 					},
 				},
 			}
@@ -65,9 +60,7 @@ func TestEnvironmentRolloutIntentHasPreciseReason(t *testing.T) {
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: model.AppStorageClassFugueLocalRWO,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}

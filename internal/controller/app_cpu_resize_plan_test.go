@@ -29,9 +29,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	mustNoErr(t, err)
 	op, _, err = st.TryClaimPendingOperation(op.ID)
 	mustNoErr(t, err)
-	if _, err := st.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 	app, _ = st.GetApp(app.ID)
 	workload := runtime.RuntimeAppResourceName(app)
 	pod := appResizeTestPod(t)
@@ -95,9 +93,7 @@ func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(
 	testkit.Requiref(t, !(err != nil || len(ops) != 2), "expected exactly one restore operation: %d %v", len(ops), err)
 	for _, candidate := range ops {
 		if candidate.Status == model.OperationStatusPending {
-			if _, err := st.FailOperation(candidate.ID, "preflight raced with a rollout"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.FailOperation(candidate.ID, "preflight raced with a rollout")))
 		}
 	}
 	queued, err = svc.reconcileAppCPUResizeTarget(t.Context(), c, app)
@@ -117,8 +113,7 @@ func TestAppCPUResizeRetryBudgetPersistsAcrossLeadersAndBoundsFailures(t *testin
 	// Independent pools mimic leadership changes. Every possible retry
 	// deadline is a multiple of five seconds; probe each such deadline.
 	for n := 0; n < 9*60*12; n++ {
-		ok, err := leaders[n%len(leaders)].admitAppCPUResizeReconcile(t.Context(), app, "same-pod-and-intent")
-		mustNoErr(t, err)
+		ok := testkit.Must(leaders[n%len(leaders)].admitAppCPUResizeReconcile(t.Context(), app, "same-pod-and-intent"))(t)
 		if ok {
 			admissions++
 		}

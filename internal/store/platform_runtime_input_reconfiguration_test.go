@@ -71,10 +71,8 @@ func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurati
 	// Compare persisted timestamps (PostgreSQL microsecond precision), rather
 	// than the nanosecond-valued object originally constructed by the fixture.
 	f.lkg = *baseline
-	previous, err := platformproducer.Decode(f.old)
-	mustNoErr(t, err)
-	source, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-	mustNoErr(t, err)
+	previous := testkit.Must(platformproducer.Decode(f.old))(t)
+	source := testkit.Must(f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID))(t)
 	source.Content["generation"] = "runtime-projection"
 	source.Content["runtime_input_mode"] = platformconfig.RuntimeInputConfigurationV1
 	source = savePhysicalDNSTestArtifact(t, f.s, source.ArtifactKind, source.ScopeKey, "runtime-projection", source.Content)
@@ -82,10 +80,8 @@ func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurati
 	f.policy.Generation = "runtime-producer"
 	f.policy.DNSPolicyArtifactID, f.policy.DNSPolicyDigest = source.ID, source.ContentHash
 	f.next = savePhysicalDNSTestArtifact(t, f.s, model.PlatformArtifactKindPolicySnapshot, f.old.ScopeKey, f.policy.Generation, f.policy)
-	static, err := f.s.GetPlatformArtifact(previous.StaticIntentArtifactID)
-	mustNoErr(t, err)
-	oldSource, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-	mustNoErr(t, err)
+	static := testkit.Must(f.s.GetPlatformArtifact(previous.StaticIntentArtifactID))(t)
+	oldSource := testkit.Must(f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID))(t)
 	mustNoErr(t, platformproducer.ValidateRuntimeInputUpdate(previous, f.policy, static, oldSource, source))
 	f.request.ProducerReconfiguration.Operation = "runtime_input"
 	f.bindKey(t)

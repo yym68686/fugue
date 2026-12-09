@@ -41,13 +41,12 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	})
 	createArtifact := func(label string) model.BackupArtifact {
 		t.Helper()
-		artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+		artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
 			ID:     testSuffix + "_" + label,
 			Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"},
 			Kind:   model.BackupArtifactKindControlPlanePGDump,
 			Status: model.BackupArtifactStatusActive,
-		})
-		mustNoErr(t, err)
+		}))(t)
 		artifactIDs = append(artifactIDs, artifact.ID)
 		return artifact
 	}
@@ -63,12 +62,10 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 		targetJSON, err := json.Marshal(artifact.Target)
 		mustNoErr(t, err)
 		now := time.Now().UTC()
-		if _, err := tx.Exec(`
+		testkit.NoErr(t, testkit.Err(tx.Exec(`
 INSERT INTO fugue_backup_restore_plans (id, artifact_id, target_type, target_json, mode, status, warnings_json, phases_json, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
-			planID, artifact.ID, artifact.Target.Type, targetJSON, model.BackupRestoreModePlanOnly, model.BackupRestoreStatusPlanned, now); err != nil {
-			t.Fatalf("insert restore plan under artifact lock: %v", err)
-		}
+			planID, artifact.ID, artifact.Target.Type, targetJSON, model.BackupRestoreModePlanOnly, model.BackupRestoreStatusPlanned, now)), "insert restore plan under artifact lock")
 
 		deleteResult := make(chan error, 1)
 		go func() {
@@ -80,8 +77,7 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 		if err := <-deleteResult; !errors.Is(err, ErrConflict) {
 			t.Fatalf("waiting delete error = %v, want conflict", err)
 		}
-		persisted, err := stateStore.GetBackupArtifact(artifact.ID, "", true)
-		mustNoErr(t, err)
+		persisted := testkit.Must(stateStore.GetBackupArtifact(artifact.ID, "", true))(t)
 		testkit.Requiref(t, !(persisted.Status != model.BackupArtifactStatusActive || persisted.DeletedAt != nil), "restore-protected artifact changed: %+v", persisted)
 	})
 
@@ -91,12 +87,10 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 		mustNoErr(t, err)
 		defer tx.Rollback()
 		deletedAt := time.Now().UTC()
-		if _, err := tx.Exec(`
+		testkit.NoErr(t, testkit.Err(tx.Exec(`
 UPDATE fugue_backup_artifacts
 SET status = 'deleted', deleted_at = $2
-WHERE id = $1`, artifact.ID, deletedAt); err != nil {
-			t.Fatalf("delete artifact under row lock: %v", err)
-		}
+WHERE id = $1`, artifact.ID, deletedAt)), "delete artifact under row lock")
 
 		planResult := make(chan error, 1)
 		go func() {
@@ -125,15 +119,14 @@ func waitForBackupArtifactLockWait(t *testing.T, stateStore *Store, applicationN
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		err := stateStore.db.QueryRow(`
+		testkit.NoErr(t, stateStore.db.QueryRow(`
 SELECT COUNT(*)
 FROM pg_stat_activity
 WHERE application_name = $1
   AND pid <> pg_backend_pid()
   AND state = 'active'
   AND wait_event_type = 'Lock'
-  AND query LIKE '%fugue_backup_artifacts%'`, applicationName).Scan(&waiting)
-		mustNoErr(t, err)
+  AND query LIKE '%fugue_backup_artifacts%'`, applicationName).Scan(&waiting))
 		if waiting > 0 {
 			return
 		}

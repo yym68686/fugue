@@ -12,21 +12,11 @@ func TestAssessAppBlockedByManagedState(t *testing.T) {
 	t.Parallel()
 
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_managed_shared",
-			Replicas:  1,
-			Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"},
-		},
-		Status: model.AppStatus{
-			CurrentReplicas: 1,
-		},
-		Bindings: []model.ServiceBinding{
-			{
-				ServiceID: "svc_pg",
-			},
-		},
+		ID:       "app_123",
+		Name:     "demo",
+		Spec:     model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 1, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}},
+		Status:   model.AppStatus{CurrentReplicas: 1},
+		Bindings: []model.ServiceBinding{{ServiceID: "svc_pg"}},
 		BackingServices: []model.BackingService{
 			{
 				ID:          "svc_pg",
@@ -37,11 +27,7 @@ func TestAssessAppBlockedByManagedState(t *testing.T) {
 		},
 	}
 
-	assessment := AssessApp(app, &model.Runtime{
-		ID:     "runtime_managed_shared",
-		Type:   model.RuntimeTypeManagedShared,
-		Status: model.RuntimeStatusActive,
-	})
+	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 
 	testkit.Requiref(t, assessment.Classification == AppClassificationBlocked, "expected classification %q, got %q", AppClassificationBlocked, assessment.Classification)
 	if got, want := assessment.Summary, "blocked by persistent storage"; got != want {
@@ -55,23 +41,13 @@ func TestAssessAppReadyForLiveTransfer(t *testing.T) {
 	t.Parallel()
 
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_managed_shared",
-			Replicas:  2,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: "runtime_managed_shared",
-			CurrentReplicas:  2,
-		},
+		ID:     "app_123",
+		Name:   "demo",
+		Spec:   model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 2},
+		Status: model.AppStatus{CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 2},
 	}
 
-	assessment := AssessApp(app, &model.Runtime{
-		ID:     "runtime_managed_shared",
-		Type:   model.RuntimeTypeManagedShared,
-		Status: model.RuntimeStatusActive,
-	})
+	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 
 	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
@@ -121,21 +97,11 @@ func TestAssessAppReadyWithManagedPostgresAndNoPersistentStorage(t *testing.T) {
 	t.Parallel()
 
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_managed_shared",
-			Replicas:  2,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: "runtime_managed_shared",
-			CurrentReplicas:  2,
-		},
-		Bindings: []model.ServiceBinding{
-			{
-				ServiceID: "svc_pg",
-			},
-		},
+		ID:       "app_123",
+		Name:     "demo",
+		Spec:     model.AppSpec{RuntimeID: "runtime_managed_shared", Replicas: 2},
+		Status:   model.AppStatus{CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 2},
+		Bindings: []model.ServiceBinding{{ServiceID: "svc_pg"}},
 		BackingServices: []model.BackingService{
 			{
 				ID:          "svc_pg",
@@ -146,11 +112,7 @@ func TestAssessAppReadyWithManagedPostgresAndNoPersistentStorage(t *testing.T) {
 		},
 	}
 
-	assessment := AssessApp(app, &model.Runtime{
-		ID:     "runtime_managed_shared",
-		Type:   model.RuntimeTypeManagedShared,
-		Status: model.RuntimeStatusActive,
-	})
+	assessment := AssessApp(app, &model.Runtime{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive})
 
 	testkit.Requiref(t, assessment.Classification == AppClassificationReady, "expected classification %q, got %q", AppClassificationReady, assessment.Classification)
 	if got, want := assessment.Summary, "eligible for live transfer"; got != want {
@@ -164,30 +126,16 @@ func TestAssessAppCautionsForDedicatedRuntime(t *testing.T) {
 	t.Parallel()
 
 	app := model.App{
-		ID:   "app_123",
-		Name: "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_owned_1",
-			Replicas:  1,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: "runtime_owned_1",
-			CurrentReplicas:  1,
-		},
+		ID:     "app_123",
+		Name:   "demo",
+		Spec:   model.AppSpec{RuntimeID: "runtime_owned_1", Replicas: 1},
+		Status: model.AppStatus{CurrentRuntimeID: "runtime_owned_1", CurrentReplicas: 1},
 	}
 
-	assessment := AssessApp(app, &model.Runtime{
-		ID:     "runtime_owned_1",
-		Type:   model.RuntimeTypeExternalOwned,
-		Status: model.RuntimeStatusOffline,
-	})
+	assessment := AssessApp(app, &model.Runtime{ID: "runtime_owned_1", Type: model.RuntimeTypeExternalOwned, Status: model.RuntimeStatusOffline})
 
 	testkit.Requiref(t, assessment.Classification == AppClassificationCaution, "expected classification %q, got %q", AppClassificationCaution, assessment.Classification)
-	for _, want := range []string{
-		"desired replicas are below 2",
-		"runtime status is offline",
-		"runtime is dedicated; Fugue does not infer redundant node placement",
-	} {
+	for _, want := range []string{"desired replicas are below 2", "runtime status is offline", "runtime is dedicated; Fugue does not infer redundant node placement"} {
 		found := false
 		for _, warning := range assessment.Warnings {
 			if warning == want {
@@ -195,8 +143,6 @@ func TestAssessAppCautionsForDedicatedRuntime(t *testing.T) {
 				break
 			}
 		}
-		if !found {
-			t.Fatalf("expected warning %q, got %#v", want, assessment.Warnings)
-		}
+		testkit.Requiref(t, found, "expected warning %q, got %#v", want, assessment.Warnings)
 	}
 }

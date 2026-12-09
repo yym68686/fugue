@@ -37,9 +37,7 @@ func TestEvidenceRetentionMetricsDoNotManufactureProgress(t *testing.T) {
 		{"standby", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{Owner: "api"}},
 			[]string{"retention_storage_available 1", `retention_writer_owner{owner="api"} 1`, "retention_completed_passes 0"},
 			[]string{"retention_completed_timestamp"}},
-		{"reopened", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{
-			Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 257,
-		}}, []string{`retention_writer_owner{owner="worker"} 1`, "retention_completed_passes 2", "retention_deleted_objects 257",
+		{"reopened", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{Owner: "worker", CompletedAt: time.Unix(1700000000, 0), CompletedPasses: 2, TotalDeleted: 257}}, []string{`retention_writer_owner{owner="worker"} 1`, "retention_completed_passes 2", "retention_deleted_objects 257",
 			"retention_completed_timestamp_seconds"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

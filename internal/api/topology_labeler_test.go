@@ -19,7 +19,6 @@ func repoRoot(t *testing.T) string {
 func TestTopologyLabelerTemplateDoesNotManageSharedPoolMembership(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(repoRoot(t), "deploy", "helm", "fugue", "templates", "topology-labeler-daemonset.yaml")
-	data, err := os.ReadFile(path)
-	mustNoErr(t, err)
+	data := testkit.Must(os.ReadFile(path))(t)
 	testkit.Requiref(t, !strings.Contains(string(data), "fugue.io/shared-pool"), "expected topology labeler template to leave shared-pool membership to policy/runtime reconciliation: %s", path)
 }

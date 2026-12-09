@@ -9,9 +9,7 @@ import (
 func TestSlugifyFallsBackToItem(t *testing.T) {
 	t.Parallel()
 
-	if got := Slugify(""); got != "item" {
-		t.Fatalf("expected blank slug to fall back to item, got %q", got)
-	}
+	testkit.Equal(t, Slugify(""), "item", "expected blank slug to fall back to item, got")
 }
 
 func TestSlugifyOptionalReturnsEmptyForBlankOrNonAlphaNumericInput(t *testing.T) {
@@ -19,28 +17,20 @@ func TestSlugifyOptionalReturnsEmptyForBlankOrNonAlphaNumericInput(t *testing.T)
 
 	cases := []string{"", "   ", "---", "!!!"}
 	for _, input := range cases {
-		if got := SlugifyOptional(input); got != "" {
-			t.Fatalf("expected optional slug %q to stay empty, got %q", input, got)
-		}
+		testkit.Equal(t, SlugifyOptional(input), "", "expected optional slug")
 	}
 }
 
 func TestDNS1035LabelPrefixesNumericNames(t *testing.T) {
 	t.Parallel()
 
-	cases := map[string]string{
-		"001-fugue-oiuhu89": "app-001-fugue-oiuhu89",
-		"abc-123":           "abc-123",
-		"---":               "app",
-	}
+	cases := map[string]string{"001-fugue-oiuhu89": "app-001-fugue-oiuhu89", "abc-123": "abc-123", "---": "app"}
 	for input, want := range cases {
 		if got := DNS1035Label(input, "app"); got != want {
 			t.Fatalf("expected DNS-1035 label %q -> %q, got %q", input, want, got)
 		}
 	}
-	if got := DNS1035Label("001-fugue-oiuhu89", "123"); got != "app-001-fugue-oiuhu89" {
-		t.Fatalf("expected invalid fallback prefix to fall back to app, got %q", got)
-	}
+	testkit.Equal(t, DNS1035Label("001-fugue-oiuhu89", "123"), "app-001-fugue-oiuhu89", "expected invalid fallback prefix to fall back to app, got")
 }
 
 func TestDNS1035LabelTruncatesWithoutTrailingDash(t *testing.T) {
@@ -55,12 +45,8 @@ func TestDNS1035LabelTruncatesWithoutTrailingDash(t *testing.T) {
 func TestNormalizePostgresServiceNameCanonicalizesMixedCase(t *testing.T) {
 	t.Parallel()
 
-	if got := NormalizePostgresServiceName("MecGod", "fallback-postgres"); got != "mecgod" {
-		t.Fatalf("expected mixed-case postgres service name to normalize to mecgod, got %q", got)
-	}
-	if got := NormalizePostgresServiceName("", "Example-Postgres"); got != "example-postgres" {
-		t.Fatalf("expected fallback postgres service name to be canonicalized, got %q", got)
-	}
+	testkit.Equal(t, NormalizePostgresServiceName("MecGod", "fallback-postgres"), "mecgod", "expected mixed-case postgres service name to normalize to mecgod, got")
+	testkit.Equal(t, NormalizePostgresServiceName("", "Example-Postgres"), "example-postgres", "expected fallback postgres service name to be canonicalized, got")
 }
 
 func TestImageDigestFromReferenceParsesFugueMirrorTags(t *testing.T) {
@@ -68,9 +54,7 @@ func TestImageDigestFromReferenceParsesFugueMirrorTags(t *testing.T) {
 
 	got := ImageDigestFromReference("registry.fugue.internal:5000/fugue-apps/index-docker-io-acme-web:image-2fb05ebe4e37")
 	testkit.Requiref(t, got == "sha256:2fb05ebe4e37", "expected fugue mirror digest prefix, got %q", got)
-	if got := ImageDigestFromReference("registry.example/web:image-not-a-digest"); got != "" {
-		t.Fatalf("expected non-digest image tag to stay empty, got %q", got)
-	}
+	testkit.Equal(t, ImageDigestFromReference("registry.example/web:image-not-a-digest"), "", "expected non-digest image tag to stay empty, got")
 }
 
 func TestImageDigestsMatchAllowsFugueMirrorPrefix(t *testing.T) {

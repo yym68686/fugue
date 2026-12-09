@@ -13,7 +13,7 @@ import (
 func TestMachineWritesStayOnDomainPorts(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -44,7 +44,6 @@ func TestMachineWritesStayOnDomainPorts(t *testing.T) {
 			}
 			testkit.Checkf(t, !(relative != "internal/store/machines_pg.go" && relative != "internal/store/machine_edge_admission.go" && bytes.Contains(body, []byte("machines.Upsert("))), "%s: use a specific machine transaction port to write a machine", relative)
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

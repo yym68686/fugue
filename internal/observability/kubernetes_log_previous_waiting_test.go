@@ -30,10 +30,8 @@ func TestKubernetesLogCollectionReadsPreviousWhileReplacementWaiting(t *testing.
 			container := corev1.Container{Name: "app"}
 			status := corev1.ContainerStatus{
 				Name: "app", RestartCount: 2,
-				State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
-				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
-					ContainerID: "containerd://previous", ExitCode: 1, FinishedAt: metav1.NewTime(ts.Add(time.Second)),
-				}},
+				State:                corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}},
+				LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ContainerID: "containerd://previous", ExitCode: 1, FinishedAt: metav1.NewTime(ts.Add(time.Second))}},
 			}
 			if init {
 				pod.Spec.InitContainers = []corev1.Container{container}
@@ -58,14 +56,11 @@ func TestKubernetesLogCollectionReadsPreviousWhileReplacementWaiting(t *testing.
 				fmt.Fprintf(w, "%s failure before restart\n", ts.Format(time.RFC3339Nano))
 			}))
 			defer server.Close()
-			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 			p := NewPipeline(Config{Enabled: true, QueueSize: 8, KubernetesLogMaxLinesPerCycle: 8, KubernetesLogPollInterval: time.Second}, nil)
 			c := newKubernetesLogCollectorWithClient(p, client)
 			c.collectOnce(t.Context())
-			if previousReads.Load() != 1 || currentReads.Load() != 0 || p.kubernetesLogLines.Load() != 1 {
-				t.Fatalf("previous failure log was not collected independently: previous=%d current=%d lines=%d", previousReads.Load(), currentReads.Load(), p.kubernetesLogLines.Load())
-			}
+			testkit.Requiref(t, !(previousReads.Load() != 1 || currentReads.Load() != 0 || p.kubernetesLogLines.Load() != 1), "previous failure log was not collected independently: previous=%d current=%d lines=%d", previousReads.Load(), currentReads.Load(), p.kubernetesLogLines.Load())
 			if event := mustReadQueuedEvent(t, p); event.Message != "failure before restart" {
 				t.Fatalf("unexpected previous log: %q", event.Message)
 			}

@@ -45,8 +45,7 @@ func businessInputFixture() BusinessExplorationInput {
 
 func priorBusinessState(t *testing.T, input BusinessExplorationInput) *BusinessExplorationState {
 	t.Helper()
-	decision, err := EvaluateBusinessExploration(input)
-	testkit.NoErr(t, err)
+	decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 	decision.State.LastAdjustedAt = input.CapturedAt.Add(-5 * time.Minute)
 	decision.State.LastEvaluatedAt = input.CapturedAt.Add(-time.Minute)
 	decision.State.EvidenceValidUntil = decision.State.LastEvaluatedAt.Add(time.Duration(input.Policy.EvidenceMaxAgeSeconds) * time.Second)

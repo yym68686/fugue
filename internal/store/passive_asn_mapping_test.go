@@ -23,17 +23,14 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 	configureTestPlatformArtifactSigning(s)
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := s.db.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, query, args...)))
 	}
 	exec(schemamigrate.PassiveASNWorkerSQL)
 	create := func(scope, generation string, content map[string]any) model.PlatformArtifact {
 		t.Helper()
-		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
+		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation,
-			Status: model.PlatformArtifactStatusValidated, Content: content})
-		mustNoErr(t, err)
+			Status: model.PlatformArtifactStatusValidated, Content: content}))(t)
 		return a
 	}
 	want := []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}
@@ -44,21 +41,18 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 			Mode: mode, TargetScope: "global", InputSource: "business-static-intent",
 			StaticIntentArtifactID: "fixture-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64),
 			DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, IntervalSeconds: 60, RefreshSeconds: 300}
-		body, err := json.Marshal(policy)
-		mustNoErr(t, err)
+		body := testkit.Must(json.Marshal(policy))(t)
 		var content map[string]any
 		mustNoErr(t, json.Unmarshal(body, &content))
 		gate := create(platformproducer.Scope, generation, content)
 		exec(`UPDATE fugue_platform_artifact_releases SET status='superseded' WHERE status='active'`)
 		now := time.Now().UTC()
-		if _, err := pgInsertPlatformArtifactRelease(ctx, s.db, model.PlatformArtifactRelease{
+		testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(ctx, s.db, model.PlatformArtifactRelease{
 			ID: "release-" + generation, ArtifactID: gate.ID, ArtifactKind: gate.ArtifactKind,
 			ScopeKey: gate.ScopeKey, Scope: gate.Scope, Generation: gate.Generation,
 			ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Status: model.PlatformArtifactReleaseStatusActive,
 			Version: 1, FencingToken: 2, ReleasedAt: now, CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		})))
 		return gate
 	}
 	read := func() ([]platformconfig.DNSClientPolicy, error) {

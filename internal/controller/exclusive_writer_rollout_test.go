@@ -52,9 +52,7 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 					}
 				}
 				mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
-				if patch.Metadata.ResourceVersion != "17" || patch.Spec.Replicas == nil || *patch.Spec.Replicas != 0 {
-					t.Fatalf("expected a conditional scale-to-zero patch: %+v", patch)
-				}
+				testkit.Requiref(t, !(patch.Metadata.ResourceVersion != "17" || patch.Spec.Replicas == nil || *patch.Spec.Replicas != 0), "expected a conditional scale-to-zero patch: %+v", patch)
 				if strategy := patch.Spec.Strategy; strategy.Type != "RollingUpdate" ||
 					strategy.RollingUpdate.MaxSurge != 0 || strategy.RollingUpdate.MaxUnavailable != 1 {
 					t.Fatalf("expected a scale strategy that drains all ReplicaSets: %+v", strategy)

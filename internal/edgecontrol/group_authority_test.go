@@ -87,14 +87,10 @@ func TestGroupAuthorityPublishesAndPreservesLKGWithoutCrossGroupTransaction(t *t
 	mustNoErr(t, err)
 	globalReady := httptest.NewRecorder()
 	statusHandler.ServeHTTP(globalReady, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if globalReady.Code != http.StatusOK || !strings.Contains(globalReady.Body.String(), `"status":"ready"`) {
-		t.Fatalf("healthy US was removed by unavailable DE: status=%d body=%s", globalReady.Code, globalReady.Body.String())
-	}
+	testkit.Requiref(t, !(globalReady.Code != http.StatusOK || !strings.Contains(globalReady.Body.String(), `"status":"ready"`)), "healthy US was removed by unavailable DE: status=%d body=%s", globalReady.Code, globalReady.Body.String())
 	authorityStatus := httptest.NewRecorder()
 	statusHandler.ServeHTTP(authorityStatus, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
-	if authorityStatus.Code != http.StatusOK || !strings.Contains(authorityStatus.Body.String(), `"status":"degraded"`) || !strings.Contains(authorityStatus.Body.String(), `"serving_ready":true`) {
-		t.Fatalf("partial group authority status=%d body=%s", authorityStatus.Code, authorityStatus.Body.String())
-	}
+	testkit.Requiref(t, !(authorityStatus.Code != http.StatusOK || !strings.Contains(authorityStatus.Body.String(), `"status":"degraded"`) || !strings.Contains(authorityStatus.Body.String(), `"serving_ready":true`)), "partial group authority status=%d body=%s", authorityStatus.Code, authorityStatus.Body.String())
 	for groupID, wantCode := range map[string]int{groups[0]: http.StatusServiceUnavailable, groups[1]: http.StatusOK} {
 		recorder := httptest.NewRecorder()
 		statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
@@ -185,8 +181,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	testkit.Requiref(t, !(err != nil || !restartedState.PublishedExists || restartedState.Published.Digest == firstState.Published.Digest ||
 		restartedState.Published.Bundle.Generation != firstState.Published.Bundle.Generation || restartedState.Published.RecoveryEpoch != 1 ||
 		!restartedState.Published.Bundle.ValidUntil.After(now)), "restarted control lost its signed group LKG: %+v, %v", restartedState, err)
-	statusHandler, err := NewAuthorityStatusHandler(restarted, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	mustNoErr(t, err)
+	statusHandler := testkit.Must(NewAuthorityStatusHandler(restarted, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now }))(t)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
 	testkit.Requiref(t, !(recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) ||
@@ -220,8 +215,7 @@ func TestGroupAuthorityReconcileIsIdempotentUntilSignatureRefreshWindow(t *testi
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	for iteration := 0; iteration < 2; iteration++ {
-		compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-		mustNoErr(t, err)
+		compiled := testkit.Must(compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID}))(t)
 		if published, err := publisher.Publish(ctx, compiled); err != nil || published.Published != 1 || published.Failed != 0 {
 			t.Fatalf("iteration %d publication=%+v err=%v", iteration, published, err)
 		}
@@ -385,10 +379,8 @@ func TestGroupCompilerAndPublisherLetHealthyGroupProgressWhilePeerStalls(t *test
 
 	signerRelease := make(chan struct{})
 	signer := &blockingGroupSigner{
-		fixtureGroupSigner: fixtureGroupSigner{keys: map[string][]byte{
-			de: bytes.Repeat([]byte{0x61}, 32), us: bytes.Repeat([]byte{0x62}, 32),
-		}, validFor: time.Hour},
-		blockedGroup: de, release: signerRelease,
+		fixtureGroupSigner: fixtureGroupSigner{keys: map[string][]byte{de: bytes.Repeat([]byte{0x61}, 32), us: bytes.Repeat([]byte{0x62}, 32)}, validFor: time.Hour},
+		blockedGroup:       de, release: signerRelease,
 	}
 	publishDone := make(chan GroupAuthorityBatch, 1)
 	go func() {
@@ -411,19 +403,15 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	now := time.Date(2026, 8, 5, 3, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	stateDir := privateStateDir(t)
-	store, err := OpenPersistentGroupStore(stateDir)
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(stateDir))(t)
 	for _, groupID := range groups {
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
 		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
-	signer := &fixtureGroupSigner{keys: map[string][]byte{
-		groups[0]: bytes.Repeat([]byte{0x31}, 32), groups[1]: bytes.Repeat([]byte{0x32}, 32),
-	}, validFor: time.Hour}
+	signer := &fixtureGroupSigner{keys: map[string][]byte{groups[0]: bytes.Repeat([]byte{0x31}, 32), groups[1]: bytes.Repeat([]byte{0x32}, 32)}, validFor: time.Hour}
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
-	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), groups)
-	mustNoErr(t, err)
+	compiled := testkit.Must(compiler.Reconcile(ctx, routeIntentFixture(), groups))(t)
 	if batch, err := publisher.Publish(ctx, compiled); err != nil || batch.Published != 2 {
 		t.Fatalf("initial publication = %+v, %v", batch, err)
 	}
@@ -436,10 +424,8 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	secondIntent := routeIntentFixture()
 	secondIntent.Generation = "route-intents-43"
 	secondIntent.Routes[0].Generation = "route-all-2"
-	compiled, err = compiler.Reconcile(ctx, secondIntent, groups)
-	mustNoErr(t, err)
-	batch, err := publisher.Publish(ctx, compiled)
-	mustNoErr(t, err)
+	compiled = testkit.Must(compiler.Reconcile(ctx, secondIntent, groups))(t)
+	batch := testkit.Must(publisher.Publish(ctx, compiled))(t)
 	results := authorityResultsByGroup(batch.Results)
 	testkit.Requiref(t, !(results[groups[1]].Status != GroupAuthorityStatusFailed || results[groups[0]].Status != GroupAuthorityStatusPublished), "group failure contaminated publication: %+v", batch)
 	usAfter, _ := store.ReadGroupAuthority(ctx, groups[1])
@@ -447,11 +433,9 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	testkit.Requiref(t, !(!usAfter.PublishedExists || usAfter.Published.Digest != usBefore.Published.Digest || usAfter.LedgerHead.Status != GroupAuthorityStatusFailed ||
 		deAfter.Published.Digest == deBefore.Published.Digest || deAfter.LedgerHead.Status != GroupAuthorityStatusPublished), "group-local LKG transition: DE before=%+v after=%+v US before=%+v after=%+v", deBefore, deAfter, usBefore, usAfter)
 
-	restarted, err := OpenPersistentGroupStore(stateDir)
-	mustNoErr(t, err)
+	restarted := testkit.Must(OpenPersistentGroupStore(stateDir))(t)
 	runtimeState := NewAuthorityRuntimeState(func() time.Time { return now })
-	statusHandler, err := NewAuthorityStatusHandler(restarted, groups, runtimeState, func() time.Time { return now })
-	mustNoErr(t, err)
+	statusHandler := testkit.Must(NewAuthorityStatusHandler(restarted, groups, runtimeState, func() time.Time { return now }))(t)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "restart readiness=%d body=%s", recorder.Code, recorder.Body.String())
@@ -507,9 +491,7 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
 		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
-	signer := &fixtureGroupSigner{keys: map[string][]byte{
-		groups[0]: bytes.Repeat([]byte{0x41}, 32), groups[1]: bytes.Repeat([]byte{0x42}, 32),
-	}, validFor: time.Hour}
+	signer := &fixtureGroupSigner{keys: map[string][]byte{groups[0]: bytes.Repeat([]byte{0x41}, 32), groups[1]: bytes.Repeat([]byte{0x42}, 32)}, validFor: time.Hour}
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	firstCompiled, _ := compiler.Reconcile(ctx, routeIntentFixture(), groups)
@@ -532,8 +514,7 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 	readerToken := strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groups[1], readerToken, now)
 	writeGroupReaderFixture(t, readerDir, groups[0], strings.Repeat("d", 48), now)
-	reader, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: groups, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	mustNoErr(t, err)
+	reader := testkit.Must(NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: groups, KeyringDir: readerDir, Now: func() time.Time { return now }}))(t)
 	request := httptest.NewRequest(http.MethodGet, GroupBundleReadPathV1+"?edge_group_id="+groups[1]+"&edge_id=edge-us-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -583,18 +564,12 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 	writeGroupRecoveryFixture(t, recoveryDir, groups[1], recoverySecret, now)
 	writeGroupRecoveryFixture(t, recoveryDir, groups[0], bytes.Repeat([]byte{0x52}, 32), now)
 	recoveryMetrics := NewGroupRecoveryMetrics()
-	recovery, err := NewGroupRecoveryHandler(GroupRecoveryHandlerConfig{
-		Store: store, Signer: signer, GroupIDs: groups, KeyringDir: recoveryDir, Metrics: recoveryMetrics, Now: func() time.Time { return now },
-	})
-	mustNoErr(t, err)
+	recovery := testkit.Must(NewGroupRecoveryHandler(GroupRecoveryHandlerConfig{Store: store, Signer: signer, GroupIDs: groups, KeyringDir: recoveryDir, Metrics: recoveryMetrics, Now: func() time.Time { return now }}))(t)
 	failedAudit := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groups[1], Status: GroupAuthorityStatusFailed,
 		CandidateLedgerSequence: usCurrent.Published.CandidateLedgerSequence, RouteIntentGeneration: "recovery-audit-tail",
 		LastPublishedBundleGeneration: usCurrent.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: now.Add(time.Second)}
-	if _, err := store.AppendGroupAuthorityCAS(ctx, groups[1], usCurrent.LedgerHead.Sequence,
-		usCurrent.Published.CandidateLedgerSequence, failedAudit, nil); err != nil {
-		t.Fatalf("seed recovery audit tail: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(ctx, groups[1], usCurrent.LedgerHead.Sequence, usCurrent.Published.CandidateLedgerSequence, failedAudit, nil)), "seed recovery audit tail")
 	recoveryRequest := GroupRecoveryRequest{
 		Schema: GroupRecoveryRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groups[1],
 		ExpectedPublicationSequence: usCurrent.Published.PublicationSequence, ExpectedRecoveryEpoch: 0,
@@ -794,8 +769,7 @@ func writeGroupRecoveryFixture(t *testing.T, directory, groupID string, secret [
 
 func writePrivateJSONFixture(t *testing.T, path string, value any) {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }
 

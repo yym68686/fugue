@@ -31,11 +31,9 @@ func setupOperationEvidenceStore(t *testing.T) (*Store, model.Tenant, model.Proj
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Evidence Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "ops", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api", Replicas: 1})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api", Replicas: 1}))(t)
 	spec := app.Spec
-	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	mustNoErr(t, err)
+	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
 	return s, tenant, project, app, op
 }
 
@@ -57,9 +55,7 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 		Summary:         "captured previous logs",
 		Message:         "startup failed",
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
-		Payload: map[string]any{
-			"log_tail": strings.Repeat("x", maxOperationEvidencePayloadBytes+4096),
-		},
+		Payload:         map[string]any{"log_tail": strings.Repeat("x", maxOperationEvidencePayloadBytes+4096)},
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, first.Payload["payload_truncated"] == true, "expected oversized payload to be marked truncated, got %#v", first.Payload)
@@ -139,11 +135,9 @@ func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
 	found, ok, err := s.FindReleaseAttemptForOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !ok), "find release attempt found=%v err=%v", ok, err)
 	testkit.Requiref(t, found.ID == attempt.ID, "expected attempt %s, got %+v", attempt.ID, found)
-	timeline, err := s.ListReleaseTimeline(tenant.ID, false, attempt.ID)
-	mustNoErr(t, err)
+	timeline := testkit.Must(s.ListReleaseTimeline(tenant.ID, false, attempt.ID))(t)
 	testkit.Requiref(t, !(len(timeline) != 1 || timeline[0].ID != step.ID), "expected release step in timeline, got %+v", timeline)
-	counts, err := s.CountReleaseAttemptMetricGroups()
-	mustNoErr(t, err)
+	counts := testkit.Must(s.CountReleaseAttemptMetricGroups())(t)
 	testkit.Requiref(t, !(len(counts) != 1 || counts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingManualSync || counts[0].Status != model.ReleaseAttemptStatusImporting || counts[0].Count != 1), "unexpected release attempt metrics: %+v", counts)
 }
 
@@ -152,7 +146,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 
 	s, tenant, project, app, op := setupOperationEvidenceStore(t)
 	now := time.Now().UTC()
-	old, err := s.RecordOperationEvidence(model.OperationEvidence{
+	old := testkit.Must(s.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:    tenant.ID,
 		ProjectID:   project.ID,
 		AppID:       app.ID,
@@ -163,8 +157,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		Confidence:  model.OperationEvidenceConfidenceEvidenceBacked,
 		CollectedAt: now.Add(-operationEvidenceRetentionWindow - time.Hour),
 		Summary:     "old progress sample",
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	for i := 0; i < operationEvidenceRetentionLimitPerOperation+5; i++ {
 		if _, err := s.RecordOperationEvidence(model.OperationEvidence{
@@ -183,12 +176,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		}
 	}
 
-	listed, err := s.ListOperationEvidence(model.OperationEvidenceFilter{
-		TenantID:    tenant.ID,
-		OperationID: op.ID,
-		Limit:       maxOperationEvidenceLimit,
-	})
-	mustNoErr(t, err)
+	listed := testkit.Must(s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: maxOperationEvidenceLimit}))(t)
 	testkit.Requiref(t, len(listed) == operationEvidenceRetentionLimitPerOperation, "expected %d retained evidence records, got %d", operationEvidenceRetentionLimitPerOperation, len(listed))
 	for _, item := range listed {
 		testkit.Requiref(t, item.ID != old.ID, "expected old evidence %s to be pruned", old.ID)
@@ -203,7 +191,7 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 
 	s, tenant, project, app, op := setupOperationEvidenceStore(t)
 	now := time.Now().UTC()
-	envAttempt, err := s.CreateReleaseAttempt(model.ReleaseAttempt{
+	envAttempt := testkit.Must(s.CreateReleaseAttempt(model.ReleaseAttempt{
 		TenantID:          tenant.ID,
 		ProjectID:         project.ID,
 		AppID:             app.ID,
@@ -215,9 +203,8 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 		Status:            model.ReleaseAttemptStatusDeploying,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 		StartedAt:         now,
-	})
-	mustNoErr(t, err)
-	_, err = s.CreateReleaseAttempt(model.ReleaseAttempt{
+	}))(t)
+	testkit.NoErr(t, testkit.Err(s.CreateReleaseAttempt(model.ReleaseAttempt{
 		TenantID:          tenant.ID,
 		ProjectID:         project.ID,
 		AppID:             app.ID,
@@ -229,9 +216,8 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 		Status:            model.ReleaseAttemptStatusImporting,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 		StartedAt:         envAttempt.StartedAt.Add(5 * time.Minute),
-	})
-	mustNoErr(t, err)
-	if _, err := s.RecordOperationEvidence(model.OperationEvidence{
+	})))
+	testkit.NoErr(t, testkit.Err(s.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:    tenant.ID,
 		ProjectID:   project.ID,
 		AppID:       app.ID,
@@ -242,15 +228,10 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 		Confidence:  model.OperationEvidenceConfidenceConfirmed,
 		Summary:     "captured migration failure logs",
 		Message:     "startup failed: apply schema: ERROR: deadlock detected (SQLSTATE 40P01)",
-		Payload: map[string]any{
-			"log_tail": "startup failed: apply schema: ERROR: deadlock detected (SQLSTATE 40P01)",
-		},
-	}); err != nil {
-		t.Fatalf("record migration evidence: %v", err)
-	}
+		Payload:     map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected (SQLSTATE 40P01)"},
+	})), "record migration evidence")
 
-	releaseResearch, migrationCounts, err := s.CountReleaseEvidenceResearchGroups()
-	mustNoErr(t, err)
+	releaseResearch, migrationCounts := testkit.Must2(s.CountReleaseEvidenceResearchGroups())(t)
 	testkit.Requiref(t, !(releaseResearch.EnvPatchAttempts != 1 || releaseResearch.TrackingSyncAttempts != 1 || releaseResearch.EnvPatchThenTrackingSyncAttempts != 1), "unexpected release research summary: %+v", releaseResearch)
 	testkit.Requiref(t, !(!migrationCountHasSignal(migrationCounts, "schema_or_migration_log", model.OperationEvidenceConfidenceConfirmed) ||
 		!migrationCountHasSignal(migrationCounts, "sqlstate_log", model.OperationEvidenceConfidenceConfirmed) ||

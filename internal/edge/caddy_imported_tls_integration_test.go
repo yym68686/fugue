@@ -43,9 +43,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 				"logs":   map[string]any{"logger_names": map[string][]string{host: {"log0"}}},
 				"routes": []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "upstreams": []any{map[string]string{"dial": "127.0.0.1:1"}}}}}},
 			}}},
-			"tls": map[string]any{"certificates": map[string]any{"load_files": []any{map[string]string{
-				"certificate": "/certs/tls.crt", "key": "/certs/tls.key",
-			}}}},
+			"tls": map[string]any{"certificates": map[string]any{"load_files": []any{map[string]string{"certificate": "/certs/tls.crt", "key": "/certs/tls.key"}}}},
 		},
 	}
 	raw, err := json.Marshal(config)
@@ -60,8 +58,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	containerID := strings.TrimSpace(string(output))
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", containerID).Run() })
 	port := func(containerPort string) string {
-		out, err := exec.Command("docker", "port", containerID, containerPort).CombinedOutput()
-		mustNoErr(t, err)
+		out := testkit.Must(exec.Command("docker", "port", containerID, containerPort).CombinedOutput())(t)
 		return strings.TrimSpace(string(out))
 	}
 	adminAddr, tlsAddr := port("2019/tcp"), port("8443/tcp")
@@ -77,8 +74,7 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	fingerprint := func() [32]byte {
-		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", tlsAddr,
-			&tls.Config{ServerName: host, InsecureSkipVerify: true}) // isolated self-signed fixture
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", tlsAddr, &tls.Config{ServerName: host, InsecureSkipVerify: true}) // isolated self-signed fixture
 		mustNoErr(t, err)
 		defer conn.Close()
 		return sha256.Sum256(conn.ConnectionState().PeerCertificates[0].Raw)

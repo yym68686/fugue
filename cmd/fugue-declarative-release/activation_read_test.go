@@ -60,10 +60,7 @@ func TestActivationEvidenceReadRetriesTransportFailure(t *testing.T) {
 }
 
 func TestActivationEvidenceCannotSkipAnEarlierMissingNode(t *testing.T) {
-	pods := map[string]edgeGroupPod{
-		"node-a": {Name: "pod-a", NodeName: "node-a"},
-		"node-b": {Name: "pod-b", NodeName: "node-b"},
-	}
+	pods := map[string]edgeGroupPod{"node-a": {Name: "pod-a", NodeName: "node-a"}, "node-b": {Name: "pod-b", NodeName: "node-b"}}
 	release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: "control"}}
 	transition := declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-test", WorkerContainer: "edge", ActivationStatePath: "/state/activation.json"}
 	for _, container := range []string{"edge-front", "edge"} {

@@ -58,14 +58,8 @@ func TestACMERejectsInvalidExpiryAndZone(t *testing.T) {
 	for _, mutate := range []func(*ACMEChallengeIntent){func(c *ACMEChallengeIntent) { c.Zone = "other.example" }, func(c *ACMEChallengeIntent) { c.ExpiresAt = time.Time{} }, func(c *ACMEChallengeIntent) { c.TTL = 3601 }, func(c *ACMEChallengeIntent) { c.Hostname = "example" }, func(c *ACMEChallengeIntent) { c.Value = "" }} {
 		c := base
 		mutate(&c)
-		if _, err := CompileACMEChallenges(nil, []ACMEChallengeIntent{c}, &now); err == nil {
-			t.Fatal("invalid challenge accepted")
-		}
+		testkit.WantErr(t, testkit.Err(CompileACMEChallenges(nil, []ACMEChallengeIntent{c}, &now)), "invalid challenge accepted")
 	}
-	if _, err := CompileACMEChallenges(nil, []ACMEChallengeIntent{base}, nil); err == nil {
-		t.Fatal("implicit wall clock accepted")
-	}
-	if _, err := CompileACMEChallenges(nil, []ACMEChallengeIntent{base, base}, &now); err == nil {
-		t.Fatal("duplicate challenge accepted")
-	}
+	testkit.WantErr(t, testkit.Err(CompileACMEChallenges(nil, []ACMEChallengeIntent{base}, nil)), "implicit wall clock accepted")
+	testkit.WantErr(t, testkit.Err(CompileACMEChallenges(nil, []ACMEChallengeIntent{base, base}, &now)), "duplicate challenge accepted")
 }

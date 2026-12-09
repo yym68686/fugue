@@ -20,9 +20,8 @@ func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
 				nextFacts[index].Ready = false
 			}
 			view := bridge.payload.Queries[0]
-			next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload,
-				"next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			mustNoErr(t, err)
+			next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload,
+				"next-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
 			old.facts = nil
 			for index, requirement := range old.payload.Plan.Probes {
 				observation := nextFacts[index]
@@ -109,8 +108,7 @@ func TestDNSLateTransitionMustNotEraseEstablishedSuccessorRecovery(t *testing.T)
 		}
 	}
 	view := bridge.payload.Queries[0]
-	next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-	mustNoErr(t, err)
+	next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
 	old.facts = nil
 	for i, requirement := range old.payload.Plan.Probes {
 		fact := nextFacts[i]
@@ -124,9 +122,7 @@ func TestDNSLateTransitionMustNotEraseEstablishedSuccessorRecovery(t *testing.T)
 	result, changed := dnsSupplementTransitionFacts(next, old, now.Add(2*time.Millisecond), scheduler)
 	testkit.Require(t, changed, "late successor proof not accepted")
 	for _, fact := range result {
-		if !dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond)) {
-			t.Fatal("late valid successor proof erased established recovery history", fact.ProbeHistory)
-		}
+		testkit.Require(t, dnsAvailabilityRecovered(policy, fact, time.Duration(bridge.payload.Policy.DNSReadiness.FactFreshnessSeconds)*time.Second, now.Add(2*time.Millisecond)), "late valid successor proof erased established recovery history", fact.ProbeHistory)
 	}
 }
 
@@ -143,8 +139,7 @@ func TestDNSLateTransitionCannotBorrowOldHistoryOrCrossFailureBarrier(t *testing
 				nextFacts[i].Ready = false
 			}
 			view := bridge.payload.Queries[0]
-			next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			mustNoErr(t, err)
+			next := testkit.Must(buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now))(t)
 			old.facts = nil
 			for i, requirement := range old.payload.Plan.Probes {
 				fact := nextFacts[i]

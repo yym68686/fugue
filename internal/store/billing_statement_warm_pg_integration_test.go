@@ -30,19 +30,16 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	// Billing depends on the tables, not on a production Edge migration receipt.
 	mustNoErr(t, s.ensureDatabaseReady())
 	tenant := billingBatchPGTenant(t, s)
-	config, err := pgx.ParseConfig(s.databaseURL)
-	mustNoErr(t, err)
+	config := testkit.Must(pgx.ParseConfig(s.databaseURL))(t)
 	capture := &billingPrepareCapture{queries: map[string]bool{}}
 	config.Tracer = capture
 	firstDB := stdlib.OpenDB(*config)
 	defer firstDB.Close()
 	firstStore := &Store{databaseURL: s.databaseURL, db: firstDB}
 	ctx := WithReadStageObserver(context.Background(), func(string, time.Duration) {})
-	first, err := firstStore.GetTenantBillingSnapshot(ctx, []string{tenant.ID})
-	mustNoErr(t, err)
+	first := testkit.Must(firstStore.GetTenantBillingSnapshot(ctx, []string{tenant.ID}))(t)
 	testkit.Requiref(t, len(capture.queries) >= 3, "expected input, locking and persistence preparations; got %d", len(capture.queries))
-	secondDB, err := openPostgresDatabase(s.databaseURL)
-	mustNoErr(t, err)
+	secondDB := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 	defer secondDB.Close()
 	secondDB.SetMaxOpenConns(1)
 	secondStore := &Store{databaseURL: s.databaseURL, db: secondDB}
@@ -53,8 +50,7 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	mustNoErr(t, s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&lastAccruedAt))
 	testkit.Require(t, lastAccruedAt.Equal(beforeWarm), "preparation executed billing accrual")
 	stages := map[string]time.Duration{}
-	second, err := secondStore.GetTenantBillingSnapshot(WithReadStageObserver(context.Background(), func(name string, duration time.Duration) { stages[name] += duration }), []string{tenant.ID})
-	mustNoErr(t, err)
+	second := testkit.Must(secondStore.GetTenantBillingSnapshot(WithReadStageObserver(context.Background(), func(name string, duration time.Duration) { stages[name] += duration }), []string{tenant.ID}))(t)
 	for _, name := range []string{"billing_inputs_prepare", "billing_locks_prepare", "billing_persist_prepare"} {
 		if _, ok := stages[name]; ok {
 			t.Fatalf("foreground still prepared %s", name)
@@ -113,8 +109,7 @@ func TestBillingStatementWarmCannotWarmSeparateAPIPool(t *testing.T) {
 	mustNoErr(t, s.ensureDatabaseReady())
 	openPool := func() *Store {
 		t.Helper()
-		db, err := openPostgresDatabase(s.databaseURL)
-		mustNoErr(t, err)
+		db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 		t.Cleanup(func() { _ = db.Close() })
 		db.SetMaxIdleConns(1)
 		db.SetMaxOpenConns(1)

@@ -27,10 +27,7 @@ func newActivationWarmupFixture(t *testing.T, path, listener string) (*Service, 
 		EdgeGroupID: testCacheWarmupGroup, EdgeSlot: model.EdgeSlotA, EdgeReleaseEpoch: strings.Repeat("a", 40),
 		CaddyEnabled: true, CaddyTLSMode: caddyTLSModeOff, CaddyListenAddr: listener,
 		CacheWarmupEnabled: true, CacheWarmupTimeout: 30 * time.Second,
-	}, RouteBundleSourceConfig{
-		CandidateURL:        "https://authority.example.test/v1/edge/candidate-routes",
-		ActivationStateFile: path,
-	}, log.New(io.Discard, "", 0))
+	}, RouteBundleSourceConfig{CandidateURL: "https://authority.example.test/v1/edge/candidate-routes", ActivationStateFile: path}, log.New(io.Discard, "", 0))
 	bundle := testBundle("cache-warmup-activation")
 	bundle.Routes[0].Hostname = "warmup.fixture.test"
 	bundle.Routes[0].EdgeGroupID = testCacheWarmupGroup
@@ -91,20 +88,17 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 	}
 	write := func(from, to, sha, op string, generation, rollbackOf uint64) {
 		t.Helper()
-		_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{
 			GroupID: testCacheWarmupGroup, ExpectedGeneration: generation, ExpectedSlot: from, TargetSlot: to,
 			BundleGeneration: "test-bundle", WorkerSourceCommit: strings.Repeat(sha, 40),
 			WorkerImageDigest: "sha256:" + strings.Repeat(sha, 64), Operation: op,
 			RollbackOfGeneration: rollbackOf, Reason: "test cache warmup selection",
-		}, now.Add(time.Duration(generation)*time.Second))
-		mustNoErr(t, err)
+		}, now.Add(time.Duration(generation)*time.Second))))
 	}
 	write("a", "b", "b", edgegroupfront.ActivationOperationPromote, 1, 0)
 	select {
 	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("warmup should be canceled by the demotion: %v", err)
-		}
+		testkit.Requiref(t, errors.Is(err, context.Canceled), "warmup should be canceled by the demotion: %v", err)
 	case <-ctx.Done():
 		t.Fatal("demotion did not cancel an in-flight warmup")
 	}
@@ -114,10 +108,8 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 		t.Fatal("warmup HTTP connection was not canceled")
 	}
 	testkit.Require(t, s.metrics.CacheWarmupError == 0, "demotion recorded a false cache warmup failure")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
-	mustNoErr(t, err)
-	resp, err := server.Client().Do(req)
-	mustNoErr(t, err)
+	req := testkit.Must(http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil))(t)
+	resp := testkit.Must(server.Client().Do(req))(t)
 	_ = resp.Body.Close()
 	testkit.Requiref(t, resp.StatusCode == http.StatusOK, "ordinary probe returned %d", resp.StatusCode)
 	block.Store(false)

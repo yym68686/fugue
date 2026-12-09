@@ -22,16 +22,14 @@ func TestAppTrafficPolicyIdempotencyPostgres(t *testing.T) {
 	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "traffic-retry", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "traffic-retry", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "traffic-retry", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}}))(t)
 	testAppTrafficPolicyIdempotency(t, s, app)
 }
 
 func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	createRelease := func() model.AppRelease {
-		r, err := s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusReady})
-		mustNoErr(t, err)
+		r := testkit.Must(s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusReady}))(t)
 		return r
 	}
 	stable, candidate := createRelease(), createRelease()

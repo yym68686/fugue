@@ -81,9 +81,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	testkit.Require(t, !(err != nil || len(proof.inputs) == 0), "shadow input closure unavailable", err)
 	digest := proof.inputs[0]
 	counts := consumerInputCounts(t, s)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE content_hash=$1 AND state='verified'`, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE content_hash=$1 AND state='verified'`, digest)))
 	if _, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); err == nil || consumerInputCounts(t, s) != counts {
 		t.Fatal("cold shadow advanced observation/audit", err)
 	}
@@ -112,13 +110,9 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	empty, e := s.ListPlatformShadowConsumers(child.ArtifactKind, parent.ScopeKey)
 	testkit.Require(t, !(e != nil || len(empty) != 0), "failed audit left shadow state", e)
 	preserve()
-	if _, err = s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); err != nil {
-		t.Fatal("valid independent observation rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys())), "valid independent observation rejected")
 	preserve()
-	if _, err = s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys()); err == nil {
-		t.Fatal("shadow replay accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), celldns.Keys())), "shadow replay accepted")
 	h.Sequence++
 	h.Nonce = model.NewID("nonce")
 	h.IssuedAt = time.Now().UTC()
@@ -162,8 +156,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	}()
 	concurrent.Wait()
 	testkit.Require(t, !(results[0] != nil || results[1] != nil), "shadow and serving could not advance independently", results)
-	before, err = s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
-	mustNoErr(t, err)
+	before = testkit.Must(s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey))(t)
 	preserve()
 	// No shadow facts may satisfy serving convergence, even after a capability read.
 

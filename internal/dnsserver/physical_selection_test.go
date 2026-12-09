@@ -78,12 +78,10 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 	server := &dns.Server{Handler: service, NotifyStartedFunc: func() { close(started) }}
 	var address string
 	if network == "udp" {
-		packet, err := net.ListenPacket(network, "127.0.0.1:0")
-		mustNoErr(t, err)
+		packet := testkit.Must(net.ListenPacket(network, "127.0.0.1:0"))(t)
 		server.PacketConn, address = packet, packet.LocalAddr().String()
 	} else {
-		listener, err := net.Listen(network, "127.0.0.1:0")
-		mustNoErr(t, err)
+		listener := testkit.Must(net.Listen(network, "127.0.0.1:0"))(t)
 		server.Listener, address = listener, listener.Addr().String()
 	}
 	completed := make(chan error, 1)
@@ -185,8 +183,7 @@ func TestPhysicalDNSMaterializationRetainsSignedPrimaryWhenRejected(t *testing.T
 			}
 		}
 	}
-	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	mustNoErr(t, err)
+	records := testkit.Must(materializeDNSQueries(view, &plan, &policy, facts, now))(t)
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(records[0], dnsGeoHint{}, now, false)
 	testkit.Require(t, !(len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover"), "materialization changed signed authority", ordered, decision)
 }

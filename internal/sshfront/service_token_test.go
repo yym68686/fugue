@@ -18,18 +18,12 @@ func TestRouteURLNeverCarriesCredentials(t *testing.T) {
 func TestPreferNodeScopedEdgeToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge-node.env")
 	testkit.NoErr(t, os.WriteFile(path, []byte("FUGUE_EDGE_NODE_TOKEN=node-scoped\n"), 0o600))
-	if got := preferNodeScopedEdgeToken(path, "static"); got != "node-scoped" {
-		t.Fatalf("got %q", got)
-	}
-	if got := preferNodeScopedEdgeToken(filepath.Join(t.TempDir(), "missing"), "static"); got != "static" {
-		t.Fatalf("got %q", got)
-	}
+	testkit.Equal(t, preferNodeScopedEdgeToken(path, "static"), "node-scoped", "got")
+	testkit.Equal(t, preferNodeScopedEdgeToken(filepath.Join(t.TempDir(), "missing"), "static"), "static", "got")
 }
 
 func TestPreferNodeScopedEdgeTokenAcceptsLegacyAlias(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge-node.env")
 	testkit.NoErr(t, os.WriteFile(path, []byte("FUGUE_EDGE_TOKEN=legacy-node\n"), 0o600))
-	if got := preferNodeScopedEdgeToken(path, "static"); got != "legacy-node" {
-		t.Fatalf("got %q", got)
-	}
+	testkit.Equal(t, preferNodeScopedEdgeToken(path, "static"), "legacy-node", "got")
 }

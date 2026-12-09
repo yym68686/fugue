@@ -27,9 +27,7 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 			alloc, used, free := int64(2000), int64(100), int64(0)
 			server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &alloc, UsedMilliCores: &used}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &free}}}})
-			if _, err := server.autoRightSizingAdmission(app, app.Spec, nil); err == nil {
-				t.Fatal("fixture must reject an ordinary surge deployment")
-			}
+			testkit.WantErr(t, testkit.Err(server.autoRightSizingAdmission(app, app.Spec, nil)), "fixture must reject an ordinary surge deployment")
 			if scenario == "recent-oom" || scenario == "failed-target" {
 				desired := app.Spec.DeepCopy()
 				desired.Resources.MemoryMebibytes = 768
@@ -41,9 +39,7 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 					op, err = s.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", desired, nil)
 				}
 				mustNoErr(t, err)
-				if _, err := s.FailOperation(op.ID, "preflight blocked"); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "preflight blocked")))
 			}
 			rec, op, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 			mustNoErr(t, err)

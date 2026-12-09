@@ -36,13 +36,9 @@ func TestKubernetesNodeReadNegotiatesWithoutChangingObservation(t *testing.T) {
 			wrongKind := coreReadWire(t, &corev1.Pod{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Pod"}})
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/nodes/edge-a" || r.Header.Get("Authorization") != "Bearer fixture" {
-					t.Errorf("unexpected request: %s %s", r.Method, r.URL.RequestURI())
-				}
-				if calls == 1 && !strings.HasPrefix(r.Header.Get("Accept"), kuberuntime.ContentTypeProtobuf) ||
-					calls == 2 && r.Header.Get("Accept") != kuberuntime.ContentTypeJSON {
-					t.Errorf("unexpected negotiation: %q", r.Header.Get("Accept"))
-				}
+				testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.RequestURI() != "/api/v1/nodes/edge-a" || r.Header.Get("Authorization") != "Bearer fixture"), "unexpected request: %s %s", r.Method, r.URL.RequestURI())
+				testkit.Checkf(t, !(calls == 1 && !strings.HasPrefix(r.Header.Get("Accept"), kuberuntime.ContentTypeProtobuf) ||
+					calls == 2 && r.Header.Get("Accept") != kuberuntime.ContentTypeJSON), "unexpected negotiation: %q", r.Header.Get("Accept"))
 				switch mode {
 				case "fallback":
 					if calls == 1 {
@@ -81,13 +77,9 @@ func TestKubernetesNodeReadNegotiatesWithoutChangingObservation(t *testing.T) {
 				// immaterial; compare the JSON-visible Node data.
 				wantJSON, _ := json.Marshal(original)
 				gotJSON, _ := json.Marshal(got)
-				if err != nil || !bytes.Equal(wantJSON, gotJSON) {
-					t.Fatalf("Node projection differs: err=%v, actual=%s", err, gotJSON)
-				}
+				testkit.Requiref(t, !(err != nil || !bytes.Equal(wantJSON, gotJSON)), "Node projection differs: err=%v, actual=%s", err, gotJSON)
 			default:
-				if err == nil {
-					t.Fatal("bad Node read succeeded")
-				}
+				testkit.Require(t, err != nil, "bad Node read succeeded")
 			}
 		})
 	}
@@ -95,9 +87,7 @@ func TestKubernetesNodeReadNegotiatesWithoutChangingObservation(t *testing.T) {
 
 func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 	original := metav1.ObjectMeta{Name: "pod-a", UID: "uid-1", ResourceVersion: "25"}
-	meta := metav1.PartialObjectMetadata{
-		TypeMeta: metav1.TypeMeta{APIVersion: "meta.k8s.io/v1", Kind: "PartialObjectMetadata"}, ObjectMeta: original,
-	}
+	meta := metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{APIVersion: "meta.k8s.io/v1", Kind: "PartialObjectMetadata"}, ObjectMeta: original}
 	changed := meta
 	changed.ResourceVersion = "26"
 	proto, different := coreReadWire(t, &meta), coreReadWire(t, &changed)
@@ -106,10 +96,8 @@ func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 			calls := 0
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls++
-				if calls == 1 && r.Header.Get("Accept") != kubernetesMetadataAccept || calls == 2 && r.Header.Get("Accept") != "application/json" ||
-					r.URL.RequestURI() != "/api/v1/namespaces/fugue-system/pods/pod-a" {
-					t.Errorf("unexpected metadata request: %s %q", r.URL.RequestURI(), r.Header.Get("Accept"))
-				}
+				testkit.Checkf(t, !(calls == 1 && r.Header.Get("Accept") != kubernetesMetadataAccept || calls == 2 && r.Header.Get("Accept") != "application/json" ||
+					r.URL.RequestURI() != "/api/v1/namespaces/fugue-system/pods/pod-a"), "unexpected metadata request: %s %q", r.URL.RequestURI(), r.Header.Get("Accept"))
 				switch mode {
 				case "protobuf", "changed":
 					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
@@ -148,9 +136,7 @@ func TestKubernetesObjectRevisionFailsClosed(t *testing.T) {
 
 func TestNodeCapacitySummaryOnlyRetriesExplicitRejection(t *testing.T) {
 	_, sample := agentCapacityFixture("edge-a", "192.0.2.8", time.Now())
-	for _, tc := range []struct{ first, calls int }{
-		{200, 1}, {400, 2}, {406, 2}, {401, 1}, {403, 1}, {503, 1},
-	} {
+	for _, tc := range []struct{ first, calls int }{{200, 1}, {400, 2}, {406, 2}, {401, 1}, {403, 1}, {503, 1}} {
 		t.Run(http.StatusText(tc.first), func(t *testing.T) {
 			calls := 0
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -181,10 +167,7 @@ func TestNodeCapacitySummaryOnlyRetriesExplicitRejection(t *testing.T) {
 
 func TestKubernetesServiceAndEndpointSliceListProtobufNegotiation(t *testing.T) {
 	_, svc, _, slices := publicNetworkFixture()
-	svcList := corev1.ServiceList{
-		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceList"},
-		Items:    []corev1.Service{svc},
-	}
+	svcList := corev1.ServiceList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceList"}, Items: []corev1.Service{svc}}
 	slices.TypeMeta = metav1.TypeMeta{APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSliceList"}
 	svcProto := coreReadWire(t, &svcList)
 	sliceProto := coreReadWire(t, &slices)

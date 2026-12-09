@@ -39,9 +39,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "http://bootstrap.example.test/canary", nil)
 	response := httptest.NewRecorder()
 	service.ProxyHandler().ServeHTTP(response, request)
-	if response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "generic-edge-route-ok" {
-		t.Fatalf("real route canary failed: status=%d body=%q", response.Code, response.Body.String())
-	}
+	testkit.Requiref(t, !(response.Code != http.StatusOK || strings.TrimSpace(response.Body.String()) != "generic-edge-route-ok"), "real route canary failed: status=%d body=%q", response.Code, response.Body.String())
 	service.RouteBundleSource.URL = "https://" + net.JoinHostPort("wrong-authority.invalid", authorityPort) + edgecontrol.GroupBundleReadPathV1
 	mustNoErr(t, service.installRouteBundleBootstrap())
 	if err := service.SyncOnce(t.Context()); err == nil || !strings.Contains(err.Error(), "certificate") {
@@ -92,9 +90,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 
 	store, err := edgecontrol.OpenPersistentGroupStore(privateBootstrapStateDir(t))
 	mustNoErr(t, err)
-	_, err = store.StoreGroupInventoryProducerHeartbeat(context.Background(), edgecontrol.GroupInventoryProducerIdentity{
-		CredentialID: "bootstrap-inventory", TokenID: "bootstrap-token", NodeID: edgeID, GroupID: groupID,
-	}, heartbeat, time.Now().UTC())
+	_, err = store.StoreGroupInventoryProducerHeartbeat(context.Background(), edgecontrol.GroupInventoryProducerIdentity{CredentialID: "bootstrap-inventory", TokenID: "bootstrap-token", NodeID: edgeID, GroupID: groupID}, heartbeat, time.Now().UTC())
 	mustNoErr(t, err)
 	route.Generation, route.PathPrefix = "route-bootstrap-1", "/"
 	route.TargetGroupMode, route.PinnedEdgeGroupID, route.MinHealthyEdgeNodes = model.EdgeRouteIntentGroupModePinnedGroup, groupID, 1
@@ -124,8 +120,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 		}},
 	}
 	writePrivateJSON(t, filepath.Join(readerDir, groupID+".json"), readerKeyring)
-	bundleHandler, err := edgecontrol.NewGroupBundleHandler(edgecontrol.GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	mustNoErr(t, err)
+	bundleHandler := testkit.Must(edgecontrol.NewGroupBundleHandler(edgecontrol.GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }}))(t)
 	bundleServer := httptest.NewTLSServer(bundleHandler)
 	t.Cleanup(bundleServer.Close)
 	credentialDir := t.TempDir()
@@ -133,8 +128,7 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken), 0o600))
 	verifierFile := filepath.Join(credentialDir, "verifier.json")
 	writeEdgeVerifierKeyring(t, verifierFile, groupID, keyID, signingKey)
-	address, port, err := net.SplitHostPort(bundleServer.Listener.Addr().String())
-	mustNoErr(t, err)
+	address, port := testkit.Must2(net.SplitHostPort(bundleServer.Listener.Addr().String()))(t)
 	caFile := filepath.Join(credentialDir, "authority-ca.crt")
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: bundleServer.Certificate().Raw})
 	mustNoErr(t, os.WriteFile(caFile, ca, 0o600))
@@ -178,7 +172,6 @@ func privateBootstrapStateDir(t *testing.T) string {
 
 func writePrivateJSON(t *testing.T, path string, value any) {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }

@@ -71,8 +71,7 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 		src.Policy.TrafficConstraints[0].StableWeight, src.Policy.TrafficConstraints[0].CandidateWeight = 100-weight, weight
 		src.Intent, src.Policy = pc.NormalizePlatformIntent(src.Intent), pc.NormalizePolicySnapshot(src.Policy)
 		src.RuntimeSnapshot.IntentGeneration, src.RuntimeSnapshot.PolicyGeneration = src.Intent.Generation, gen
-		c, err := pc.Compile(src)
-		testkit.NoErr(t, err)
+		c := testkit.Must(pc.Compile(src))(t)
 		source := *req.PreviousTrafficPublication
 		source.Route = celldns.Sign(t, c.RouteArtifact, gen+"-route", fence)
 		source.TLS = celldns.Sign(t, c.TLSArtifact, gen+"-tls", fence)
@@ -86,12 +85,10 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 			TLSArtifactID: source.TLS.ID, TLSArtifactDigest: source.TLS.ContentHash,
 			DNSArtifactID: source.DNS.ID, DNSArtifactDigest: source.DNS.ContentHash,
 		}
-		projected, err := platformproducer.ComposeDNSProjection(p, source, src.Intent, src.Policy, c.InputSnapshot)
-		testkit.NoErr(t, err)
+		projected := testkit.Must(platformproducer.ComposeDNSProjection(p, source, src.Intent, src.Policy, c.InputSnapshot))(t)
 		cell := celldns.Compile(t, projected)
 		testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, cell.DNSArtifact))
-		payload, err := pc.DecodeDNSArtifact(cell.DNSArtifact)
-		testkit.NoErr(t, err)
+		payload := testkit.Must(pc.DecodeDNSArtifact(cell.DNSArtifact))(t)
 		return payload
 	}
 	before, after := compile("before", 2, 5), compile("after", 3, 25)
@@ -120,9 +117,7 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 		for _, target := range r.Targets {
 			families[target.Family] = true
 			for _, id := range target.ProbeIDs {
-				if !newIDs[id] {
-					t.Fatalf("%s %s references an obsolete requirement", hostname, target.Family)
-				}
+				testkit.Requiref(t, newIDs[id], "%s %s references an obsolete requirement", hostname, target.Family)
 			}
 		}
 		testkit.Requiref(t, !(!r.RequireDualStack || !families["A"] || !families["AAAA"]), "%s lost dual-stack requirements: %+v", hostname, r)

@@ -102,9 +102,7 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
 					}
-					if r.URL.Query().Get("labelSelector") != managedAppPodLabelSelector(app) {
-						t.Error("unscoped pod lookup")
-					}
+					testkit.Check(t, r.URL.Query().Get("labelSelector") == managedAppPodLabelSelector(app), "unscoped pod lookup")
 					pods := []kubePod{pod}
 					if test.name == "disabled" {
 						pods = nil
@@ -151,12 +149,10 @@ func migrationImageEvidenceFixture(t *testing.T, strict bool) (*Service, model.A
 		ID: "op_migration_image", AppID: app.ID, TenantID: app.TenantID,
 		Type: model.OperationTypeMigrate, SourceRuntimeID: "runtime-old", TargetRuntimeID: "runtime-new",
 	}
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image,
 		RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	}); err != nil {
-		t.Fatalf("record source image location: %v", err)
-	}
+	})), "record source image location")
 	svc := &Service{
 		Store: stateStore, Logger: log.New(io.Discard, "", 0),
 		Config: config.ControllerConfig{ImageStoreMode: map[bool]string{true: "distributed", false: "distributed-with-registry-fallback"}[strict]},
@@ -172,12 +168,10 @@ func TestMigrationTargetImageReplicationRequiresTargetScopedEvidence(t *testing.
 	testkit.Requiref(t, !(err != nil || verified || reason == ""), "source image evidence must not verify target replication: verified=%v reason=%q err=%v", verified, reason, err)
 
 	now := time.Now().UTC()
-	if _, err := svc.Store.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{
 		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
 		RuntimeID: op.TargetRuntimeID, Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	}); err != nil {
-		t.Fatalf("record target image location: %v", err)
-	}
+	})), "record target image location")
 	verified, reason, err = svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
 	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "fresh target image evidence must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
@@ -195,39 +189,27 @@ func TestMigrationTargetImageReplicationUsesAppliedSchedulingNode(t *testing.T) 
 	t.Parallel()
 	svc, app, op, imageRef := migrationImageEvidenceFixture(t, true)
 	now := time.Now().UTC()
-	if _, err := svc.Store.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{
 		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
 		RuntimeID: "runtime-physical-node", ClusterNodeName: "node-de",
 		Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	}); err != nil {
-		t.Fatalf("record physical target image location: %v", err)
-	}
+	})), "record physical target image location")
 
-	verified, reason, err := svc.verifyMigrationTargetImageReplication(
-		context.Background(), app, op, imageRef, "node-de", true,
-	)
+	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "node-de", true)
 	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "applied target scheduling node must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
 
 func TestMigrationReplicaCountExcludesPreviousRevision(t *testing.T) {
 	t.Parallel()
-	if got := model.MinObservedReplicaCount(0, 1, 1); got != 0 {
-		t.Fatalf("ready replicas from a previous revision counted as current: %d", got)
-	}
-	if got := model.MinObservedReplicaCount(2, 2, 2); got != 2 {
-		t.Fatalf("current updated/ready/available replicas = %d, want 2", got)
-	}
+	testkit.Equal(t, model.MinObservedReplicaCount(0, 1, 1), 0, "ready replicas from a previous revision counted as current")
+	testkit.Equal(t, model.MinObservedReplicaCount(2, 2, 2), 2, "current updated/ready/available replicas")
 }
 
 func TestSourceClusterIDForMigrationRequiresAuthoritativeRuntimeIdentity(t *testing.T) {
 	t.Parallel()
 	svc, _, _, _ := migrationImageEvidenceFixture(t, false)
-	op := model.Operation{
-		ID: "op-cluster-identity", SourceRuntimeID: "runtime-without-cluster-label", TargetRuntimeID: "runtime-target",
-	}
-	if _, err := svc.sourceClusterIDForMigration(op, "target-cluster"); err == nil {
-		t.Fatal("cross-runtime migration accepted a missing source cluster identity")
-	}
+	op := model.Operation{ID: "op-cluster-identity", SourceRuntimeID: "runtime-without-cluster-label", TargetRuntimeID: "runtime-target"}
+	testkit.WantErr(t, testkit.Err(svc.sourceClusterIDForMigration(op, "target-cluster")), "cross-runtime migration accepted a missing source cluster identity")
 
 	op.SourceRuntimeID = model.DefaultManagedRuntimeID
 	clusterID, err := svc.sourceClusterIDForMigration(op, "managed-cluster")

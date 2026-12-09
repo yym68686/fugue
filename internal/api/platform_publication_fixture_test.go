@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -21,19 +22,15 @@ type platformPublicationFixture struct {
 
 func (f platformPublicationFixture) seed(t *testing.T, db *sql.DB) {
 	t.Helper()
-	tx, err := db.Begin()
-	mustNoErr(t, err)
+	tx := testkit.Must(db.Begin())(t)
 	defer tx.Rollback()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := tx.Exec(query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.Exec(query, args...)))
 	}
 	encode := func(value any) []byte {
 		t.Helper()
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		return raw
 	}
 	now := time.Now().UTC()

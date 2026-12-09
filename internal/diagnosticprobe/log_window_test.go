@@ -24,15 +24,12 @@ func TestLogWindowUsesBoundedExplicitTimeAndReportsSourceCoverage(t *testing.T) 
 	defer server.Close()
 	k := &kubeReader{client: server.Client(), base: server.URL}
 	c := Collector{Namespace: "system-test", ObjectName: "sample", SinceTime: at}
-	v, err := k.logs(context.Background(), livediagnostics.ProbeRequest{}, c)
-	testkit.NoErr(t, err)
+	v := testkit.Must(k.logs(context.Background(), livediagnostics.ProbeRequest{}, c))(t)
 	row := v.(map[string]any)
 	testkit.Requiref(t, !(row["first_timestamp"] != at || row["last_timestamp"] != at || row["lines_by_second"].(map[string]int)[at] != 2), "missing source coverage: %+v", row)
 	for _, invalid := range []string{"bad-time", time.Now().Add(-25 * time.Hour).Format(time.RFC3339), time.Now().Add(time.Hour).Format(time.RFC3339)} {
 		c.SinceTime = invalid
-		if _, err := k.logs(context.Background(), livediagnostics.ProbeRequest{}, c); err == nil {
-			t.Fatal("accepted invalid or out-of-scope time")
-		}
+		testkit.WantErr(t, testkit.Err(k.logs(context.Background(), livediagnostics.ProbeRequest{}, c)), "accepted invalid or out-of-scope time")
 	}
 	testkit.Require(t, calls == 1, "invalid time reached the source")
 }

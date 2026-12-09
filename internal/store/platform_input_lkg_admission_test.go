@@ -72,8 +72,7 @@ func TestLKGInputPostgresRechecksExactReleaseAndAllPreparedDependencies(t *testi
 				proof, err = s.prepareCompilerInputActivation(t.Context(), roots)
 				mustNoErr(t, err)
 			}
-			proof, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-			mustNoErr(t, err)
+			proof, pins := testkit.Must2(s.prepareCompilerInputActivationPins(t.Context(), proof))(t)
 			request := completePlatformVerificationRequest(release.FencingToken, true)
 			switch change {
 			case "keyring":
@@ -187,8 +186,7 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 func TestLKGInputReleaseSetIncludesScopedPromotionPolicy(t *testing.T) {
 	a := model.PlatformArtifact{ID: "neutral-parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "neutral-scope",
 		ContentHash: "sha256:" + strings.Repeat("a", 64), Content: map[string]any{"artifact_ids": []string{"neutral-child"}}, Metadata: map[string]string{"policy_generation": "neutral-policy"}}
-	node, err := compilerInputArtifactHotNode(a)
-	mustNoErr(t, err)
+	node := testkit.Must(compilerInputArtifactHotNode(a))(t)
 	want := inputarchive.HotReference{Kind: "generation", ID: "neutral-policy", ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "neutral-scope"}
 	for _, ref := range node.References {
 		if ref == want {

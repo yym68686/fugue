@@ -38,8 +38,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
 			current.RevisionWorkload = &model.AppReleaseWorkload{OperationID: op.ID}
 			rollback := model.AppRelease{ID: "rollback", CreatedAt: old.CreatedAt.Add(time.Minute)}
-			marker := safeCanonicalHandoff{ReleaseID: current.ID, SourceReleaseID: "source",
-				DeploymentUID: "canonical-uid", ReleaseKey: "source-key", Image: "example/source:v1"}
+			marker := safeCanonicalHandoff{ReleaseID: current.ID, SourceReleaseID: "source", DeploymentUID: "canonical-uid", ReleaseKey: "source-key", Image: "example/source:v1"}
 			switch scenario {
 			case "source":
 				marker.SourceReleaseID = old.ID
@@ -59,9 +58,8 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 					return false
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{
-					"uid": "canonical-uid",
-					"labels": map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID,
-						runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue},
+					"uid":         "canonical-uid",
+					"labels":      map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue},
 					"annotations": map[string]string{safeCanonicalHandoffAnnotation: string(payload)},
 				}})
 				return true

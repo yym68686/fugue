@@ -11,9 +11,7 @@ import (
 func TestInferAuthKindRecognizesPlatformComponentBearer(t *testing.T) {
 	t.Parallel()
 
-	security := openapi3.SecurityRequirements{
-		openapi3.SecurityRequirement{"PlatformComponentBearerAuth": []string{}},
-	}
+	security := openapi3.SecurityRequirements{openapi3.SecurityRequirement{"PlatformComponentBearerAuth": []string{}}}
 	got, err := inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security})
 	testkit.NoErrf(t, err, "infer platform component auth: %v", err)
 	testkit.Requiref(t, got == "platform-component", "expected platform-component auth, got %q", got)
@@ -22,15 +20,8 @@ func TestInferAuthKindRecognizesPlatformComponentBearer(t *testing.T) {
 func TestInferAuthKindRejectsCombinedBearerSchemes(t *testing.T) {
 	t.Parallel()
 
-	security := openapi3.SecurityRequirements{
-		openapi3.SecurityRequirement{
-			"BearerAuth":                  []string{},
-			"PlatformComponentBearerAuth": []string{},
-		},
-	}
-	if _, err := inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security}); err == nil {
-		t.Fatal("combined bearer schemes must be rejected")
-	}
+	security := openapi3.SecurityRequirements{openapi3.SecurityRequirement{"BearerAuth": []string{}, "PlatformComponentBearerAuth": []string{}}}
+	testkit.WantErr(t, testkit.Err(inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security})), "combined bearer schemes must be rejected")
 }
 
 func TestRenderRoutesUsesPlatformComponentMiddleware(t *testing.T) {
@@ -60,8 +51,6 @@ func TestRenderRoutesUsesDedicatedEdgeRouteIntentMiddleware(t *testing.T) {
 func TestRetiredOrUnknownAuthCannotGenerateAnUnauthenticatedRoute(t *testing.T) {
 	for _, scheme := range []string{"PendingRootPodBearerAuth", "UnknownBearerAuth"} {
 		security := openapi3.SecurityRequirements{{scheme: {}}}
-		if _, err := inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security}); err == nil {
-			t.Fatalf("unsupported authentication scheme accepted: %s", scheme)
-		}
+		testkit.WantErrf(t, testkit.Err(inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security})), "unsupported authentication scheme accepted: %s", scheme)
 	}
 }

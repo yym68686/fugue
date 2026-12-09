@@ -27,17 +27,11 @@ func TestRetirementNamespaceDiscoverySharedButProofReadsFresh(t *testing.T) {
 	reader := discoveryReader{calls: make(map[string]int)}
 	ctx := WithSweep(t.Context())
 	for range 3 {
-		if _, err := Read(WithInitialDiscovery(ctx, "sample"), reader, "sample"); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := ReadPresence(ctx, reader, "sample"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(Read(WithInitialDiscovery(ctx, "sample"), reader, "sample")))
+		testkit.NoErr(t, testkit.Err(ReadPresence(ctx, reader, "sample")))
 	}
 	for range 2 {
-		if _, err := Read(ctx, reader, "sample"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(Read(ctx, reader, "sample")))
 	}
 	testkit.Requiref(t, len(reader.calls) == 5, "unexpected discovery inputs: %v", reader.calls)
 	for path, count := range reader.calls {
@@ -64,12 +58,8 @@ func TestRetirementDiscoveryNeverCachesIncompleteInventory(t *testing.T) {
 	reader := discoveryReader{calls: make(map[string]int), continued: true}
 	ctx := WithSweep(t.Context())
 	for range 2 {
-		if _, err := ReadPresence(ctx, reader, "sample"); err == nil {
-			t.Fatal("partial absence accepted")
-		}
-		if _, err := Read(WithInitialDiscovery(ctx, "sample"), reader, "sample"); err == nil {
-			t.Fatal("partial ownership accepted")
-		}
+		testkit.WantErr(t, testkit.Err(ReadPresence(ctx, reader, "sample")), "partial absence accepted")
+		testkit.WantErr(t, testkit.Err(Read(WithInitialDiscovery(ctx, "sample"), reader, "sample")), "partial ownership accepted")
 	}
 	testkit.Requiref(t, len(reader.calls) == 4, "unexpected discovery inputs: %v", reader.calls)
 	for path, count := range reader.calls {

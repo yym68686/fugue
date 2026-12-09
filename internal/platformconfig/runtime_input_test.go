@@ -32,9 +32,7 @@ func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *test
 		}
 	}
 	req.Policy.RuntimeInputMode = "future"
-	if _, err := Compile(req); err == nil {
-		t.Fatal("unknown runtime contract accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(req)), "unknown runtime contract accepted")
 }
 
 func TestConfigurationRuntimeProjectionPreservesTypedLeaseAndSelection(t *testing.T) {
@@ -50,8 +48,7 @@ func TestConfigurationRuntimeProjectionPreservesTypedLeaseAndSelection(t *testin
 }
 
 func TestConfigurationRuntimeContractRejectsForgedOrPartialBindings(t *testing.T) {
-	compiled, err := Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy", RuntimeInputMode: RuntimeInputConfigurationV1}, RuntimeSnapshot: RuntimeSnapshot{Facts: map[string]any{"audit": true}}})
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy", RuntimeInputMode: RuntimeInputConfigurationV1}, RuntimeSnapshot: RuntimeSnapshot{Facts: map[string]any{"audit": true}}}))(t)
 	for name, mutate := range map[string]func(*model.PlatformArtifact){
 		"missing metadata": func(a *model.PlatformArtifact) { delete(a.Metadata, "runtime_input_digest") },
 		"missing content":  func(a *model.PlatformArtifact) { delete(a.Content, "lineage") },
@@ -74,9 +71,7 @@ func TestConfigurationRuntimeContractRejectsForgedOrPartialBindings(t *testing.T
 			var a model.PlatformArtifact
 			mustNoErr(t, json.Unmarshal(raw, &a))
 			mutate(&a)
-			if _, err := ArtifactRuntimeInputDigest(a); err == nil {
-				t.Fatal("invalid contract fell back to history")
-			}
+			testkit.WantErr(t, testkit.Err(ArtifactRuntimeInputDigest(a)), "invalid contract fell back to history")
 		})
 	}
 }

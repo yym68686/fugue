@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"fugue/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -88,9 +89,7 @@ func TestUnboundOrFailedWatchUsesPollingBudget(t *testing.T) {
 			if rv == "42" {
 				want = 1
 			}
-			if calls.Load() != want {
-				t.Fatalf("requests=%d want=%d", calls.Load(), want)
-			}
+			testkit.Requiref(t, calls.Load() == want, "requests=%d want=%d", calls.Load(), want)
 		})
 	}
 }

@@ -6,9 +6,7 @@ import "fugue/internal/testkit"
 func TestRolloutConstraintPolicyRejectsMixedExecutableChanges(t *testing.T) {
 	for _, scenario := range []string{"gate", "canary", "retention", "image", "env", "replicas", "source", "origin", "mode", "disable", "unchanged", "invalid"} {
 		t.Run(scenario, func(t *testing.T) {
-			current := AppSpec{Image: "registry.example/service:v1", Replicas: 1, Continuity: &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{
-				Enabled: true, Mode: AppZeroDowntimeModeSafe, Strategy: AppZeroDowntimeStrategyStableCandidate,
-			}}}
+			current := AppSpec{Image: "registry.example/service:v1", Replicas: 1, Continuity: &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeSafe, Strategy: AppZeroDowntimeStrategyStableCandidate}}}
 			desired := current
 			desired.Continuity = CloneAppContinuityPolicy(current.Continuity)
 			desired.Continuity.ZeroDowntime.Gate = &AppReleaseGatePolicy{LatencyCohortModel: true}

@@ -71,9 +71,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 	c.clock = func() time.Time { return now }
 	c.collectOnce(t.Context())
 	first := offlineReads.Load()
-	if first < 1 || first > 8 || healthyReads.Load() != 1 {
-		t.Fatalf("unbounded initial burst or starved healthy node: offline=%d healthy=%d", first, healthyReads.Load())
-	}
+	testkit.Requiref(t, !(first < 1 || first > 8 || healthyReads.Load() != 1), "unbounded initial burst or starved healthy node: offline=%d healthy=%d", first, healthyReads.Load())
 	cursors := map[string]time.Time{}
 	for key, cur := range c.cursors {
 		if !strings.Contains(key, "/healthy/") {
@@ -83,9 +81,7 @@ func TestOfflineNodeBackoffBoundsAllSourcesAndPreservesRecoveryCursors(t *testin
 	for i := 0; i < 10; i++ {
 		c.collectOnce(t.Context())
 	}
-	if offlineReads.Load() != first || healthyReads.Load() != 11 || p.kubernetesLogBackoffNodes.Load() != 1 {
-		t.Fatalf("offline siblings bypassed node circuit: offline=%d healthy=%d", offlineReads.Load(), healthyReads.Load())
-	}
+	testkit.Requiref(t, !(offlineReads.Load() != first || healthyReads.Load() != 11 || p.kubernetesLogBackoffNodes.Load() != 1), "offline siblings bypassed node circuit: offline=%d healthy=%d", offlineReads.Load(), healthyReads.Load())
 	now = now.Add(6 * time.Minute)
 	c.collectOnce(t.Context())
 	if offlineReads.Load() != first+1 {
@@ -173,10 +169,7 @@ func TestLogNodeBackoffRetainsOnlyTriggerForActiveEpoch(t *testing.T) {
 }
 
 func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) {
-	for _, err := range []error{
-		syscall.ENOENT,
-		&os.PathError{Op: "openat2", Path: "/var/log/pods/a/0.log", Err: syscall.ENOENT},
-	} {
+	for _, err := range []error{syscall.ENOENT, &os.PathError{Op: "openat2", Path: "/var/log/pods/a/0.log", Err: syscall.ENOENT}} {
 		testkit.Requiref(t, !logNodeUnavailable(err), "local filesystem errno falsely classified as node fault: %v", err)
 		testkit.Requiref(t, isBenignKubernetesLogReadError(err), "ENOENT should be benign: %v", err)
 	}

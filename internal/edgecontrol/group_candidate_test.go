@@ -54,8 +54,7 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	readerDir := privateFixtureDir(t)
 	readerToken := strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
-	handler, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }}))(t)
 	request := httptest.NewRequest(http.MethodGet, GroupCandidateBundleReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -74,21 +73,17 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	currentRequest.Header.Set("Authorization", "Bearer "+readerToken)
 	currentRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(currentRecorder, currentRequest)
-	if currentRecorder.Code != http.StatusOK || currentRecorder.Header().Get(GroupCandidateRecordHeader) != "" ||
-		currentRecorder.Header().Get("ETag") != `"`+currentBefore.Published.Digest+`"` {
-		t.Fatalf("current endpoint changed after candidate publish: status=%d headers=%v", currentRecorder.Code, currentRecorder.Header())
-	}
+	testkit.Requiref(t, !(currentRecorder.Code != http.StatusOK || currentRecorder.Header().Get(GroupCandidateRecordHeader) != "" ||
+		currentRecorder.Header().Get("ETag") != `"`+currentBefore.Published.Digest+`"`), "current endpoint changed after candidate publish: status=%d headers=%v", currentRecorder.Code, currentRecorder.Header())
 }
 
 func TestCandidateReaderReturnsNoContentWhenCandidateSlotIsEmpty(t *testing.T) {
 	now := time.Date(2026, 8, 12, 1, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	readerDir, readerToken := privateFixtureDir(t), strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
-	handler, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }}))(t)
 	request := httptest.NewRequest(http.MethodGet, GroupCandidateEnvelopeReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -98,9 +93,7 @@ func TestCandidateReaderReturnsNoContentWhenCandidateSlotIsEmpty(t *testing.T) {
 
 func TestCandidatePublisherRejectsUnboundReleaseIdentity(t *testing.T) {
 	publisher := GroupCandidatePublisher{Identity: CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40)}}
-	if _, err := publisher.Publish(context.Background(), GroupShadowBatch{}); err == nil {
-		t.Fatal("candidate publisher accepted incomplete release provenance")
-	}
+	testkit.WantErr(t, testkit.Err(publisher.Publish(context.Background(), GroupShadowBatch{})), "candidate publisher accepted incomplete release provenance")
 }
 
 func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testing.T) {
@@ -109,8 +102,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	current.Epoch = candidate.Record.Epoch - 1
 	current.BundleDigest = "sha256:" + strings.Repeat("b", 64)
 	current.Signature = strings.Repeat("B", 43)
-	current, err := current.Seal()
-	mustNoErr(t, err)
+	current = testkit.Must(current.Seal())(t)
 	candidate.CurrentRecord = &current
 	currentBundle := candidate.Bundle
 	currentBundle.Version = "current-version"
@@ -121,8 +113,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	currentBundle.Signature = strings.Repeat("B", 43)
 	candidate.CurrentBundle = &currentBundle
 	current.BundleDigest = signedGroupBundleDigest(currentBundle)
-	current, err = current.Seal()
-	mustNoErr(t, err)
+	current = testkit.Must(current.Seal())(t)
 	candidate.CurrentRecord = &current
 	candidate.CurrentWorkerSlot = candidate.WorkerSlot
 	testkit.Require(t, validateGroupCandidateBundle(candidate.GroupID, candidate) != nil, "candidate accepted the same current and inactive slot")
@@ -132,8 +123,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	}
 	changed := current
 	changed.SourceSHA = strings.Repeat("c", 40)
-	changed, err = changed.Seal()
-	mustNoErr(t, err)
+	changed = testkit.Must(changed.Seal())(t)
 	candidate.CurrentRecord = &changed
 	testkit.Require(t, validateGroupCandidateBundle(candidate.GroupID, candidate) != nil, "candidate accepted a current record from another release")
 }

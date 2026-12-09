@@ -29,9 +29,7 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 		instance.EffectiveHealthy, instance.ServingHealthy = false, &serving
 		instance.BootstrapEligibility = &GroupBootstrapEligibility{GroupID: group, ReleaseEpoch: instance.ReleaseEpoch, ProducerGeneration: uint64(i + 1), ValidUntil: now.Add(time.Minute)}
 		id := GroupInventoryProducerIdentity{CredentialID: "credential-" + node, TokenID: "token-" + node, NodeID: node, GroupID: group}
-		if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now)))
 	}
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
@@ -39,12 +37,8 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	mustNoErr(t, err)
 	view, err := validateGroupInventory(group, snapshot, true, now.Add(time.Second))
 	testkit.Requiref(t, !(err != nil || len(view.bootstrapEdgeIDs) != 2 || len(view.servingEdgeIDs) != 0), "authenticated aggregation lost bootstrap: %+v, %v", view, err)
-	if _, err := validateGroupInventory(group, snapshot, false, now); err == nil {
-		t.Fatal("bootstrap was usable after the first publication")
-	}
-	if _, err := validateGroupInventory(group, snapshot, true, now.Add(time.Minute)); err == nil {
-		t.Fatal("read extended the original bootstrap deadline")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, snapshot, false, now)), "bootstrap was usable after the first publication")
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, snapshot, true, now.Add(time.Minute))), "read extended the original bootstrap deadline")
 	for _, mutate := range []func(*GroupInventorySnapshot){
 		func(s *GroupInventorySnapshot) { s.Instances[0].BootstrapEligibility.ProducerGeneration++ },
 		func(s *GroupInventorySnapshot) { s.Instances[0].InstanceUID = "replacement" },
@@ -53,18 +47,13 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	} {
 		changed := cloneGroupInventorySnapshot(snapshot)
 		mutate(&changed)
-		if _, err := validateGroupInventory(group, changed, true, now); err == nil {
-			t.Fatal("changed aggregate or producer provenance authorized bootstrap")
-		}
+		testkit.WantErr(t, testkit.Err(validateGroupInventory(group, changed, true, now)), "changed aggregate or producer provenance authorized bootstrap")
 	}
-	raw, err := json.Marshal(snapshot)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(snapshot))(t)
 	var networkCopy GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &networkCopy))
 	testkit.Require(t, networkCopy.verifiedProducer == nil, "local producer provenance leaked into the wire format")
-	if _, err := validateGroupInventory(group, networkCopy, true, now); err == nil {
-		t.Fatal("an aggregate from outside the authenticated store authorized bootstrap")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, networkCopy, true, now)), "an aggregate from outside the authenticated store authorized bootstrap")
 	if _, err := validateGroupInventory(group, snapshot, true, now); err != nil {
 		t.Fatal("mutating a cloned read changed the original provenance")
 	}
@@ -85,9 +74,7 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 		h.Inventory.ActiveEpoch.MinHealthyInstances = 2
 		h.Inventory.Instances[0].FaultDomainID, h.Inventory.Instances[0].EdgePoolID = h.FaultDomainID, h.EdgePoolID
 		id := GroupInventoryProducerIdentity{CredentialID: "credential-" + node, TokenID: "token-" + node, NodeID: node, GroupID: group}
-		if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now)))
 	}
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
@@ -99,9 +86,7 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 	raw, _ := json.Marshal(snapshot)
 	var unbound GroupInventorySnapshot
 	mustNoErr(t, json.Unmarshal(raw, &unbound))
-	if _, err := validateGroupInventory(group, unbound, false, now); err == nil {
-		t.Fatal("untrusted mixed topology bypassed producer authentication")
-	}
+	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, unbound, false, now)), "untrusted mixed topology bypassed producer authentication")
 	for _, change := range []string{"domain", "pool", "identity", "observation", "generation", "stale producer"} {
 		t.Run(change, func(t *testing.T) {
 			copy := cloneGroupInventorySnapshot(snapshot)
@@ -119,9 +104,7 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 			case "stale producer":
 				copy.verifiedProducer.Observations[0].ObservedAt = now.Add(-maxInventoryHeartbeatTTL - time.Second)
 			}
-			if _, err := validateGroupInventory(group, copy, false, now); err == nil {
-				t.Fatal("changed producer evidence authorized mixed topology")
-			}
+			testkit.WantErr(t, testkit.Err(validateGroupInventory(group, copy, false, now)), "changed producer evidence authorized mixed topology")
 		})
 	}
 }
@@ -139,9 +122,7 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	first := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "release-audit-first-0001")
 	first.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("1", 40)
 	first.Inventory.Instances[0].ReleaseEpoch = first.Inventory.ActiveEpoch.ReleaseEpoch
-	if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now); err != nil {
-		t.Fatalf("store first heartbeat: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now)), "store first heartbeat")
 
 	second := authorityInventoryHeartbeatFixture(groupID, nodeID, 1, 2, now.Add(time.Second), "release-audit-second-0002")
 	second.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("2", 40)
@@ -161,13 +142,10 @@ func TestInventoryProducerRejectsSlotChangeAtSameServingFence(t *testing.T) {
 	now := time.Date(2026, 8, 16, 23, 5, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	nodeID := "vps-84c8f0a9"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
 	first := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "serving-fence-first-0001")
-	if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now); err != nil {
-		t.Fatalf("store first heartbeat: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now)), "store first heartbeat")
 
 	second := authorityInventoryHeartbeatFixture(groupID, nodeID, 1, 2, now.Add(time.Second), "serving-fence-second-0002")
 	second.Inventory.ActiveEpoch.Slot = model.EdgeSlotA

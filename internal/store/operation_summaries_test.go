@@ -14,7 +14,7 @@ import (
 )
 
 func TestPGActiveOperationSummariesFilterBeforeReadingHistory(t *testing.T) {
-	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(_ string, query string) error {
+	db, mock := testkit.Must2(sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherFunc(func(_ string, query string) error {
 		for _, required := range []string{"o.tenant_id = $1", "o.app_id = $2", "lower(o.type) IN ($3)", "lower(o.status) IN ($4, $5, $6)"} {
 			if !strings.Contains(query, required) {
 				return fmt.Errorf("missing query boundary %s", required)
@@ -24,13 +24,11 @@ func TestPGActiveOperationSummariesFilterBeforeReadingHistory(t *testing.T) {
 			return fmt.Errorf("history/spec materialization or active-operation truncation: %s", query)
 		}
 		return nil
-	})))
-	mustNoErr(t, err)
+	}))))(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectQuery("active summaries").WithArgs("tenant", "app", model.OperationTypeMigrate, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).WillReturnRows(sqlmock.NewRows([]string{"id"}))
-	_, err = s.ListOperationSummariesFiltered("tenant", false, OperationListFilter{AppID: "app", Types: []string{model.OperationTypeMigrate}, Statuses: []string{model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent}})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.ListOperationSummariesFiltered("tenant", false, OperationListFilter{AppID: "app", Types: []string{model.OperationTypeMigrate}, Statuses: []string{model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent}})))
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -40,57 +38,38 @@ func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Summary Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "ops", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:old",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:old", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
-	desiredSpec.Files = []model.AppFile{{
-		Path:    "/app/large.txt",
-		Content: "large inline content",
-	}}
-	desiredSource := model.AppSource{
-		Type:     model.AppSourceTypeDockerImage,
-		ImageRef: "ghcr.io/example/demo:new",
-	}
-	op, err := s.CreateOperation(model.Operation{
+	desiredSpec.Files = []model.AppFile{{Path: "/app/large.txt", Content: "large inline content"}}
+	desiredSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:new"}
+	op := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:       tenant.ID,
 		Type:           model.OperationTypeDeploy,
 		AppID:          app.ID,
 		DesiredSpec:    &desiredSpec,
 		ConfigBaseSpec: &desiredSpec,
 		DesiredSource:  &desiredSource,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
-	summaries, err := s.ListOperationSummariesByApp(tenant.ID, false, app.ID)
-	mustNoErr(t, err)
+	summaries := testkit.Must(s.ListOperationSummariesByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(summaries) != 1 || summaries[0].ID != op.ID), "unexpected summaries: %+v", summaries)
 	if summaries[0].DesiredSpec != nil || summaries[0].ConfigBaseSpec != nil || summaries[0].DesiredSource != nil || summaries[0].DesiredOriginSource != nil {
 		t.Fatalf("expected desired state to be omitted from summary, got %+v", summaries[0])
 	}
 
-	fullOps, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	mustNoErr(t, err)
+	fullOps := testkit.Must(s.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(fullOps) != 1 || fullOps[0].DesiredSpec == nil || fullOps[0].DesiredSource == nil), "expected full operation list to keep desired state, got %+v", fullOps)
 }
 
 func TestPGListOperationSummariesByAppDoesNotSelectDesiredJSON(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
-	s := &Store{
-		databaseURL: "postgres://example",
-		db:          db,
-		dbReady:     true,
-	}
+	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	now := time.Date(2026, time.April, 30, 12, 0, 0, 0, time.UTC)
 	mock.ExpectQuery(regexp.QuoteMeta(`
@@ -144,8 +123,7 @@ ORDER BY o.created_at ASC, o.id ASC`)).
 			nil,
 		))
 
-	ops, err := s.ListOperationSummariesByApp("tenant_123", false, "app_123")
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperationSummariesByApp("tenant_123", false, "app_123"))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected one operation summary, got %+v", ops)
 	if ops[0].DesiredSpec != nil || ops[0].DesiredSource != nil || ops[0].DesiredOriginSource != nil {
 		t.Fatalf("expected desired state to be omitted from summary, got %+v", ops[0])

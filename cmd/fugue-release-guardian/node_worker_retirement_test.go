@@ -33,12 +33,8 @@ func TestWorkerRetirementCountsRetiredFrontSocketsAndIgnoresTimeWait(t *testing.
 `
 	n, err := workerSlotSockets([]byte(raw), 18080, 18443)
 	testkit.Requiref(t, !(err != nil || n != 2), "count=%d, err=%v", n, err)
-	if _, err := workerSlotSockets([]byte(strings.Split(raw, " sl  local_address remote_address")[0]), 18080, 18443); err == nil {
-		t.Fatal("accepted a partial IPv6 observation")
-	}
-	if _, err := workerSlotSockets([]byte(strings.Replace(raw, "480B 00000000:0000 0A", "480B 00000000:0000 00", 1)), 18080, 18443); err == nil {
-		t.Fatal("accepted a missing listener / invalid kernel state")
-	}
+	testkit.WantErr(t, testkit.Err(workerSlotSockets([]byte(strings.Split(raw, " sl  local_address remote_address")[0]), 18080, 18443)), "accepted a partial IPv6 observation")
+	testkit.WantErr(t, testkit.Err(workerSlotSockets([]byte(strings.Replace(raw, "480B 00000000:0000 0A", "480B 00000000:0000 00", 1)), 18080, 18443)), "accepted a missing listener / invalid kernel state")
 }
 
 func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testing.T) {
@@ -50,9 +46,7 @@ func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testi
 			}}}}}
 	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", UID: "daemon-a", ResourceVersion: "71", Generation: 9},
 		Spec: appsv1.DaemonSetSpec{UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType},
-			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{
-				"fugue.io/edge-slot": "a", "fugue.io/edge-group-id": "edge-group-test",
-			}}, Spec: original}}}
+			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-slot": "a", "fugue.io/edge-group-id": "edge-group-test"}}, Spec: original}}}
 	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"},
 		Expected: edgegroupfront.ActivationState{ActiveSlot: "a"}, PredecessorWorkerUID: "old-pod", Digest: "sha256:" + strings.Repeat("a", 64)}
 	p := workerRetirementPlan{workerRetirementSchema, j.Digest, ds.Name, ds.UID, ds.Generation}
@@ -73,19 +67,14 @@ func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testi
 	}
 	testkit.Require(t, reflect.DeepEqual(copy, &original), "changed other scheduling constraints")
 	d := workerRetirementDecision{p, j.Recipient.Node, j.PredecessorWorkerUID, deadline, deadline, "deadline", 2}
-	raw, err := json.Marshal(d)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(d))(t)
 	next.Generation++
-	if _, err := p.checkDS(next, j, deadline); err == nil {
-		t.Fatal("resumed exclusion that lacked the durable retirement decision")
-	}
+	testkit.WantErr(t, testkit.Err(p.checkDS(next, j, deadline)), "resumed exclusion that lacked the durable retirement decision")
 	next.Annotations = map[string]string{workerRetirementKey(j.Recipient.Node): string(raw)}
 	if got, err := p.checkDS(next, j, deadline); err != nil || got == nil || *got != d {
 		t.Fatalf("lost-write recovery failed: %+v %v", got, err)
 	}
-	if _, err := p.checkDS(next, j, deadline.Add(time.Second)); err == nil {
-		t.Fatal("resumed a different deadline")
-	}
+	testkit.WantErr(t, testkit.Err(p.checkDS(next, j, deadline.Add(time.Second))), "resumed a different deadline")
 }
 
 func TestWorkerRetirementConditions(t *testing.T) {
@@ -106,20 +95,16 @@ func TestWorkerRetirementConditions(t *testing.T) {
 }
 
 func TestWorkerRetirementReceiptRequiresRealListenerClosureAndKeepsPeer(t *testing.T) {
-	a, err := net.Listen("tcp4", "127.0.0.1:0")
-	testkit.NoErr(t, err)
+	a := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 	defer a.Close()
-	b, err := net.Listen("tcp4", "127.0.0.1:0")
-	testkit.NoErr(t, err)
+	b := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 	defer b.Close()
 	const ns = "system"
 	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "old-slot", UID: "old-controller", Generation: 8},
 		Status: appsv1.DaemonSetStatus{ObservedGeneration: 8}}
 	selected := true
 	makePod := func(name, uid, node string) *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(uid), ResourceVersion: "5", OwnerReferences: []metav1.OwnerReference{
-			{APIVersion: "apps/v1", Kind: "DaemonSet", Name: ds.Name, UID: ds.UID, Controller: &selected},
-		}}, Spec: corev1.PodSpec{NodeName: node}}
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(uid), ResourceVersion: "5", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: ds.Name, UID: ds.UID, Controller: &selected}}}, Spec: corev1.PodSpec{NodeName: node}}
 	}
 	client := fake.NewSimpleClientset(makePod("old", "old-uid", "target"), makePod("peer", "peer-uid", "other"))
 	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
@@ -150,7 +135,5 @@ func TestWorkerRetirementReceiptRequiresRealListenerClosureAndKeepsPeer(t *testi
 	b.Close()
 	call(true)
 	call(true) // lost result reply does not cause another deletion
-	if _, err := client.CoreV1().Pods(ns).Get(ctx, "peer", metav1.GetOptions{}); err != nil {
-		t.Fatalf("peer changed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods(ns).Get(ctx, "peer", metav1.GetOptions{})), "peer changed")
 }

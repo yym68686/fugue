@@ -55,10 +55,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	// This release only stages a parked listener. The kubelet already
 	// verifies /livez without requiring a cross-node HTTP exception.
 	// Serving readiness is verified separately by the exact Front handoff.
-	for _, entry := range []struct{ id, authority string }{
-		{"edge-worker-de-independent", "de"},
-		{"edge-worker-us-primary-independent", "us"},
-	} {
+	for _, entry := range []struct{ id, authority string }{{"edge-worker-de-independent", "de"}, {"edge-worker-us-primary-independent", "us"}} {
 		t.Run(entry.id, func(t *testing.T) { assertParkedWorker(t, byID[entry.id], entry.authority) })
 	}
 	schema := byID["schema"]
@@ -94,10 +91,8 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 			if _, present := spec["minReadySeconds"]; present {
 				t.Fatal("bootstrap LKG invented minReadySeconds absent from the live predecessor")
 			}
-			template, err := objectField(spec, "template")
-			mustNoErr(t, err)
-			podSpec, err := objectField(template, "spec")
-			mustNoErr(t, err)
+			template := testkit.Must(objectField(spec, "template"))(t)
+			podSpec := testkit.Must(objectField(template, "spec"))(t)
 			containers, ok := podSpec["containers"].([]any)
 			if !ok || len(containers) != 1 {
 				t.Fatalf("bootstrap LKG image-cache containers are invalid: %+v", podSpec["containers"])
@@ -107,11 +102,8 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 				t.Fatalf("bootstrap LKG image-cache container is invalid: %+v", containers[0])
 			}
 			wantImage := imageCache.Artifact.Repository + "@sha256:18bf0bcc6d3b69a73aed8118acbb98b508216977ddf5b4c4d0d9f6ee3c5494d4"
-			if stringField(container, "image") != wantImage {
-				t.Fatalf("bootstrap LKG image is not the declared immutable predecessor: %q", stringField(container, "image"))
-			}
-			templateMetadata, err := objectField(template, "metadata")
-			mustNoErr(t, err)
+			testkit.Requiref(t, stringField(container, "image") == wantImage, "bootstrap LKG image is not the declared immutable predecessor: %q", stringField(container, "image"))
+			templateMetadata := testkit.Must(objectField(template, "metadata"))(t)
 			annotations := ensureReadStringMap(templateMetadata, "annotations")
 			wantSource := "e8f3781e3c9282e9daf24842c10cef3eab9f5497"
 			testkit.Requiref(t, !(annotations["fugue.pro/source-commit"] != wantSource || annotations["fugue.pro/oci-revision"] != wantSource), "bootstrap LKG source identity is not the declared predecessor: %+v", annotations)
@@ -130,9 +122,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		for _, component := range []Component{byID[group.Control.ID], byID[group.Worker.ID]} {
 			testkit.Requiref(t, strings.HasPrefix(component.ManifestPath, "internal/edge"), "%s still depends on a legacy manifest path: %s", component.ID, component.ManifestPath)
 			for _, root := range component.SourceRoots {
-				if strings.HasPrefix(root, "deploy/helm/") {
-					t.Fatalf("%s still depends on a legacy Chart source root: %s", component.ID, root)
-				}
+				testkit.Requiref(t, !(strings.HasPrefix(root, "deploy/helm/")), "%s still depends on a legacy Chart source root: %s", component.ID, root)
 			}
 		}
 	}
@@ -254,9 +244,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 				case "FUGUE_EDGE_REQUIRE_LISTENER_PREPARATION":
 					preparationRequired = stringField(entry, "value") == "true"
 				case "FUGUE_EDGE_ORIGIN_BINDING_MODE":
-					if stringField(entry, "value") == "direct" {
-						t.Fatal("reader preparation must not activate direct dispatch")
-					}
+					testkit.Require(t, stringField(entry, "value") != "direct", "reader preparation must not activate direct dispatch")
 				}
 			}
 		}
@@ -269,8 +257,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 func TestIndependentFrontBootstrapCannotAcquirePublicPortsOrWriteActivation(t *testing.T) {
 	for _, cell := range []string{"a", "b", "b-primary", "b-secondary"} {
 		t.Run(cell, func(t *testing.T) {
-			raw, err := os.ReadFile("../../deploy/releases/edge-client-front-public-" + cell + "/resources.json")
-			mustNoErr(t, err)
+			raw := testkit.Must(os.ReadFile("../../deploy/releases/edge-client-front-public-" + cell + "/resources.json"))(t)
 			var set struct {
 				Items []map[string]any `json:"items"`
 			}
@@ -357,10 +344,7 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 		volumeByName[v["name"]] = v
 	}
 	suffix := digestOf([]byte(group + "\n" + node))[7:39]
-	want := map[string][2]string{
-		journal: {"fugue-node-worker-projection-" + suffix, "journal.json"},
-		drain:   {"fugue-node-worker-drain-" + suffix, "grant.json"},
-	}
+	want := map[string][2]string{journal: {"fugue-node-worker-projection-" + suffix, "journal.json"}, drain: {"fugue-node-worker-drain-" + suffix, "grant.json"}}
 	seen := map[string]bool{}
 	for _, raw := range mounts {
 		m := raw.(map[string]any)
@@ -392,8 +376,7 @@ func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
 	mustNoErr(t, err)
-	merged, err := MergeEdgeGroupRegistry(base, edge)
-	mustNoErr(t, err)
+	merged := testkit.Must(MergeEdgeGroupRegistry(base, edge))(t)
 	var api Component
 	for _, component := range merged.Components {
 		if component.ID == "api" {
@@ -417,15 +400,12 @@ func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T)
 			}
 		}
 		probe, ok := apiCanaries[address]
-		if !ok || probe.Host != "api.fugue.pro" || probe.Path != "/healthz" || probe.Expected != "\"status\":\"ok\"" {
-			t.Fatalf("API lacks the generic route canary for group %s: %+v", group.ID, probe)
-		}
+		testkit.Requiref(t, !(!ok || probe.Host != "api.fugue.pro" || probe.Path != "/healthz" || probe.Expected != "\"status\":\"ok\""), "API lacks the generic route canary for group %s: %+v", group.ID, probe)
 	}
 }
 
 func TestProductionTrafficEpochCompilerOwnersAreExplicit(t *testing.T) {
-	file, err := os.Open("../../deploy/releases/components.json")
-	mustNoErr(t, err)
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	registry, decodeErr := DecodeRegistry(file)
 	closeErr := file.Close()
 	testkit.Requiref(t, !(decodeErr != nil || closeErr != nil), "decode production registry: %v close: %v", decodeErr, closeErr)

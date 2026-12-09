@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"strings"
 
 	"fugue/internal/auth"
@@ -21,67 +22,54 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 	fixture := model.NewID("quality-restore")
 	st := newStoreTestDatabase(t, fixture)
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-quality-input", BundleSigningKeyID: "quality-input"})
-	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	mustNoErr(t, err)
+	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	mustNoErr(t, st.EnsurePlatformCompilerInput(snapshot, digest))
 	for _, artifact := range []model.PlatformArtifact{
 		{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Generation: "policy-a", Content: map[string]any{"generation": "policy-a", "scope": "global"}},
 		{ID: "quality-child", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "quality-child", Content: map[string]any{"lineage": map[string]any{"input_snapshot_digest": digest}}},
 	} {
 		artifact.Status = model.PlatformArtifactStatusValidated
-		if _, err := st.CreatePlatformArtifact(artifact); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.CreatePlatformArtifact(artifact)))
 	}
-	parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
+	parent := testkit.Must(st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 		Generation: "quality-parent", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"artifact_ids": []string{"quality-child"}},
-		Metadata: map[string]string{"input_snapshot_digest": digest, "intent_generation": "intent-a", "policy_generation": "policy-a"}})
-	mustNoErr(t, err)
+		Metadata: map[string]string{"input_snapshot_digest": digest, "intent_generation": "intent-a", "policy_generation": "policy-a"}}))(t)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	release := model.PlatformArtifactRelease{ID: "quality-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind,
 		Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1, VerificationState: model.PlatformArtifactVerificationStateVerified,
 		VerifiedLKGGeneration: parent.Generation, VerifiedAt: &at, ReleasedAt: at, UpdatedAt: at}
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "quality-lkg", ArtifactID: parent.ID,
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "quality-lkg", ArtifactID: parent.ID,
 		ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion,
 		Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance,
 		VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring())
-	mustNoErr(t, err)
+		ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring()))(t)
 	db := openStoreTestSQL(t, fixture)
-	tx, err := db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	jsonValue := func(v any) string {
 		t.Helper()
-		raw, err := json.Marshal(v)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(v))(t)
 		return string(raw)
 	}
 	key := platformsafety.ReleaseLaneKey(release.ArtifactKind, release.ScopeKey, release.ReleaseChannel)
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_artifact_releases
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_artifact_releases
 		(id,artifact_id,artifact_kind,scope_key,scope_json,generation,release_channel,status,lane_key,fencing_token,
 		 verification_state,verified_lkg_generation,verified_at,released_at,created_at,updated_at)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,1,$10,$6,$11,$11,$11,$11)`,
 		release.ID, release.ArtifactID, release.ArtifactKind, release.ScopeKey, jsonValue(release.Scope), release.Generation,
-		release.ReleaseChannel, release.Status, key, release.VerificationState, at); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_release_lanes
+		release.ReleaseChannel, release.Status, key, release.VerificationState, at)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_release_lanes
 		(lane_key,artifact_kind,scope_key,release_channel,fencing_token,version,active_release_id,updated_at)
-		VALUES($1,$2,$3,$4,1,1,$5,$6)`, key, release.ArtifactKind, release.ScopeKey, release.ReleaseChannel, release.ID, at); err != nil {
-		t.Fatal(err)
-	}
+		VALUES($1,$2,$3,$4,1,1,$5,$6)`, key, release.ArtifactKind, release.ScopeKey, release.ReleaseChannel, release.ID, at)))
 	for _, table := range []string{"fugue_platform_lkg_snapshots", "fugue_platform_lkg_snapshot_history"} {
-		if _, err := tx.ExecContext(t.Context(), `INSERT INTO `+table+`
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `INSERT INTO `+table+`
 			(id,artifact_id,artifact_kind,scope_key,scope_json,schema_version,generation,generation_sequence,content_hash,
 			 artifact_provenance_json,verified_by_release_id,verification_evidence_hash,snapshot_provenance_json,expires_at,created_at,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)`,
 			lkg.ID, lkg.ArtifactID, lkg.ArtifactKind, lkg.ScopeKey, jsonValue(lkg.Scope), lkg.SchemaVersion, lkg.Generation, lkg.GenerationSequence,
 			lkg.ContentHash, jsonValue(lkg.ArtifactProvenance), lkg.VerifiedByReleaseID, lkg.VerificationEvidenceHash,
-			jsonValue(lkg.SnapshotProvenance), lkg.ExpiresAt, lkg.CreatedAt); err != nil {
-			t.Fatal(err)
-		}
+			jsonValue(lkg.SnapshotProvenance), lkg.ExpiresAt, lkg.CreatedAt)))
 	}
 	mustNoErr(t, tx.Commit())
 	return s, parent, fixture

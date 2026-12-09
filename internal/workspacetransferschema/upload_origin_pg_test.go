@@ -25,9 +25,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 	defer conn.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := conn.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(conn.ExecContext(ctx, query, args...)))
 	}
 	// Clone a previously installed schema: stand up just the new capability.
 	exec("DROP SCHEMA fugue_workspace_upload_origin CASCADE")
@@ -51,8 +49,7 @@ func TestWorkspaceUploadOriginInstallAndFence(t *testing.T) {
 	record := func(when time.Time, payload string, want bool) {
 		t.Helper()
 		var got bool
-		err := conn.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.record_v1($1,$2,$3::jsonb)`,
-			id, when, payload).Scan(&got)
+		err := conn.QueryRowContext(ctx, `SELECT fugue_workspace_upload_origin.record_v1($1,$2,$3::jsonb)`, id, when, payload).Scan(&got)
 		testkit.Requiref(t, !(err != nil || got != want), "record accepted=%v, want %v: %v", got, want, err)
 	}
 	checkRecord := func(when time.Time, key, upload, candidate string, want bool) {

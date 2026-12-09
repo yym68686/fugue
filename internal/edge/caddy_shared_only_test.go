@@ -38,26 +38,20 @@ func TestSharedOnlyRenewalRetainsPreviousConfigurationMaterial(t *testing.T) {
 	s, _, host := sharedOnlyTLSFixture(t)
 	now := time.Now().UTC()
 	oldCert, oldKey := testCaddyTLSKeyPairAt(t, host, now.Add(-time.Hour), now.Add(24*time.Hour))
-	if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: oldCert, PrivateKeyPEM: oldKey, IssuerStorage: defaultCaddyIssuerStorage}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: oldCert, PrivateKeyPEM: oldKey, IssuerStorage: defaultCaddyIssuerStorage})))
 	oldCertPath, oldKeyPath, _, ok := s.loadedCaddyTLSFiles(host)
 	testkit.Require(t, ok, "old certificate not loadable")
 	oldCertificate, _ := os.ReadFile(oldCertPath)
 	oldPrivate, _ := os.ReadFile(oldKeyPath)
 	newCert, newKey := testCaddyTLSKeyPairAt(t, host, now.Add(-time.Hour), now.Add(60*24*time.Hour))
-	if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: newCert, PrivateKeyPEM: newKey, IssuerStorage: defaultCaddyIssuerStorage}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: newCert, PrivateKeyPEM: newKey, IssuerStorage: defaultCaddyIssuerStorage})))
 	newCertPath, newKeyPath, _, ok := s.loadedCaddyTLSFiles(host)
 	testkit.Require(t, !(!ok || newCertPath == oldCertPath || newKeyPath == oldKeyPath), "renewal reused mutable configuration paths")
 	retainedCert, err := os.ReadFile(oldCertPath)
 	testkit.Require(t, !(err != nil || string(retainedCert) != string(oldCertificate)), "previous certificate lost", err)
 	retainedKey, err := os.ReadFile(oldKeyPath)
 	testkit.Require(t, !(err != nil || string(retainedKey) != string(oldPrivate)), "previous private key lost", err)
-	if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: oldCert, PrivateKeyPEM: oldKey, IssuerStorage: defaultCaddyIssuerStorage}); err == nil {
-		t.Fatal("older certificate replaced renewal")
-	}
+	testkit.WantErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: oldCert, PrivateKeyPEM: oldKey, IssuerStorage: defaultCaddyIssuerStorage})), "older certificate replaced renewal")
 }
 
 func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
@@ -72,15 +66,11 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 	mustNoErr(t, s.validateConfig())
 	for i := 0; i < 2; i++ {
 		cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-60*24*time.Hour), time.Now().Add(time.Hour))
-		if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage})))
 		if _, _, _, ok := s.loadedCaddyTLSFiles(host); !ok {
 			t.Fatal("valid shared certificate was not loaded")
 		}
-		if _, err := s.applyCaddyConfigOnly(context.Background(), bundle); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.applyCaddyConfigOnly(context.Background(), bundle)))
 	}
 	testkit.Require(t, loads == 2, "shared certificate replacement did not reload Caddy", loads)
 	if _, err := s.applyCaddyConfigOnly(context.Background(), bundle); err != nil || loads != 2 {
@@ -107,8 +97,7 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	}
 	s, bundle, host := sharedOnlyTLSFixture(t)
 	freeAddress := func() string {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		mustNoErr(t, err)
+		l := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 		defer l.Close()
 		return l.Addr().String()
 	}
@@ -116,9 +105,7 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	s.Config.CaddyAdminURL = "http://" + freeAddress()
 	install := func() {
 		cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-60*24*time.Hour), time.Now().Add(time.Hour))
-		if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage})))
 	}
 	install()
 	raw, _, err := s.buildCaddyConfig(bundle)
@@ -166,13 +153,9 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	}
 	before, err := certificate(host)
 	mustNoErr(t, err)
-	if _, err := certificate("unconfigured.example.test"); err == nil {
-		t.Fatal("unconfigured hostname acquired certificate")
-	}
+	testkit.WantErr(t, testkit.Err(certificate("unconfigured.example.test")), "unconfigured hostname acquired certificate")
 	install()
-	if _, err := s.applyCaddyConfigOnly(ctx, bundle); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.applyCaddyConfigOnly(ctx, bundle)))
 	after, err := certificate(host)
 	testkit.Require(t, !(err != nil || after == before), "real Caddy failed to reload shared certificate", err)
 	logs, _ := os.ReadFile(logFile.Name())

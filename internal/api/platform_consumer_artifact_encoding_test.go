@@ -51,10 +51,8 @@ func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
 			}
 			if tc.compressed {
 				testkit.Require(t, !(len(raw) >= want.Len()/2 || w.Header().Get("ETag") == `"digest"`), "not a separate compressed representation")
-				reader, err := gzip.NewReader(bytes.NewReader(raw))
-				mustNoErr(t, err)
-				raw, err = io.ReadAll(reader)
-				mustNoErr(t, err)
+				reader := testkit.Must(gzip.NewReader(bytes.NewReader(raw)))(t)
+				raw = testkit.Must(io.ReadAll(reader))(t)
 				testkit.NoErr(t, reader.Close())
 			} else if w.Header().Get("ETag") != `"digest"` {
 				t.Fatal("legacy identity tag changed")
@@ -82,8 +80,7 @@ func TestAssignedDNSArtifactGoTransportAndContention(t *testing.T) {
 					}
 				}()
 			}
-			resp, err := srv.Client().Get(srv.URL)
-			mustNoErr(t, err)
+			resp := testkit.Must(srv.Client().Get(srv.URL))(t)
 			defer resp.Body.Close()
 			var decoded consumerArtifactLookup
 			if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil || decoded.Assignment.ExpectedConsumerSetID != "one-set" || decoded.Artifact.Content["signed"] != "same" || resp.Uncompressed == busy {
@@ -113,30 +110,20 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 		Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set_1", Revision: 2},
 		Release:    model.PlatformArtifactRelease{ID: "rel_1", FencingToken: 7},
 	}
-	want, err := json.Marshal(value)
-	mustNoErr(t, err)
-	got, err := json.Marshal(consumerArtifactResponsePayload(value))
-	mustNoErr(t, err)
+	want := testkit.Must(json.Marshal(value))(t)
+	got := testkit.Must(json.Marshal(consumerArtifactResponsePayload(value)))(t)
 	testkit.Requiref(t, bytes.Equal(want, got), "byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
 }
 
 func TestVerifiedArtifactContentJSONCachesByVerifiedSHA256AndSkipsMismatchedDigest(t *testing.T) {
 	content := map[string]any{"rows": strings.Repeat("verified-dns-entry;", 200)}
 	wantRaw, wantHash := platformsafety.CanonicalContentJSONAndHash(content)
-	a := model.PlatformArtifact{
-		ID:          "art_verified",
-		ContentHash: wantHash,
-		Content:     content,
-	}
+	a := model.PlatformArtifact{ID: "art_verified", ContentHash: wantHash, Content: content}
 	got, ok := verifiedArtifactContentJSON(a, true)
 	testkit.Requiref(t, !(!ok || !bytes.Equal(got, wantRaw)), "expected verified content JSON cache hit/populate, ok=%t len=%d want=%d", ok, len(got), len(wantRaw))
 	got2, ok2 := verifiedArtifactContentJSON(a, true)
 	testkit.Requiref(t, !(!ok2 || !bytes.Equal(got2, wantRaw)), "expected second verified content JSON cache hit, ok=%t", ok2)
-	mismatched := model.PlatformArtifact{
-		ID:          "art_mismatched",
-		ContentHash: "sha256:" + strings.Repeat("0", 64),
-		Content:     content,
-	}
+	mismatched := model.PlatformArtifact{ID: "art_mismatched", ContentHash: "sha256:" + strings.Repeat("0", 64), Content: content}
 	if _, ok := verifiedArtifactContentJSON(mismatched, true); ok {
 		t.Fatal("expected mismatched sha256 digest not to populate or match cache")
 	}

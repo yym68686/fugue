@@ -64,9 +64,7 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 				var value any
 				switch args[0] {
 				case "pods":
-					if strings.Join(args, " ") != "pods --label io.kubernetes.pod.uid="+target.UID+" -o json" {
-						t.Fatal("unbounded sandbox read", args)
-					}
+					testkit.Require(t, strings.Join(args, " ") == "pods --label io.kubernetes.pod.uid="+target.UID+" -o json", "unbounded sandbox read", args)
 					items := []any{map[string]any{"id": sid, "metadata": metadata, "state": state}}
 					if scenario == "empty_sandboxes" {
 						items = []any{}
@@ -76,18 +74,14 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 					}
 					value = map[string]any{"items": items}
 				case "inspectp":
-					if len(args) != 2 || args[1] != sid {
-						t.Fatal("wrong sandbox inspection", args)
-					}
+					testkit.Require(t, !(len(args) != 2 || args[1] != sid), "wrong sandbox inspection", args)
 					info := map[string]any{"pid": 0, "processStatus": "deleted", "netNamespaceClosed": scenario != "open_network", "config": map[string]any{"env": "do-not-export"}}
 					if scenario == "missing_network" {
 						delete(info, "netNamespaceClosed")
 					}
 					value = map[string]any{"status": map[string]any{"id": sid, "metadata": metadata, "state": state}, "info": info}
 				case "ps":
-					if strings.Join(args, " ") != "ps -a --label io.kubernetes.pod.uid="+target.UID+" -o json" {
-						t.Fatal("unbounded container read", args)
-					}
+					testkit.Require(t, strings.Join(args, " ") == "ps -a --label io.kubernetes.pod.uid="+target.UID+" -o json", "unbounded container read", args)
 					podID := sid
 					if scenario == "wrong_sandbox" {
 						podID = strings.Repeat("f", 64)
@@ -98,9 +92,7 @@ func TestPodRuntimeStateRequiresCompleteMatchingRuntimeEvidence(t *testing.T) {
 					}
 					value = map[string]any{"containers": items}
 				case "inspect":
-					if len(args) != 2 || args[1] != currentCID {
-						t.Fatal("wrong container inspection", args)
-					}
+					testkit.Require(t, !(len(args) != 2 || args[1] != currentCID), "wrong container inspection", args)
 					info := map[string]any{"pid": 0, "runtimeSpec": map[string]any{"env": []string{"PRIVATE=do-not-export"}}}
 					if scenario == "stale_pid_absent" || scenario == "pid_present" {
 						info["pid"] = 123
@@ -139,9 +131,7 @@ func TestPodRuntimeCollectorRejectsArbitraryRuntimeAndTarget(t *testing.T) {
 		{Namespace: "tenant", ObjectName: "pod", PodUID: "01234567-89ab-cdef-0123-456789abcdef", RuntimeBinary: "/bin/sh", Path: "/run/containerd/containerd.sock"},
 		{Namespace: "tenant", ObjectName: "pod", PodUID: "01234567-89ab-cdef-0123-456789abcdef", RuntimeBinary: "/var/lib/rancher/k3s/data/current/bin/crictl", Path: "/run/other.sock"},
 	} {
-		if _, err := podRuntimeState(context.Background(), livediagnostics.ProbeRequest{Target: livediagnostics.Target{Type: livediagnostics.TargetNode, Node: "node"}}, c); err == nil {
-			t.Fatal("invalid runtime invocation accepted")
-		}
+		testkit.WantErr(t, testkit.Err(podRuntimeState(context.Background(), livediagnostics.ProbeRequest{Target: livediagnostics.Target{Type: livediagnostics.TargetNode, Node: "node"}}, c)), "invalid runtime invocation accepted")
 	}
 }
 

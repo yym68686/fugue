@@ -54,24 +54,18 @@ func TestActivationCASJoinsExistingFenceOnlyOnAnAbsentFile(t *testing.T) {
 	promote := activationRequest(ActivationOperationPromote, 7, "a", "b", "next-bundle", 0)
 	promote.GroupID = request.GroupID
 	promote.InitialGeneration = 9
-	if _, err := ApplyActivationCAS(path, promote, now); err == nil {
-		t.Fatal("promotion accepted an initialization fence")
-	}
+	testkit.WantErr(t, testkit.Err(ApplyActivationCAS(path, promote, now)), "promotion accepted an initialization fence")
 	promote.InitialGeneration = 0
 	receipt, err = ApplyActivationCAS(path, promote, now)
 	testkit.Require(t, !(err != nil || receipt.Current.Generation != 8), "joined member lost normal monotonic CAS", receipt, err)
 	request.InitialGeneration = ^uint64(0)
-	if _, err := ApplyActivationCAS(filepath.Join(t.TempDir(), "activation.json"), request, now); err == nil {
-		t.Fatal("initialization exhausted the fencing counter")
-	}
+	testkit.WantErr(t, testkit.Err(ApplyActivationCAS(filepath.Join(t.TempDir(), "activation.json"), request, now)), "initialization exhausted the fencing counter")
 }
 
 func TestActivationCASAllowsExactlyOneConcurrentGroupTransition(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "activation.json")
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	if _, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), now)))
 	request := activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0)
 	var wait sync.WaitGroup
 	results := make(chan error, 2)
@@ -104,23 +98,17 @@ func TestNeutralCellActivationPreservesExactCASAndRollback(t *testing.T) {
 	now := time.Now().UTC()
 	request := activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0)
 	request.GroupID = "cell-public-a"
-	if _, err := ApplyActivationCAS(path, request, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, request, now)))
 	request = activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0)
 	request.GroupID = "cell-public-b"
 	if _, err := ApplyActivationCAS(path, request, now.Add(time.Second)); !errors.Is(err, ErrActivationCASConflict) {
 		t.Fatal("another neutral cell bypassed the exact authority CAS", err)
 	}
 	request.GroupID = "cell-public-a"
-	if _, err := ApplyActivationCAS(path, request, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, request, now.Add(time.Second))))
 	request = activationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2)
 	request.GroupID = "cell-public-a"
-	if _, err := ApplyActivationCAS(path, request, now.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, request, now.Add(2*time.Second))))
 	if slot, state, err := readActiveSlot(path, "cell-public-a"); err != nil || slot != "a" || state.Generation != 3 {
 		t.Fatal("neutral cell did not retain verified rollback state", slot, state, err)
 	}
@@ -129,25 +117,17 @@ func TestNeutralCellActivationPreservesExactCASAndRollback(t *testing.T) {
 func TestReadActiveSlotRejectsAnotherGroupAndPreservesLastGoodActivation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "activation.json")
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	if _, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "b", "b", "bundle-b", 0), now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "b", "b", "bundle-b", 0), now)))
 	if slot, state, err := readActiveSlot(path, testActivationGroup); err != nil || slot != "b" || state == nil || state.Generation != 1 {
 		t.Fatalf("read activation slot=%q state=%+v err=%v", slot, state, err)
 	}
-	if _, _, err := readActiveSlot(path, "edge-group-country-de"); err == nil {
-		t.Fatal("front accepted another group's activation state")
-	}
+	testkit.WantErr(t, testkit.Err2(readActiveSlot(path, "edge-group-country-de")), "front accepted another group's activation state")
 	service := NewService(Config{}, nil)
 	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true,
 		Slots: map[string]SlotTargets{"a": {}, "b": {}}}
-	if slot := service.activeSlot(cfg); slot != "b" {
-		t.Fatalf("front did not load activation state, slot=%q", slot)
-	}
+	testkit.Equal(t, service.activeSlot(cfg), "b", "front did not load activation state, slot")
 	testkit.NoErr(t, os.WriteFile(path, []byte("a\n"), 0o600))
-	if slot := service.activeSlot(cfg); slot != "b" {
-		t.Fatalf("plain slot file bypassed required activation CAS, slot=%q", slot)
-	}
+	testkit.Equal(t, service.activeSlot(cfg), "b", "plain slot file bypassed required activation CAS, slot")
 }
 
 func TestActivationHealthBindsFrontToExactWorkerAndBundle(t *testing.T) {
@@ -168,16 +148,12 @@ func TestActivationHealthBindsFrontToExactWorkerAndBundle(t *testing.T) {
 func TestActiveSlotWithActivationRefreshesMetadataAfterCASSwitch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "activation.json")
 	now := time.Date(2026, 8, 5, 12, 0, 0, 0, time.UTC)
-	if _, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), now)))
 	service := NewService(Config{}, nil)
 	service.lastActivation = &ActivationState{ActiveSlot: "a", Generation: 1, GroupID: testActivationGroup}
 	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true,
 		Slots: map[string]SlotTargets{"a": {}, "b": {}}}
-	if _, err := ApplyActivationCAS(path, activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0), now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0), now.Add(time.Minute))))
 	slot, activation := service.activeSlotWithActivation(cfg)
 	testkit.Requiref(t, !(slot != "b" || activation == nil || activation.ActiveSlot != "b" || activation.Generation != 2 || activation.BundleGeneration != "bundle-b"), "active slot evidence was not refreshed atomically: slot=%q activation=%+v", slot, activation)
 }

@@ -17,9 +17,7 @@ func TestInspectUploadTemplateReturnsComposeInspection(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Upload Inspect Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ImportWorkDir: t.TempDir(),
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
 
 	archiveBytes := mustTarGz(t, map[string]string{
 		"docker-compose.yml": `
@@ -35,9 +33,7 @@ services:
 `,
 		"web/Dockerfile": "FROM scratch\nEXPOSE 3000\n",
 	})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name: "demo-stack",
-	}, "demo-stack.tgz", archiveBytes)
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-stack"}, "demo-stack.tgz", archiveBytes)
 
 	req := httptest.NewRequest(http.MethodPost, "/v1/templates/inspect-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -97,9 +93,7 @@ func TestInspectUploadTemplateReturnsComposeInspectionFromZipArchive(t *testing.
 	tenant := mustCreateTenant(t, s, "Upload Inspect Zip Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ImportWorkDir: t.TempDir(),
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
 
 	archiveBytes := mustZip(t, map[string]string{
 		"demo-main/docker-compose.yml": `

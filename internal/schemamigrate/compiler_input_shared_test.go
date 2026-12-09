@@ -28,26 +28,14 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 	tx, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('e',64),'runtime-snapshot-shared-v3',100,262144,1,now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_platform_input_manifests VALUES('sha256:'||repeat('e',64),'runtime-snapshot-shared-v3',100,262144,1,now())`)))
 	var pack int64
 	testkit.NoErr(t, tx.QueryRow(`INSERT INTO fugue_platform_input_shared_packs(pack_hash,size_bytes,stored_hash,data,created_at) VALUES(sha256('pack'::bytea),4,sha256('data'::bytea),'data'::bytea,now()) RETURNING pack_id`).Scan(&pack))
-	if _, err = tx.Exec(`INSERT INTO fugue_platform_input_shared_refs VALUES('sha256:'||repeat('e',64),$1)`, pack); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(`SAVEPOINT protect`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(`DELETE FROM fugue_platform_input_shared_packs WHERE pack_id=$1`, pack); err == nil {
-		t.Fatal("referenced pack deleted")
-	}
-	if _, err = tx.Exec(`ROLLBACK TO protect`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash='sha256:'||repeat('e',64); SET CONSTRAINTS ALL IMMEDIATE`); err == nil {
-		t.Fatal("referenced manifest deleted")
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_platform_input_shared_refs VALUES('sha256:'||repeat('e',64),$1)`, pack)))
+	testkit.NoErr(t, testkit.Err(tx.Exec(`SAVEPOINT protect`)))
+	testkit.WantErr(t, testkit.Err(tx.Exec(`DELETE FROM fugue_platform_input_shared_packs WHERE pack_id=$1`, pack)), "referenced pack deleted")
+	testkit.NoErr(t, testkit.Err(tx.Exec(`ROLLBACK TO protect`)))
+	testkit.WantErr(t, testkit.Err(tx.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash='sha256:'||repeat('e',64); SET CONSTRAINTS ALL IMMEDIATE`)), "referenced manifest deleted")
 	testkit.NoErr(t, tx.Rollback())
 	var valid bool
 	if err = db.QueryRow(`SELECT convalidated FROM pg_constraint WHERE conrelid='fugue_platform_input_manifests'::regclass AND conname='fugue_platform_input_manifests_format_check'`).Scan(&valid); err != nil || !valid {
@@ -60,9 +48,7 @@ func TestCompilerInputSharedSchemaCompatibilityAndFences(t *testing.T) {
 		// Isolated disposable schemas keep malformed-schema testing off the
 		// shared test tables. Names contain only our generated numeric suffix.
 		schema := fmt.Sprintf("shared_schema_test_%d_%d", time.Now().UnixNano(), i)
-		if _, err = db.Exec("CREATE SCHEMA " + schema); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec("CREATE SCHEMA "+schema)))
 		defer db.Exec("DROP SCHEMA " + schema + " CASCADE")
 		isolated := *u
 		q := isolated.Query()

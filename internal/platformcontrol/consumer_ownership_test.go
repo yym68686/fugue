@@ -29,9 +29,7 @@ func TestTLSConsumerOwnerAssignmentBindingAndConvergence(t *testing.T) {
 	} {
 		bad := claims
 		mutate(&bad)
-		if _, err := BindPlatformConsumerHeartbeatToExpectedSet(bad, set, PlatformConsumerHeartbeatEnvelope{}); err == nil {
-			t.Fatal("foreign owner accepted", bad)
-		}
+		testkit.WantErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(bad, set, PlatformConsumerHeartbeatEnvelope{})), "foreign owner accepted", bad)
 	}
 	projected := ProjectExpectedConsumerSetToTopology(set, topology)
 	testkit.Require(t, !(projected.ID != set.ID || projected.RequiredCardinality != 1 || projected.Consumers[0].ConsumerID != "edge-worker:node-a"), projected)

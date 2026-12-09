@@ -22,15 +22,13 @@ import (
 func appResizeTestPod(t *testing.T) kubeResizePod {
 	t.Helper()
 	var pod kubeResizePod
-	err := json.Unmarshal([]byte(`{"metadata":{"name":"service-rs-pod","uid":"pod-one","resourceVersion":"1","generation":1},"spec":{"nodeName":"worker-a","containers":[{"name":"service","resources":{"requests":{"cpu":"100m","memory":"128Mi","ephemeral-storage":"1Gi"},"limits":{"memory":"256Mi"}}}]},"status":{"phase":"Running","observedGeneration":1,"conditions":[{"type":"Ready","status":"True"}],"containerStatuses":[{"name":"service","ready":true,"restartCount":0,"allocatedResources":{"cpu":"100m"},"resources":{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"memory":"256Mi"}},"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}}`), &pod)
-	mustNoErr(t, err)
+	testkit.NoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"service-rs-pod","uid":"pod-one","resourceVersion":"1","generation":1},"spec":{"nodeName":"worker-a","containers":[{"name":"service","resources":{"requests":{"cpu":"100m","memory":"128Mi","ephemeral-storage":"1Gi"},"limits":{"memory":"256Mi"}}}]},"status":{"phase":"Running","observedGeneration":1,"conditions":[{"type":"Ready","status":"True"}],"containerStatuses":[{"name":"service","ready":true,"restartCount":0,"allocatedResources":{"cpu":"100m"},"resources":{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"memory":"256Mi"}},"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}}`), &pod))
 	return pod
 }
 
 func TestAppCPUResizeSafetyAndConvergence(t *testing.T) {
 	pod := appResizeTestPod(t)
-	ob, err := observeAppRequestResizePod(pod, "service")
-	mustNoErr(t, err)
+	ob := testkit.Must(observeAppRequestResizePod(pod, "service"))(t)
 	mustNoErr(t, assessAppCPURequestResize(ob, 75, false))
 	baseline := appRequestResizePodBaseline{Name: ob.PodName, UID: ob.PodUID, Node: ob.NodeName, Restarts: ob.RestartCount, StartedAt: ob.ContainerStartedAt, Resources: ob.DesiredResources}
 	testkit.Require(t, !appCPURequestResizeConverged(ob, 75), "old actual resources counted as resized")
@@ -151,9 +149,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "rs-one", "ownerReferences": []map[string]any{{"kind": "Deployment", "name": workload, "uid": "deployment-one", "controller": true}}}})
 				case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/pods"):
 					selector, err := labels.Parse(r.URL.Query().Get("labelSelector"))
-					if err != nil {
-						t.Error(err)
-					}
+					testkit.Check(t, err == nil, err)
 					items := []kubeResizePod{}
 					if selector.Matches(labels.Set(pod.Metadata.Labels)) {
 						items = append(items, pod)
@@ -179,9 +175,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 						kind = "app_memory_limit_resize_preflight"
 					}
 					evidence, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{kind}})
-					if err != nil || len(evidence) < 1 {
-						t.Error("PATCH without durable preflight journal")
-					}
+					testkit.Check(t, !(err != nil || len(evidence) < 1), "PATCH without durable preflight journal")
 					var patch kubeResizePodPatch
 					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 						t.Error(err)
@@ -200,9 +194,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					if limit {
 						expectedCPU, expectedLimit = "100m", "384Mi"
 					}
-					if resources.Requests["cpu"] != expectedCPU || resources.Requests["memory"] != expectedMemory || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != expectedLimit || patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion {
-						t.Error("unsafe resize payload", patch)
-					}
+					testkit.Check(t, !(resources.Requests["cpu"] != expectedCPU || resources.Requests["memory"] != expectedMemory || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != expectedLimit || patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion), "unsafe resize payload", patch)
 					pod.Spec.Containers[0].Resources = resources
 					pod.Metadata.ResourceVersion += "1"
 					pod.Metadata.Generation++
@@ -252,8 +244,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 					svc.Config.AppMemoryLimitResizeEnabled = false
 				}
 				if scenario == "deadline-compensation" {
-					journal, _, err := svc.loadAppRequestResizeJournal(op)
-					mustNoErr(t, err)
+					journal, _ := testkit.Must2(svc.loadAppRequestResizeJournal(op))(t)
 					journal.CreatedAt = time.Now().Add(-time.Hour)
 					mustNoErr(t, svc.recordAppRequestResizeEvidence(op, app, appCPUResizePreflight, "expired preflight", journal))
 					if limit {
@@ -275,14 +266,10 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				testkit.Require(t, errors.Is(err, errAppRequestResizeUnsettled), "compensation finalized before actual resource verification", err)
 				err = svc.executeAppRequestResize(context.Background(), op, app)
 				testkit.Require(t, !(!errors.Is(err, errAppRequestResizeAborted) || patches != 2), "interrupted resize not safely compensated", patches, err)
-				if _, err := s.FailManagedOperationGuarded(op, err.Error()); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, err.Error())))
 				actual, _ := s.GetApp(app.ID)
 				testkit.Require(t, !(actual.Spec.Resources.CPUMilliCores != 100 || !reflect.DeepEqual(actual.Status, app.Status)), "compensation changed serving configuration/status")
-				if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &actual.Spec}); err != nil {
-					t.Fatal("compensated resize blocked configuration recovery", err)
-				}
+				testkit.NoErr(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &actual.Spec})), "compensated resize blocked configuration recovery")
 				return
 			}
 			mustNoErr(t, err)
@@ -369,23 +356,15 @@ func TestAppCPUResizeLegacyPodsRequireVerifiedDeploymentOwnership(t *testing.T) 
 			selected, err := listAppRequestResizePods(t.Context(), client, app, workload)
 			switch scenario {
 			case "mixed-revisions":
-				if err != nil || len(selected) != 2 || selected[0].Metadata.Name != "legacy-a" || selected[1].Metadata.Name != "modern-z" {
-					t.Fatalf("serving cohort was not isolated: pods=%+v err=%v", selected, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(selected) != 2 || selected[0].Metadata.Name != "legacy-a" || selected[1].Metadata.Name != "modern-z"), "serving cohort was not isolated: pods=%+v err=%v", selected, err)
 				for _, pod := range selected {
 					mustNoErr(t, verifyAppRequestResizeOwner(t.Context(), client, app, pod, workload, "deployment-one"))
 				}
-				if err := verifyAppRequestResizeOwner(t.Context(), client, app, candidate, workload, "deployment-one"); err == nil {
-					t.Fatal("unlabeled candidate passed serving ownership verification")
-				}
+				testkit.WantErr(t, verifyAppRequestResizeOwner(t.Context(), client, app, candidate, workload, "deployment-one"), "unlabeled candidate passed serving ownership verification")
 			case "replaced-deployment":
-				if err != nil || len(selected) != 0 {
-					t.Fatalf("previous Deployment UID accepted: pods=%+v err=%v", selected, err)
-				}
+				testkit.Requiref(t, !(err != nil || len(selected) != 0), "previous Deployment UID accepted: pods=%+v err=%v", selected, err)
 			default:
-				if err == nil {
-					t.Fatal("unverified ownership accepted", scenario)
-				}
+				testkit.Require(t, err != nil, "unverified ownership accepted", scenario)
 			}
 		})
 	}

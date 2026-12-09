@@ -76,9 +76,7 @@ func TestReleaseHoldCannotHideMissingBaselineOrForeignIdentity(t *testing.T) {
 			}
 			encoded, _ := json.Marshal(raw)
 			nodes[0].Annotations["fugue.io/edge-release-hold"] = string(encoded)
-			if _, err := FromNodes(nodes, "edge-pool-a", 2); err == nil {
-				t.Fatal("invalid hold reduced the required release cohort")
-			}
+			testkit.WantErr(t, testkit.Err(FromNodes(nodes, "edge-pool-a", 2)), "invalid hold reduced the required release cohort")
 		})
 	}
 }

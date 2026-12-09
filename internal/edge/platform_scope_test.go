@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -25,28 +26,20 @@ func TestWorkerExplicitCellScopeChecksCompiledRoutesAndForeignArtifacts(t *testi
 	a.ID, a.ScopeKey, a.Status, a.GenerationSequence = "routes", scope, model.PlatformArtifactStatusValidated, 1
 	a.ContentHash, err = platformconfig.Digest(a.Content)
 	mustNoErr(t, err)
-	a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("scope-fixture-key", "key", "", "", nil))
-	mustNoErr(t, err)
+	a = testkit.Must(platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("scope-fixture-key", "key", "", "", nil)))(t)
 	assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", ReleaseSetID: "parent", ArtifactReleaseID: "release", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: scope, ExpectedGeneration: a.Generation, ContentHash: a.ContentHash, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}
 	release := model.PlatformArtifactRelease{ID: "release", ArtifactID: "parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: scope, Generation: a.Metadata["release_set_generation"], ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}
 	s := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "cell-a", PlatformScopeKey: scope, BundleSigningKey: "scope-fixture-key", BundleSigningKeyID: "key"}, nil)
-	if _, err := s.verifyPlatformRouteCandidate(a, assignment, release); err != nil {
-		t.Fatal("complete signed cell routes rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.verifyPlatformRouteCandidate(a, assignment, release)), "complete signed cell routes rejected")
 	for _, other := range []string{"global", "authority-cell:cell-b"} {
 		s.Config.PlatformScopeKey = other
-		if _, err := s.verifyPlatformRouteCandidate(a, assignment, release); err == nil {
-			t.Fatal("foreign scope artifact accepted")
-		}
+		testkit.WantErr(t, testkit.Err(s.verifyPlatformRouteCandidate(a, assignment, release)), "foreign scope artifact accepted")
 	}
 	s.Config.PlatformScopeKey = scope
 	routes := a.Content["routes"].([]any)
 	routes[0].(map[string]any)["service_port"] = 65536
 	a.ContentHash, _ = platformconfig.Digest(a.Content)
-	a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("scope-fixture-key", "key", "", "", nil))
-	mustNoErr(t, err)
+	a = testkit.Must(platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("scope-fixture-key", "key", "", "", nil)))(t)
 	assignment.ContentHash = a.ContentHash
-	if _, err := s.verifyPlatformRouteCandidate(a, assignment, release); err == nil {
-		t.Fatal("scope support bypassed route validation")
-	}
+	testkit.WantErr(t, testkit.Err(s.verifyPlatformRouteCandidate(a, assignment, release)), "scope support bypassed route validation")
 }

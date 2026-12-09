@@ -39,8 +39,7 @@ func TestFlattenCompileUsesOnlyFixedFacts(t *testing.T) {
 	b, err := Compile(r)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content)), "wall clock changed compilation", err)
 	r.RuntimeSnapshot.DNSFlatten[0].A = []string{"93.184.216.35"}
-	b, err = Compile(r)
-	mustNoErr(t, err)
+	b = testkit.Must(Compile(r))(t)
 	testkit.Require(t, !(a.Lineage.IntentDigest != b.Lineage.IntentDigest || a.Lineage.PolicyDigest != b.Lineage.PolicyDigest || a.Lineage.InputSnapshotDigest == b.Lineage.InputSnapshotDigest || reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content)), "facts and intent were not separated")
 }
 
@@ -73,9 +72,7 @@ func TestFlattenRejectsUnboundStaleOrUnsafeInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := flattenCompileFixture()
 			mutate(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("invalid facts accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "invalid facts accepted")
 		})
 	}
 }
@@ -138,11 +135,8 @@ func TestFlattenPolicyControlsFallbackFamiliesAndTTL(t *testing.T) {
 func TestFlattenApexCanCoexistWithMXAndTXT(t *testing.T) {
 	r := flattenCompileFixture()
 	r.Intent.DNS = append(r.Intent.DNS, DNSIntent{Hostname: "alias.example", Type: "MX", Values: []string{"10 mail.example."}, TTL: 60}, DNSIntent{Hostname: "alias.example", Type: "TXT", Values: []string{"verification"}, TTL: 60})
-	result, err := Compile(r)
-	mustNoErr(t, err)
+	result := testkit.Must(Compile(r))(t)
 	testkit.Require(t, len(flattenedRecords(t, result)) == 4, "flatten lost non-address apex RRsets")
 	r.Intent.DNS = append(r.Intent.DNS, DNSIntent{Hostname: "alias.example", Type: "A", Values: []string{"93.184.216.35"}, TTL: 60})
-	if _, err := Compile(r); err == nil {
-		t.Fatal("flatten result overwrote an existing A RRset")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(r)), "flatten result overwrote an existing A RRset")
 }

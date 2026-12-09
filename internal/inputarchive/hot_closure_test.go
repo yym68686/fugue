@@ -123,10 +123,7 @@ func TestHotClosureMissingScopedGenerationCannotBecomeAnInputOrDisappear(t *test
 func TestHotClosureCyclesTerminateAndBudgetsRefuseTruncatedProof(t *testing.T) {
 	a := HotReference{Kind: "artifact", ID: "a"}
 	b := HotReference{Kind: "release", ID: "b"}
-	nodes := map[string]HotNode{
-		hotReferenceKey(a): {Identity: a, References: []HotReference{b}},
-		hotReferenceKey(b): {Identity: b, References: []HotReference{a}},
-	}
+	nodes := map[string]HotNode{hotReferenceKey(a): {Identity: a, References: []HotReference{b}}, hotReferenceKey(b): {Identity: b, References: []HotReference{a}}}
 	roots := []HotRoot{{"lane", "a", a}}
 	if got, err := PlanHotClosure(t.Context(), roots, hotFixtureBudget(), hotFixtureResolver(nodes, map[string]int{})); err != nil || !got.MetadataComplete || len(got.Nodes) != 2 {
 		t.Fatal("release/artifact back reference did not terminate", got, err)
@@ -161,16 +158,12 @@ func TestHotClosureRejectsAmbiguousIdentitiesAndResolverSubstitution(t *testing.
 	a := HotReference{Kind: "artifact", ID: "a"}
 	root := HotRoot{"lane", "a", a}
 	for _, selected := range [][]HotRoot{{root, root}, {{"lane", "a", HotReference{Kind: "generation", ID: "a"}}}} {
-		if _, err := PlanHotClosure(t.Context(), selected, hotFixtureBudget(), hotFixtureResolver(nil, map[string]int{})); err == nil {
-			t.Fatal("duplicate root or unscoped generation accepted")
-		}
+		testkit.WantErr(t, testkit.Err(PlanHotClosure(t.Context(), selected, hotFixtureBudget(), hotFixtureResolver(nil, map[string]int{}))), "duplicate root or unscoped generation accepted")
 	}
 	resolve := func(context.Context, HotReference) (HotNode, error) {
 		return HotNode{Identity: HotReference{Kind: "artifact", ID: "different"}}, nil
 	}
-	if _, err := PlanHotClosure(t.Context(), []HotRoot{root}, hotFixtureBudget(), resolve); err == nil {
-		t.Fatal("resolver replaced the requested ledger identity")
-	}
+	testkit.WantErr(t, testkit.Err(PlanHotClosure(t.Context(), []HotRoot{root}, hotFixtureBudget(), resolve)), "resolver replaced the requested ledger identity")
 }
 
 func TestHotClosureCancellationInsideTheLastResolverCannotReturnProof(t *testing.T) {

@@ -27,8 +27,7 @@ func TestImageInventoryCannotClaimAnActiveProbe(t *testing.T) {
 	}))
 	defer srv.Close()
 	var out, stderr bytes.Buffer
-	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "image", "verify", "img_test"}, &out, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "image", "verify", "img_test"}, &out, &stderr))
 	var result imageVerification
 	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	testkit.Require(t, !(result.Verified || !result.InventoryReady || result.EvidenceKind != "inventory"), result)
@@ -73,8 +72,7 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 	defer srv.Close()
 	for _, args := range [][]string{{"image", "pin", "img_test"}, {"image", "replicate", "img_test", "--node", "worker-test"}} {
 		var out, stderr bytes.Buffer
-		err := runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr)
-		mustNoErr(t, err)
+		testkit.NoErr(t, runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr))
 	}
 	testkit.Require(t, calls == 2, calls)
 }
@@ -107,8 +105,7 @@ func TestActiveImageProbeRequiresRealTaskAndFreshMatchingNode(t *testing.T) {
 	}))
 	defer server.Close()
 	var out, stderr bytes.Buffer
-	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "image", "verify", "img_probe", "--probe", "--node", "node-test"}, &out, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "image", "verify", "img_probe", "--probe", "--node", "node-test"}, &out, &stderr))
 	var result imageVerification
 	testkit.Require(t, !(json.Unmarshal(out.Bytes(), &result) != nil || !result.Verified || posts != 1), out.String(), posts)
 }

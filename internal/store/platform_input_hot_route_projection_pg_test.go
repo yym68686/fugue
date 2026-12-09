@@ -19,12 +19,9 @@ const hotRouteTestTextSource = ` CROSS JOIN LATERAL (SELECT content_json::text A
 
 func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
-	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}))(t)
 	defer tx.Rollback()
-	if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'`)))
 	boundary := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 1024), new(big.Int).Lsh(big.NewInt(1), 970))
 	below := new(big.Int).Sub(new(big.Int).Set(boundary), big.NewInt(1)).String()
 	above := new(big.Int).Add(new(big.Int).Set(boundary), big.NewInt(1)).String()
@@ -43,10 +40,8 @@ func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 			base, _ := json.Marshal(source.Content)
 			content := string(base[:len(base)-1]) + `,"padding":"` + strings.Repeat("x", 80<<10) + `",` + fields + `}`
 			var full, projected []byte
-			if err := tx.QueryRow(`SELECT compiler_input_source_text,(`+compilerInputHotReadProjection+`)
- FROM (SELECT $1::text AS artifact_kind,$2::jsonb AS content_json) source`+hotRouteTestTextSource, source.ArtifactKind, content).Scan(&full, &projected); err != nil {
-				t.Fatal("bounded local JSONB projection", err)
-			}
+			testkit.NoErr(t, tx.QueryRow(`SELECT compiler_input_source_text,(`+compilerInputHotReadProjection+`)
+ FROM (SELECT $1::text AS artifact_kind,$2::jsonb AS content_json) source`+hotRouteTestTextSource, source.ArtifactKind, content).Scan(&full, &projected), "bounded local JSONB projection")
 			metadata, _ := json.Marshal(source.Metadata)
 			a := source
 			a.Content = nil
@@ -93,18 +88,14 @@ func TestHotRouteReadProjectionPostgresMeasuresTransport(t *testing.T) {
 			}
 			content, _ := json.Marshal(source.Content)
 			metadata, _ := json.Marshal(source.Metadata)
-			if _, err := db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
- VALUES($1,$2,'neutral-scope',$1,'validated',$3,$4,$5,now(),now())`, fmt.Sprintf("neutral-measurement-%t", objects), source.ArtifactKind, source.ContentHash, content, metadata); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
+ VALUES($1,$2,'neutral-scope',$1,'validated',$3,$4,$5,now(),now())`, fmt.Sprintf("neutral-measurement-%t", objects), source.ArtifactKind, source.ContentHash, content, metadata)))
 			source.Content = nil
 			var want inputarchive.HotNode
 			for _, projected := range []bool{false, true} {
 				tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 				mustNoErr(t, err)
-				if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'; SET LOCAL jit=off`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'; SET LOCAL jit=off`)))
 				field := `compiler_input_source_text`
 				if projected {
 					field = compilerInputHotReadProjection
@@ -132,14 +123,12 @@ func TestHotRouteReadProjectionPostgresDeepSourcesKeepOriginalDecoder(t *testing
 	db, _, _ := hotInventoryTestDatabase(t)
 	// Build JSONB directly so this also covers stored structures deeper than
 	// PostgreSQL's text-input parser or JSONPath recursion can safely consume.
-	if _, err := db.Exec(`CREATE FUNCTION pg_temp.neutral_deep_route(depth integer) RETURNS jsonb LANGUAGE plpgsql AS $$
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE FUNCTION pg_temp.neutral_deep_route(depth integer) RETURNS jsonb LANGUAGE plpgsql AS $$
  DECLARE value jsonb := '0'::jsonb;
  BEGIN
  FOR i IN 1..depth LOOP value := jsonb_build_array(value); END LOOP;
  RETURN jsonb_build_object('ignored',value,'padding',repeat('x',70000));
- END $$`); err != nil {
-		t.Fatal(err)
-	}
+ END $$`)))
 	for _, depth := range []int{63, 64, 65, 1500, 10001} {
 		var full, projected []byte
 		if err := db.QueryRow(`SELECT compiler_input_source_text,(`+compilerInputHotReadProjection+`)

@@ -40,14 +40,9 @@ func TestHotRouteLargePolicyPreservesFullObjectBehavior(t *testing.T) {
 	for _, source := range []model.PlatformArtifact{req.CellRoutePublications[0].Route, req.CellRoutePublications[0].TLS} {
 		// Legacy dependency extraction does not consume this policy. Its
 		// representation must not change the resulting retention references.
-		source.Content["policy"] = map[string]any{
-			"nested":  []any{nil, map[string]any{"value": "retained", "count": 3.0}},
-			"padding": strings.Repeat("x", 96<<10),
-		}
-		content, err := json.Marshal(source.Content)
-		mustNoErr(t, err)
-		metadata, err := json.Marshal(source.Metadata)
-		mustNoErr(t, err)
+		source.Content["policy"] = map[string]any{"nested": []any{nil, map[string]any{"value": "retained", "count": 3.0}}, "padding": strings.Repeat("x", 96<<10)}
+		content := testkit.Must(json.Marshal(source.Content))(t)
+		metadata := testkit.Must(json.Marshal(source.Metadata))(t)
 		source.Content = nil
 		assertHotRouteDecodeEquivalent(t, source, content, metadata, int64(len(content)))
 		for _, policy := range []string{`null`, `[]`, `42`, `{"nested":1e309}`, `{"n":1e-9999}`, `{"n":9007199254740993}`} {
@@ -76,10 +71,8 @@ func BenchmarkHotRouteDecodeLargePolicy(b *testing.B) {
 					"edge_group_id": "group-neutral", "excluded_edge_ids": []any{}}
 			}
 			content["policy"] = map[string]any{"route_constraints": rules}
-			raw, err := json.Marshal(content)
-			testkit.NoErr(b, err)
-			metadata, err := json.Marshal(source.Metadata)
-			testkit.NoErr(b, err)
+			raw := testkit.Must(json.Marshal(content))(b)
+			metadata := testkit.Must(json.Marshal(source.Metadata))(b)
 			source.Content = nil
 			assertHotRouteDecodeEquivalent(b, source, raw, metadata, int64(len(raw)))
 			// Retain the exact predecessor's large-object projection as a
@@ -109,9 +102,7 @@ func BenchmarkHotRouteDecodeLargePolicy(b *testing.B) {
 					b.SetBytes(int64(len(raw)))
 					b.ReportAllocs()
 					for i := 0; i < b.N; i++ {
-						if _, err := implementation.decode(source, raw, metadata, int64(len(raw))); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err(implementation.decode(source, raw, metadata, int64(len(raw)))))
 					}
 				})
 			}

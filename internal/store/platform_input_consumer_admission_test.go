@@ -44,8 +44,7 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 func consumerInputCounts(t *testing.T, s *Store) [4]int64 {
 	t.Helper()
 	var out [4]int64
-	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_expected_consumer_sets),(SELECT count(*) FROM fugue_platform_consumer_instances),(SELECT count(*) FROM fugue_platform_shadow_consumers),(SELECT count(*) FROM fugue_audit_events)`).Scan(&out[0], &out[1], &out[2], &out[3])
-	mustNoErr(t, err)
+	testkit.NoErr(t, s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_expected_consumer_sets),(SELECT count(*) FROM fugue_platform_consumer_instances),(SELECT count(*) FROM fugue_platform_shadow_consumers),(SELECT count(*) FROM fugue_audit_events)`).Scan(&out[0], &out[1], &out[2], &out[3]))
 	return out
 }
 
@@ -62,18 +61,13 @@ func TestConsumerInputPostgresColdRegistrationAndFreshAuditedHeartbeat(t *testin
 	r, err := restorePublicationInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
 	testkit.Require(t, !(err != nil || r.Usage.GetRequests != 2 || r.Usage.PutRequests != 0 || consumerInputCounts(t, s) != before), r, err)
 	objects.failGet = true
-	db, err := openPostgresDatabase(s.databaseURL)
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
-	if _, err := fresh.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatal("fresh registration without old chunks/GET", err)
-	}
+	testkit.NoErr(t, testkit.Err(fresh.CreatePlatformExpectedConsumerSet(set)), "fresh registration without old chunks/GET")
 	before = consumerInputCounts(t, fresh)
-	if _, err := db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`)))
 	audit := bundleauth.NewKeyring("neutral-audit", "neutral-audit", "", "", nil)
 	if _, err := fresh.AcceptTrustedPlatformConsumerHeartbeatWithAudit(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, audit); !errors.Is(err, ErrConflict) || consumerInputCounts(t, fresh) != before {
 		t.Fatal("cold heartbeat advanced cursor/audit", err)
@@ -81,9 +75,7 @@ func TestConsumerInputPostgresColdRegistrationAndFreshAuditedHeartbeat(t *testin
 	// Restore durable evidence by the real full-readback protocol, using only
 	// the independently restored local representation, with remote GET disabled.
 	for _, pin := range plan.Ticket.Inputs {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "consumer/reverify/" + pin.Digest[7:], Digest: pin.Digest, MaxRawBytes: 2048, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "consumer/reverify/" + pin.Digest[7:], Digest: pin.Digest, MaxRawBytes: 2048, Apply: true})))
 	}
 	// Existing wire binding permits these fields to be omitted; preparation
 	// resolves their exact namespace from the expectation in its RR snapshot.
@@ -112,9 +104,7 @@ func TestConsumerInputPostgresEveryReportedGenerationIsIndependent(t *testing.T)
 			s, _, pins := inputActivationFixture(t, 2)
 			release := lkgInputRelease(t, s, "activation-artifact-001")
 			set, claims, h := consumerInputEnvelope(t, s, release)
-			if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 			switch slot {
 			case "actual":
 				h.ActualGeneration = "activation-artifact-000"
@@ -126,9 +116,7 @@ func TestConsumerInputPostgresEveryReportedGenerationIsIndependent(t *testing.T)
 			h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			proof, _, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 			testkit.Require(t, !(err != nil || len(proof.inputs) != 2), "retained generation omitted", err)
-			if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[0].Key)))
 			before := consumerInputCounts(t, s)
 			if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); !errors.Is(err, ErrConflict) || consumerInputCounts(t, s) != before {
 				t.Fatal("cold retained generation admitted", err)
@@ -143,9 +131,7 @@ func TestConsumerInputPostgresRechecksBeforeBusinessAndAudit(t *testing.T) {
 			s, _, _ := inputActivationFixture(t, 1)
 			release := lkgInputRelease(t, s, "activation-artifact-000")
 			set, claims, h := consumerInputEnvelope(t, s, release)
-			if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 			proof, pins, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 			mustNoErr(t, err)
 			q := map[string]string{
@@ -156,9 +142,7 @@ func TestConsumerInputPostgresRechecksBeforeBusinessAndAudit(t *testing.T) {
 				"epoch":       `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`,
 			}[change]
 			if q != "" {
-				if _, err := s.db.Exec(q); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 			} else {
 				s.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 			}
@@ -177,9 +161,7 @@ func TestConsumerInputPostgresKeyRotationDuringAuditRollsBack(t *testing.T) {
 	s, _, _ := inputActivationFixture(t, 1)
 	release := lkgInputRelease(t, s, "activation-artifact-000")
 	set, claims, h := consumerInputEnvelope(t, s, release)
-	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 	proof, pins, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 	mustNoErr(t, err)
 	before := consumerInputCounts(t, s)

@@ -8,11 +8,9 @@ import (
 )
 
 func TestOperationCancellationReleaseSourceOwnership(t *testing.T) {
-	f, err := os.Open("../../deploy/releases/components.json")
-	mustNoErr(t, err)
+	f := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	defer f.Close()
-	registry, err := DecodeRegistry(f)
-	mustNoErr(t, err)
+	registry := testkit.Must(DecodeRegistry(f))(t)
 	var got []string
 	for _, component := range registry.Components {
 		for _, root := range component.SourceRoots {

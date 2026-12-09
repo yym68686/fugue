@@ -22,8 +22,7 @@ func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testin
 		CaddyListenAddr:      ":18443",
 		CaddyProxyListenAddr: "127.0.0.1:7833",
 	}, log.New(ioDiscard{}, "", 0))
-	configBody, _, err := service.buildCaddyConfig(testBundle("routegen_caddy_xff_clean"))
-	mustNoErr(t, err)
+	configBody, _ := testkit.Must2(service.buildCaddyConfig(testBundle("routegen_caddy_xff_clean")))(t)
 
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(configBody, &document))

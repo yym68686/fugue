@@ -14,32 +14,20 @@ import (
 
 func TestResourceSetRequiresOrderedUniqueIdentitiesAndPrimary(t *testing.T) {
 	valid := `{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"}}},{"apiVersion":"v1","kind":"Service","metadata":{"name":"fugue-api-tls","namespace":"fugue-system"}}],"kind":"ComponentResourceSet"}`
-	set, err := DecodeResourceSet(bytes.NewBufferString(valid))
-	mustNoErr(t, err)
-	if _, err := set.Primary(Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Replicas: 2, RolloutMode: "rolling"}); err != nil {
-		t.Fatal(err)
-	}
+	set := testkit.Must(DecodeResourceSet(bytes.NewBufferString(valid)))(t)
+	testkit.NoErr(t, testkit.Err(set.Primary(Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Replicas: 2, RolloutMode: "rolling"})))
 	reversed := `{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"v1","kind":"Service","metadata":{"name":"fugue-api-tls","namespace":"fugue-system"}},{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"}}}],"kind":"ComponentResourceSet"}`
-	if _, err := DecodeResourceSet(bytes.NewBufferString(reversed)); err == nil {
-		t.Fatal("out-of-order resource set was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeResourceSet(bytes.NewBufferString(reversed))), "out-of-order resource set was accepted")
 }
 
 func TestPredecessorPrimaryValidatesHistoricalStrategyIndependently(t *testing.T) {
 	const manifest = `{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"dns-standby","namespace":"test"},"spec":{"updateStrategy":{"type":"OnDelete"}}}],"kind":"ComponentResourceSet"}`
-	set, err := DecodeResourceSet(strings.NewReader(manifest))
-	mustNoErr(t, err)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(manifest)))(t)
 	workload := Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "test", Name: "dns-standby", RolloutMode: "rolling"}
-	if _, err := set.Primary(workload); err == nil {
-		t.Fatal("forward validation accepted the wrong rollout strategy")
-	}
-	if _, err := set.PredecessorPrimary(workload); err != nil {
-		t.Fatalf("historical strategy rejected: %v", err)
-	}
+	testkit.WantErr(t, testkit.Err(set.Primary(workload)), "forward validation accepted the wrong rollout strategy")
+	testkit.NoErr(t, testkit.Err(set.PredecessorPrimary(workload)), "historical strategy rejected")
 	set.Items[0]["spec"].(map[string]any)["updateStrategy"].(map[string]any)["type"] = "Unknown"
-	if _, err := set.PredecessorPrimary(workload); err == nil {
-		t.Fatal("unsupported historical strategy accepted")
-	}
+	testkit.WantErr(t, testkit.Err(set.PredecessorPrimary(workload)), "unsupported historical strategy accepted")
 }
 
 func TestResourceDesiredSubsetAllowsServerDefaultsButRejectsDesiredDrift(t *testing.T) {
@@ -118,8 +106,7 @@ func TestServiceDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testin
 	var service corev1.Service
 	const declaration = `{"apiVersion":"v1","kind":"Service","spec":{"publishNotReadyAddresses":false,"ports":[{"name":"dns-udp","protocol":"UDP","port":5353,"targetPort":5353},{"name":"dns-tcp","protocol":"TCP","port":5353,"targetPort":5353}],"selector":{"app":"resolver"},"type":"ClusterIP"}}`
 	mustNoErr(t, json.Unmarshal([]byte(declaration), &service))
-	encoded, err := json.Marshal(service)
-	mustNoErr(t, err)
+	encoded := testkit.Must(json.Marshal(service))(t)
 	decode := func(raw []byte) map[string]any {
 		t.Helper()
 		decoder := json.NewDecoder(bytes.NewReader(raw))
@@ -166,17 +153,14 @@ func TestServiceDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testin
 	}
 	// A normalized default must not mask another field's genuine drift.
 	live["spec"].(map[string]any)["selector"].(map[string]any)["app"] = "foreign"
-	if mismatch := ResourceDesiredMismatch(desired, live); mismatch != "spec.selector.app" {
-		t.Fatalf("wrong drift diagnostic after default normalization: %s", mismatch)
-	}
+	testkit.Equal(t, ResourceDesiredMismatch(desired, live), "spec.selector.app", "wrong drift diagnostic after default normalization")
 }
 
 func TestVolumeMountDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *testing.T) {
 	const declaration = `{"apiVersion":"apps/v1","kind":"Deployment","spec":{"template":{"spec":{"containers":[{"name":"renew","volumeMounts":[{"name":"bundle","mountPath":"/bundle","readOnly":false},{"name":"trust","mountPath":"/trust","readOnly":true}]}]}}}}`
 	var deployment appsv1.Deployment
 	mustNoErr(t, json.Unmarshal([]byte(declaration), &deployment))
-	encoded, err := json.Marshal(deployment)
-	mustNoErr(t, err)
+	encoded := testkit.Must(json.Marshal(deployment))(t)
 	want, got := decodeTestObject(t, []byte(declaration)), decodeTestObject(t, encoded)
 	mounts := func(obj map[string]any) []any {
 		return obj["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["volumeMounts"].([]any)
@@ -185,9 +169,7 @@ func TestVolumeMountDefaultConvergenceUsesKubernetesEncodingAndExactSchema(t *te
 		t.Fatal("Kubernetes encoding no longer omits false; revisit compatibility")
 	}
 	mounts(got)[0], mounts(got)[1] = mounts(got)[1], mounts(got)[0]
-	if mismatch := ResourceDesiredMismatch(want, got); mismatch != "" {
-		t.Fatalf("writable mount default is treated as drift: %s", mismatch)
-	}
+	testkit.Equal(t, ResourceDesiredMismatch(want, got), "", "writable mount default is treated as drift")
 	for name, modify := range map[string]func(map[string]any, map[string]any){
 		"read-only mount lost": func(_, live map[string]any) { delete(mounts(live)[0].(map[string]any), "readOnly") },
 		"not writable":         func(_, live map[string]any) { mounts(live)[1].(map[string]any)["readOnly"] = true },
@@ -219,17 +201,9 @@ func decodeTestObject(t *testing.T, raw []byte) map[string]any {
 }
 
 func TestResourceDesiredMismatchSharesComparisonWithoutLeakingValues(t *testing.T) {
-	desired := map[string]any{"spec": map[string]any{"ports": []any{
-		map[string]any{"name": "dns-udp", "protocol": "UDP"},
-		map[string]any{"name": "dns-tcp", "protocol": "TCP"},
-	}}}
-	live := map[string]any{"spec": map[string]any{"ports": []any{
-		map[string]any{"name": "dns-tcp", "protocol": "SCTP"},
-		map[string]any{"name": "dns-udp", "protocol": "UDP"},
-	}}}
-	if got := ResourceDesiredMismatch(desired, live); got != "spec.ports[1].protocol" {
-		t.Fatalf("keyed port diagnostic = %q", got)
-	}
+	desired := map[string]any{"spec": map[string]any{"ports": []any{map[string]any{"name": "dns-udp", "protocol": "UDP"}, map[string]any{"name": "dns-tcp", "protocol": "TCP"}}}}
+	live := map[string]any{"spec": map[string]any{"ports": []any{map[string]any{"name": "dns-tcp", "protocol": "SCTP"}, map[string]any{"name": "dns-udp", "protocol": "UDP"}}}}
+	testkit.Equal(t, ResourceDesiredMismatch(desired, live), "spec.ports[1].protocol", "keyed port diagnostic")
 	live["spec"].(map[string]any)["ports"].([]any)[0].(map[string]any)["name"] = "dns-udp"
 	if got := ResourceDesiredMismatch(desired, live); got != "spec.ports.duplicateKey" || ResourceDesiredSubset(desired, live) {
 		t.Fatalf("duplicated map-list diagnostic = %q", got)
@@ -246,25 +220,19 @@ func TestResourceDesiredMismatchSharesComparisonWithoutLeakingValues(t *testing.
 func TestBindManifestCASBindsPresentResourcesAndAllowsDeclaredCreate(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"template":{"metadata":{},"spec":{"containers":[]}}}},{"apiVersion":"v1","kind":"Service","metadata":{"name":"fugue-api-tls","namespace":"fugue-system"}}],"kind":"ComponentResourceSet"}`)
 	observation := stableObservation("api-uid", "50", "ghcr.io/example/fugue-api@"+testDigest, testSHA1)
-	observation.Resources = append(observation.Resources, ResourceObservation{
-		Identity: ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls"},
-	})
-	bound, err := BindManifestCAS(manifest, observation)
-	mustNoErr(t, err)
+	observation.Resources = append(observation.Resources, ResourceObservation{Identity: ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls"}})
+	bound := testkit.Must(BindManifestCAS(manifest, observation))(t)
 	testkit.Requiref(t, !(bytes.Count(bound, []byte(`"uid":"api-uid"`)) != 1 || bytes.Contains(bound, []byte(`"uid":""`))), "resource-set CAS did not preserve create semantics: %s", bound)
 }
 
 func TestRetainOnRollbackIsRestrictedToPVC(t *testing.T) {
 	unsafe := `{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"v1","kind":"Service","metadata":{"annotations":{"fugue.pro/release-retain-on-rollback":"true"},"name":"fugue-api-tls","namespace":"fugue-system"}}],"kind":"ComponentResourceSet"}`
-	if _, err := DecodeResourceSet(bytes.NewBufferString(unsafe)); err == nil {
-		t.Fatal("non-PVC retained resource was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeResourceSet(bytes.NewBufferString(unsafe))), "non-PVC retained resource was accepted")
 }
 
 func TestPredecessorConvergenceManifestOnlyDropsReleaseOwnershipMetadata(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"fugue.pro/artifact-receipt-digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stable.example/key":"keep"},"labels":{"app.kubernetes.io/managed-by":"new-owner","stable.example/key":"keep"},"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"template":{"metadata":{"annotations":{"fugue.pro/oci-revision":"1111111111111111111111111111111111111111","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/source-commit":"1111111111111111111111111111111111111111"}},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
-	witness, err := PredecessorConvergenceManifest(manifest)
-	mustNoErr(t, err)
+	witness := testkit.Must(PredecessorConvergenceManifest(manifest))(t)
 	for _, removed := range [][]byte{
 		[]byte(`app.kubernetes.io/managed-by`),
 		[]byte(`fugue.pro/artifact-receipt-digest`),
@@ -287,12 +255,9 @@ func TestPredecessorConvergenceManifestOnlyDropsReleaseOwnershipMetadata(t *test
 func TestRuntimeResourcesRollbackWitnessDropsOnlyBoundContainerResources(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-de","namespace":"fugue-system"},"spec":{"template":{"metadata":{"annotations":{"stable":"keep"}},"spec":{"containers":[{"command":["keep"],"image":"ghcr.io/example/edge@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"edge-control","resources":{"limits":{"memory":"1Gi"}}},{"image":"ghcr.io/example/sidecar@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"sidecar","resources":{"limits":{"memory":"64Mi"}}}]}}}}],"kind":"ComponentResourceSet"}`)
 	target := RuntimeResourceTarget{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "edge-control", ContainerType: "container"}
-	witness, err := RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{target})
-	mustNoErr(t, err)
+	witness := testkit.Must(RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{target}))(t)
 	testkit.Requiref(t, !(bytes.Contains(witness, []byte(`"memory":"1Gi"`)) || !bytes.Contains(witness, []byte(`"memory":"64Mi"`)) || !bytes.Contains(witness, []byte(`"command":["keep"]`))), "runtime rollback witness changed more than the bound resources object: %s", witness)
-	if _, err := RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "missing", ContainerType: "container"}}); err == nil {
-		t.Fatal("missing runtime resource container was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(RuntimeResourcesRollbackWitness(manifest, []RuntimeResourceTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "edge-control-de", Container: "missing", ContainerType: "container"}})), "missing runtime resource container was accepted")
 }
 
 func TestBootstrapPredecessorAllowsOnlyAbsentForwardInitContainer(t *testing.T) {
@@ -301,15 +266,12 @@ func TestBootstrapPredecessorAllowsOnlyAbsentForwardInitContainer(t *testing.T) 
 		{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge", ContainerType: "container"},
 		{APIVersion: "apps/v1", Kind: "DaemonSet", Namespace: "fugue-system", Name: "edge-worker-a", Container: "edge-workload-identity", ContainerType: "init-container"},
 	}}
-	witness, err := BootstrapPredecessorConvergenceManifest(manifest, release)
-	mustNoErr(t, err)
+	witness := testkit.Must(BootstrapPredecessorConvergenceManifest(manifest, release))(t)
 	testkit.Require(t, !bytes.Contains(witness, []byte("ghcr.io/example/fugue-edge")), "bootstrap convergence witness retained primary image identity")
 	testkit.Require(t, !bytes.Contains(witness, []byte("docker.io/library/caddy")), "bootstrap convergence witness retained sidecar image identity")
 	testkit.Requiref(t, !(bytes.Contains(witness, []byte("fugue.pro/source-commit")) || !bytes.Contains(witness, []byte("stable.example/key"))), "bootstrap convergence witness did not isolate renderer source identity: %s", witness)
 	invalid := bytes.Replace(manifest, []byte(`"containers":[`), []byte(`"containers":"invalid","ignored":[`), 1)
-	if _, err := BootstrapPredecessorConvergenceManifest(invalid, release); err == nil {
-		t.Fatal("invalid primary container list was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BootstrapPredecessorConvergenceManifest(invalid, release)), "invalid primary container list was accepted")
 }
 
 func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *testing.T) {
@@ -317,8 +279,7 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 		Workload: Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "telemetry", Container: "telemetry-agent", FieldManager: "fugue-telemetry-declarative"},
 	}
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"fugue.pro/artifact-receipt-digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stable.example/key":"keep"},"labels":{"app.kubernetes.io/managed-by":"fugue-telemetry-declarative"},"name":"telemetry","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{"annotations":{"fugue.pro/artifact-image":"ghcr.io/example/telemetry@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","fugue.pro/artifact-receipt-digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","fugue.pro/oci-revision":"1111111111111111111111111111111111111111","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","fugue.pro/source-commit":"1111111111111111111111111111111111111111","stable.example/template-key":"keep"}},"spec":{"containers":[{"env":[{"name":"LIMIT","value":"16"}],"image":"ghcr.io/example/telemetry@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","name":"telemetry-agent"}]}}}}],"kind":"ComponentResourceSet"}`)
-	witnessRaw, err := RetryPredecessorConvergenceManifest(manifest, release)
-	mustNoErr(t, err)
+	witnessRaw := testkit.Must(RetryPredecessorConvergenceManifest(manifest, release))(t)
 	for _, removed := range []string{"fugue.pro/artifact-image", "fugue.pro/artifact-receipt-digest", "fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/oci-revision", "fugue.pro/source-commit", "ghcr.io/example/telemetry@"} {
 		testkit.Requiref(t, !bytes.Contains(witnessRaw, []byte(removed)), "rendered identity %q remains in retry witness: %s", removed, witnessRaw)
 	}
@@ -326,8 +287,7 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 		testkit.Requiref(t, bytes.Contains(witnessRaw, []byte(retained)), "operational field %q was dropped: %s", retained, witnessRaw)
 	}
 
-	witness, err := DecodeResourceSet(bytes.NewReader(witnessRaw))
-	mustNoErr(t, err)
+	witness := testkit.Must(DecodeResourceSet(bytes.NewReader(witnessRaw)))(t)
 	live := deepCopyMap(witness.Items[0])
 	container := live["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 	container["image"] = "ghcr.io/example/telemetry@sha256:" + strings.Repeat("9", 64)
@@ -375,15 +335,12 @@ func TestPredecessorConvergenceAcceptsLegacyTelemetryWithoutRendererAnnotations(
 			},
 		},
 	}
-	liveRaw, err := CanonicalJSON(live)
-	mustNoErr(t, err)
+	liveRaw := testkit.Must(CanonicalJSON(live))(t)
 	decoder := json.NewDecoder(bytes.NewReader(liveRaw))
 	decoder.UseNumber()
 	mustNoErr(t, decoder.Decode(&live))
-	witnessRaw, err := PredecessorConvergenceManifest(manifest)
-	mustNoErr(t, err)
-	witnessSet, err := DecodeResourceSet(bytes.NewReader(witnessRaw))
-	mustNoErr(t, err)
+	witnessRaw := testkit.Must(PredecessorConvergenceManifest(manifest))(t)
+	witnessSet := testkit.Must(DecodeResourceSet(bytes.NewReader(witnessRaw)))(t)
 	witness := witnessSet.Items[0]
 	testkit.Require(t, ResourceDesiredSubset(witness, live), "real legacy Telemetry LKG did not satisfy the normalized predecessor witness")
 	withRendererAnnotation := deepCopyMap(witness)
@@ -409,8 +366,7 @@ func TestPredecessorConvergenceAcceptsLegacyTelemetryWithoutRendererAnnotations(
 
 func TestReferencedRequiredSecretsReturnsNamesOnlyAndSkipsOptionalRefs(t *testing.T) {
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"DaemonSet","metadata":{"name":"edge-worker","namespace":"fugue-system"},"spec":{"selector":{"matchLabels":{"app":"edge"}},"template":{"metadata":{"labels":{"app":"edge"}},"spec":{"containers":[{"env":[{"name":"TOKEN","valueFrom":{"secretKeyRef":{"key":"token","name":"edge-api"}}},{"name":"OPTIONAL","valueFrom":{"secretKeyRef":{"key":"value","name":"optional-config","optional":true}}}],"envFrom":[{"secretRef":{"name":"edge-env"}}],"image":"ghcr.io/example/edge@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"edge"}],"imagePullSecrets":[{"name":"registry-auth"}],"volumes":[{"name":"reader","secret":{"secretName":"edge-reader"}}]}},"updateStrategy":{"type":"OnDelete"}}}],"kind":"ComponentResourceSet"}`)
-	names, err := ReferencedRequiredSecrets(manifest)
-	mustNoErr(t, err)
+	names := testkit.Must(ReferencedRequiredSecrets(manifest))(t)
 	want := []string{"edge-api", "edge-env", "edge-reader", "registry-auth"}
 	testkit.Requiref(t, reflect.DeepEqual(names, want), "required Secret names=%v want=%v", names, want)
 	testkit.Require(t, !bytes.Contains([]byte(strings.Join(names, "\n")), []byte("token")), "Secret key/value material escaped the name-only inventory")

@@ -10,24 +10,16 @@ import (
 )
 
 func TestRuntimeStartupSeedsAndBackfillsInOneTransaction(t *testing.T) {
-	db, err := sql.Open("pgx", testpostgres.Database(t, "runtime-startup"))
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", testpostgres.Database(t, "runtime-startup")))(t)
 	defer db.Close()
 	ctx := t.Context()
-	tx, err := db.BeginTx(ctx, nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_runtimes WHERE id = 'runtime_managed_shared'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_runtimes (id, name, type, status, created_at, updated_at)
-		VALUES ('legacy-runtime', 'runtime', $1, $2, NOW(), NOW())`, model.RuntimeTypeExternalOwned, model.RuntimeStatusActive); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_machines (id, name, connection_mode, status, runtime_id, last_seen_at, created_at, updated_at)
-		VALUES ('legacy-machine', 'machine', 'agent', 'active', 'legacy-runtime', NOW(), NOW(), NOW())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `DELETE FROM fugue_runtimes WHERE id = 'runtime_managed_shared'`)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_runtimes (id, name, type, status, created_at, updated_at)
+		VALUES ('legacy-runtime', 'runtime', $1, $2, NOW(), NOW())`, model.RuntimeTypeExternalOwned, model.RuntimeStatusActive)))
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_machines (id, name, connection_mode, status, runtime_id, last_seen_at, created_at, updated_at)
+		VALUES ('legacy-machine', 'machine', 'agent', 'active', 'legacy-runtime', NOW(), NOW(), NOW())`)))
 	testkit.NoErr(t, EnsureManagedShared(ctx, tx))
 	testkit.NoErr(t, BackfillMetadata(ctx, tx))
 	var name, mode, labels string

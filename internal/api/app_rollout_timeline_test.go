@@ -30,12 +30,7 @@ func TestRolloutTimelineDrainSummaryCombinesLogsAndKubernetesEvents(t *testing.T
 			},
 		},
 		[]map[string]any{
-			{
-				"timestamp":     "2026-07-05T00:00:01Z",
-				"reason":        "Killing",
-				"involved_kind": "Pod",
-				"involved_name": "app-demo-abc",
-			},
+			{"timestamp": "2026-07-05T00:00:01Z", "reason": "Killing", "involved_kind": "Pod", "involved_name": "app-demo-abc"},
 			{
 				"timestamp":     "2026-07-05T00:00:06Z",
 				"reason":        "SuccessfulDelete",
@@ -77,11 +72,7 @@ func TestRolloutTimelineRequiresDirectAbsenceEvidence(t *testing.T) {
 		exists bool
 		err    error
 		want   bool
-	}{
-		{"still terminating", true, nil, false},
-		{"not found", false, nil, true},
-		{"read failed", false, errors.New("denied"), false},
-	} {
+	}{{"still terminating", true, nil, false}, {"not found", false, nil, true}, {"read failed", false, errors.New("denied"), false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			record := map[string]any{"pod": "old-pod", "old_pod_termination_started_at": "2026-07-05T00:00:01Z"}
 			confirmRolloutTimelinePodAbsence(context.Background(), podPresenceFunc(func(_ context.Context, ns, name string) (bool, error) {

@@ -14,10 +14,7 @@ func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		compare func(model.AppSpec) model.AppSpec
-	}{
-		{"config files", comparableConfigFileUpdateSpec},
-		{"zero downtime restart", comparableZeroDowntimeRestartSpec},
-	} {
+	}{{"config files", comparableConfigFileUpdateSpec}, {"zero downtime restart", comparableZeroDowntimeRestartSpec}} {
 		t.Run(tc.name, func(t *testing.T) {
 			app := managedAppLiveGuardTestApp(nil)
 			model.ApplyAppSpecDefaults(&app.Spec)
@@ -78,16 +75,12 @@ func TestManagedAppLiveGuardPreservesConfigFileUpdate(t *testing.T) {
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), managed.Spec.Scheduling)
 	testkit.Require(t, found, "expected serving deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1,
-		CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey],
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]}
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
+	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired,
 		model.OperationTypeDeploy, managed.Spec.Scheduling,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineConfigUpdate, "unexpected rollout intent %q", prepared.Spec.RolloutIntent)
 	testkit.Require(t, !(prepared.Spec.Files[0].Content != "mode=candidate\n" || current.Spec.Files[0].Content != "mode=stable\n"), "live preflight must preserve both serving and requested file contents")
 }

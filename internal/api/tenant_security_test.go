@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"net/http"
 	"testing"
 )
@@ -21,15 +22,12 @@ func TestTenantSecurityBoundaries(t *testing.T) {
 	} {
 		mustJSONRequest(t, server, tc.method, tc.path, key, tc.body, http.StatusForbidden)
 	}
-	_, nodeSecret, err := state.CreateNodeKey(app.TenantID, "tenant node")
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(state.CreateNodeKey(app.TenantID, "tenant node"))(t)
 	mustNoErr(t, state.SetTenantAccessHold(context.Background(), app.TenantID, true))
 	if res := performJSONRequest(t, server, "GET", "/v1/apps/"+app.ID, key, nil); res.Code != http.StatusUnauthorized {
 		t.Fatalf("held credential returned %d", res.Code)
 	}
-	if _, err := state.AuthenticateNodeKey(nodeSecret); err == nil {
-		t.Fatal("held node key accepted")
-	}
+	testkit.WantErr(t, testkit.Err(state.AuthenticateNodeKey(nodeSecret)), "held node key accepted")
 	if _, _, _, err := state.BootstrapNode(nodeSecret, "worker", "", nil, "", ""); err == nil {
 		t.Fatal("held tenant node registration accepted")
 	}

@@ -51,8 +51,7 @@ func TestDNSOutputValidationObservation(t *testing.T) {
 		{platformproducer.DNSOutputHandoffComparison, none}, {platformproducer.DNSOutputCacheStore, none},
 	}))
 	testkit.NoErr(t, check(child, []event{policy, fingerprint, {platformproducer.DNSOutputCacheLookup, platformproducer.DNSOutputCacheHit}}))
-	raw, err := json.Marshal(child)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(child))(t)
 	var changed model.PlatformArtifact
 	testkit.NoErr(t, json.Unmarshal(raw, &changed))
 	changed.Content["generation"] = "unexpected-generation" // Keep the original claimed hash.
@@ -69,8 +68,7 @@ func TestDNSOutputValidationObservation(t *testing.T) {
 
 func TestDNSOutputValidationReuseReadsActualInputs(t *testing.T) {
 	p, request, source := dnsProducerFixture(t)
-	projected, err := platformproducer.ComposeDNSProjection(p, *request.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-	testkit.NoErr(t, err)
+	projected := testkit.Must(platformproducer.ComposeDNSProjection(p, *request.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot))(t)
 	child := celldns.Compile(t, projected).DNSArtifact
 	if _, ok := platformconfig.DNSConfigurationValidationFingerprint(child); !ok {
 		t.Fatal("fixture does not exercise large-content reuse")
@@ -112,15 +110,12 @@ func TestDNSOutputValidationReuseReadsActualInputs(t *testing.T) {
 	}
 	after, _ := json.Marshal(child)
 	testkit.Require(t, string(after) == string(baseline), "validation mutated caller's artifact")
-	if err := platformproducer.ValidateDNSProducerOutput(p, child); err != nil {
-		t.Fatal("invalid reads poisoned original validation", err)
-	}
+	testkit.NoErr(t, platformproducer.ValidateDNSProducerOutput(p, child), "invalid reads poisoned original validation")
 }
 
 func BenchmarkDNSProducerOutputValidatedReuse(b *testing.B) {
 	p, request, source := dnsProducerFixture(b)
-	projected, err := platformproducer.ComposeDNSProjection(p, *request.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-	testkit.NoErr(b, err)
+	projected := testkit.Must(platformproducer.ComposeDNSProjection(p, *request.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot))(b)
 	child := celldns.Compile(b, projected).DNSArtifact
 	testkit.NoErr(b, platformproducer.ValidateDNSProducerOutput(p, child))
 	b.ReportAllocs()

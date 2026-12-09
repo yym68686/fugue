@@ -139,9 +139,7 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 			break
 		}
 	}
-	if !foundStall {
-		t.Fatalf("expected evidence to mention public headers_only_stall, got %+v", result.Evidence)
-	}
+	testkit.Requiref(t, foundStall, "expected evidence to mention public headers_only_stall, got %+v", result.Evidence)
 
 	publicMu.Lock()
 	defer publicMu.Unlock()

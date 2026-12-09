@@ -37,10 +37,7 @@ func (s *placementStore) ListRuntimes(tenant string, admin bool) ([]model.Runtim
 func TestRuntimeForNodeEnsuresOnlyTheObservedLocationAndUsesMostSpecificSelector(t *testing.T) {
 	t.Parallel()
 	state := &placementStore{t: t, ensureErr: errors.New("ensure unavailable")}
-	labels := map[string]string{
-		runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}
+	labels := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us"}
 	var ensureErr error
 	id, err := RuntimeForNode(state, "node-us", labels, func(err error) { ensureErr = err })
 	testkit.Requiref(t, !(err != nil || id != "location-us" || !errors.Is(ensureErr, state.ensureErr)), "runtime=%q list error=%v ensure error=%v", id, err, ensureErr)

@@ -92,28 +92,18 @@ func setupDisableAppTestServer(t *testing.T) (*Server, string, model.App) {
 	tenant := mustCreateTenant(t, stateStore, "Disable Test Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
 	zero := 0
-	op, err := stateStore.CreateOperation(model.Operation{
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:        app.TenantID,
 		Type:            model.OperationTypeScale,
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "disable-test",
 		AppID:           app.ID,
 		DesiredReplicas: &zero,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperation(op.ID, "", "disabled for test"); err != nil {
-		t.Fatalf("complete setup scale operation: %v", err)
-	}
-	app, err = stateStore.GetApp(app.ID)
-	mustNoErr(t, err)
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "disabled for test")), "complete setup scale operation")
+	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, app.TenantID, "disabler", []string{"app.scale"})
 	return server, apiKey, app
 }
@@ -127,8 +117,7 @@ func storeForDisableAppTest(t *testing.T) *store.Store {
 func cacheDisableAppObservation(t *testing.T, server *Server, app model.App, physical, physicalDesired int, observedAt time.Time, clusterID string) {
 	t.Helper()
 	namespacePresent := true
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	server.managedAppStatusCache.SetApp(managedAppStatusCacheKey(app), managedAppStatusCacheEntry{
 		Managed:     managed,
 		Found:       true,
@@ -152,13 +141,9 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 	for _, desired := range []int{0, 1} {
 		server, _, app := setupDisableAppTestServer(t)
 		if desired > 0 {
-			op, err := server.store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &desired})
-			mustNoErr(t, err)
-			if _, err = server.store.CompleteManagedOperation(op.ID, "", "test scale intent"); err != nil {
-				t.Fatal(err)
-			}
-			app, err = server.store.GetApp(app.ID)
-			mustNoErr(t, err)
+			op := testkit.Must(server.store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &desired}))(t)
+			testkit.NoErr(t, testkit.Err(server.store.CompleteManagedOperation(op.ID, "", "test scale intent")))
+			app = testkit.Must(server.store.GetApp(app.ID))(t)
 		}
 		now := time.Now().UTC()
 		cacheDisableAppObservation(t, server, app, 0, desired, now, "cluster-test")
@@ -171,8 +156,7 @@ func TestContinuityDoesNotRequireReadyEndpointForStoppedApp(t *testing.T) {
 			Evidence: map[string]managedAppRuntimeEvidence{app.ID: entry.Evidence},
 			OK:       true, ClusterID: "cluster-test", RefreshedAt: now, ExpiresAt: now.Add(time.Minute),
 		})
-		statuses, err := server.buildRuntimeContinuityStatuses()
-		mustNoErr(t, err)
+		statuses := testkit.Must(server.buildRuntimeContinuityStatuses())(t)
 		testkit.Requiref(t, len(statuses) == 1, "expected one status, got %d", len(statuses))
 		hasEndpointBlocker := strings.Contains(strings.Join(statuses[0].Blockers, ";"), "endpoint not ready")
 		if hasEndpointBlocker != (desired > 0) {

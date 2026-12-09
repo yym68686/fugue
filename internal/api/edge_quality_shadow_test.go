@@ -178,8 +178,7 @@ func TestQualityClientNetworkBindingPreservesMissingMetricsAndScope(t *testing.T
 func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
-	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, now)
-	mustNoErr(t, err)
+	witness := testkit.Must(networkwitness.FromProof(sample, "203.0.113.5", proof, now))(t)
 	witness.RouteWitness.NodeCapacity = &model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-uid-a", ObservedAt: now.Add(-5 * time.Second),
 		ValidUntil: now.Add(115 * time.Second), CPUObservedAt: now.Add(-2 * time.Second), MemoryObservedAt: now.Add(-5 * time.Second),
 		CPUUsageNanoCores: 250_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 128 << 20, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
@@ -190,8 +189,7 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || snapshot.Observations[0].CapacityUtilization == nil || *snapshot.Observations[0].CapacityUtilization != 0.25 ||
 		!snapshot.Observations[0].ObservedAt.Equal(witness.RouteWitness.NodeCapacity.ObservedAt)), "capacity denominator or metric time lost", snapshot.Observations)
-	receipt, err := edgequality.Capture(snapshot)
-	mustNoErr(t, err)
+	receipt := testkit.Must(edgequality.Capture(snapshot))(t)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -257,21 +255,16 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	}
 
 	// Capture using batch context reuses the captured snapshot (only edge-a).
-	batchReceipt, err := server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
-	mustNoErr(t, err)
+	batchReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
 	testkit.Requiref(t, !(len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a"), "expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
 
 	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
-	liveReceipt, err := server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
-	mustNoErr(t, err)
+	liveReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
 	testkit.Requiref(t, len(liveReceipt.Snapshot.Candidates) == 2, "expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
 }
 
 func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.T) {
-	snap := &physicalQualityBatchSnapshot{
-		routePolicies: make(map[string]model.EdgeRoutePolicy),
-		hostSamples:   make(map[batchHostSamplesKey]batchHostSamplesEntry),
-	}
+	snap := &physicalQualityBatchSnapshot{routePolicies: make(map[string]model.EdgeRoutePolicy), hostSamples: make(map[batchHostSamplesKey]batchHostSamplesEntry)}
 	policyCalls := 0
 	for i := 0; i < 3; i++ {
 		got, err := snap.readRoutePolicy("demo.example.invalid", func(host string) (model.EdgeRoutePolicy, error) {
@@ -296,9 +289,7 @@ func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.
 	for i := 0; i < 3; i++ {
 		got, err := snap.readHostSamples(context.Background(), key, func(context.Context) (batchHostSamplesEntry, error) {
 			sampleCalls++
-			return batchHostSamplesEntry{
-				networkSamples: []model.EdgeNetworkSample{{ID: "sample-1"}},
-			}, nil
+			return batchHostSamplesEntry{networkSamples: []model.EdgeNetworkSample{{ID: "sample-1"}}}, nil
 		})
 		testkit.Requiref(t, !(err != nil || len(got.networkSamples) != 1 || got.networkSamples[0].ID != "sample-1"), "readHostSamples iter %d: got=%+v err=%v", i, got, err)
 	}

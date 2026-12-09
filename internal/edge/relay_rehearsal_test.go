@@ -74,8 +74,7 @@ func TestOriginRelayPrivateNetworkRehearsal(t *testing.T) {
 func rehearsalMaterial(t *testing.T, dir string) {
 	now := time.Now()
 	root, _, issue := relayFixtureCertificates(t, now)
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	mustNoErr(t, err)
+	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	rehearsalWrite(t, dir, "ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}))
 	rehearsalWrite(t, dir, "verify", []byte(hex.EncodeToString(pub)))
 	rehearsalWrite(t, dir, "sign", priv)
@@ -83,8 +82,7 @@ func rehearsalMaterial(t *testing.T, dir string) {
 		subdir := filepath.Join(dir, endpoint.Edge)
 		mustNoErr(t, os.Mkdir(subdir, 0700))
 		cert := issue(endpoint.TLSName, int64(i)+2)
-		der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
-		mustNoErr(t, err)
+		der := testkit.Must(x509.MarshalPKCS8PrivateKey(cert.PrivateKey))(t)
 		rehearsalWrite(t, subdir, "leaf.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw}))
 		rehearsalWrite(t, subdir, "key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	}
@@ -124,14 +122,10 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 	}
 	key, err := os.ReadFile(filepath.Join(dir, "sign"))
 	testkit.Require(t, !(err != nil || len(key) != ed25519.PrivateKeySize), "invalid fixture signing key")
-	raw, err := json.Marshal(p)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(p))(t)
 	k := ed25519.PrivateKey(key)
-	signed, err := json.Marshal(relayroute.SignedPolicy{Payload: raw, Signature: ed25519.Sign(k, raw)})
-	mustNoErr(t, err)
-	if _, err := relayroute.Verify(signed, k.Public().(ed25519.PublicKey), now); err != nil {
-		t.Fatal(err)
-	}
+	signed := testkit.Must(json.Marshal(relayroute.SignedPolicy{Payload: raw, Signature: ed25519.Sign(k, raw)}))(t)
+	testkit.NoErr(t, testkit.Err(relayroute.Verify(signed, k.Public().(ed25519.PublicKey), now)))
 	rehearsalWrite(t, dir, "policy", signed)
 	return signed
 }
@@ -318,11 +312,7 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 	if _, _, sent := selectPath(""); sent || e.current(time.Now()) != nil {
 		t.Fatal("ingress restored a revoked lease")
 	}
-	if _, err := e.control(ctx, rehearsalEgress, "state", relayRequest{
-		Binding: p.Bindings[0].ID, PolicyHash: hex.EncodeToString(p.Hash[:]),
-	}); err == nil {
-		t.Fatal("egress accepted a revoked lease")
-	}
+	testkit.WantErr(t, testkit.Err(e.control(ctx, rehearsalEgress, "state", relayRequest{Binding: p.Bindings[0].ID, PolicyHash: hex.EncodeToString(p.Hash[:])})), "egress accepted a revoked lease")
 	count(2)
 	t.Log("isolated live probes: ingress→origin degraded, ingress→egress and egress→origin healthy; shadow 0 executions, active 1, lost result 1, withdrawn 0")
 }

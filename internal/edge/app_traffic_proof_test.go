@@ -50,9 +50,7 @@ func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {
 			rec := httptest.NewRecorder()
 			service.ProxyHandler().ServeHTTP(rec, req)
 			if name != "applied" {
-				if got := rec.Header().Get(routeproof.AppTrafficHeader); got != "" {
-					t.Fatalf("unapplied traffic obtained proof: %s", got)
-				}
+				testkit.Equal(t, rec.Header().Get(routeproof.AppTrafficHeader), "", "unapplied traffic obtained proof")
 				return
 			}
 			want, err := routeproof.AppTrafficDigest(bundle.Routes[0])

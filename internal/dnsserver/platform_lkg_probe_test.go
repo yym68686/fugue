@@ -59,8 +59,7 @@ func TestControlPlaneOutageReobservesRetainedDNSWithoutRenewingAuthority(t *test
 				}
 				return routeprobe.Proof{}, errors.New("unknown target")
 			}
-			got, err := s.refreshedDNSServingFacts(context.Background(), old, probe, reason, nil, nil)
-			mustNoErr(t, err)
+			got := testkit.Must(s.refreshedDNSServingFacts(context.Background(), old, probe, reason, nil, nil))(t)
 			testkit.Require(t, !(!reflect.DeepEqual(got.record, before) || !reflect.DeepEqual(old.record, before)), "runtime observation renewed or replaced configuration authority")
 			if scenario == "checkpoint expired" {
 				testkit.Require(t, !(calls.Load() != 0 || !got.checkedAt.Equal(old.checkedAt) || got.transition != nil), "spent a probe or advanced observation time for an expired checkpoint")

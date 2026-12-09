@@ -56,8 +56,7 @@ func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
 	}
 	change := func(fence uint64, from, to, image, op string, rollback uint64) {
 		t.Helper()
-		_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: fence, ExpectedSlot: from, TargetSlot: to, BundleGeneration: "bundle-generation-1", WorkerSourceCommit: src, WorkerImageDigest: image, Operation: op, RollbackOfGeneration: rollback, Reason: "node local overlap fixture"}, now.Add(time.Duration(fence)*time.Second))
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: fence, ExpectedSlot: from, TargetSlot: to, BundleGeneration: "bundle-generation-1", WorkerSourceCommit: src, WorkerImageDigest: image, Operation: op, RollbackOfGeneration: rollback, Reason: "node local overlap fixture"}, now.Add(time.Duration(fence)*time.Second))))
 	}
 	check(a)
 	change(1, "a", "b", oldImage, edgegroupfront.ActivationOperationPromote, 0)

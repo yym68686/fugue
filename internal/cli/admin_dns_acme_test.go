@@ -41,7 +41,7 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"admin", "dns", "acme", "present",
@@ -51,8 +51,7 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 		"--ttl", "30",
 		"--expires-in", "2h",
 		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200), "unexpected ACME request: %+v", gotRequest)
 	out := stdout.String()
 	for _, want := range []string{"id=dnsacme_123", "zone=fugue.pro", "name=_acme-challenge.fugue.pro", "ttl=30"} {
@@ -106,15 +105,14 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"admin", "dns", "acme", "cleanup",
 		"--zone", "fugue.pro",
 		"--name", "_acme-challenge.fugue.pro",
 		"--value", "token-value",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, deletedID == "dnsacme_123", "expected cleanup to delete dnsacme_123, got %q", deletedID)
 	testkit.Requiref(t, strings.Contains(stdout.String(), "dnsacme_123"), "expected deleted challenge table, got %q", stdout.String())
 }
@@ -122,8 +120,7 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	mustNoErr(t, err)
+	listener := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 	server := &miekgdns.Server{
 		Listener: listener,
 		Net:      "tcp",
@@ -132,12 +129,7 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 			response.SetReply(r)
 			response.Authoritative = true
 			response.Answer = append(response.Answer, &miekgdns.TXT{
-				Hdr: miekgdns.RR_Header{
-					Name:   miekgdns.Fqdn("_acme-challenge.fugue.pro"),
-					Rrtype: miekgdns.TypeTXT,
-					Class:  miekgdns.ClassINET,
-					Ttl:    60,
-				},
+				Hdr: miekgdns.RR_Header{Name: miekgdns.Fqdn("_acme-challenge.fugue.pro"), Rrtype: miekgdns.TypeTXT, Class: miekgdns.ClassINET, Ttl: 60},
 				Txt: []string{"token-value"},
 			})
 			_ = w.WriteMsg(response)
@@ -150,7 +142,6 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 		_ = server.Shutdown()
 	})
 
-	visible, err := queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value")
-	mustNoErr(t, err)
+	visible := testkit.Must(queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value"))(t)
 	testkit.Require(t, visible, "expected ACME TXT to be visible over TCP")
 }

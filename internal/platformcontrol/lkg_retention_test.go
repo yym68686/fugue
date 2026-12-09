@@ -25,13 +25,11 @@ func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *test
 	})
 	testkit.Requiref(t, !(!plan.SafeToApply || len(plan.Blockers) != 0 || plan.KeepCount != 4 || plan.DeleteCount != 1), "unexpected protected LKG GC plan: %+v", plan)
 	reasons := lkgGCDecisionReasons(plan.Decisions)
-	if reasons["generation-5"] != "current_verified_lkg" ||
+	testkit.Requiref(t, !(reasons["generation-5"] != "current_verified_lkg" ||
 		reasons["generation-1"] != "pinned_rollback_generation" ||
 		reasons["generation-4"] != "minimum_verified_history" ||
 		reasons["generation-3"] != "minimum_verified_history" ||
-		reasons["generation-2"] != "retention_expired" {
-		t.Fatalf("unexpected LKG GC decisions: %+v", plan.Decisions)
-	}
+		reasons["generation-2"] != "retention_expired"), "unexpected LKG GC decisions: %+v", plan.Decisions)
 }
 
 func TestPlanPlatformLKGHistoryGCClampsUnsafeRetentionAndKeepsRecentEvents(t *testing.T) {
@@ -49,11 +47,9 @@ func TestPlanPlatformLKGHistoryGCClampsUnsafeRetentionAndKeepsRecentEvents(t *te
 	})
 	testkit.Requiref(t, !(!plan.SafeToApply || plan.KeepCount != 4 || plan.DeleteCount != 2), "minimum retention and recent events must be protected: %+v", plan)
 	reasons := lkgGCDecisionReasons(plan.Decisions)
-	if reasons["generation-3"] != "retention_window" ||
+	testkit.Requiref(t, !(reasons["generation-3"] != "retention_window" ||
 		reasons["generation-2"] != "retention_expired" ||
-		reasons["generation-1"] != "retention_expired" {
-		t.Fatalf("unexpected retention-window decisions: %+v", plan.Decisions)
-	}
+		reasons["generation-1"] != "retention_expired"), "unexpected retention-window decisions: %+v", plan.Decisions)
 }
 
 func TestPlanPlatformLKGHistoryGCRollbackReverificationOrdersByVerificationEvent(t *testing.T) {
@@ -66,17 +62,10 @@ func TestPlanPlatformLKGHistoryGCRollbackReverificationOrdersByVerificationEvent
 	rollbackEvent.UpdatedAt = now.Add(time.Minute)
 	history = append(history, rollbackEvent)
 	current := rollbackEvent
-	plan := PlanPlatformLKGHistoryGC(PlatformLKGGCRequest{
-		History:      history,
-		Current:      &current,
-		EvaluatedAt:  now,
-		DeleteBefore: now.Add(-24 * time.Hour),
-	})
+	plan := PlanPlatformLKGHistoryGC(PlatformLKGGCRequest{History: history, Current: &current, EvaluatedAt: now, DeleteBefore: now.Add(-24 * time.Hour)})
 	testkit.Requiref(t, !(!plan.SafeToApply || plan.DeleteCount != 1), "rollback re-verification must retain the latest three distinct generations: %+v", plan)
 	for _, decision := range plan.Decisions {
-		if decision.Generation == "generation-1" && (decision.Delete || decision.Reason != "current_verified_lkg") {
-			t.Fatalf("all events for the current re-verified generation must be protected: %+v", plan.Decisions)
-		}
+		testkit.Requiref(t, !(decision.Generation == "generation-1" && (decision.Delete || decision.Reason != "current_verified_lkg")), "all events for the current re-verified generation must be protected: %+v", plan.Decisions)
 	}
 	if reasons := lkgGCDecisionReasons(plan.Decisions); reasons["generation-2"] != "retention_expired" {
 		t.Fatalf("generation ordering must use verification event time: %+v", plan.Decisions)
@@ -156,12 +145,7 @@ func TestPlanPlatformLKGHistoryGCFailsClosedOnMissingReferencesOrMalformedEviden
 		t.Run(test.name, func(t *testing.T) {
 			history := testLKGHistory(now, 4)
 			current := history[3]
-			req := PlatformLKGGCRequest{
-				History:      history,
-				Current:      &current,
-				EvaluatedAt:  now,
-				DeleteBefore: now.Add(-24 * time.Hour),
-			}
+			req := PlatformLKGGCRequest{History: history, Current: &current, EvaluatedAt: now, DeleteBefore: now.Add(-24 * time.Hour)}
 			test.mutate(&req)
 			plan := PlanPlatformLKGHistoryGC(req)
 			testkit.Requiref(t, !(plan.SafeToApply || len(plan.Blockers) == 0 || plan.DeleteCount != 0 || plan.KeepCount != len(history)), "unsafe LKG GC input must fail closed: %+v", plan)

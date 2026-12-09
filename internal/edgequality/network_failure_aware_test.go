@@ -26,9 +26,7 @@ func TestFailureAwareComparisonDoesNotRequireFailingDownloadsToComplete(t *testi
 	snapshot.Policy.Version = DeliveryNetworkPolicyVersion
 	historical, err := Capture(snapshot)
 	testkit.Require(t, !(err != nil || historical.Result.Hypothesis != "hold"), "historical V4 semantics changed", historical.Result, err)
-	if _, err := Replay(historical); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(historical)))
 	for _, failure := range []*float64{nil, number(0)} {
 		snapshot = failureAwareFixture()
 		for index := range snapshot.Observations {

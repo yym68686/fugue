@@ -20,15 +20,11 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 	}
 	web := model.App{ID: "web", TenantID: "tenant", ProjectID: "project", Source: source("web", "old")}
 	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"),
-		Spec: model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{
-			GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}},
-		}},
+		Spec:   model.AppSpec{Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}}},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentReleaseReadyAt: &now}}
 	op := model.Operation{ID: "deploy", AppID: web.ID, Type: model.OperationTypeDeploy,
 		RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now,
-		DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{
-			GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"},
-		}},
+		DesiredSource: source("web", "target"), DesiredSpec: &model.AppSpec{ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"api": api.ID}, HealthyServices: []string{"api"}}},
 	}
 	claim := func(at time.Time, pending ...model.Operation) (bool, string) {
 		return pendingOperationReadyForClaim(op, web, true, map[string][]model.Operation{api.ID: pending},
@@ -41,8 +37,7 @@ func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing
 	if ready, reason := claim(now.Add(topology.GitHubDependencyWaitLimit)); ready || !strings.Contains(reason, "target") {
 		t.Fatalf("abandoned revision should fail without claiming, got %v %q", ready, reason)
 	}
-	if ready, reason := claim(now, model.Operation{RequestedByID: op.RequestedByID,
-		DesiredSource: source("api", "newer"), CreatedAt: now.Add(time.Second)}); ready || !strings.Contains(reason, "different commit") {
+	if ready, reason := claim(now, model.Operation{RequestedByID: op.RequestedByID, DesiredSource: source("api", "newer"), CreatedAt: now.Add(time.Second)}); ready || !strings.Contains(reason, "different commit") {
 		t.Fatalf("superseded dependency should fail the old operation, got %v %q", ready, reason)
 	}
 	api.Source = source("api", "target")

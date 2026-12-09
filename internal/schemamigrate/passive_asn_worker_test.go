@@ -11,15 +11,12 @@ import (
 
 func TestPassiveASNWorkerMigrationPreservesExistingWriterAndCheckpoint(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
-	db, err := sql.Open("pgx", dsn)
-	testkit.NoErr(t, err)
+	db := testkit.Must(sql.Open("pgx", dsn))(t)
 	defer db.Close()
 	ctx := t.Context()
 	exec := func(statement string, args ...any) {
 		t.Helper()
-		if _, err := db.ExecContext(ctx, statement, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, statement, args...)))
 	}
 	// Exercise cold installation only on the disposable cloned fixture.
 	exec(`DROP SCHEMA IF EXISTS fugue_passive_asn CASCADE`)

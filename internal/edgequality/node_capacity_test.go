@@ -33,13 +33,9 @@ func TestIndependentNodeCapacityCannotInventNetworkEvidence(t *testing.T) {
 	encoded, _ := json.Marshal(receipt)
 	var decoded Receipt
 	testkit.NoErr(t, json.Unmarshal(encoded, &decoded))
-	if _, err := Replay(decoded); err != nil {
-		t.Fatal("independent facts did not replay", err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(decoded)), "independent facts did not replay")
 	decoded.Snapshot.NodeCapacitySamples[0].Capacity.MemoryAllocatableBytes++
-	if _, err := Replay(decoded); err == nil {
-		t.Fatal("capacity denominator not covered by receipt digest")
-	}
+	testkit.WantErr(t, testkit.Err(Replay(decoded)), "capacity denominator not covered by receipt digest")
 }
 
 func TestIndependentCapacityDerivedFieldsAndRawIdentityAreChecked(t *testing.T) {
@@ -82,9 +78,7 @@ func TestIndependentCapacityDerivedFieldsAndRawIdentityAreChecked(t *testing.T) 
 			case "private_address":
 				snapshot.NodeCapacitySamples[0].Address = "127.0.0.1"
 			}
-			if _, err := Capture(snapshot); err == nil {
-				t.Fatal("invalid capacity observation accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Capture(snapshot)), "invalid capacity observation accepted")
 		})
 	}
 }

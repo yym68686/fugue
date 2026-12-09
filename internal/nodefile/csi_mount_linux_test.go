@@ -14,9 +14,7 @@ import (
 func TestPinCSIPublishedMountRejectsAnUnpublishedDirectory(t *testing.T) {
 	root, w, parent := csiMetadataFixture(t)
 	testkit.NoErr(t, os.MkdirAll(filepath.Join(parent, "mount"), 0700))
-	pinned, err := pinCSIPublishedMount(t.Context(), root, w, csiRootIdentity{
-		device: mountDevice{major: 8, minor: 1}, inode: 2,
-	})
+	pinned, err := pinCSIPublishedMount(t.Context(), root, w, csiRootIdentity{device: mountDevice{major: 8, minor: 1}, inode: 2})
 	if pinned != nil || err != ErrUnauthorized {
 		if pinned != nil {
 			pinned.Close()

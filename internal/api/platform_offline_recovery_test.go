@@ -25,14 +25,11 @@ func offlineRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pla
 	t.Helper()
 	state, s, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	create := func(kind, generation string, value any) model.PlatformArtifact {
-		raw, err := json.Marshal(value)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(value))(t)
 		var content map[string]any
 		testkit.NoErr(t, json.Unmarshal(raw, &content))
-		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: generation, Content: content})
-		mustNoErr(t, err)
-		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		mustNoErr(t, err)
+		a := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: generation, Content: content}))(t)
+		a = testkit.Must(state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 		return a
 	}
 	input, consumers, _ := pinnedDNSFixture()
@@ -43,9 +40,7 @@ func offlineRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pla
 	input.OfflineEdges = []platformproducer.OfflineEdge{hold}
 	static := create(model.PlatformArtifactKindPlatformIntent, "static", platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static", DNSConsumers: consumers, Routes: []platformconfig.RouteIntent{{Hostname: hold.Recovery.Hostname, Kind: model.EdgeRouteKindPlatform, UpstreamURL: "http://127.0.0.1:8080", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}}})
 	source := create(model.PlatformArtifactKindPolicySnapshot, input.Generation, input)
-	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, PublicIPv4: hold.PublicIPv4, Healthy: true, Status: model.EdgeHealthHealthy}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(state.UpdateEdgeHeartbeat(model.EdgeNode{ID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, PublicIPv4: hold.PublicIPv4, Healthy: true, Status: model.EdgeHealthHealthy})))
 	return s, platformproducer.Policy{TargetScope: "global", StaticIntentArtifactID: static.ID, StaticIntentDigest: static.ContentHash, DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash}, hold, input
 }
 
@@ -115,23 +110,13 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 	testkit.Require(t, !strings.Contains(string(raw), "127.0.0.1"), "projected a static route origin")
 	superseded := current
 	superseded.ReleaseFence++
-	if _, err := offlinerecovery.VerifyRouteProjection(public, now, superseded, raw, signature); err == nil {
-		t.Fatal("replayed a signed projection after its release was superseded")
-	}
-	if _, err := offlinerecovery.VerifyRouteProjection(public, now.Add(-time.Second), current, raw, signature); err == nil {
-		t.Fatal("accepted a projection from the future")
-	}
-	if _, err := offlinerecovery.VerifyRouteProjection(public, now.Add(time.Hour), current, raw, signature); err != nil {
-		t.Fatal("unchanged active intent must not depend on a signer heartbeat", err)
-	}
+	testkit.WantErr(t, testkit.Err(offlinerecovery.VerifyRouteProjection(public, now, superseded, raw, signature)), "replayed a signed projection after its release was superseded")
+	testkit.WantErr(t, testkit.Err(offlinerecovery.VerifyRouteProjection(public, now.Add(-time.Second), current, raw, signature)), "accepted a projection from the future")
+	testkit.NoErr(t, testkit.Err(offlinerecovery.VerifyRouteProjection(public, now.Add(time.Hour), current, raw, signature)), "unchanged active intent must not depend on a signer heartbeat")
 	raw[1] ^= 1
-	if _, err := offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature); err == nil {
-		t.Fatal("accepted tampered scheduling input")
-	}
+	testkit.WantErr(t, testkit.Err(offlinerecovery.VerifyRouteProjection(public, now, current, raw, signature)), "accepted tampered scheduling input")
 	static.Content["routes"] = []any{}
-	if _, _, err := offlinerecovery.SignRouteProjection(private, now, release, gate, dns, static, verifyArtifact); err == nil {
-		t.Fatal("signed input after artifact validation no longer matched")
-	}
+	testkit.WantErr(t, testkit.Err2(offlinerecovery.SignRouteProjection(private, now, release, gate, dns, static, verifyArtifact)), "signed input after artifact validation no longer matched")
 }
 
 func TestOfflineRecoveryProbeBudgetAndConcurrentReplicas(t *testing.T) {
@@ -209,8 +194,7 @@ func TestEnrolledRouteRecoveryRequiresCurrentExactCode(t *testing.T) {
 	s, _, h, _ := offlineRecoveryFixture(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	node, _, err := s.store.GetEdgeNode(h.EdgeID)
-	mustNoErr(t, err)
+	node, _ := testkit.Must2(s.store.GetEdgeNode(h.EdgeID))(t)
 	code := testCapacityCode()
 	h.WorkerEnrollment = &platformproducer.OfflineWorkerEnrollment{NodeUID: code.NodeUID}
 	o := platformproducer.OfflineRecoveryObservation{
@@ -237,8 +221,7 @@ func TestEnrolledRouteRecoveryRequiresCurrentExactCode(t *testing.T) {
 func TestPinnedWorkerRecoveryRejectsOldCodeAndDoesNotObserveOfflineNode(t *testing.T) {
 	s, _, h, _ := offlineRecoveryFixture(t)
 	now := time.Now().UTC()
-	node, _, err := s.store.GetEdgeNode(h.EdgeID)
-	mustNoErr(t, err)
+	node, _ := testkit.Must2(s.store.GetEdgeNode(h.EdgeID))(t)
 	code := testCapacityCode()
 	code.NodeUID = "11111111-1111-1111-1111-111111111111"
 	code.ServiceUID = "22222222-2222-2222-2222-222222222222"
@@ -270,9 +253,7 @@ func TestOfflineRecoveryRestoresCandidatesAndRetractsOnFailedProof(t *testing.T)
 	o := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: now.Add(-6 * time.Minute), LastSuccess: now.Add(-6 * time.Minute), ProofValidUntil: now.Add(time.Hour), Successes: 2}
 	write := func(o platformproducer.OfflineRecoveryObservation) {
 		t.Helper()
-		if _, err := s.store.UpdateObservationCheckpoint(ctx, platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(o) }); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(ctx, platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(o) })))
 	}
 	write(o)
 	s.offlineEdgeRecoveryProbe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
@@ -323,9 +304,7 @@ func TestOfflineRecoveryRetainsSignedHoldForRetiredRouteEnrollment(t *testing.T)
 	}
 	for _, hold := range input.OfflineEdges {
 		o := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Hour), Successes: 3, Admitted: true}
-		if _, err := s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(o) }); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.store.UpdateObservationCheckpoint(t.Context(), platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(o) })))
 	}
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 		t.Run(kind, func(t *testing.T) {
@@ -402,22 +381,17 @@ func TestOfflineRecoveryRejectsForeignAndExpiredProofs(t *testing.T) {
 
 func TestOfflineRecoveryDoesNotProbeExplicitlyDisabledStaticRoute(t *testing.T) {
 	s, policy, _, _ := offlineRecoveryFixture(t)
-	static, err := s.store.GetPlatformArtifact(policy.StaticIntentArtifactID)
-	mustNoErr(t, err)
+	static := testkit.Must(s.store.GetPlatformArtifact(policy.StaticIntentArtifactID))(t)
 	var intent platformconfig.PlatformIntent
-	raw, err := json.Marshal(static.Content)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(static.Content))(t)
 	testkit.NoErr(t, json.Unmarshal(raw, &intent))
 	intent.Generation = "disabled-probe-route"
 	intent.Routes[0].Enabled = false
-	raw, err = json.Marshal(intent)
-	mustNoErr(t, err)
+	raw = testkit.Must(json.Marshal(intent))(t)
 	var content map[string]any
 	testkit.NoErr(t, json.Unmarshal(raw, &content))
-	static, err = s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: intent.Generation, Content: content})
-	mustNoErr(t, err)
-	static, err = s.store.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
+	static = testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: intent.Generation, Content: content}))(t)
+	static = testkit.Must(s.store.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 	policy.StaticIntentArtifactID, policy.StaticIntentDigest = static.ID, static.ContentHash
 	s.offlineEdgeRecoveryProbe = func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 		t.Error("disabled route was probed")

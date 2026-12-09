@@ -100,9 +100,7 @@ func TestReleaseOwnerReadsOnlyReferencedReplicaSets(t *testing.T) {
 			got := original
 			got.releasePods, got.releaseReplicaSets = nil, nil
 			mustNoErr(t, client.captureReleaseEndpointOwners(context.Background(), &got))
-			if ownerReads.Load() != int64(wantReads) || podPages.Load() != 2 {
-				t.Fatal("ownership reads not deduplicated/paginated", ownerReads.Load(), podPages.Load())
-			}
+			testkit.Require(t, !(ownerReads.Load() != int64(wantReads) || podPages.Load() != 2), "ownership reads not deduplicated/paginated", ownerReads.Load(), podPages.Load())
 			now := time.Now().UTC()
 			wantFact, wantProof := (&Server{}).observeReleaseRuntimeReadiness(app, release, true, original, now)
 			gotFact, gotProof := (&Server{}).observeReleaseRuntimeReadiness(app, release, true, got, now)

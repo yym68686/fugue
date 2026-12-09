@@ -24,11 +24,7 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 		ManagedAppReconcileFallbackInterval: 5 * time.Minute,
 		ForegroundActivateWorkers:           4,
 		GitHubSyncActivateWorkers:           2,
-		ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{
-			Enabled:                  true,
-			CPURequestUpscaleEnabled: true,
-			RecoveryEnabled:          true,
-		},
+		ManagedPostgresInPlaceResize:        config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true, RecoveryEnabled: true},
 	}, nil)
 
 	recorder := httptest.NewRecorder()
@@ -89,9 +85,7 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 			CreatedAt:              newer,
 		},
 	} {
-		if _, err := stateStore.UpsertImageCachePrunePlan(plan); err != nil {
-			t.Fatalf("upsert prune plan: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCachePrunePlan(plan)), "upsert prune plan")
 	}
 	service := New(stateStore, config.ControllerConfig{}, nil)
 
@@ -106,9 +100,7 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 		"fugue_image_cache_prune_skipped_count":      "2.000000",
 	} {
 		prefix := metric + labels
-		if got := strings.Count(body, prefix); got != 1 {
-			t.Fatalf("expected one sample for %s, got %d:\n%s", metric, got, body)
-		}
+		testkit.Equal(t, strings.Count(body, prefix), 1, "expected one sample for")
 		testkit.Requiref(t, strings.Contains(body, prefix+" "+want), "expected latest sample %s %s in:\n%s", prefix, want, body)
 	}
 	testkit.Requiref(t, !(strings.Contains(body, "fugue_image_cache_candidate_manifest_count"+labels+" 3.000000") ||

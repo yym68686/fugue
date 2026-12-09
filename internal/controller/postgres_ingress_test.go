@@ -22,13 +22,10 @@ func livePostgresFixture(t *testing.T) (*store.Store, model.App) {
 	t.Helper()
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "ingress fixture")
-	_, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 40})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 40})))
 	project := mustCreateProject(t, state, tenant.ID, "fixture", "")
-	app, err := state.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Image: "example.invalid/fixture:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{ServiceName: "current", Database: "demo", User: "demo", Password: "fixture"}})
-	mustNoErr(t, err)
-	app, err = state.GetApp(app.ID)
-	mustNoErr(t, err)
+	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Image: "example.invalid/fixture:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{ServiceName: "current", Database: "demo", User: "demo", Password: "fixture"}}))(t)
+	app = testkit.Must(state.GetApp(app.ID))(t)
 	return state, app
 }
 

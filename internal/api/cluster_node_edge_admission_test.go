@@ -83,8 +83,7 @@ func TestEdgeAdmissionRespectsAndReleasesAuthorityLease(t *testing.T) {
 		testkit.Requiref(t, !(writes-before != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "lease leaked after blocking admission: journal status %d", status)
 	}
 	fenceStatus, writes = http.StatusNotFound, 0
-	release, err := acquireEdgeEnrollmentLease(context.Background(), c, "fixture-system", "edge-group-fixture")
-	mustNoErr(t, err)
+	release := testkit.Must(acquireEdgeEnrollmentLease(context.Background(), c, "fixture-system", "edge-group-fixture"))(t)
 	testkit.NoErr(t, release())
 	testkit.Require(t, !(writes != 2 || lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity != ""), "lease was not released")
 }

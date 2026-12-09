@@ -24,8 +24,7 @@ func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) 
 	base := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness,
 		DNSAnswerRules: []platformconfig.DNSAnswerRule{{NodeID: view.NodeID, Hostname: plan.Records[0].Hostname, Type: "A", SelectionMode: "global"}},
 	}}
-	raw, err := json.Marshal(base)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(base))(t)
 	for _, change := range []string{"score", "ranking order", "scoped ranking order", "ranking order changed weight", "scoped ranking changed address", "unrelated rule", "unrelated proof", "proof digest", "record rule", "address", "edge", "tenant", "weight", "quorum", "release replay"} {
 		t.Run(change, func(t *testing.T) {
 			var previous, next dnsServingPayload
@@ -96,9 +95,7 @@ func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) 
 					if change == "proof digest" && id != plan.Probes[0].ID {
 						wantProbe = true
 					}
-					if allowed[id] != wantProbe {
-						t.Fatalf("probe %s bridge=%v want=%v", id, allowed[id], wantProbe)
-					}
+					testkit.Requiref(t, allowed[id] == wantProbe, "probe %s bridge=%v want=%v", id, allowed[id], wantProbe)
 				}
 			}
 			if after, _ := json.Marshal(previous); string(after) != string(raw) {

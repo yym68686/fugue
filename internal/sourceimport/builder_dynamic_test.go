@@ -32,9 +32,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes":
-					writeBuilderTestJSON(t, w, builderKubeNodeList{Items: []builderKubeNode{
-						builderTestKubeNode("worker-a", "worker-a", policy), builderTestKubeNode("worker-b", "worker-b", policy),
-					}})
+					writeBuilderTestJSON(t, w, builderKubeNodeList{Items: []builderKubeNode{builderTestKubeNode("worker-a", "worker-a", policy), builderTestKubeNode("worker-b", "worker-b", policy)}})
 				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/pods":
 					name := strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "spec.nodeName=")
 					memory := "4Gi"
@@ -157,9 +155,7 @@ func TestHeavyMinimumAndAllocationStayWithinPolicy(t *testing.T) {
 		available string
 		fits      bool
 		allocated string
-	}{
-		{"511Mi", false, "511Mi"}, {"512Mi", true, "512Mi"}, {"4Gi", true, "4Gi"}, {"5Gi", true, "5Gi"}, {"24Gi", true, "16Gi"},
-	} {
+	}{{"511Mi", false, "511Mi"}, {"512Mi", true, "512Mi"}, {"4Gi", true, "4Gi"}, {"5Gi", true, "5Gi"}, {"24Gi", true, "16Gi"}} {
 		t.Run(tc.available, func(t *testing.T) {
 			available := builderResourceDemand{CPUMilli: 1000, MemoryBytes: parseBuilderBytes(tc.available), EphemeralBytes: parseBuilderBytes("20Gi")}
 			if got := builderDemandFits(available, demand); got != tc.fits {
@@ -196,8 +192,7 @@ func TestDynamicOOMRetryUsesActualAllocationAndStopsAtCeiling(t *testing.T) {
 	err := runBuilderJobWithRetry(ctx, "dockerfile", "dynamic-build", "registry.example/build:test", nil, func(_ context.Context, attempt builderJobAttempt) error {
 		calls++
 		if calls == 2 {
-			policy, err := builderPodPolicyForJobAttempt(base, builderWorkloadProfileHeavy, attempt)
-			mustNoErr(t, err)
+			policy := testkit.Must(builderPodPolicyForJobAttempt(base, builderWorkloadProfileHeavy, attempt))(t)
 			demand, _ := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
 			testkit.Require(t, demand.MemoryBytes == parseBuilderBytes("12289Mi"), "retry regressed below previous 12Gi allocation", demand)
 			return nil

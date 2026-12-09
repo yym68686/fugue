@@ -22,14 +22,12 @@ func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {
 		Fence: 42, Issued: now.Unix(), Expires: now.Add(10 * time.Minute).Unix(), Values: []string{strings.Repeat("a", 43)}}
 	sign := func(value any, purpose string, alter bool) []byte {
 		t.Helper()
-		payload, err := json.Marshal(value)
-		mustNoErr(t, err)
+		payload := testkit.Must(json.Marshal(value))(t)
 		signature := ed25519.Sign(private, append([]byte(purpose), payload...))
 		if alter {
 			signature[0] ^= 1
 		}
-		raw, err := json.Marshal(map[string][]byte{"payload": payload, "signature": signature})
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(map[string][]byte{"payload": payload, "signature": signature}))(t)
 		return raw
 	}
 	if got := decodePlatformACMELease(sign(original, platformACMELeasePurpose, false), key, original.Zone, now); got == nil {
@@ -73,17 +71,14 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	view.Records[1].RecordKind = model.EdgeDNSRecordKindACMEChallenge
 	lease := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64),
 		Fence: 42, Issued: now.Unix(), Expires: now.Add(12 * time.Second).Unix(), Values: []string{strings.Repeat("a", 43)}}
-	st, err := buildDNSServingState(dnsServingCheckpoint{
+	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{
 		AppliedAt: now, Positive: true, Signature: "verified fixture", Parent: model.PlatformArtifact{ContentHash: lease.ParentHash},
 		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: lease.ReleaseID, FencingToken: lease.Fence}},
 	}, dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
 		MaxStaleSeconds: 10, DNSReadiness: &policy,
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
-		DNSAuthorities: []platformconfig.DNSAuthorityPolicy{{
-			NodeID: "dns-a", Zone: lease.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60,
-		}},
-	}}, "route", "dns-a", "edge-group-a", nil, now)
-	mustNoErr(t, err)
+		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: lease.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
+	}}, "route", "dns-a", "edge-group-a", nil, now))(t)
 	var s Service
 	s.platformCheckpoint.Store(&dnsPersistedCheckpoint{record: st.record})
 	s.platformACMELease.Store(&lease)
@@ -125,8 +120,6 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	}
 	testkit.Require(t, s.withPlatformACMELease(st, txt, now.Add(10*time.Second)) == st, "lease outlived the positive checkpoint")
 	z := st.zones[lease.Zone]
-	z.records[normalizeName(name)] = []dnsServingRecord{{record: model.EdgeDNSRecord{
-		Name: normalizeName(name), Type: "CNAME", Values: []string{"other.example.test"}, TTL: 60,
-	}}}
+	z.records[normalizeName(name)] = []dnsServingRecord{{record: model.EdgeDNSRecord{Name: normalizeName(name), Type: "CNAME", Values: []string{"other.example.test"}, TTL: 60}}}
 	testkit.Require(t, s.withPlatformACMELease(st, txt, now) == st, "lease superseded an explicit signed alias")
 }

@@ -19,8 +19,7 @@ def clone(url, dst):
     return Repo.clone_from(url, dst)
 `), 0o644), "write app.py")
 
-	analysis, err := analyzeSystemPackages(repoDir, ".")
-	mustNoErr(t, err)
+	analysis := testkit.Must(analyzeSystemPackages(repoDir, "."))(t)
 	if got, want := analysis.Packages, []string{"git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
 	}
@@ -45,8 +44,7 @@ func main() {
 }
 `), 0o644), "write sync.go")
 
-	analysis, err := analyzeSystemPackages(repoDir, ".")
-	mustNoErr(t, err)
+	analysis := testkit.Must(analyzeSystemPackages(repoDir, "."))(t)
 	if got, want := analysis.Packages, []string{"ffmpeg", "git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
 	}
@@ -58,17 +56,12 @@ func TestBuildBuildpacksSystemPackageOverlayFilesGeneratesAptfileWhenMissing(t *
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
 
-	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, !analysis.HasExplicitBuildpackApt, "expected generated overlay path, not explicit Aptfile")
 	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
-	if files[0].RelativePath != "Aptfile" {
-		t.Fatalf("expected Aptfile overlay, got %q", files[0].RelativePath)
-	}
+	testkit.Requiref(t, files[0].RelativePath == "Aptfile", "expected Aptfile overlay, got %q", files[0].RelativePath)
 	testkit.Require(t, files[0].OnlyIfMissing, "expected generated Aptfile overlay to only write when missing")
-	if strings.TrimSpace(files[0].Content) != "git" {
-		t.Fatalf("expected generated Aptfile to contain git, got %q", files[0].Content)
-	}
+	testkit.Requiref(t, strings.TrimSpace(files[0].Content) == "git", "expected generated Aptfile to contain git, got %q", files[0].Content)
 }
 
 func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing.T) {
@@ -78,8 +71,7 @@ func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("git\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
 
-	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, analysis.HasExplicitBuildpackApt, "expected explicit Aptfile to be detected")
 	testkit.Requiref(t, len(files) == 0, "expected no generated overlay files when Aptfile exists, got %d", len(files))
 }
@@ -90,8 +82,7 @@ func TestBuildBuildpacksSystemPackageOverlayFilesAddsNodeRuntimeContract(t *test
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"engines":{"node":">=20"}}`), 0o644))
 
-	files, analysis, err := buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	if got, want := analysis.Packages, []string{"libatomic1"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected Node runtime packages: got %v want %v", got, want)
 	}
@@ -105,15 +96,11 @@ func TestBuildBuildpacksSystemPackageOverlayFilesExtendsExplicitAptfileForNode(t
 	original := "# application packages\ngit\n"
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte(original), 0o644))
 
-	files, analysis, err := buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	mustNoErr(t, err)
+	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	testkit.Requiref(t, !(!analysis.HasExplicitBuildpackApt || len(files) != 1 || files[0].OnlyIfMissing), "unexpected explicit Aptfile overlay: analysis=%+v files=%+v", analysis, files)
-	if files[0].Content != original+"libatomic1\n" {
-		t.Fatalf("explicit Aptfile was not preserved while adding the runtime contract: %q", files[0].Content)
-	}
+	testkit.Requiref(t, files[0].Content == original+"libatomic1\n", "explicit Aptfile was not preserved while adding the runtime contract: %q", files[0].Content)
 
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("libatomic1=12.3\n"), 0o644))
-	files, _, err = buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	mustNoErr(t, err)
+	files, _ = testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	testkit.Requiref(t, len(files) == 0, "already complete Aptfile was rewritten: %+v", files)
 }

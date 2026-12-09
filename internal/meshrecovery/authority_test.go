@@ -52,11 +52,7 @@ func TestRecoveryAuthorityHeartbeatBuildsSignedDirectory(t *testing.T) {
 }
 
 func TestRecoveryAuthorityRequiresTokenWhenConfigured(t *testing.T) {
-	authority, err := NewRecoveryAuthority(RecoveryConfig{
-		SigningKey:   "signing-key",
-		SigningKeyID: "key-1",
-		Token:        "token",
-	}, nil)
+	authority, err := NewRecoveryAuthority(RecoveryConfig{SigningKey: "signing-key", SigningKeyID: "key-1", Token: "token"}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	req := httptest.NewRequest(http.MethodPost, "/mesh/heartbeat", bytes.NewReader([]byte(`{"node":{"node_id":"node-a"}}`)))
 	rec := httptest.NewRecorder()

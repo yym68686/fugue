@@ -63,9 +63,7 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 	if err := s.projectPlatformDomainDNS(&again, reordered); err != nil || !reflect.DeepEqual(result.Intent, again.Intent) || !reflect.DeepEqual(result.DNSExclusions, again.DNSExclusions) {
 		t.Fatal("domain ordering changed deterministic projection", err)
 	}
-	if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: result.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}}); err == nil {
-		t.Fatal("symbolic route references bypassed placement evidence")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(platformconfig.CompileRequest{Intent: result.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}})), "symbolic route references bypassed placement evidence")
 }
 
 func TestPlatformDomainDNSPreservesConflictingHostedAddress(t *testing.T) {

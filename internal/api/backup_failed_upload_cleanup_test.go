@@ -119,9 +119,7 @@ func TestBackupObjectUploadTransactionCleansAttemptedPutAfterFailure(t *testing.
 	tx.CleanupOnError(context.Background(), &retErr)
 	testkit.Requiref(t, errors.Is(retErr, rootErr), "cleanup replaced root error: %v", retErr)
 	testkit.Require(t, !fake.has("backup-root/"+key), "failed upload object remained after synchronous cleanup")
-	if fake.deleteCalls() != 1 {
-		t.Fatalf("expected one delete call, got %d", fake.deleteCalls())
-	}
+	testkit.Requiref(t, fake.deleteCalls() == 1, "expected one delete call, got %d", fake.deleteCalls())
 }
 
 func TestBackupObjectUploadTransactionCleansAmbiguousFailedPut(t *testing.T) {
@@ -137,35 +135,28 @@ func TestBackupObjectUploadTransactionCleansAmbiguousFailedPut(t *testing.T) {
 	testkit.Require(t, fake.has(key), "ambiguous put fixture did not persist the object before returning an error")
 	tx.CleanupOnError(context.Background(), &putErr)
 	testkit.Require(t, !fake.has(key), "ambiguous failed put left its uploaded object behind")
-	if fake.deleteCalls() != 1 {
-		t.Fatalf("expected one delete call, got %d", fake.deleteCalls())
-	}
+	testkit.Requiref(t, fake.deleteCalls() == 1, "expected one delete call, got %d", fake.deleteCalls())
 }
 
 func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	backend := newTestDataObjectBackend(t, fake.URL)
 	stateStore := newStoreTestDatabase(t, "")
-	run, err := stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_committed", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}})
-	mustNoErr(t, err)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_committed", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}))(t)
 	key := "control-plane/2026/07/29/21/backup_run_committed/control-plane.dump"
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	mustNoErr(t, tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4))
-	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{
 		RunID:     run.ID,
 		Target:    run.Target,
 		Kind:      model.BackupArtifactKindControlPlanePGDump,
 		ObjectKey: key,
 		Status:    model.BackupArtifactStatusActive,
-	}); err != nil {
-		t.Fatalf("create committed artifact: %v", err)
-	}
+	})), "create committed artifact")
 	retErr := errors.New("ambiguous artifact commit")
 	tx.CleanupOnError(context.Background(), &retErr)
 	testkit.Require(t, fake.has(key), "cleanup deleted an object referenced by a committed artifact")
-	if fake.deleteCalls() != 0 {
-		t.Fatalf("expected no delete call, got %d", fake.deleteCalls())
-	}
+	testkit.Requiref(t, fake.deleteCalls() == 0, "expected no delete call, got %d", fake.deleteCalls())
 }
 
 func TestControlPlaneBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
@@ -184,9 +175,7 @@ func TestControlPlaneBackupVerificationFailureDeletesUploadedDump(t *testing.T) 
 	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify control-plane dump") {
 		t.Fatalf("expected verification failure, got %v", err)
 	}
-	if fake.objectCount() != 0 {
-		t.Fatalf("verification failure left %d uploaded objects", fake.objectCount())
-	}
+	testkit.Requiref(t, fake.objectCount() == 0, "verification failure left %d uploaded objects", fake.objectCount())
 }
 
 func TestControlPlaneBackupLeaseConflictDeletesDumpAndManifest(t *testing.T) {
@@ -208,12 +197,8 @@ func TestControlPlaneBackupLeaseConflictDeletesDumpAndManifest(t *testing.T) {
 	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected lease conflict, got %v", err)
 	}
-	if fake.objectCount() != 0 {
-		t.Fatalf("lease conflict left %d uploaded objects", fake.objectCount())
-	}
-	if fake.deleteCalls() != 1 {
-		t.Fatalf("expected dump and manifest in one delete call, got %d", fake.deleteCalls())
-	}
+	testkit.Requiref(t, fake.objectCount() == 0, "lease conflict left %d uploaded objects", fake.objectCount())
+	testkit.Requiref(t, fake.deleteCalls() == 1, "expected dump and manifest in one delete call, got %d", fake.deleteCalls())
 }
 
 func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
@@ -222,28 +207,17 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Failed Upload Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	runtime, _, err := stateStore.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/app:latest",
-		RuntimeID: runtime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "appdb"},
-	})
-	mustNoErr(t, err)
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		TenantID: tenant.ID,
-		Name:     "cleanup-s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: fake.URL,
-		Region:   "us-east-1",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
-	})
-	mustNoErr(t, err)
+	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb"}}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
+		TenantID:    tenant.ID,
+		Name:        "cleanup-s3",
+		Provider:    model.DataBackendProviderS3,
+		Bucket:      "bucket",
+		Endpoint:    fake.URL,
+		Region:      "us-east-1",
+		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
+	}))(t)
 	pgDump := writeFailedUploadPGDump(t)
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	// Large app backups must work without staging the dump on the API disk.
@@ -255,69 +229,54 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 		TenantID:  tenant.ID,
 		ProjectID: project.ID,
 		AppID:     app.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetAppDatabase,
-			TenantID:  tenant.ID,
-			ProjectID: project.ID,
-			AppID:     app.ID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID},
 		BackendID: backend.ID,
 	}
 
 	if _, err := server.backupDatabaseEngines().RunApp(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
 		t.Fatalf("expected app verification failure, got %v", err)
 	}
-	if fake.objectCount() != 0 {
-		t.Fatalf("app verification failure left %d uploaded objects", fake.objectCount())
-	}
+	testkit.Requiref(t, fake.objectCount() == 0, "app verification failure left %d uploaded objects", fake.objectCount())
 }
 
 func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "cleanup-s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: fake.URL,
-		Region:   "us-east-1",
-		Prefix:   "backup-root",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
-	})
-	mustNoErr(t, err)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
+		Name:        "cleanup-s3",
+		Provider:    model.DataBackendProviderS3,
+		Bucket:      "bucket",
+		Endpoint:    fake.URL,
+		Region:      "us-east-1",
+		Prefix:      "backup-root",
+		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
+	}))(t)
 	finishedAt := time.Now().UTC().Add(-2 * time.Hour)
-	run, err := stateStore.CreateBackupRun(model.BackupRun{
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
 		ID:         "backup_run_orphan",
 		Target:     model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 		BackendID:  backend.ID,
 		Status:     model.BackupRunStatusFailed,
 		FinishedAt: &finishedAt,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	orphanKey := "backup-root/control-plane/2026/07/29/20/" + run.ID + "/control-plane.dump"
 	unrelatedKey := "backup-root/control-plane/2026/07/29/20/backup_run_other/control-plane.dump"
-	referencedRun, err := stateStore.CreateBackupRun(model.BackupRun{
+	referencedRun := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
 		ID:         "backup_run_referenced",
 		Target:     model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 		BackendID:  backend.ID,
 		Status:     model.BackupRunStatusFailed,
 		FinishedAt: &finishedAt,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	referencedKey := "backup-root/control-plane/2026/07/29/20/" + referencedRun.ID + "/control-plane.dump"
-	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{
 		RunID:     referencedRun.ID,
 		Target:    referencedRun.Target,
 		BackendID: backend.ID,
 		Kind:      model.BackupArtifactKindControlPlanePGDump,
 		ObjectKey: strings.TrimPrefix(referencedKey, "backup-root/"),
 		Status:    model.BackupArtifactStatusActive,
-	}); err != nil {
-		t.Fatalf("create artifact reference for failed run: %v", err)
-	}
+	})), "create artifact reference for failed run")
 	fake.put(orphanKey, []byte("orphan"))
 	fake.put(unrelatedKey, []byte("preserve"))
 	fake.put(referencedKey, []byte("referenced"))
@@ -327,20 +286,13 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 	testkit.Require(t, !fake.has(orphanKey), "durable failed-run sweep left the orphan object behind")
 	testkit.Require(t, fake.has(unrelatedKey), "durable failed-run sweep deleted an unrelated object")
 	testkit.Require(t, fake.has(referencedKey), "durable failed-run sweep deleted an artifact-referenced object")
-	candidates, err := stateStore.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{
-		Before: time.Now().UTC(),
-		Limit:  10,
-	})
-	mustNoErr(t, err)
+	candidates := testkit.Must(stateStore.ListFailedBackupRunObjectCleanupCandidates(store.BackupRunObjectCleanupFilter{Before: time.Now().UTC(), Limit: 10}))(t)
 	testkit.Requiref(t, len(candidates) == 0, "expected durable cleanup marker to suppress retry, got %+v", candidates)
 }
 
 func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 	t.Parallel()
-	base := model.BackupRun{
-		Status:    model.BackupRunStatusFailed,
-		ErrorCode: "backup_backend_missing",
-	}
+	base := model.BackupRun{Status: model.BackupRunStatusFailed, ErrorCode: "backup_backend_missing"}
 	testkit.Require(t, backupFailedRunProvesNoObjectUpload(base), "expected exact backend-missing terminal run to prove no upload")
 	tests := []struct {
 		name string
@@ -506,19 +458,15 @@ func (f *failedUploadS3) setFailPutsAfterStore(fail bool) {
 func newFailedUploadBackupStore(t *testing.T, endpoint, tenantID string) (*store.Store, model.BackupBackend) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		TenantID: tenantID,
-		Name:     "cleanup-s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: endpoint,
-		Region:   "us-east-1",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
-	})
-	mustNoErr(t, err)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
+		TenantID:    tenantID,
+		Name:        "cleanup-s3",
+		Provider:    model.DataBackendProviderS3,
+		Bucket:      "bucket",
+		Endpoint:    endpoint,
+		Region:      "us-east-1",
+		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
+	}))(t)
 	return stateStore, backend
 }
 

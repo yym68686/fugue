@@ -36,9 +36,7 @@ func TestDecisionDedupRemainsBoundedAndAtomic(t *testing.T) {
 		})
 	}
 	group.Wait()
-	if wins.Load() != 1 {
-		t.Fatalf("duplicate decisions emitted %d times", wins.Load())
-	}
+	testkit.Requiref(t, wins.Load() == 1, "duplicate decisions emitted %d times", wins.Load())
 	for i := 1; i < maxRememberedObservations; i++ {
 		decisions.IntentChanged(fmt.Sprint(i), "example.test", "/", "http", "unique")
 	}

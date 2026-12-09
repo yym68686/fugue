@@ -33,14 +33,10 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 		mustNoErr(t, schemamigrate.MigrateImageRetirement(context.Background(), dsn))
 	}
 	digest := "sha256:" + strings.Repeat("c", 64)
-	im, err := s.UpsertImage(model.Image{ImageRef: "registry.example/archive@" + digest, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleting})
-	mustNoErr(t, err)
+	im := testkit.Must(s.UpsertImage(model.Image{ImageRef: "registry.example/archive@" + digest, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleting}))(t)
 	defer s.db.Exec(`DELETE FROM fugue_image_retirements WHERE image_id=$1`, im.ID)
-	if _, err = s.db.Exec(`DELETE FROM fugue_images WHERE id=$1`, im.ID); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.ListImagesWithRetirementAuthority()
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_images WHERE id=$1`, im.ID)))
+	rows := testkit.Must(s.ListImagesWithRetirementAuthority())(t)
 	found := false
 	for _, row := range rows {
 		if row.ID == im.ID && row.CanonicalDigest == digest {

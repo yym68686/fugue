@@ -61,10 +61,9 @@ func TestDNSUnifiedWeightChangeRetainsOnlyOriginalSelectionAuthority(t *testing.
 			policy := selection.BusinessAllocation.Policy
 			policy.Version, policy.Mode, policy.MaximumCandidateBasisPoints = model.BusinessEdgeUnifiedVersion, "adaptive", 10000
 			policy.Unified = &model.BusinessUnifiedPolicy{MinimumConnectionsPerCohort: 5, RTTAdvantageMS: 20, PromotionMinimumConnections: 8, PromotionMinimumCoverageBasisPoints: 9000}
-			receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
+			receipt := testkit.Must(edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
 				{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
-				{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-			mustNoErr(t, err)
+				{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}}))(t)
 			selection.PrimarySince = &receipt.Decision.State.Unified.PrimarySince
 			selection.BusinessAllocation = &model.DNSBusinessAllocation{ExecutionNodeID: "dns-a", Policy: policy, State: receipt.Decision.State, ValidUntil: receipt.Decision.ValidUntil, ReceiptDigest: receipt.Digest}
 			mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
@@ -133,8 +132,7 @@ func TestDNSBusinessObservationRenewalPreservesOriginalAuthorization(t *testing.
 			record.Name = plan.Records[0].Hostname
 			view.Records = []model.EdgeDNSRecord{record}
 			previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness}}
-			raw, err := json.Marshal(previous)
-			mustNoErr(t, err)
+			raw := testkit.Must(json.Marshal(previous))(t)
 			var next dnsServingPayload
 			mustNoErr(t, json.Unmarshal(raw, &next))
 			selection := next.Queries[0].Records[0].AnswerPolicy.PhysicalSelection

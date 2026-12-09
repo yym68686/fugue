@@ -48,16 +48,12 @@ func TestLocalInputReadbackPostgresStreamsBeyond128MiBAndRejectsCorruption(t *te
 	}
 	digest := sharedHashBytes(hash.Sum(nil))
 	size := int64(chunks * inputChunkBytes)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,storage_location,size_bytes,chunk_size,chunk_count,created_at) VALUES($1,$2,'hot',$3,$4,$5,now())`, digest, inputFormatV1, size, inputChunkBytes, chunks); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,storage_location,size_bytes,chunk_size,chunk_count,created_at) VALUES($1,$2,'hot',$3,$4,$5,now())`, digest, inputFormatV1, size, inputChunkBytes, chunks)))
 	// The fixture itself also uses fixed-size buffers, not a 129MiB byte slice.
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data)
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data)
  SELECT $1,ordinal,'sha256:'||encode(sha256(data),'hex'),data FROM (
  SELECT ordinal,CASE WHEN ordinal=0 THEN $3::bytea WHEN ordinal=$2-1 THEN $4::bytea ELSE $5::bytea END AS data
- FROM generate_series(0,$2::int-1) ordinal) chunks`, digest, chunks, first, last, block); err != nil {
-		t.Fatal(err)
-	}
+ FROM generate_series(0,$2::int-1) ordinal) chunks`, digest, chunks, first, last, block)))
 	options := CompilerInputLocalReadbackOptions{Digest: digest, MaxRawBytes: size}
 	report, err := RunCompilerInputLocalReadback(t.Context(), address, options)
 	testkit.Require(t, !(err != nil || !report.Verified || report.RetirementAuthorized || report.ReadBytes != size || report.RawBytes != size || report.Location != "hot" || report.Snapshot == "" || report.ObservedAt.IsZero()), "bounded >128MiB local readback was not verified", report, err)
@@ -68,15 +64,11 @@ func TestLocalInputReadbackPostgresStreamsBeyond128MiBAndRejectsCorruption(t *te
 	options.MaxRawBytes++
 	// A matching per-chunk checksum is insufficient: the original full digest
 	// must still fail. No alternate source or R2 configuration exists here.
-	if _, err = db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,20,98),chunk_hash='sha256:'||encode(sha256(set_byte(data,20,98)),'hex') WHERE content_hash=$1 AND ordinal=$2`, digest, chunks-1); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,20,98),chunk_hash='sha256:'||encode(sha256(set_byte(data,20,98)),'hex') WHERE content_hash=$1 AND ordinal=$2`, digest, chunks-1)))
 	if report, err = RunCompilerInputLocalReadback(t.Context(), address, options); !errors.Is(err, ErrConflict) || report.Verified || report.RetirementAuthorized {
 		t.Fatal("self-consistent chunk corruption was accepted", report, err)
 	}
-	if _, err = db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=$2`, digest, chunks-1); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=$2`, digest, chunks-1)))
 	if report, err = RunCompilerInputLocalReadback(t.Context(), address, options); !errors.Is(err, ErrConflict) || report.Verified {
 		t.Fatal("missing hot chunk was accepted or fell back", report, err)
 	}
@@ -96,17 +88,13 @@ func TestLocalInputReadbackPostgresBarrierCancellationAndLegacyRefusal(t *testin
 	conn, err := db.Conn(t.Context())
 	mustNoErr(t, err)
 	defer conn.Close()
-	if _, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID)))
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	if report, err := RunCompilerInputLocalReadback(ctx, address, options); !errors.Is(err, context.DeadlineExceeded) || report.Verified || report.Snapshot != "" {
 		t.Fatal("local readback took a snapshot before the reader barrier", report, err)
 	}
-	if _, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID)))
 	// Missing manifests do not silently turn into an inline or R2 read, and the
 	// shared lease must be released even on an error.
 	options.Digest = "sha256:" + strings.Repeat("d", 64)
@@ -117,7 +105,5 @@ func TestLocalInputReadbackPostgresBarrierCancellationAndLegacyRefusal(t *testin
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_try_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&acquired); err != nil || !acquired {
 		t.Fatal("failed local readback leaked the session reader barrier", acquired, err)
 	}
-	if _, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID)))
 }

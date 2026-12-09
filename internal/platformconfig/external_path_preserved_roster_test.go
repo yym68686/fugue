@@ -45,8 +45,7 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 	testkit.Requiref(t, !(len(p.Physical) != 3 || len(p.Eligible) != 2 || !p.ExternalPath.PredecessorWithheld() || !slices.Equal(p.ExternalPath.Held, []HostedAddressHold{held}) || !reflect.DeepEqual(declared, p.Records)), "offer lost its selected declaration or veto: %+v", p)
 	view := source.Prior
 	for _, phase := range []string{"prepare", "forward", "withdraw"} {
-		out, err := ComposeHostedDNSPhase(view, p, phase)
-		mustNoErr(t, err)
+		out := testkit.Must(ComposeHostedDNSPhase(view, p, phase))(t)
 		testkit.Requiref(t, !(!slices.Equal(out.Withheld, []HostedAddressHold{held}) || !reflect.DeepEqual(out.Views, source.Prior.QueryViews) || !reflect.DeepEqual(view.Records, declared)), "%s changed the physical declaration or selector", phase)
 		for _, row := range out.Plan.Records {
 			for _, target := range row.Targets {
@@ -79,7 +78,5 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 			}
 		}
 	}
-	if _, err := ComposeHostedDNSPhase(unsafe, p, "prepare"); err == nil {
-		t.Fatal("predecessor still offered the withheld address in its query selector")
-	}
+	testkit.WantErr(t, testkit.Err(ComposeHostedDNSPhase(unsafe, p, "prepare")), "predecessor still offered the withheld address in its query selector")
 }

@@ -16,23 +16,18 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "activation.json")
 	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	first, err := ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), start.Add(-time.Minute))
-	testkit.NoErr(t, err)
+	first := testkit.Must(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), start.Add(-time.Minute)))(t)
 	req := activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0)
 	// Fixtures for ordinary activation use one image digest; a drain needs
 	// two distinct physical transports pinned to different images.
 	req.WorkerImageDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	next, err := ApplyActivationCAS(path, req, start)
-	testkit.NoErr(t, err)
+	next := testkit.Must(ApplyActivationCAS(path, req, start))(t)
 	cfg := Config{
 		ActiveSlotFile: path, EdgeGroupID: first.Current.GroupID, EdgeID: "fixture-node",
 		WorkerDrainGrantPath:   filepath.Join(filepath.Dir(path), "drain.json"),
 		WorkerDrainFrontUID:    "01234567-89ab-cdef-0123-456789abcdef",
 		RequireActivationState: true, WorkerTransport: "fixture-pinned-transport",
-		workerTargets: map[workerImagePin]SlotTargets{
-			workerPin(first.Current): {HTTPSAddress: "127.0.0.1:18443"},
-			workerPin(next.Current):  {HTTPSAddress: "127.0.0.1:28443"},
-		},
+		workerTargets: map[workerImagePin]SlotTargets{workerPin(first.Current): {HTTPSAddress: "127.0.0.1:18443"}, workerPin(next.Current): {HTTPSAddress: "127.0.0.1:28443"}},
 	}
 	g := WorkerDrainGrant{
 		Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID,
@@ -43,8 +38,7 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 
 func writeDrainFixture(t *testing.T, cfg Config, g WorkerDrainGrant) {
 	t.Helper()
-	b, err := json.Marshal(g)
-	testkit.NoErr(t, err)
+	b := testkit.Must(json.Marshal(g))(t)
 	testkit.NoErr(t, os.WriteFile(cfg.WorkerDrainGrantPath, b, 0600))
 }
 
@@ -109,9 +103,7 @@ func TestWorkerDrainQuietCompletionAndRollbackFence(t *testing.T) {
 
 	s = NewService(cfg, log.New(io.Discard, "", 0))
 	old, _, _ := addDrainFixture(t, s, g.Previous, true)
-	if _, err := ApplyActivationCAS(cfg.ActiveSlotFile, activationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2), g.Deadline.Add(-time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(cfg.ActiveSlotFile, activationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2), g.Deadline.Add(-time.Second))))
 	g.HealthyAt = g.Deadline
 	writeDrainFixture(t, cfg, g)
 	if err := s.reconcileWorkerDrain(cfg, g.Deadline); err == nil || old.stopping {

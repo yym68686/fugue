@@ -70,10 +70,8 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 					}
 					response = corev1.ServiceList{Items: items}
 				case "/api/v1/namespaces/system/pods":
-					if request.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID ||
-						request.URL.Query().Get("labelSelector") != "app=public-front" {
-						t.Error("Pod LIST did not use the exact service selector and node")
-					}
+					testkit.Check(t, !(request.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID ||
+						request.URL.Query().Get("labelSelector") != "app=public-front"), "Pod LIST did not use the exact service selector and node")
 					value := *pod.DeepCopy()
 					if scenario == "unready" {
 						value.Status.Conditions = nil
@@ -121,9 +119,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 						return
 					}
 					values, err := url.ParseQuery(request.URL.RawQuery)
-					if err != nil || len(values) != 1 || len(values["request"]) != 1 || json.Unmarshal([]byte(values.Get("request")), &query) != nil {
-						t.Error("missing exact indexed Front observation request")
-					}
+					testkit.Check(t, !(err != nil || len(values) != 1 || len(values["request"]) != 1 || json.Unmarshal([]byte(values.Get("request")), &query) != nil), "missing exact indexed Front observation request")
 					scope := frontnetwork.Scope(mustObservationPeer(t, query.RemoteAddr))
 					if scenario == "foreign_peer" {
 						scope = "tcp_peer:203.0.113.0/24"
@@ -152,8 +148,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 
 func mustObservationPeer(t *testing.T, remote string) netip.Addr {
 	t.Helper()
-	peer, err := frontnetwork.ParseRemote(remote)
-	mustNoErr(t, err)
+	peer := testkit.Must(frontnetwork.ParseRemote(remote))(t)
 	return peer.Addr()
 }
 
@@ -189,9 +184,7 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 					}
 					v = corev1.ServiceList{Items: []corev1.Service{selected}}
 				case "/api/v1/namespaces/system/pods":
-					if r.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID || r.URL.Query().Get("labelSelector") != "app=public-front" {
-						t.Error("passive discovery did not restrict its Pod inventory to potential matches")
-					}
+					testkit.Check(t, !(r.URL.Query().Get("fieldSelector") != "spec.nodeName="+node.ID || r.URL.Query().Get("labelSelector") != "app=public-front"), "passive discovery did not restrict its Pod inventory to potential matches")
 					v = corev1.PodList{Items: []corev1.Pod{pod}}
 				case "/api/v1/namespaces/system/pods/front-a":
 					v = pod
@@ -212,30 +205,18 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 			}))
 			defer kube.Close()
 			server := &Server{controlPlaneNamespace: "system"}
-			result := server.readPassiveFront(context.Background(), &clusterNodeClient{
-				client: kube.Client(), baseURL: kube.URL, bearerToken: "metadata-reader",
-			}, node)
+			result := server.readPassiveFront(context.Background(), &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "metadata-reader"}, node)
 			switch scenario {
 			case "ready":
-				if result.status != "ready" || len(result.samples) != 1 {
-					t.Fatal(result)
-				}
+				testkit.Require(t, !(result.status != "ready" || len(result.samples) != 1), result)
 				got := result.samples[0]
-				if got.ClientNetwork.Backend.PodUID != string(pod.UID) || got.Hostname != "" || model.ValidateEdgeNetworkSample(got) != nil {
-					t.Fatal(got)
-				}
+				testkit.Require(t, !(got.ClientNetwork.Backend.PodUID != string(pod.UID) || got.Hostname != "" || model.ValidateEdgeNetworkSample(got) != nil), got)
 				serving := true
-				if len(sanitizeEdgeNetworkSamples(edgeHeartbeatRequest{EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, NetworkSamples: result.samples}, &serving, now)) != 0 {
-					t.Fatal("heartbeat could manufacture a direct Front batch")
-				}
+				testkit.Require(t, len(sanitizeEdgeNetworkSamples(edgeHeartbeatRequest{EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, NetworkSamples: result.samples}, &serving, now)) == 0, "heartbeat could manufacture a direct Front batch")
 			case "legacy":
-				if result.identity == nil || result.status != "batch_unavailable" || len(result.samples) != 0 {
-					t.Fatal(result)
-				}
+				testkit.Require(t, !(result.identity == nil || result.status != "batch_unavailable" || len(result.samples) != 0), result)
 			default:
-				if len(result.samples) != 0 || result.status == "ready" {
-					t.Fatal("accepted unverified Front batch", result)
-				}
+				testkit.Require(t, !(len(result.samples) != 0 || result.status == "ready"), "accepted unverified Front batch", result)
 			}
 		})
 	}
@@ -243,8 +224,7 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 
 func TestPublicFrontObservationRejectsForeignNodeCredential(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	_, token, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"})
-	mustNoErr(t, err)
+	_, token := testkit.Must2(state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"}))(t)
 	server := NewServer(state, auth.New(state, "admin"), nil, ServerConfig{})
 	query := frontnetwork.Request{Schema: frontnetwork.Schema, Nonce: strings.Repeat("b", 32), EdgeID: "edge-b", GroupID: "group-a", Slot: "b", RemoteAddr: "198.51.100.1:40000"}
 	mustJSONRequest(t, server, http.MethodPost, "/v1/edge/network-observation", token, query, http.StatusForbidden)

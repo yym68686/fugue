@@ -48,16 +48,11 @@ func TestProxyResponseWritersPreserveFinalStatusAfterContinueAndEarlyHints(t *te
 			request, _ := http.NewRequest(http.MethodPost, front.URL, strings.NewReader(strings.Repeat("x", 1<<20)))
 			request.Header.Set("Expect", "100-continue")
 			client := &http.Client{Timeout: 5 * time.Second}
-			response, err := client.Do(request)
-			mustNoErr(t, err)
+			response := testkit.Must(client.Do(request))(t)
 			defer response.Body.Close()
 			body, _ := io.ReadAll(response.Body)
-			if response.StatusCode != http.StatusCreated || string(body) != "created" || response.Header.Get("X-Final-Response") != "created" {
-				t.Fatalf("informational response replaced final status: code=%d body=%q header=%q", response.StatusCode, body, response.Header.Get("X-Final-Response"))
-			}
-			if status := <-observed; status != http.StatusCreated {
-				t.Fatalf("recorded informational status as final: %d", status)
-			}
+			testkit.Requiref(t, !(response.StatusCode != http.StatusCreated || string(body) != "created" || response.Header.Get("X-Final-Response") != "created"), "informational response replaced final status: code=%d body=%q header=%q", response.StatusCode, body, response.Header.Get("X-Final-Response"))
+			testkit.Equal(t, <-observed, http.StatusCreated, "recorded informational status as final")
 		})
 	}
 }

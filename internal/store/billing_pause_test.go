@@ -24,10 +24,7 @@ func TestBillingPauseTargetsUseBalanceAndPaidPlacement(t *testing.T) {
 		},
 	}
 	for _, runtime := range snapshot.Runtimes {
-		snapshot.Apps = append(snapshot.Apps, model.App{
-			ID: runtime.ID, TenantID: "tenant",
-			Spec: model.AppSpec{RuntimeID: runtime.ID, Resources: &model.ResourceSpec{CPUMilliCores: 100}},
-		})
+		snapshot.Apps = append(snapshot.Apps, model.App{ID: runtime.ID, TenantID: "tenant", Spec: model.AppSpec{RuntimeID: runtime.ID, Resources: &model.ResourceSpec{CPUMilliCores: 100}}})
 	}
 	snapshot.Apps = append(snapshot.Apps, model.App{ID: "positive-shared", TenantID: "positive", Spec: model.AppSpec{RuntimeID: "shared"}})
 	targets := snapshot.BillingPauseTargets()
@@ -44,9 +41,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64},
 	})
 	mustNoErr(t, err)
-	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 0, nil)))
 	var before, after time.Time
 	query := "SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id=$1"
 	mustNoErr(t, s.db.QueryRow(query, tenant.ID).Scan(&before))
@@ -100,9 +95,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); !errors.Is(err, ErrBillingBalanceDepleted) {
 		t.Fatalf("resume during delinquency: %v", err)
 	}
-	if _, err := s.SetTenantBillingBalance(tenant.ID, 100, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 100, nil)))
 	otherProject := model.Principal{TenantID: tenant.ID, ProjectID: "different", Scopes: actor.Scopes}
 	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, otherProject); !errors.Is(err, ErrBillingResumeForbidden) {
 		t.Fatalf("project isolation: %v", err)
@@ -130,20 +123,11 @@ func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "postgres-billing", "")
-	service, err := s.CreateBackingService(tenant.ID, project.ID, "billing-db", "", model.BackingServiceSpec{
-		Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"},
-	})
-	mustNoErr(t, err)
-	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
-		t.Fatal(err)
-	}
+	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "billing-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}}))(t)
+	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 0, nil)))
 	ctx := t.Context()
-	for _, snapshotter := range []func(context.Context, []string) (TenantBillingSnapshot, error){
-		s.PreviewTenantBillingSnapshot,
-		s.GetTenantBillingSnapshot,
-	} {
-		snapshot, err := snapshotter(ctx, []string{tenant.ID})
-		mustNoErr(t, err)
+	for _, snapshotter := range []func(context.Context, []string) (TenantBillingSnapshot, error){s.PreviewTenantBillingSnapshot, s.GetTenantBillingSnapshot} {
+		snapshot := testkit.Must(snapshotter(ctx, []string{tenant.ID}))(t)
 		targets := snapshot.BillingPauseTargets()
 		testkit.Requiref(t, !(len(targets) != 1 || targets[0].ID != service.ID || targets[0].Kind != model.BillingWorkloadPostgres), "expected a managed PostgreSQL pause candidate, got %+v", targets)
 	}

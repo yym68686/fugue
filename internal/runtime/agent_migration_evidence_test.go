@@ -25,12 +25,8 @@ func TestAgentMigrationImageEvidenceRejectsTemplateMismatchAfterPull(t *testing.
 
 func TestAgentMigrationReplicaCountExcludesPreviousRevision(t *testing.T) {
 	t.Parallel()
-	if got := model.MinObservedReplicaCount(0, 1, 1); got != 0 {
-		t.Fatalf("ready replicas from a previous revision counted as current: %d", got)
-	}
-	if got := model.MinObservedReplicaCount(1, 1, 1); got != 1 {
-		t.Fatalf("current updated/ready/available replicas = %d, want 1", got)
-	}
+	testkit.Equal(t, model.MinObservedReplicaCount(0, 1, 1), 0, "ready replicas from a previous revision counted as current")
+	testkit.Equal(t, model.MinObservedReplicaCount(1, 1, 1), 1, "current updated/ready/available replicas")
 }
 
 func TestAgentMigrationGenerationEvidenceDoesNotCompareDifferentObjects(t *testing.T) {

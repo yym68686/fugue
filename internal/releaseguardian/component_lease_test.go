@@ -44,9 +44,7 @@ func TestNodeWorkerComponentLeaseExcludesAnAlreadyRunningGroupWriter(t *testing.
 	now = now.Add(ComponentLeaseDurationSeconds * time.Second)
 	held, err := AcquireNodeWorkerComponent(ctx, client, component, "pilot-pod", j.Digest, now)
 	mustNoErr(t, err)
-	if _, err := AcquireNodeWorkerComponent(ctx, client, component, "other-pod", j.Digest, now.Add(time.Second)); err == nil {
-		t.Fatal("a second node writer entered while the first held the Lease")
-	}
+	testkit.WantErr(t, testkit.Err(AcquireNodeWorkerComponent(ctx, client, component, "other-pod", j.Digest, now.Add(time.Second))), "a second node writer entered while the first held the Lease")
 	mustNoErr(t, held.Release(ctx, now.Add(time.Second)))
 	l, err = client.CoordinationV1().Leases(component.Namespace).Get(ctx, component.LeaseName, metav1.GetOptions{})
 	holder, _, _, parseErr := ReadComponentLease(l)
@@ -70,9 +68,7 @@ func TestNodeWorkerComponentLeaseFailsClosedOnUnknownOwnership(t *testing.T) {
 			lease.UID, lease.ResourceVersion = "lease-uid", "23"
 			scenario.mutate(lease)
 			client := fake.NewSimpleClientset(lease)
-			if _, err := AcquireNodeWorkerComponent(context.Background(), client, component, "pilot-pod", j.Digest, j.CreatedAt.Add(time.Hour)); err == nil {
-				t.Fatal("acquired a Lease with unproven ownership")
-			}
+			testkit.WantErr(t, testkit.Err(AcquireNodeWorkerComponent(context.Background(), client, component, "pilot-pod", j.Digest, j.CreatedAt.Add(time.Hour))), "acquired a Lease with unproven ownership")
 		})
 	}
 }

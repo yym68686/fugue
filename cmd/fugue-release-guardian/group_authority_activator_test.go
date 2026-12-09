@@ -43,8 +43,7 @@ func TestAuthorityRouteMatchesAttestedCurrentOrExactLegacyLKG(t *testing.T) {
 func TestCurrentCodeRouteAcceptsIndependentConfigurationRecord(t *testing.T) {
 	body := []byte("route-ok")
 	bodyDigest := shaDigest(body)
-	headers := http.Header{"X-Fugue-Candidate-Record-Digest": []string{"sha256:" + strings.Repeat("c", 64)},
-		"X-Fugue-Candidate-Worker-Slot": []string{"a"}}
+	headers := http.Header{"X-Fugue-Candidate-Record-Digest": []string{"sha256:" + strings.Repeat("c", 64)}, "X-Fugue-Candidate-Worker-Slot": []string{"a"}}
 	testkit.Require(t, authorityCurrentRouteMatches(http.StatusOK, body, headers, nil, bodyDigest, releaseguardian.AuthoritySlotA, true), "independent signed configuration record was treated as code drift")
 	for name, mutate := range map[string]func(http.Header){
 		"missing record": func(value http.Header) { value.Del("X-Fugue-Candidate-Record-Digest") },
@@ -134,10 +133,7 @@ func TestGroupAuthorityRestoreNeverMutatesControlPublication(t *testing.T) {
 	}))
 	defer server.Close()
 	group := "edge-group-country-us"
-	front, err := newFrontAuthorityActivator(fake.NewSimpleClientset(), activationFixtureExecutor{}, frontAuthorityConfig{
-		GroupID: group, Namespace: "fugue-system", ExpectedNodes: 1,
-	}, "guardian-pod:edge-group-country-us")
-	testkit.NoErr(t, err)
+	front := testkit.Must(newFrontAuthorityActivator(fake.NewSimpleClientset(), activationFixtureExecutor{}, frontAuthorityConfig{GroupID: group, Namespace: "fugue-system", ExpectedNodes: 1}, "guardian-pod:edge-group-country-us"))(t)
 	activator := &groupAuthorityActivator{front: front, config: groupAuthorityConfig{GroupID: group, Endpoint: server.URL}}
 	current := releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: group, CurrentRecordDigest: "sha256:" + strings.Repeat("1", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
@@ -145,19 +141,16 @@ func TestGroupAuthorityRestoreNeverMutatesControlPublication(t *testing.T) {
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("3", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("4", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotB, PreviousFrontGeneration: 28, PreviousBundleGeneration: "routes.p39680.r120",
 		PreviousWorkerSourceSHA: strings.Repeat("5", 40), PreviousWorkerImageDigest: "sha256:" + strings.Repeat("6", 64), AuthorityEpoch: 8}
-	if _, err := activator.BeginRestore(context.Background(), current); err == nil {
-		t.Fatal("restore unexpectedly found a Front cohort")
-	}
+	testkit.WantErr(t, testkit.Err(activator.BeginRestore(context.Background(), current)), "restore unexpectedly found a Front cohort")
 	testkit.Requiref(t, requests == 0, "code rollback mutated Edge Control publication: requests=%d", requests)
 }
 
 func TestNewGroupAuthorityActivatorBudgetsPersistentMutationAndReplay(t *testing.T) {
 	group := "edge-group-country-de"
 	front := &frontAuthorityActivator{config: frontAuthorityConfig{GroupID: group}}
-	activator, err := newGroupAuthorityActivator(front, groupAuthorityConfig{GroupID: group,
+	activator := testkit.Must(newGroupAuthorityActivator(front, groupAuthorityConfig{GroupID: group,
 		Endpoint: "http://127.0.0.1:8080", KeyringFile: filepath.Join(t.TempDir(), "keyring.json"),
-		SlotA: "192.0.2.10:18443", SlotB: "192.0.2.10:28443"})
-	testkit.NoErr(t, err)
+		SlotA: "192.0.2.10:18443", SlotB: "192.0.2.10:28443"}))(t)
 	testkit.Requiref(t, !(activator.client.Timeout != authorityMutationTimeout || authorityMutationTimeout+authorityReconcileTimeout >= authorityRequestTTL), "authority mutation budget cannot complete an exact signed replay: timeout=%s reconcile=%s ttl=%s", activator.client.Timeout, authorityReconcileTimeout, authorityRequestTTL)
 }
 
@@ -354,10 +347,8 @@ func TestGroupAuthorityRecoveryRefreshesExpiredExactLKGAtPublishedCAS(t *testing
 		case http.MethodPost:
 			posts++
 			var recovery edgecontrol.GroupRecoveryRequest
-			if json.NewDecoder(request.Body).Decode(&recovery) != nil || recovery.ExpectedPublicationSequence != promotion.PublicationSequence+4 ||
-				recovery.ExpectedRecoveryEpoch != promotion.RecoveryEpoch+2 {
-				t.Fatal("expired recovery did not bind the current published CAS")
-			}
+			testkit.Require(t, !(json.NewDecoder(request.Body).Decode(&recovery) != nil || recovery.ExpectedPublicationSequence != promotion.PublicationSequence+4 ||
+				recovery.ExpectedRecoveryEpoch != promotion.RecoveryEpoch+2), "expired recovery did not bind the current published CAS")
 			_ = json.NewEncoder(w).Encode(edgecontrol.GroupRecoveryReceipt{Schema: edgecontrol.GroupRecoveryReceiptSchemaV1,
 				GroupID: target.GroupID, PublicationSequence: promotion.PublicationSequence + 8, RecoveryEpoch: promotion.RecoveryEpoch + 3,
 				BundleGeneration: target.PreviousServingGeneration, PublishedBundleDigest: "sha256:" + strings.Repeat("9", 64),
@@ -396,7 +387,7 @@ func TestEdgeControlCompensationSettlementRequiresExactLKGAndMonotonicRecovery(t
 		CurrentBundleDigest: target.PublishedBundleDigest, CurrentServingGeneration: target.PreviousServingGeneration,
 		CandidateEpoch: target.CandidateEpoch, WorkerSlot: target.TargetSlot, ReleaseRecordDigest: target.CanaryResultDigest,
 		State: releaseguardian.CandidateAuthorityVerified, Generation: 2, CanaryResultDigest: target.CanaryResultDigest}
-	journal, err := (releaseguardian.AuthorityTransitionJournal{GroupID: target.GroupID, Phase: releaseguardian.AuthorityTransitionActivated,
+	journal := testkit.Must((releaseguardian.AuthorityTransitionJournal{GroupID: target.GroupID, Phase: releaseguardian.AuthorityTransitionActivated,
 		CurrentUID: "current-uid", CurrentRV: "20", Before: releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion,
 			Kind: releaseguardian.CurrentAuthorityKind, GroupID: target.GroupID, CurrentRecordDigest: target.PublishedBundleDigest,
 			CurrentWorkerSlot: releaseguardian.AuthoritySlotB, AuthorityEpoch: 7}, Candidate: candidate,
@@ -408,8 +399,7 @@ func TestEdgeControlCompensationSettlementRequiresExactLKGAndMonotonicRecovery(t
 			PreviousGeneration: 7, PreviousBundleGeneration: "previous-bundle-7", PreviousWorkerSourceSHA: target.WorkerSourceSHA,
 			PreviousWorkerImageDigest: target.WorkerImageDigest, TargetSlot: target.TargetSlot, TargetGeneration: 8,
 			TargetBundleGeneration: target.ServingGeneration + ".p12.r3", TargetWorkerSourceSHA: target.WorkerSourceSHA,
-			TargetWorkerImageDigest: target.WorkerImageDigest}, CreatedAt: time.Date(2026, 8, 13, 5, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)}).Seal()
-	testkit.NoErr(t, err)
+			TargetWorkerImageDigest: target.WorkerImageDigest}, CreatedAt: time.Date(2026, 8, 13, 5, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)}).Seal())(t)
 	status := edgecontrol.AuthorityGroupStatus{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 3,
 		RecoveryEpoch: target.RecoveryEpoch + 2, BundleGeneration: target.PreviousServingGeneration,
 		PublishedBundleDigest: "sha256:" + strings.Repeat("8", 64), LKGState: edgecontrol.GroupAuthorityLKGCurrent}

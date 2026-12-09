@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 
@@ -12,19 +13,15 @@ import (
 )
 
 func TestPostgresImportIndexBootstrapWithoutQueueOwnership(t *testing.T) {
-	db, err := openPostgresDatabase(testpostgres.Database(t, ""))
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(testpostgres.Database(t, "")))(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	role := quotePostgresIntegrationIdentifier(t, model.NewID("import_request_fixture"))
-	tx, err := db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := tx.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, query)))
 	}
 
 	// The disposable PostgreSQL template is initialized from the repository's
@@ -63,21 +60,17 @@ CREATE INDEX idx_fugue_app_database_import_jobs_status_created
 }
 
 func TestPostgresSchemaReplayWithSeparateImportQueueOwner(t *testing.T) {
-	db, err := openPostgresDatabase(testpostgres.Database(t, ""))
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(testpostgres.Database(t, "")))(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	runtimeRole := quotePostgresIntegrationIdentifier(t, model.NewID("import_runtime"))
 	ddlRole := quotePostgresIntegrationIdentifier(t, model.NewID("import_ddl"))
 	schema := quotePostgresIntegrationIdentifier(t, model.NewID("import_schema"))
-	tx, err := db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := tx.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, query)))
 	}
 	exec(`CREATE ROLE ` + runtimeRole + ` NOLOGIN; CREATE ROLE ` + ddlRole + ` NOLOGIN; CREATE SCHEMA ` + schema + ` AUTHORIZATION ` + runtimeRole)
 	exec(`SET LOCAL search_path = ` + schema + `; SET LOCAL ROLE ` + runtimeRole)

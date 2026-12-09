@@ -27,8 +27,7 @@ func TestStandbyTLSLeafCannotAuthorizeEnrollment(t *testing.T) {
 
 func mustParseLeaf(t *testing.T, der []byte) *x509.Certificate {
 	t.Helper()
-	leaf, err := x509.ParseCertificate(der)
-	testkit.NoErr(t, err)
+	leaf := testkit.Must(x509.ParseCertificate(der))(t)
 	return leaf
 }
 
@@ -45,9 +44,7 @@ func TestBindingsRequireOneStrictDeclaration(t *testing.T) {
 		strings.Replace(valid, `"bindings":`, `"bindings":[],"bindings":`, 1),
 		strings.Replace(valid, `"namespace":`, `"unknown":`, 1),
 	} {
-		if _, err := parseBindings([]byte(invalid)); err == nil {
-			t.Fatal("malformed declaration admitted")
-		}
+		testkit.WantErr(t, testkit.Err(parseBindings([]byte(invalid))), "malformed declaration admitted")
 	}
 }
 

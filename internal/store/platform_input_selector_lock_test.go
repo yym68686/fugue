@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -15,17 +16,13 @@ func TestActivationPostgresSelectorGuardCannotDeadlockDuringUpsert(t *testing.T)
 	db := s.db
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	first, err := db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	first := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer first.Rollback()
 	selector := compilerInputActivationTuple{table: "fugue_platform_lkg_snapshots", key: compilerInputLKGSelectorKey(model.PlatformArtifactKindReleaseSet, "global")}
 	mustNoErr(t, readCompilerInputActivationTuple(ctx, first, &selector, true))
-	second, err := db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	second := testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer second.Rollback()
-	if _, err := second.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(second.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`)))
 	other := selector
 	if err := readCompilerInputActivationTuple(ctx, second, &other, true); stringSQLState(err) != "55P03" {
 		t.Fatalf("two selector guards could both reach a write upgrade: %v", err)
@@ -33,16 +30,11 @@ func TestActivationPostgresSelectorGuardCannotDeadlockDuringUpsert(t *testing.T)
 	mustNoErr(t, second.Rollback())
 	now := time.Now().UTC()
 	snapshot := model.PlatformLKGSnapshot{ID: "neutral-lkg", ArtifactID: "activation-root", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global", SchemaVersion: "v1", Generation: "neutral-generation", ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}
-	if _, err := pgUpsertPlatformLKGSnapshot(ctx, first, snapshot); err != nil {
-		t.Fatal("guard could not upgrade to an upsert", err)
-	}
+	testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(ctx, first, snapshot)), "guard could not upgrade to an upsert")
 	mustNoErr(t, first.Commit())
-	second, err = db.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	second = testkit.Must(db.BeginTx(ctx, nil))(t)
 	defer second.Rollback()
 	mustNoErr(t, readCompilerInputActivationTuple(ctx, second, &other, true))
-	if _, err := pgUpsertPlatformLKGSnapshot(ctx, second, snapshot); err != nil {
-		t.Fatal("successor upsert blocked", err)
-	}
+	testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(ctx, second, snapshot)), "successor upsert blocked")
 	mustNoErr(t, second.Commit())
 }

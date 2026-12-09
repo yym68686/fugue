@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -13,8 +14,7 @@ import (
 func TestPGDiscardNewSourceUploadRequiresExactCapability(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_capability", TenantID: "tenant_capability", DownloadToken: "fugue_upload_capability"}
@@ -34,8 +34,7 @@ func TestPGDiscardNewSourceUploadRequiresExactCapability(t *testing.T) {
 func TestPGDiscardNewSourceUploadRefusesDurableReference(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_referenced", TenantID: "tenant_referenced", DownloadToken: "fugue_upload_referenced"}
@@ -56,8 +55,7 @@ func TestPGDiscardNewSourceUploadRefusesDurableReference(t *testing.T) {
 func TestPGDiscardNewSourceUploadDeletesOnlyExactUnreferencedRow(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_unpublished", TenantID: "tenant_unpublished", DownloadToken: "fugue_upload_unpublished"}

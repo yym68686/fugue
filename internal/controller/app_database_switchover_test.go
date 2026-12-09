@@ -70,19 +70,13 @@ func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testi
 			"items": []map[string]any{
 				{
 					"metadata": map[string]any{"name": clusterName + "-1"},
-					"status": map[string]any{
-						"phase":      "Running",
-						"conditions": []map[string]any{{"type": "PodScheduled", "status": "True"}},
-					},
+					"status":   map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "PodScheduled", "status": "True"}}},
 				},
 				{
 					"metadata": map[string]any{"name": clusterName + "-2-join"},
 					"status": map[string]any{
-						"phase": "Pending",
-						"conditions": []map[string]any{{
-							"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
-							"message": "0/7 nodes are available: 1 Insufficient memory",
-						}},
+						"phase":      "Pending",
+						"conditions": []map[string]any{{"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/7 nodes are available: 1 Insufficient memory"}},
 					},
 				},
 			},
@@ -90,13 +84,8 @@ func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testi
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace,
-	}
-	message, err := (&Service{}).managedPostgresPodSchedulingBlockMessage(
-		context.Background(), client, namespace, clusterName,
-	)
-	mustNoErr(t, err)
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	message := testkit.Must((&Service{}).managedPostgresPodSchedulingBlockMessage(context.Background(), client, namespace, clusterName))(t)
 	testkit.Requiref(t, !(!strings.Contains(message, clusterName+"-2-join") || !strings.Contains(message, "Insufficient memory")), "expected pending Pod and scheduler reason, got %q", message)
 }
 
@@ -125,11 +114,7 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": clusterName},
 				"spec":     map[string]any{"instances": 2},
-				"status": map[string]any{
-					"readyInstances": 2,
-					"currentPrimary": targetPrimary,
-					"targetPrimary":  targetPrimary,
-				},
+				"status":   map[string]any{"readyInstances": 2, "currentPrimary": targetPrimary, "targetPrimary": targetPrimary},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/pods/"+targetPrimary:
 			ready := "False"
@@ -139,53 +124,26 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": targetPrimary},
 				"spec":     map[string]any{"nodeName": primaryNode},
-				"status": map[string]any{
-					"phase": "Running",
-					"podIP": primaryIP,
-					"conditions": []map[string]any{{
-						"type":   "Ready",
-						"status": ready,
-					}},
-				},
+				"status":   map[string]any{"phase": "Running", "podIP": primaryIP, "conditions": []map[string]any{{"type": "Ready", "status": ready}}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes/"+primaryNode:
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name":   primaryNode,
-					"labels": map[string]any{runtimepkg.RuntimeIDLabelKey: primaryRuntime},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryNode, "labels": map[string]any{runtimepkg.RuntimeIDLabelKey: primaryRuntime}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/endpoints/"+clusterName+"-rw":
 			endpointIP := "10.42.0.21"
 			if endpointMatches.Load() {
 				endpointIP = primaryIP
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"subsets": []map[string]any{{
-					"addresses": []map[string]any{{"ip": endpointIP}},
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"subsets": []map[string]any{{"addresses": []map[string]any{{"ip": endpointIP}}}}})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	postgres := model.AppPostgresSpec{
-		Database: "demo",
-		User:     "demo",
-		Password: "secret",
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	postgres := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}
 	svc := &Service{
-		Config: config.ControllerConfig{
-			ManagedAppRolloutTimeout: 5 * time.Second,
-		},
+		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 5 * time.Second},
 		Logger: log.New(io.Discard, "", 0),
 		managedPostgresPrimarySQLProbe: func(_ context.Context, serviceHost, expectedPodIP string, got model.AppPostgresSpec) error {
 			sqlCalls.Add(1)
@@ -202,27 +160,17 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 		},
 	}
 
-	placement, ready, detail, err := svc.observeManagedPostgresPrimaryReadiness(
-		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
-	)
+	placement, ready, detail, err := svc.observeManagedPostgresPrimaryReadiness(context.Background(), client, namespace, clusterName, targetPrimary, postgres)
 	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "Ready condition")), "unready primary pod must block completion: ready=%t detail=%q err=%v", ready, detail, err)
-	if got := sqlCalls.Load(); got != 0 {
-		t.Fatalf("SQL probe ran before Pod readiness: calls=%d", got)
-	}
+	testkit.Equal(t, sqlCalls.Load(), 0, "SQL probe ran before Pod readiness: calls")
 
 	podReady.Store(true)
-	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(
-		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
-	)
+	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(context.Background(), client, namespace, clusterName, targetPrimary, postgres)
 	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "publish ready endpoint")), "stale -rw endpoint must block completion: ready=%t detail=%q err=%v", ready, detail, err)
-	if got := sqlCalls.Load(); got != 0 {
-		t.Fatalf("SQL probe ran before endpoint convergence: calls=%d", got)
-	}
+	testkit.Equal(t, sqlCalls.Load(), 0, "SQL probe ran before endpoint convergence: calls")
 
 	endpointMatches.Store(true)
-	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(
-		context.Background(), client, namespace, clusterName, targetPrimary, postgres,
-	)
+	placement, ready, detail, err = svc.observeManagedPostgresPrimaryReadiness(context.Background(), client, namespace, clusterName, targetPrimary, postgres)
 	testkit.Requiref(t, !(err != nil || ready || !strings.Contains(detail, "database system is shutting down")), "transient SQL shutdown must remain pending: ready=%t detail=%q err=%v", ready, detail, err)
 
 	// Cancel only after the wait loop reaches SQL. A tiny wall-clock deadline
@@ -239,10 +187,9 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 	testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "database system is shutting down") || sqlCalls.Load() != callsBeforeWait+1), "wait gate completed while SQL was shutting down: %v", err)
 
 	sqlReady.Store(true)
-	placement, err = svc.waitForManagedPostgresPrimary(
+	placement = testkit.Must(svc.waitForManagedPostgresPrimary(
 		context.Background(), client, namespace, clusterName, targetPrimary, "", postgres,
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(placement.RuntimeID != primaryRuntime || placement.NodeName != primaryNode ||
 		placement.PrimaryPod != targetPrimary || placement.PodIP != primaryIP), "completion gate returned non-atomic placement witness: %+v", placement)
 	if got := sqlCalls.Load(); got < 3 {
@@ -319,19 +266,10 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Rollback Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Rollback Project", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "rollback-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/rollback-app:latest",
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
+	app, err := stateStore.CreateApp(tenant.ID, project.ID, "rollback-app", "", model.AppSpec{Image: "ghcr.io/example/rollback-app:latest", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
 	mustNoErr(t, err)
 	desired := app.Spec
-	op, err := stateStore.CreateOperation(model.Operation{
-		TenantID:    tenant.ID,
-		Type:        model.OperationTypeDeploy,
-		AppID:       app.ID,
-		DesiredSpec: &desired,
-	})
+	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim operation: found=%t operation=%+v err=%v", found, claimed, err)
@@ -362,10 +300,7 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 func TestDatabaseSwitchoverStagePreservesNodeAndFinalUsesWitness(t *testing.T) {
 	t.Parallel()
 
-	base := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: "runtime_app",
-	}
+	base := model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_app"}
 	postgres := &model.AppPostgresSpec{
 		Database:                         "demo",
 		User:                             "demo",
@@ -391,10 +326,7 @@ func TestDatabaseSwitchoverStagePreservesNodeAndFinalUsesWitness(t *testing.T) {
 func TestDatabaseLocalizeStageSpecPinsTargetNodeWithPlacementHold(t *testing.T) {
 	t.Parallel()
 
-	base := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: "runtime_app",
-	}
+	base := model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_app"}
 	postgres := &model.AppPostgresSpec{
 		Database:                         "demo",
 		User:                             "demo",
@@ -416,10 +348,7 @@ func TestDatabaseLocalizeStageSpecPinsTargetNodeWithPlacementHold(t *testing.T) 
 func TestDatabaseLocalizeStageSpecHoldsCrossRuntimePrimaryWithoutTargetNode(t *testing.T) {
 	t.Parallel()
 
-	base := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: "runtime_app",
-	}
+	base := model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_app"}
 	postgres := &model.AppPostgresSpec{
 		Database:                "demo",
 		User:                    "demo",
@@ -438,10 +367,7 @@ func TestDatabaseLocalizeStageSpecHoldsCrossRuntimePrimaryWithoutTargetNode(t *t
 func TestDatabaseLocalizeSpecClearsFailoverAndPinsTargetNode(t *testing.T) {
 	t.Parallel()
 
-	base := model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: "runtime_app",
-	}
+	base := model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_app"}
 	postgres := &model.AppPostgresSpec{
 		Database:                         "demo",
 		User:                             "demo",
@@ -463,17 +389,8 @@ func TestDatabaseLocalizeSpecClearsFailoverAndPinsTargetNode(t *testing.T) {
 func TestDatabaseLocalizeStorageMigrationForcesExtraReplica(t *testing.T) {
 	t.Parallel()
 
-	current := &model.AppPostgresSpec{
-		StorageSize:         "1Gi",
-		StorageClassName:    "fugue-local-rwo",
-		Instances:           2,
-		SynchronousReplicas: 1,
-	}
-	desired := &model.AppPostgresSpec{
-		StorageSize:      "5Gi",
-		StorageClassName: "fugue-postgres-rwo",
-		Instances:        1,
-	}
+	current := &model.AppPostgresSpec{StorageSize: "1Gi", StorageClassName: "fugue-local-rwo", Instances: 2, SynchronousReplicas: 1}
+	desired := &model.AppPostgresSpec{StorageSize: "5Gi", StorageClassName: "fugue-postgres-rwo", Instances: 1}
 	merged := databaseLocalizeDesiredPostgresSpec(current, desired)
 	testkit.Require(t, managedPostgresStorageMigrationRequired(current, merged), "expected storage migration to be required")
 
@@ -486,14 +403,8 @@ func TestDatabaseLocalizeStorageMigrationForcesExtraReplica(t *testing.T) {
 func TestManagedPostgresInPlaceStorageExpansionRequired(t *testing.T) {
 	t.Parallel()
 
-	current := &model.AppPostgresSpec{
-		StorageSize:      "5Gi",
-		StorageClassName: "fugue-postgres-rwo",
-	}
-	desired := &model.AppPostgresSpec{
-		StorageSize:      "10Gi",
-		StorageClassName: "fugue-postgres-rwo",
-	}
+	current := &model.AppPostgresSpec{StorageSize: "5Gi", StorageClassName: "fugue-postgres-rwo"}
+	desired := &model.AppPostgresSpec{StorageSize: "10Gi", StorageClassName: "fugue-postgres-rwo"}
 
 	testkit.Require(t, managedPostgresInPlaceStorageExpansionRequired(current, desired, "runtime_a", "runtime_a", ""), "expected same-class storage growth to require in-place expansion")
 
@@ -555,9 +466,7 @@ func TestDatabaseLocalizePreservesStorageIntentDuringAppOutage(t *testing.T) {
 			}}
 			err := svc.executeManagedDatabaseLocalizeOperation(context.Background(), op, app)
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "storage class "+postgres.StorageClassName+" does not allow")), "expected original class preflight rejection, got %v", err)
-			if wrongClassReads.Load() != 0 || podReads.Load() != 0 || writes.Load() != 0 {
-				t.Fatalf("storage intent was not isolated: replacement reads=%d pod reads=%d writes=%d", wrongClassReads.Load(), podReads.Load(), writes.Load())
-			}
+			testkit.Requiref(t, !(wrongClassReads.Load() != 0 || podReads.Load() != 0 || writes.Load() != 0), "storage intent was not isolated: replacement reads=%d pod reads=%d writes=%d", wrongClassReads.Load(), podReads.Load(), writes.Load())
 		})
 	}
 }
@@ -574,31 +483,17 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/fugue-postgres-rwo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata":             map[string]any{"name": "fugue-postgres-rwo"},
-				"allowVolumeExpansion": true,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "fugue-postgres-rwo"}, "allowVolumeExpansion": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
 			if got := r.URL.Query().Get("labelSelector"); got != "cnpg.io/cluster="+clusterName+",cnpg.io/pvcRole=PG_DATA" {
 				t.Fatalf("unexpected pvc label selector %q", got)
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{
-					"metadata": map[string]any{"name": pvcName},
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
-				"spec": map[string]any{
-					"storageClassName": "fugue-postgres-rwo",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "5Gi"},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "5Gi"},
-				},
+				"spec":     map[string]any{"storageClassName": "fugue-postgres-rwo", "resources": map[string]any{"requests": map[string]any{"storage": "5Gi"}}},
+				"status":   map[string]any{"capacity": map[string]any{"storage": "5Gi"}},
 			})
 		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			var body struct {
@@ -610,29 +505,17 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 			}
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			patchedStorage = body.Spec.Resources.Requests["storage"]
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": pvcName},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": pvcName}})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	svc := &Service{
-		Logger: log.New(io.Discard, "", 0),
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	svc := &Service{Logger: log.New(io.Discard, "", 0)}
 
-	err := svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, namespace, clusterName, managedPostgresStorageTarget{
-		StorageSize: "10Gi",
-	})
-	mustNoErr(t, err)
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, namespace, clusterName, managedPostgresStorageTarget{StorageSize: "10Gi"}))
 	testkit.Requiref(t, patchedStorage == "10Gi", "expected pvc storage patch to 10Gi, got %q", patchedStorage)
 }
 
@@ -646,10 +529,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRequiresPVCForExistingClus
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/fugue-postgres-rwo":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata":             map[string]any{"name": "fugue-postgres-rwo"},
-				"allowVolumeExpansion": true,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "fugue-postgres-rwo"}, "allowVolumeExpansion": true})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		default:
@@ -658,39 +538,13 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRequiresPVCForExistingClus
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	svc := &Service{Logger: log.New(io.Discard, "", 0)}
-	target := managedPostgresStorageTarget{
-		StorageClassName: "fugue-postgres-rwo",
-		StorageSize:      "40Gi",
-	}
-	err := svc.prepareManagedPostgresInPlaceStorageExpansionForExistingCluster(
-		context.Background(),
-		client,
-		namespace,
-		clusterName,
-		target,
-	)
+	target := managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"}
+	err := svc.prepareManagedPostgresInPlaceStorageExpansionForExistingCluster(context.Background(), client, namespace, clusterName, target)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "no postgres data PVCs found")), "expected existing-cluster PVC preflight failure, got %v", err)
-	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
-		context.Background(),
-		client,
-		namespace,
-		clusterName,
-		target,
-	), "initial cluster without data PVCs must remain eligible for creation")
-	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
-		context.Background(),
-		client,
-		namespace,
-		clusterName,
-		managedPostgresStorageTarget{StorageSize: "40Gi"},
-	), "initial cluster using the default storage class must remain eligible for creation")
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, namespace, clusterName, target), "initial cluster without data PVCs must remain eligible for creation")
+	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, namespace, clusterName, managedPostgresStorageTarget{StorageSize: "40Gi"}), "initial cluster using the default storage class must remain eligible for creation")
 }
 
 func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPVCapacityBeforePatch(t *testing.T) {
@@ -713,40 +567,25 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 				"allowVolumeExpansion": true,
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
 				"spec": map[string]any{
 					"volumeName":       "pv-demo-postgres-1",
 					"storageClassName": "fugue-postgres-rwo",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "20Gi"},
-					},
+					"resources":        map[string]any{"requests": map[string]any{"storage": "20Gi"}},
 				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "20Gi"},
-				},
+				"status": map[string]any{"capacity": map[string]any{"storage": "20Gi"}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/persistentvolumes/pv-demo-postgres-1":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": "pv-demo-postgres-1"},
 				"spec": map[string]any{
-					"csi": map[string]any{
-						"driver":           openEBSLocalLVMProvisioner,
-						"volumeAttributes": map[string]string{"openebs.io/volgroup": "fugue-vg"},
-					},
+					"csi": map[string]any{"driver": openEBSLocalLVMProvisioner, "volumeAttributes": map[string]string{"openebs.io/volgroup": "fugue-vg"}},
 					"nodeAffinity": map[string]any{
 						"required": map[string]any{
-							"nodeSelectorTerms": []map[string]any{{
-								"matchExpressions": []map[string]any{{
-									"key":      "openebs.io/nodename",
-									"operator": "In",
-									"values":   []string{nodeName},
-								}},
-							}},
+							"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "openebs.io/nodename", "operator": "In", "values": []string{nodeName}}}}},
 						},
 					},
 				},
@@ -761,79 +600,56 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionRejectsInsufficientLocalPV
 	defer kubeServer.Close()
 
 	stateStore, _ := newImageCacheControllerTestStore(t)
-	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
+	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          nodeName,
 		ClusterNodeName: nodeName,
 		VGName:          "fugue-vg",
 		PVSizeBytes:     96 << 30,
 		PVFreeBytes:     9 << 30,
 		ObservedAt:      time.Now().UTC(),
-	}, model.NodeUpdater{}, nil, nil); err != nil {
-		t.Fatalf("upsert LocalPV inventory: %v", err)
-	}
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(io.Discard, "", 0),
-	}
+	}, model.NodeUpdater{}, nil, nil)), "upsert LocalPV inventory")
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	err := svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
-		managedPostgresStorageTarget{
-			StorageClassName: "fugue-postgres-rwo",
-			StorageSize:      "40Gi",
-		},
+		managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"},
 	)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "insufficient LocalPV capacity")), "expected LocalPV capacity rejection, got %v", err)
 	testkit.Requiref(t, patchCount == 0, "PVC request was patched before capacity preflight: patches=%d", patchCount)
-	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
+	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          nodeName,
 		ClusterNodeName: nodeName,
 		VGName:          "fugue-vg",
 		PVSizeBytes:     96 << 30,
 		PVFreeBytes:     32 << 30,
 		ObservedAt:      time.Now().UTC().Add(-2 * localpvsafety.DefaultInventoryTTL),
-	}, model.NodeUpdater{}, nil, nil); err != nil {
-		t.Fatalf("upsert stale LocalPV inventory: %v", err)
-	}
+	}, model.NodeUpdater{}, nil, nil)), "upsert stale LocalPV inventory")
 	err = svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
-		managedPostgresStorageTarget{
-			StorageClassName: "fugue-postgres-rwo",
-			StorageSize:      "40Gi",
-		},
+		managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"},
 	)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "is stale")), "expected stale LocalPV inventory rejection, got %v", err)
 	testkit.Requiref(t, patchCount == 0, "PVC request was patched with stale inventory: patches=%d", patchCount)
-	if _, err := stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
+	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          nodeName,
 		ClusterNodeName: nodeName,
 		VGName:          "fugue-vg",
 		PVSizeBytes:     96 << 30,
 		PVFreeBytes:     32 << 30,
 		ObservedAt:      time.Now().UTC(),
-	}, model.NodeUpdater{}, nil, nil); err != nil {
-		t.Fatalf("refresh LocalPV inventory: %v", err)
-	}
+	}, model.NodeUpdater{}, nil, nil)), "refresh LocalPV inventory")
 	testkit.NoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),
 		client,
 		namespace,
 		clusterName,
-		managedPostgresStorageTarget{
-			StorageClassName: "fugue-postgres-rwo",
-			StorageSize:      "40Gi",
-		},
+		managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"},
 	), "expected expansion preflight to pass with sufficient capacity")
 	testkit.Requiref(t, patchCount == 1, "expected one PVC patch after successful capacity preflight, got %d", patchCount)
 }
@@ -854,42 +670,23 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
-				"spec": map[string]any{
-					"resources": map[string]any{"requests": map[string]any{"storage": "40Gi"}},
-				},
-				"status": map[string]any{
-					"capacity":           map[string]any{"storage": "40Gi"},
-					"allocatedResources": map[string]any{"storage": "40Gi"},
-				},
+				"spec":     map[string]any{"resources": map[string]any{"requests": map[string]any{"storage": "40Gi"}}},
+				"status":   map[string]any{"capacity": map[string]any{"storage": "40Gi"}, "allocatedResources": map[string]any{"storage": "40Gi"}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": podName},
-						"spec": map[string]any{
-							"nodeName": nodeName,
-							"volumes": []map[string]any{{
-								"name":                  "pgdata",
-								"persistentVolumeClaim": map[string]any{"claimName": pvcName},
-							}},
-						},
+						"spec":     map[string]any{"nodeName": nodeName, "volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": pvcName}}}},
 					},
 					{
 						"metadata": map[string]any{"name": replacementPodName},
-						"spec": map[string]any{
-							"nodeName": nodeName,
-							"volumes": []map[string]any{{
-								"name":                  "pgdata",
-								"persistentVolumeClaim": map[string]any{"claimName": pvcName},
-							}},
-						},
+						"spec":     map[string]any{"nodeName": nodeName, "volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": pvcName}}}},
 					},
 				},
 			})
@@ -898,17 +695,11 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 				"pods": []map[string]any{
 					{
 						"podRef": map[string]any{"name": podName, "namespace": namespace},
-						"volume": []map[string]any{{
-							"pvcRef":        map[string]any{"name": pvcName, "namespace": namespace},
-							"capacityBytes": filesystemCapacity,
-						}},
+						"volume": []map[string]any{{"pvcRef": map[string]any{"name": pvcName, "namespace": namespace}, "capacityBytes": filesystemCapacity}},
 					},
 					{
 						"podRef": map[string]any{"name": replacementPodName, "namespace": namespace},
-						"volume": []map[string]any{{
-							"pvcRef":        map[string]any{"name": pvcName, "namespace": namespace},
-							"capacityBytes": replacementFilesystemCapacity,
-						}},
+						"volume": []map[string]any{{"pvcRef": map[string]any{"name": pvcName, "namespace": namespace}, "capacityBytes": replacementFilesystemCapacity}},
 					},
 				},
 			})
@@ -918,35 +709,13 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	target := managedPostgresStorageTarget{
-		StorageClassName: "fugue-postgres-rwo",
-		StorageSize:      "40Gi",
-	}
-	converged, detail, err := inspectManagedPostgresStorageExpansion(
-		context.Background(),
-		client,
-		namespace,
-		clusterName,
-		target,
-	)
-	mustNoErr(t, err)
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	target := managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "40Gi"}
+	converged, detail := testkit.Must2(inspectManagedPostgresStorageExpansion(context.Background(), client, namespace, clusterName, target))(t)
 	testkit.Requiref(t, !(converged || !strings.Contains(detail, "filesystem capacity")), "expected filesystem convergence wait, converged=%t detail=%q", converged, detail)
 
 	filesystemCapacity = 40 << 30
-	converged, detail, err = inspectManagedPostgresStorageExpansion(
-		context.Background(),
-		client,
-		namespace,
-		clusterName,
-		target,
-	)
-	mustNoErr(t, err)
+	converged, detail = testkit.Must2(inspectManagedPostgresStorageExpansion(context.Background(), client, namespace, clusterName, target))(t)
 	testkit.Requiref(t, !(!converged || detail != ""), "expected converged expansion, converged=%t detail=%q", converged, detail)
 }
 
@@ -964,24 +733,16 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": clusterName},
 				"spec":     map[string]any{"instances": 1},
-				"status": map[string]any{
-					"readyInstances": 1,
-					"currentPrimary": clusterName + "-1",
-					"targetPrimary":  clusterName + "-1",
-				},
+				"status":   map[string]any{"readyInstances": 1, "currentPrimary": clusterName + "-1", "targetPrimary": clusterName + "-1"},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": pvcName}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/"+namespace+"/persistentvolumeclaims/"+pvcName:
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
-				"spec": map[string]any{
-					"resources": map[string]any{"requests": map[string]any{"storage": "40Gi"}},
-				},
+				"spec":     map[string]any{"resources": map[string]any{"requests": map[string]any{"storage": "40Gi"}}},
 				"status": map[string]any{
 					"capacity":                  map[string]any{"storage": "20Gi"},
 					"allocatedResources":        map[string]any{"storage": "40Gi"},
@@ -994,17 +755,9 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	svc := &Service{
-		Config: config.ControllerConfig{
-			ManagedAppRolloutTimeout: time.Second,
-			PollInterval:             time.Millisecond,
-		},
+		Config: config.ControllerConfig{ManagedAppRolloutTimeout: time.Second, PollInterval: time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
 		newKubeClient: func(string) (*kubeClient, error) {
 			return client, nil
@@ -1023,7 +776,7 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 	)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "NodeResizeError")), "managed deploy must reject a PVC resize error before operation completion, got %v", err)
 
-	err = svc.waitForManagedPostgresStorageConvergenceForDeployments(
+	testkit.NoErr(t, svc.waitForManagedPostgresStorageConvergenceForDeployments(
 		context.Background(),
 		"",
 		namespace,
@@ -1034,8 +787,7 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 			StorageClassName: "fugue-postgres-rwo",
 			StorageSize:      "40Gi",
 		}},
-	)
-	mustNoErr(t, err)
+	))
 }
 
 func TestManagedDeployStorageConvergenceOnlyWaitsForChangedStorage(t *testing.T) {
@@ -1044,15 +796,9 @@ func TestManagedDeployStorageConvergenceOnlyWaitsForChangedStorage(t *testing.T)
 		ID:       "app_storage_wait",
 		TenantID: "tenant_storage_wait",
 		Name:     "storage-wait",
-		Spec: model.AppSpec{
-			Image: "registry.example/storage-wait:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-		},
-		Status: model.AppStatus{
-			CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 1, CurrentReleaseReadyAt: &readyAt,
-		},
-		Bindings: []model.ServiceBinding{{
-			ID: "binding-db", TenantID: "tenant_storage_wait", AppID: "app_storage_wait", ServiceID: "service-db", Alias: "postgres",
-		}},
+		Spec:     model.AppSpec{Image: "registry.example/storage-wait:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:   model.AppStatus{CurrentRuntimeID: "runtime_managed_shared", CurrentReplicas: 1, CurrentReleaseReadyAt: &readyAt},
+		Bindings: []model.ServiceBinding{{ID: "binding-db", TenantID: "tenant_storage_wait", AppID: "app_storage_wait", ServiceID: "service-db", Alias: "postgres"}},
 		BackingServices: []model.BackingService{{
 			ID: "service-db", TenantID: "tenant_storage_wait", OwnerAppID: "app_storage_wait", Name: "database",
 			Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged,
@@ -1086,20 +832,15 @@ func TestManagedDeployStorageConvergenceOnlyWaitsForChangedStorage(t *testing.T)
 func TestLocalPVExpansionCapacityDoesNotReserveAlreadyRequestedGrowthTwice(t *testing.T) {
 	t.Parallel()
 
-	target, err := resource.ParseQuantity("40Gi")
-	mustNoErr(t, err)
-	err = (&Service{}).validateManagedPostgresLocalPVExpansionCapacity(
+	target := testkit.Must(resource.ParseQuantity("40Gi"))(t)
+	testkit.NoErr(t, (&Service{}).validateManagedPostgresLocalPVExpansionCapacity(
 		context.Background(),
 		nil,
 		"tenant-demo",
 		kubeStorageClass{},
 		target,
-		[]managedPostgresPVCExpansionPlan{{
-			Name:             "demo-postgres-1",
-			RequestConverged: true,
-		}},
-	)
-	mustNoErr(t, err)
+		[]managedPostgresPVCExpansionPlan{{Name: "demo-postgres-1", RequestConverged: true}},
+	))
 }
 
 func TestManagedPostgresPVCResizeErrorDetectsNodeResizeError(t *testing.T) {
@@ -1131,9 +872,7 @@ func TestPersistentVolumeNodeNameRejectsAmbiguousAffinity(t *testing.T) {
 			}
 		}
 	}`), &pv), "decode PV fixture")
-	if got := persistentVolumeNodeName(pv); got != "" {
-		t.Fatalf("ambiguous node affinity resolved to %q", got)
-	}
+	testkit.Equal(t, persistentVolumeNodeName(pv), "", "ambiguous node affinity resolved to")
 }
 
 func TestPrepareManagedPostgresStorageMigrationExpansionTemporarilyEnablesLegacyClass(t *testing.T) {
@@ -1144,62 +883,32 @@ func TestPrepareManagedPostgresStorageMigrationExpansionTemporarilyEnablesLegacy
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/tenant-demo/persistentvolumeclaims":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{
-					"metadata": map[string]any{"name": "demo-postgres-1"},
-				}},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "demo-postgres-1"}}}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/tenant-demo/persistentvolumeclaims/demo-postgres-1":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": "demo-postgres-1"},
-				"spec": map[string]any{
-					"storageClassName": "local-path",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "1Gi"},
-					},
-				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "1Gi"},
-				},
+				"spec":     map[string]any{"storageClassName": "local-path", "resources": map[string]any{"requests": map[string]any{"storage": "1Gi"}}},
+				"status":   map[string]any{"capacity": map[string]any{"storage": "1Gi"}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/local-path":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata":             map[string]any{"name": "local-path"},
-				"allowVolumeExpansion": false,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "local-path"}, "allowVolumeExpansion": false})
 		case r.Method == http.MethodPatch && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/local-path":
 			var body map[string]any
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			value, ok := body["allowVolumeExpansion"].(bool)
-			if !ok {
-				t.Fatalf("expected allowVolumeExpansion patch, got %+v", body)
-			}
+			testkit.Requiref(t, ok, "expected allowVolumeExpansion patch, got %+v", body)
 			patchValues = append(patchValues, value)
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"metadata":             map[string]any{"name": "local-path"},
-				"allowVolumeExpansion": value,
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "local-path"}, "allowVolumeExpansion": value})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   "tenant-demo",
-	}
-	svc := &Service{
-		Logger: log.New(io.Discard, "", 0),
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: "tenant-demo"}
+	svc := &Service{Logger: log.New(io.Discard, "", 0)}
 
-	restore, err := svc.prepareManagedPostgresStorageMigrationExpansion(context.Background(), client, "tenant-demo", "demo-postgres", managedPostgresStorageTarget{
-		StorageClassName: "fugue-postgres-rwo",
-		StorageSize:      "5Gi",
-	})
-	mustNoErr(t, err)
+	restore := testkit.Must(svc.prepareManagedPostgresStorageMigrationExpansion(context.Background(), client, "tenant-demo", "demo-postgres", managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "5Gi"}))(t)
 	testkit.Require(t, restore != nil, "expected restore function")
 	testkit.Requiref(t, !(len(patchValues) != 1 || !patchValues[0]), "expected temporary allowVolumeExpansion=true patch, got %v", patchValues)
 	mustNoErr(t, restore(context.Background()))
@@ -1216,21 +925,11 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/namespaces/tenant-demo/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "demo-postgres-1"},
-						"status":   map[string]any{"phase": "Running"},
-					},
+					{"metadata": map[string]any{"name": "demo-postgres-1"}, "status": map[string]any{"phase": "Running"}},
 					{
 						"metadata": map[string]any{"name": "demo-postgres-3"},
-						"spec": map[string]any{
-							"volumes": []map[string]any{{
-								"name": "pgdata",
-								"persistentVolumeClaim": map[string]any{
-									"claimName": "demo-postgres-3",
-								},
-							}},
-						},
-						"status": map[string]any{"phase": "Pending"},
+						"spec":     map[string]any{"volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": "demo-postgres-3"}}}},
+						"status":   map[string]any{"phase": "Pending"},
 					},
 				},
 			})
@@ -1240,13 +939,9 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 				"spec": map[string]any{
 					"storageClassName": "fugue-postgres-rwo",
 					"volumeName":       "pv-demo-postgres-3",
-					"resources": map[string]any{
-						"requests": map[string]any{"storage": "5Gi"},
-					},
+					"resources":        map[string]any{"requests": map[string]any{"storage": "5Gi"}},
 				},
-				"status": map[string]any{
-					"capacity": map[string]any{"storage": "5Gi"},
-				},
+				"status": map[string]any{"capacity": map[string]any{"storage": "5Gi"}},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/persistentvolumes/pv-demo-postgres-3":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -1254,13 +949,7 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 				"spec": map[string]any{
 					"nodeAffinity": map[string]any{
 						"required": map[string]any{
-							"nodeSelectorTerms": []map[string]any{{
-								"matchExpressions": []map[string]any{{
-									"key":      "openebs.io/nodename",
-									"operator": "In",
-									"values":   []string{"node-a"},
-								}},
-							}},
+							"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "openebs.io/nodename", "operator": "In", "values": []string{"node-a"}}}}},
 						},
 					},
 				},
@@ -1281,21 +970,10 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   "tenant-demo",
-	}
-	svc := &Service{
-		Logger: log.New(io.Discard, "", 0),
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: "tenant-demo"}
+	svc := &Service{Logger: log.New(io.Discard, "", 0)}
 
-	podName, err := svc.bindManagedPostgresPendingReplicaOnNode(context.Background(), client, "tenant-demo", "demo-postgres", "node-a", "demo-postgres-1", managedPostgresStorageTarget{
-		StorageClassName: "fugue-postgres-rwo",
-		StorageSize:      "5Gi",
-	})
-	mustNoErr(t, err)
+	podName := testkit.Must(svc.bindManagedPostgresPendingReplicaOnNode(context.Background(), client, "tenant-demo", "demo-postgres", "node-a", "demo-postgres-1", managedPostgresStorageTarget{StorageClassName: "fugue-postgres-rwo", StorageSize: "5Gi"}))(t)
 	testkit.Requiref(t, !(podName != "demo-postgres-3" || boundNode != "node-a"), "expected demo-postgres-3 bound to node-a, got pod=%q node=%q", podName, boundNode)
 }
 
@@ -1303,13 +981,9 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}}), "sync shared location runtimes")
+	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "sync shared location runtimes")
 
-	targetRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	})
+	targetRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"})
 	namespace := "tenant-demo"
 	clusterName := "demo-postgres"
 	currentPrimary := "demo-postgres-1"
@@ -1321,38 +995,22 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 
 		switch r.URL.Path {
 		case "/api/v1/namespaces/" + namespace + "/pods":
-			if err := json.NewEncoder(w).Encode(map[string]any{
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              currentPrimary,
-							"creationTimestamp": "2026-04-07T00:00:00Z",
-						},
-						"spec": map[string]any{
-							"nodeName": "instance-hk-1",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"metadata": map[string]any{"name": currentPrimary, "creationTimestamp": "2026-04-07T00:00:00Z"},
+						"spec":     map[string]any{"nodeName": "instance-hk-1"},
+						"status":   map[string]any{"phase": "Running"},
 					},
 					{
-						"metadata": map[string]any{
-							"name":              standbyPod,
-							"creationTimestamp": "2026-04-07T00:01:00Z",
-						},
-						"spec": map[string]any{
-							"nodeName": standbyNode,
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"metadata": map[string]any{"name": standbyPod, "creationTimestamp": "2026-04-07T00:01:00Z"},
+						"spec":     map[string]any{"nodeName": standbyNode},
+						"status":   map[string]any{"phase": "Running"},
 					},
 				},
-			}); err != nil {
-				t.Fatalf("encode pod list: %v", err)
-			}
+			}), "encode pod list")
 		case "/api/v1/nodes/" + standbyNode:
-			if err := json.NewEncoder(w).Encode(map[string]any{
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{
 					"name": standbyNode,
 					"labels": map[string]any{
@@ -1362,27 +1020,16 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 						kubeHostnameLabelKey:                   standbyNode,
 					},
 				},
-			}); err != nil {
-				t.Fatalf("encode standby node: %v", err)
-			}
+			}), "encode standby node")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	client := &kubeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test",
-		namespace:   namespace,
-	}
-	svc := &Service{
-		Store:  stateStore,
-		Logger: log.New(io.Discard, "", 0),
-	}
+	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 
-	got, err := svc.selectManagedPostgresSwitchoverTarget(context.Background(), client, namespace, clusterName, targetRuntimeID, currentPrimary, managedPostgresStorageTarget{})
-	mustNoErr(t, err)
+	got := testkit.Must(svc.selectManagedPostgresSwitchoverTarget(context.Background(), client, namespace, clusterName, targetRuntimeID, currentPrimary, managedPostgresStorageTarget{}))(t)
 	testkit.Requiref(t, got == standbyPod, "expected standby pod %q, got %q", standbyPod, got)
 }

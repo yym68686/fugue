@@ -38,40 +38,29 @@ func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testi
 		Replicas:         1,
 		RuntimeID:        "runtime_managed_shared",
 	}
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{
-		Hostname:    "demo.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://demo.apps.example.com",
-		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 
-	oldDeployOp, err := stateStore.CreateOperation(model.Operation{
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
-	})
-	mustNoErr(t, err)
-	if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
-		t.Fatalf("complete old deploy operation: %v", err)
-	}
+	}))(t)
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
 
 	currentSource := oldSource
 	currentSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-current"
 	currentSpec := oldSpec
 	currentSpec.Image = pullBase + "/fugue-apps/example-demo:git-current"
-	currentDeployOp, err := stateStore.CreateOperation(model.Operation{
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
-	})
-	mustNoErr(t, err)
-	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	}))(t)
+	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected current deploy operation to be claimable")
 	testkit.Requiref(t, claimed.ID == currentDeployOp.ID, "expected claimed deploy operation %s, got %s", currentDeployOp.ID, claimed.ID)
 

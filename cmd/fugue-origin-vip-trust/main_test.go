@@ -23,8 +23,7 @@ func TestDedicatedAuthorityTrust(t *testing.T) {
 	testkit.Require(t, !(err != nil || !verifyTLS(data, host, now)), "generated material not accepted", err)
 	testkit.Require(t, !(verifyTLS(data, "edge-control-other.fugue-system.svc", now) ||
 		verifyTLS(data, host, now.Add(trustValidity))), "wrong identity or expired trust accepted")
-	other, err := createTLS(host, now)
-	testkit.NoErr(t, err)
+	other := testkit.Must(createTLS(host, now))(t)
 	data["tls.key"] = other["tls.key"]
 	testkit.Require(t, !verifyTLS(data, host, now), "wrong key accepted")
 }
@@ -65,18 +64,13 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	for _, apply := range []bool{true, true, false} {
 		testkit.NoErr(t, provision(ctx, f.CoreV1(), d, now, apply))
 	}
-	cm, err := f.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-	testkit.NoErr(t, err)
+	cm := testkit.Must(f.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{}))(t)
 	replaced := svc.DeepCopy()
 	replaced.UID = "44444444-4444-4444-4444-444444444444"
-	if _, err := f.CoreV1().Services(namespace).Update(ctx, replaced, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(f.CoreV1().Services(namespace).Update(ctx, replaced, metav1.UpdateOptions{})))
 	d.Authorities[0].UID = string(replaced.UID)
 	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "a replacement Service reused an existing trust generation")
-	if _, err := f.CoreV1().Services(namespace).Update(ctx, svc, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(f.CoreV1().Services(namespace).Update(ctx, svc, metav1.UpdateOptions{})))
 	d.Authorities[0].UID = string(svc.UID)
 	testkit.NoErr(t, f.CoreV1().Secrets(namespace).Delete(ctx, name, metav1.DeleteOptions{}))
 	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "replacement TLS key allowed beneath published trust")
@@ -87,11 +81,8 @@ func TestProvisionPreservesImmutableTrust(t *testing.T) {
 	// material is rejected even if metadata matches.
 	d.Generation = "r2"
 	testkit.NoErr(t, provision(ctx, f.CoreV1(), d, now, true))
-	cm, err = f.CoreV1().ConfigMaps(namespace).Get(ctx, svc.Name+"-worker-tls-r2", metav1.GetOptions{})
-	testkit.NoErr(t, err)
+	cm = testkit.Must(f.CoreV1().ConfigMaps(namespace).Get(ctx, svc.Name+"-worker-tls-r2", metav1.GetOptions{}))(t)
 	cm.Data["ca.crt"] = "different trust"
-	if _, err := f.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(f.CoreV1().ConfigMaps(namespace).Update(ctx, cm, metav1.UpdateOptions{})))
 	testkit.Require(t, provision(ctx, f.CoreV1(), d, now, true) != nil, "inconsistent generation accepted")
 }

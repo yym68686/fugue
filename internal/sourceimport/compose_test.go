@@ -39,15 +39,14 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 `, password, composeFixturePostgresURL("demo", password, "db", "demo"))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yml", "unexpected compose path: %q", stack.ComposePath)
 	testkit.Requiref(t, len(stack.Warnings) == 0, "expected no warnings, got %v", stack.Warnings)
 	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
@@ -106,15 +105,14 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 `, database, password, composeFixturePostgresURL("demo", password, "postgres", database))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "ding113",
 		RepoName:       "claude-code-hub",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "claude-code-hub",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yaml", "unexpected compose path: %q", stack.ComposePath)
 	testkit.Requiref(t, len(stack.Warnings) == 2, "expected warnings for app and redis image services, got %v", stack.Warnings)
 	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
@@ -170,8 +168,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	mustNoErr(t, err)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 	service := stack.Services[0]
 	testkit.Requiref(t, !(len(service.EnvFiles) != 1 || service.EnvFiles[0] != "env/app.env"), "unexpected env files: %#v", service.EnvFiles)
@@ -193,9 +190,7 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
 		t.Fatalf("expected one file and one directory mount, got %+v", service.PersistentStorage.Mounts)
 	}
 	for _, field := range service.IgnoredFields {
-		if field == "volumes" {
-			t.Fatalf("expected supported bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
-		}
+		testkit.Requiref(t, field != "volumes", "expected supported bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
 	}
 	testkit.Requiref(t, len(service.IgnoredFields) != 0, "expected ignored field report, got %+v", service)
 }
@@ -228,8 +223,7 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 `, user, password, database, user, password, database)
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	mustNoErr(t, err)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 2, "expected 2 services, got %d", len(stack.Services))
 
 	var appService, postgresService ComposeService
@@ -268,8 +262,7 @@ func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T)
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	mustNoErr(t, err)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 
 	service := stack.Services[0]
@@ -290,15 +283,14 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
-	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
 		RepoName:       "demo",
 		RepoDir:        repoDir,
 		Branch:         "main",
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 
 	service := stack.Services[0]
@@ -318,17 +310,11 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 	extensionlessFileMount := service.PersistentStorage.Mounts[2]
 	testkit.Requiref(t, !(extensionlessFileMount.Kind != model.AppPersistentStorageMountKindFile || extensionlessFileMount.Path != "/workspace/Dockerfile"), "unexpected inferred extensionless file mount: %+v", extensionlessFileMount)
 	testkit.Requiref(t, len(service.PersistentStorageSeedFiles) == 2, "expected editable seed files for the missing file mounts, got %+v", service.PersistentStorageSeedFiles)
-	if service.PersistentStorageSeedFiles[0].Path != "/home/api.yaml" || service.PersistentStorageSeedFiles[0].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[0].SeedContent != "" {
-		t.Fatalf("unexpected first editable seed file: %+v", service.PersistentStorageSeedFiles[0])
-	}
-	if service.PersistentStorageSeedFiles[1].Path != "/workspace/Dockerfile" || service.PersistentStorageSeedFiles[1].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[1].SeedContent != "" {
-		t.Fatalf("unexpected second editable seed file: %+v", service.PersistentStorageSeedFiles[1])
-	}
+	testkit.Requiref(t, !(service.PersistentStorageSeedFiles[0].Path != "/home/api.yaml" || service.PersistentStorageSeedFiles[0].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[0].SeedContent != ""), "unexpected first editable seed file: %+v", service.PersistentStorageSeedFiles[0])
+	testkit.Requiref(t, !(service.PersistentStorageSeedFiles[1].Path != "/workspace/Dockerfile" || service.PersistentStorageSeedFiles[1].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[1].SeedContent != ""), "unexpected second editable seed file: %+v", service.PersistentStorageSeedFiles[1])
 
 	for _, field := range service.IgnoredFields {
-		if field == "volumes" {
-			t.Fatalf("expected inferred bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
-		}
+		testkit.Requiref(t, field != "volumes", "expected inferred bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
 	}
 
 	reportMessages := make([]string, 0, len(service.InferenceReport))

@@ -58,9 +58,7 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 			}
 			rawState, err := json.Marshal(state)
 			mustNoErr(t, err)
-			svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: endpoint, Namespace: namespace, UID: "service-uid"}, Spec: corev1.ServiceSpec{Selector: map[string]string{
-				cloudNativePGClusterLabel: state.TargetName, cloudNativePGInstanceRoleLabel: "primary",
-			}}}
+			svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: endpoint, Namespace: namespace, UID: "service-uid"}, Spec: corev1.ServiceSpec{Selector: map[string]string{cloudNativePGClusterLabel: state.TargetName, cloudNativePGInstanceRoleLabel: "primary"}}}
 			if scenario == "wrong-service-selector" {
 				svc.Spec.Selector[cloudNativePGClusterLabel] = source
 			}
@@ -68,9 +66,7 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 			slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{
 				Name: "postgres-stable-abc", Namespace: namespace, Labels: map[string]string{discoveryv1.LabelServiceName: endpoint},
 				OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: endpoint, UID: svc.UID}},
-			}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{podIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating}, TargetRef: &corev1.ObjectReference{
-				APIVersion: "v1", Kind: "Pod", Namespace: namespace, Name: podName, UID: podUID,
-			}}}}
+			}, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{podIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating}, TargetRef: &corev1.ObjectReference{APIVersion: "v1", Kind: "Pod", Namespace: namespace, Name: podName, UID: podUID}}}}
 			slices := discoveryv1.EndpointSliceList{Items: []discoveryv1.EndpointSlice{slice}}
 			switch scenario {
 			case "wrong-endpoint-pod":

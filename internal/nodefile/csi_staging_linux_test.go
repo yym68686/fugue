@@ -103,9 +103,8 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 		return &cri.ContainerStatusResponse{Status: &cri.ContainerStatus{
 			Id: req.ContainerId, State: cri.ContainerState_CONTAINER_RUNNING,
 			Metadata: &cri.ContainerMetadata{Name: e.Target.ContainerName},
-			Labels: map[string]string{"io.kubernetes.pod.uid": e.Target.PodUID,
-				"io.kubernetes.pod.namespace": e.Target.Namespace, "io.kubernetes.pod.name": e.PodName},
-			Mounts: []*cri.Mount{{ContainerPath: e.ContainerPath, HostPath: published}},
+			Labels:   map[string]string{"io.kubernetes.pod.uid": e.Target.PodUID, "io.kubernetes.pod.namespace": e.Target.Namespace, "io.kubernetes.pod.name": e.PodName},
+			Mounts:   []*cri.Mount{{ContainerPath: e.ContainerPath, HostPath: published}},
 		}}, nil
 	})
 	for _, tc := range []struct {
@@ -127,9 +126,8 @@ func testCSIResolverOnMountedFixture(t *testing.T, root, published string) {
 				Driver: &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{UID: "driver-uid", Name: e.CSIDriver}},
 				Attachment: &storagev1.VolumeAttachment{
 					ObjectMeta: metav1.ObjectMeta{UID: "attached-uid", Name: csiAttachmentName(VolumeAdmission{Target: e.Target, CSIDriver: e.CSIDriver, VolumeHandle: e.VolumeHandle})},
-					Spec: storagev1.VolumeAttachmentSpec{Attacher: e.CSIDriver, NodeName: e.Target.Node,
-						Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &e.VolumeName}},
-					Status: storagev1.VolumeAttachmentStatus{Attached: true},
+					Spec:       storagev1.VolumeAttachmentSpec{Attacher: e.CSIDriver, NodeName: e.Target.Node, Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &e.VolumeName}},
+					Status:     storagev1.VolumeAttachmentStatus{Attached: true},
 				}}
 			calls := 0
 			source := csiVolumeSourceFunc(func(ctx context.Context, target Target, mount string) (CSILiveVolume, error) {
@@ -207,8 +205,7 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 		_ = listener.Close()
 		<-done
 	})
-	client, err := NewFileClient(listener.Addr().String(), node, &tls.Config{
-		RootCAs: roots, Certificates: []tls.Certificate{issue(3, api, x509.ExtKeyUsageClientAuth)}})
+	client, err := NewFileClient(listener.Addr().String(), node, &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{issue(3, api, x509.ExtKeyUsageClientAuth)}})
 	testkit.NoErr(t, err)
 	request := Request{Operation: Read, Path: "receipt", Options: Options{ReadMaxBytes: 9}}
 	grant, err := SignGrant(private, keyID, node, Binding{Target: enrollment.Target, MountID: enrollment.MountID, Request: request}, time.Now(), MaxGrantLifetime)

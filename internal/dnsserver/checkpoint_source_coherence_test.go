@@ -27,14 +27,12 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	mustNoErr(t, err)
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	choose := func(snapshot model.PlatformDNSRouteSourceSnapshot) (*dnsroutesource.Context, *platformconfig.DNSReadinessPlan) {
-		plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-		mustNoErr(t, err)
+		plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now))(t)
 		context := plans.Choose(func(id string) bool {
 			p := plans.Probes[id]
 			return (p.PreviousAuthority != nil) == (p.EdgeID == "edge-a")
 		})
-		plan, err := plans.Replay(context)
-		mustNoErr(t, err)
+		plan := testkit.Must(plans.Replay(context))(t)
 		return context, plan
 	}
 	oldContext, oldPlan := choose(snapshot)
@@ -63,8 +61,7 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	next.RouteSources = newContext
 	next.AppliedAt = now
 	retained := preserveDNSCheckpointAge(next, old, []dnsReadinessFact{{Reason: "retained_valid_proof"}})
-	restored, _, err := s.verifiedDNSCheckpointPayload(retained)
-	mustNoErr(t, err)
+	restored, _ := testkit.Must2(s.verifiedDNSCheckpointPayload(retained))(t)
 	testkit.Require(t, reflect.DeepEqual(restored.Plan, newPlan), "checkpoint replays old source plan while runtime serves new plan")
 	testkit.Require(t, retained.AppliedAt.Equal(oldCheckpoint.AppliedAt), "retained proof renewed checkpoint deadline")
 	testkit.Require(t, reflect.DeepEqual(retained.RouteSources, newContext), "current source selection was replaced")

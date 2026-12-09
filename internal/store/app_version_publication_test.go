@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 	"time"
@@ -55,8 +56,7 @@ func TestAppTrafficPublicationInputDigestIncludesRuntimeAndTarget(t *testing.T) 
 	a := model.AppRelease{ID: "stable", ServiceName: "stable-service"}
 	b := model.AppRelease{ID: "candidate", ServiceName: "candidate-service"}
 	digest := func(rt model.Runtime, releases ...model.AppRelease) string {
-		d, err := AppTrafficPublicationInputDigest(app, rt, policy, releases)
-		mustNoErr(t, err)
+		d := testkit.Must(AppTrafficPublicationInputDigest(app, rt, policy, releases))(t)
 		return d
 	}
 	want := digest(rt, a, b)

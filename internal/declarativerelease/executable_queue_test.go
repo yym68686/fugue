@@ -9,8 +9,7 @@ import (
 )
 
 func TestAPIAndDNSReleaseQueuesRetainPendingPredecessors(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")

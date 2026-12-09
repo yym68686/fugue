@@ -39,25 +39,17 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	mustNoErr(t, err)
 	roleName := "fugue_backup_execution_worker"
 	role := pgx.Identifier{roleName}.Sanitize()
-	if _, err := s.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'")))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec("DROP OWNED BY " + role + "; DROP ROLE " + role); err != nil {
 			t.Error(err)
 		}
 	})
-	if _, err := s.db.ExecContext(ctx, "REVOKE CREATE ON SCHEMA public FROM PUBLIC"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, string(script)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")))
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, string(script))))
 	cleanupScript, err := os.ReadFile("../schemamigrate/backup_execution_cleanup_worker.sql")
 	mustNoErr(t, err)
-	if _, err := s.db.ExecContext(ctx, string(cleanupScript)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, string(cleanupScript))))
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")
 	worker, err := openPostgresDatabase(dsn.String())
 	mustNoErr(t, err)
@@ -90,9 +82,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		"SELECT spec_json FROM public.fugue_apps LIMIT 1",
 		"SELECT env_json FROM public.fugue_service_bindings LIMIT 1",
 	} {
-		if _, err := worker.ExecContext(ctx, query); err == nil {
-			t.Fatalf("worker had access beyond its granted operations: %q", query)
-		}
+		testkit.WantErrf(t, testkit.Err(worker.ExecContext(ctx, query)), "worker had access beyond its granted operations: %q", query)
 	}
 	backend, err := s.CreateBackupBackend(model.BackupBackend{
 		Name: "claim-credential", Provider: model.DataBackendProviderS3, Bucket: "test-bucket",
@@ -118,9 +108,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := claim(token); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("worker claimed while the API owns execution: %v", err)
 	}
-	if _, err := s.ClaimBackupRun(run.ID, token, time.Now(), time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ClaimBackupRun(run.ID, token, time.Now(), time.Minute)))
 	heartbeat := func(attempt string) (time.Time, time.Time, error) {
 		var renewed, expires time.Time
 		err := worker.QueryRowContext(ctx, `SELECT heartbeat_at,locked_until FROM fugue_backup_execution.heartbeat_v1($1,$2)`, run.ID, attempt).Scan(&renewed, &expires)
@@ -140,12 +128,8 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := read(token); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("API ownership exposed a worker credential: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='pending', lease_owner='', locked_until=NULL WHERE id=$1`, run.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, backupfence.OwnerKey)))
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='pending', lease_owner='', locked_until=NULL WHERE id=$1`, run.ID)))
 	if pending, err := restricted.ListPendingCoordinatedBackupRuns(time.Now(), 5); err != nil || len(pending) != 1 || pending[0].ID != run.ID {
 		t.Fatalf("worker could not discover its pending coordinated run: %v %v", pending, err)
 	}
@@ -194,15 +178,11 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if sealed, err := read(token); err != nil || !sealed.Valid {
 		t.Fatalf("live worker attempt did not get its credential envelope: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_backend_secrets SET worker_source_sha256='stale' WHERE backend_id=$1`, backend.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_backend_secrets SET worker_source_sha256='stale' WHERE backend_id=$1`, backend.ID)))
 	if sealed, err := read(token); err != nil || sealed.Valid {
 		t.Fatalf("stale envelope should be withheld: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET locked_until=NOW()-INTERVAL '1 minute' WHERE id=$1`, run.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET locked_until=NOW()-INTERVAL '1 minute' WHERE id=$1`, run.ID)))
 	if _, err := read(token); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expired attempt reached the credential: %v", err)
 	}
@@ -212,9 +192,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := finish(token); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("expired attempt finished a claim: %v", err)
 	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET lease_owner='replacement', locked_until=NOW()+INTERVAL '1 minute' WHERE id=$1`, run.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET lease_owner='replacement', locked_until=NOW()+INTERVAL '1 minute' WHERE id=$1`, run.ID)))
 	if exists, err := restricted.BackupArtifactExistsForRun(run.ID); err != nil || exists {
 		t.Fatalf("empty worker run unexpectedly had artifacts: %v %v", exists, err)
 	}
@@ -245,18 +223,12 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		if _, err := restricted.BackendForArtifactCleanup(ctx, artifact); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("active artifact exposed cleanup credentials: %v", err)
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_backend_secrets SET worker_source_sha256=encode(sha256(convert_to(ciphertext,'UTF8')),'hex') WHERE backend_id=$1`, backend.ID); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='expired',deleted_at=NOW()-INTERVAL '2 hours',protected=true WHERE id=$1`, artifact.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_backend_secrets SET worker_source_sha256=encode(sha256(convert_to(ciphertext,'UTF8')),'hex') WHERE backend_id=$1`, backend.ID)))
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='expired',deleted_at=NOW()-INTERVAL '2 hours',protected=true WHERE id=$1`, artifact.ID)))
 		if err := restricted.MarkBackupArtifactPhysicalDeleted(artifact.ID, now); !errors.Is(err, ErrConflict) {
 			t.Fatalf("worker marked a protected artifact deleted: %v", err)
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET protected=false WHERE id=$1`, artifact.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET protected=false WHERE id=$1`, artifact.ID)))
 		if held, err := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(ctx context.Context) error {
 			duplicate, duplicateErr := restricted.WithCleanup(ctx, BackupArtifactGCLock, func(context.Context) error {
 				t.Error("two workers reached the same cleanup lane")
@@ -280,15 +252,11 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		if err := restricted.MarkBackupRunObjectsCleaned(run.ID, now); !errors.Is(err, ErrConflict) {
 			t.Fatalf("worker marked cleanup for a successful run with an artifact: %v", err)
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='active',deleted_at=NULL,physical_deleted_at=NULL,physical_delete_attempted_at=NULL WHERE id=$1`, artifact.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_artifacts SET status='active',deleted_at=NULL,physical_deleted_at=NULL,physical_delete_attempted_at=NULL WHERE id=$1`, artifact.ID)))
 	})
 	policy, err = s.GetBackupPolicy(policy.ID, "", true)
 	testkit.Requiref(t, !(err != nil || policy.LastSuccessfulRunID != run.ID || policy.LastSuccessfulAt == nil), "finish did not update its policy checkpoint: %v", err)
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_policies SET last_run_at=NOW()-INTERVAL '2 days',next_run_at=NULL WHERE id=$1`, policy.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_policies SET last_run_at=NOW()-INTERVAL '2 days',next_run_at=NULL WHERE id=$1`, policy.ID)))
 	if due, err := restricted.ListDueBackupPolicies(time.Now(), 10); err != nil || len(due) != 1 || due[0].ID != policy.ID {
 		t.Fatalf("worker did not repair and select its due policy: %v %v", due, err)
 	}
@@ -298,12 +266,8 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if _, err := restricted.CreateScheduledBackupRun(scheduled); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a second scheduler repeated the same schedule: %v", err)
 	}
-	if _, err := restricted.ClaimBackupRun(job.ID, "worker-failed", time.Now(), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := restricted.FinishBackupRun(job.ID, "worker-failed", BackupRunFinish{Status: model.BackupRunStatusFailed}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restricted.ClaimBackupRun(job.ID, "worker-failed", time.Now(), time.Minute)))
+	testkit.NoErr(t, testkit.Err(restricted.FinishBackupRun(job.ID, "worker-failed", BackupRunFinish{Status: model.BackupRunStatusFailed})))
 	if unpublished, err := restricted.ListUnpublishedBackupRetries(ctx, 10); err != nil || len(unpublished) != 1 || unpublished[0].ID != job.ID {
 		t.Fatalf("a replacement must discover the failure before a retry exists: %v %v", unpublished, err)
 	}
@@ -317,12 +281,8 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if unpublished, err := restricted.ListUnpublishedBackupRetries(ctx, 10); err != nil || len(unpublished) != 0 {
 		t.Fatalf("an already queued retry cannot be recovered twice: %v %v", unpublished, err)
 	}
-	if _, err := restricted.ClaimBackupRun(queuedRetry.ID, "retry", time.Now(), time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := restricted.FinishBackupRun(queuedRetry.ID, "retry", BackupRunFinish{Status: model.BackupRunStatusSucceeded}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restricted.ClaimBackupRun(queuedRetry.ID, "retry", time.Now(), time.Minute)))
+	testkit.NoErr(t, testkit.Err(restricted.FinishBackupRun(queuedRetry.ID, "retry", BackupRunFinish{Status: model.BackupRunStatusSucceeded})))
 
 	for _, engine := range []string{model.BackupEngineLogicalPGDump, model.BackupEngineLonghornSnapshot} {
 		target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: engine}
@@ -331,16 +291,13 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		started, err := restricted.ClaimBackupRun(queued.ID, "before-restart", time.Now(), time.Minute)
 		mustNoErr(t, err)
 		if engine == model.BackupEngineLonghornSnapshot {
-			_, err := restricted.CreateBackupArtifactForRun(model.BackupArtifact{
+			testkit.NoErr(t, testkit.Err(restricted.CreateBackupArtifactForRun(model.BackupArtifact{
 				RunID: started.ID, Target: started.Target, BackendID: started.BackendID, Kind: model.BackupArtifactKindLonghornSnapshot,
 				ManifestObjectKey: "control-plane/" + started.ID + "/manifest.json", SizeBytes: 23,
 				Manifest: model.BackupManifest{Metadata: map[string]string{"longhorn_backup_url": "s3://example/longhorn-complete"}},
-			}, started.LeaseOwner)
-			mustNoErr(t, err)
+			}, started.LeaseOwner)))
 		}
-		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET locked_until=NOW()-INTERVAL '1 minute' WHERE id=$1`, queued.ID); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET locked_until=NOW()-INTERVAL '1 minute' WHERE id=$1`, queued.ID)))
 		restarted, err := OpenBackupExecutionWorker(ctx, dsn.String(), key)
 		mustNoErr(t, err)
 		t.Cleanup(func() { restarted.Close() })
@@ -375,9 +332,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	}
 	tenant := mustCreateTenant(t, s, "Backup Credential Scope")
 	project := mustCreateProject(t, s, tenant.ID, "databases", "")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 	app, err := s.CreateApp(tenant.ID, project.ID, "managed-source", "", model.AppSpec{
 		Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
 		Env:      map[string]string{"UNRELATED_SECRET": "for-application-only"},
@@ -390,8 +345,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, AppID: app.ID, TenantID: tenant.ID, ProjectID: project.ID}
 	for _, engine := range []string{model.BackupEngineLonghornSnapshot, model.BackupEngineLogicalPGDump} {
 		target.Engine = engine
-		queued, err := s.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target,
-			BackendID: backend.ID, Trigger: model.BackupRunTriggerManual})
+		queued, err := s.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual})
 		mustNoErr(t, err)
 		projected, err := restricted.GetApp(app.ID)
 		mustNoErr(t, err)
@@ -407,9 +361,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		password, err := restricted.BackupAppPostgresPassword(ctx, claimed)
 		testkit.Requiref(t, !(engine == model.BackupEngineLonghornSnapshot && !errors.Is(err, ErrNotFound)), "snapshot attempt could read the logical-dump password: %v", err)
 		testkit.Requiref(t, !(engine == model.BackupEngineLogicalPGDump && (err != nil || password != "only-for-its-dump")), "logical dump could not obtain its own password: %v", err)
-		if _, err := restricted.FinishBackupRun(claimed.ID, claimed.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(restricted.FinishBackupRun(claimed.ID, claimed.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded})))
 		if _, err := restricted.BackupAppPostgresPassword(ctx, claimed); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("completed attempt could still read the source password: %v", err)
 		}
@@ -425,9 +377,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 	for range 2 {
 		if _, err := s.db.ExecContext(ctx, string(script)); err != nil {
 			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) {
-				t.Fatalf("install backup maintenance SQL: %v, position=%d internal position=%d where=%q", err, pgErr.Position, pgErr.InternalPosition, pgErr.Where)
-			}
+			testkit.Requiref(t, !(errors.As(err, &pgErr)), "install backup maintenance SQL: %v, position=%d internal position=%d where=%q", err, pgErr.Position, pgErr.InternalPosition, pgErr.Where)
 			t.Fatal(err)
 		}
 	}
@@ -436,9 +386,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		`UPDATE public.fugue_storage_maintenance_jobs SET status='succeeded' WHERE false`,
 		`SELECT fugue_backup_execution.maintenance_admitted_v1()`,
 	} {
-		if _, err := login.ExecContext(ctx, query); err == nil {
-			t.Fatalf("restricted role could run %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(login.ExecContext(ctx, query)), "restricted role could run %s", query)
 	}
 	testkit.NoErr(t, worker.WithBackupMaintenanceQueue(ctx, func(backupexecutionpg.BackupMaintenanceQueue) error {
 		t.Error("standby obtained its queue before transfer")
@@ -464,11 +412,10 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		}
 	})
 	for i := range artifactIDs {
-		artifact, err := s.CreateBackupArtifact(model.BackupArtifact{
+		artifact := testkit.Must(s.CreateBackupArtifact(model.BackupArtifact{
 			PolicyID: policy.ID, Target: policy.Target, Kind: model.BackupArtifactKindControlPlanePGDump,
 			Status: model.BackupArtifactStatusActive, Protected: i == 3, CreatedAt: time.Now().Add(-time.Duration(i+10) * 24 * time.Hour),
-		})
-		mustNoErr(t, err)
+		}))(t)
 		artifactIDs[i] = artifact.ID
 	}
 	preview, err := s.PreviewBackupRetention(policy.ID)
@@ -478,9 +425,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 		Credentials: model.DataBackendCredentials{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"},
 	})
 	mustNoErr(t, err)
-	run, err := s.CreateBackupRun(model.BackupRun{BackendID: backend.ID, Target: model.BackupTarget{
-		Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot,
-	}})
+	run, err := s.CreateBackupRun(model.BackupRun{BackendID: backend.ID, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}})
 	mustNoErr(t, err)
 	t.Cleanup(func() {
 		for _, query := range []string{`DELETE FROM fugue_backup_artifacts WHERE run_id=$1`, `DELETE FROM fugue_backup_runs WHERE id=$1`} {
@@ -489,15 +434,11 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 			}
 		}
 	})
-	if _, err := s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='failed',finished_at=now()-interval '45 minutes',
-		updated_at=now()-interval '45 minutes',error_code='fixture-error' WHERE id=$1`, run.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_backup_runs SET status='failed',finished_at=now()-interval '45 minutes',
+		updated_at=now()-interval '45 minutes',error_code='fixture-error' WHERE id=$1`, run.ID)))
 	run, err = s.GetBackupRun(run.ID, "", true)
 	mustNoErr(t, err)
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker'),($2,'worker')`, backupfence.OwnerKey, backupfence.MaintenanceOwnerKey); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker'),($2,'worker')`, backupfence.OwnerKey, backupfence.MaintenanceOwnerKey)))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`DELETE FROM fugue_meta WHERE key IN ($1,$2)`, backupfence.OwnerKey, backupfence.MaintenanceOwnerKey); err != nil {
 			t.Error(err)
@@ -637,9 +578,7 @@ func checkBackupMaintenanceRecovery(t *testing.T, queue backupexecutionpg.Backup
 	artifact := model.BackupArtifact{
 		RunID: run.ID, BackendID: run.BackendID, Target: run.Target,
 		Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusActive, SizeBytes: 12, LogicalBytes: 24,
-		Manifest: model.BackupManifest{Metadata: map[string]string{
-			"longhorn_backup_url": backupURL, "repository_verification": "referenced_objects_present",
-		}},
+		Manifest: model.BackupManifest{Metadata: map[string]string{"longhorn_backup_url": backupURL, "repository_verification": "referenced_objects_present"}},
 	}
 	if _, err := queue.RecoverCompletedBackupArtifact(artifact, run); !errors.Is(err, ErrConflict) {
 		t.Fatalf("recovery ran without the cleanup locks: %v", err)
@@ -680,18 +619,13 @@ func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *backupex
 	if _, err := restricted.GetDataWorkspace(workspace.ID, tenantID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("worker saw an unclaimed workspace: %v", err)
 	}
-	source, err := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "source", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{
-		{AssetName: "archive", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, SHA256: "cafebabe", Size: 12},
-	}}})
+	source, err := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "source", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "archive", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, SHA256: "cafebabe", Size: 12}}}})
 	mustNoErr(t, err)
 	target := model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: workspace.ID, TenantID: tenantID, ProjectID: projectID}
 	start := func(version string) model.BackupRun {
 		t.Helper()
-		run, err := s.CreateBackupRun(model.BackupRun{TenantID: tenantID, ProjectID: projectID, Target: target, BackendID: backendID,
-			Trigger: model.BackupRunTriggerManual, Version: version})
-		mustNoErr(t, err)
-		claimed, err := restricted.ClaimBackupRun(run.ID, "workspace-claim", time.Now(), time.Minute)
-		mustNoErr(t, err)
+		run := testkit.Must(s.CreateBackupRun(model.BackupRun{TenantID: tenantID, ProjectID: projectID, Target: target, BackendID: backendID, Trigger: model.BackupRunTriggerManual, Version: version}))(t)
+		claimed := testkit.Must(restricted.ClaimBackupRun(run.ID, "workspace-claim", time.Now(), time.Minute))(t)
 		return claimed
 	}
 	run := start("versioned-backup")
@@ -723,13 +657,9 @@ func checkRestrictedWorkspaceBackup(t *testing.T, s *Store, restricted *backupex
 	if found, err := restricted.ResolveWorkspaceSnapshot(ctx, projected, run); err != nil || found.ID != created.ID {
 		t.Fatalf("retry did not reuse the same workspace snapshot: %v", err)
 	}
-	if _, err := restricted.FinishBackupRun(run.ID, run.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(restricted.FinishBackupRun(run.ID, run.LeaseOwner, BackupRunFinish{Status: model.BackupRunStatusSucceeded})))
 	run = start("after-retirement")
-	if _, err := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "workspace-retire", ScopeID: workspace.ID, Execute: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "workspace-retire", ScopeID: workspace.ID, Execute: true})))
 	if _, err := restricted.ResolveWorkspaceSnapshot(ctx, projected, run); !errors.Is(err, ErrConflict) {
 		t.Fatalf("snapshot was written after workspace retirement started: %v", err)
 	}

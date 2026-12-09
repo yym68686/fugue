@@ -24,12 +24,11 @@ func renewedLeaf(t *testing.T, a testAuthority, csrDER []byte, name string, usag
 		key = a.key.Public()
 	}
 	now := time.Now().Truncate(time.Second)
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, &x509.Certificate{
 		SerialNumber: big.NewInt(2), DNSNames: []string{name},
 		NotBefore: now.Add(-time.Second), NotAfter: now.Add(ttl - time.Second),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: usage,
-	}, a.cert, key, a.key)
-	testkit.NoErr(t, err)
+	}, a.cert, key, a.key))(t)
 	return der
 }
 
@@ -70,9 +69,7 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			renewal, err := NewWorkerRenewal(dir, test.fetch)
 			testkit.NoErr(t, err)
-			if _, err := renewal.Refresh(t.Context()); err == nil {
-				t.Fatal("invalid renewal accepted")
-			}
+			testkit.WantErr(t, testkit.Err(renewal.Refresh(t.Context())), "invalid renewal accepted")
 			current, err := os.ReadFile(path)
 			testkit.Require(t, !(err != nil || !bytes.Equal(initial, current) || client.Ready() != nil), "failed renewal changed or invalidated the previous keypair")
 		})
@@ -114,10 +111,7 @@ func TestServerBundleGroupSharingRequiresDedicatedSetgidDirectory(t *testing.T) 
 	if current, err := os.ReadFile(path); err != nil || !sharedBundleMode(directory) || !bytes.Equal(current, next) {
 		t.Fatal("expected atomically replaced bundle readable only by owner and group")
 	}
-	if _, err := NewSharedServerRenewalWithTrust(directory, "", "fixture", "example-uid", DNS,
-		func(context.Context, []byte) ([]byte, error) { return nil, nil }); err == nil {
-		t.Fatal("group sharing must require an independent trust source")
-	}
+	testkit.WantErr(t, testkit.Err(NewSharedServerRenewalWithTrust(directory, "", "fixture", "example-uid", DNS, func(context.Context, []byte) ([]byte, error) { return nil, nil })), "group sharing must require an independent trust source")
 }
 
 func TestPreparePrivateGroupBundleBelowKubeletVolumeRoot(t *testing.T) {
@@ -151,9 +145,7 @@ func TestSharedServerRenewalPublishesOnlyTheVerifiedPodKeypair(t *testing.T) {
 	testkit.NoErr(t, err)
 	validity, err := r.Refresh(t.Context())
 	testkit.Requiref(t, !(err != nil || !sharedBundleMode(directory)), "shared server credential was not published as 0640: %v", err)
-	if _, _, err := r.files.verified(name, x509.ExtKeyUsageServerAuth); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(r.files.verified(name, x509.ExtKeyUsageServerAuth)))
 	if reused, err := r.Refresh(t.Context()); err != nil || !reused.Equal(validity) || requests != 1 {
 		t.Fatal("valid shared server credential should be reused")
 	}
@@ -164,34 +156,20 @@ func TestRenewalAndClientUseSeparateReadOnlyTrust(t *testing.T) {
 	bundleDir := wrong.issue(t, WorkerName, x509.ExtKeyUsageClientAuth)
 	trustFile := filepath.Join(t.TempDir(), "diagnostic-ca.crt")
 	testkit.NoErr(t, os.WriteFile(trustFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: trusted.raw}), 0400))
-	if _, err := NewClientWithTrust(bundleDir, trustFile); err == nil {
-		t.Fatal("used the CA file from the writable bundle volume")
-	}
-	if _, err := NewClientWithTrust(bundleDir, filepath.Join(bundleDir, "ca.crt")); err == nil {
-		t.Fatal("explicit trust must not be inside the writable bundle volume")
-	}
+	testkit.WantErr(t, testkit.Err(NewClientWithTrust(bundleDir, trustFile)), "used the CA file from the writable bundle volume")
+	testkit.WantErr(t, testkit.Err(NewClientWithTrust(bundleDir, filepath.Join(bundleDir, "ca.crt"))), "explicit trust must not be inside the writable bundle volume")
 	usage := []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
-	original, err := os.ReadFile(filepath.Join(bundleDir, credentialBundle))
-	testkit.NoErr(t, err)
+	original := testkit.Must(os.ReadFile(filepath.Join(bundleDir, credentialBundle)))(t)
 	authority := wrong
-	renewal, err := NewWorkerRenewalWithTrust(bundleDir, trustFile, func(_ context.Context, csr []byte) ([]byte, error) {
+	renewal := testkit.Must(NewWorkerRenewalWithTrust(bundleDir, trustFile, func(_ context.Context, csr []byte) ([]byte, error) {
 		return renewedLeaf(t, authority, csr, WorkerName, usage, 9*time.Minute, false), nil
-	})
-	testkit.NoErr(t, err)
-	if _, err := renewal.Refresh(t.Context()); err == nil {
-		t.Fatal("renewed against the writable bundle's CA")
-	}
+	}))(t)
+	testkit.WantErr(t, testkit.Err(renewal.Refresh(t.Context())), "renewed against the writable bundle's CA")
 	if current, err := os.ReadFile(filepath.Join(bundleDir, credentialBundle)); err != nil || !bytes.Equal(original, current) {
 		t.Fatal("rejected certificate replaced the original bundle")
 	}
 	authority = trusted
-	if _, err := renewal.Refresh(t.Context()); err != nil {
-		t.Fatalf("renewal failed against the mounted CA: %v", err)
-	}
-	if _, err := NewClientWithTrust(bundleDir, trustFile); err != nil {
-		t.Fatalf("could not verify the renewed certificate: %v", err)
-	}
-	if _, err := NewClientWithTrust(bundleDir, filepath.Join(t.TempDir(), "missing.crt")); err == nil {
-		t.Fatal("missing mounted trust should fail closed")
-	}
+	testkit.NoErr(t, testkit.Err(renewal.Refresh(t.Context())), "renewal failed against the mounted CA")
+	testkit.NoErr(t, testkit.Err(NewClientWithTrust(bundleDir, trustFile)), "could not verify the renewed certificate")
+	testkit.WantErr(t, testkit.Err(NewClientWithTrust(bundleDir, filepath.Join(t.TempDir(), "missing.crt"))), "missing mounted trust should fail closed")
 }

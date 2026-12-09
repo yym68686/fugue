@@ -102,19 +102,15 @@ func tlsReadinessFixture(t *testing.T) (*Service, edgePlatformCandidate, model.P
 	t.Helper()
 	candidate, route := tlsShadowFixtures(t)
 	s := NewService(config.EdgeConfig{EdgeID: "node-a", EdgeGroupID: "edge-group-test", BundleSigningKey: "synthetic-tls-key", BundleSigningKeyID: "signer", CaddyEnabled: true, CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyListenAddr: "127.0.0.1:8443"}, log.New(io.Discard, "", 0))
-	payload, err := s.verifyPlatformTLSCandidate(candidate, route)
-	mustNoErr(t, err)
+	payload := testkit.Must(s.verifyPlatformTLSCandidate(candidate, route))(t)
 	payload.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 100}
-	bundle, err := routeartifact.MaterializeForGroup(route.Artifact, "edge-group-test")
-	mustNoErr(t, err)
+	bundle := testkit.Must(routeartifact.MaterializeForGroup(route.Artifact, "edge-group-test"))(t)
 	bundle.ValidUntil = time.Now().Add(time.Minute)
 	s.recordSyncSuccess(bundle, "", time.Now(), false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
 	cert, key := testCaddyTLSKeyPair(t, payload.Certificates[0].Hostname)
-	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
-	mustNoErr(t, err)
-	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	mustNoErr(t, err)
+	pair := testkit.Must(tls.X509KeyPair([]byte(cert), []byte(key)))(t)
+	leaf := testkit.Must(x509.ParseCertificate(pair.Certificate[0]))(t)
 	return s, candidate, route.Artifact, payload, leaf
 }
 
@@ -224,8 +220,7 @@ func TestTLSReadinessPlatformCertificateUsesSignedRouteOwner(t *testing.T) {
 
 func TestTLSReadinessSharedCustomHostnameRequiresExactSignedPaths(t *testing.T) {
 	s, _, r, p, _ := tlsReadinessFixture(t)
-	b, err := routeartifact.MaterializeForGroup(r, "edge-group-test")
-	mustNoErr(t, err)
+	b := testkit.Must(routeartifact.MaterializeForGroup(r, "edge-group-test"))(t)
 	ref := p.Certificates[0]
 	api := b.Routes[0]
 	api.PathPrefix = "/api"
@@ -272,8 +267,7 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 	json.Unmarshal(encoded, &second)
 	second["hostname"] = other.Hostname
 	r.Content["routes"] = append(rows, second)
-	bundle, err := routeartifact.MaterializeForGroup(r, s.Config.EdgeGroupID)
-	mustNoErr(t, err)
+	bundle := testkit.Must(routeartifact.MaterializeForGroup(r, s.Config.EdgeGroupID))(t)
 	entry := bundle.TLSAllowlist[0]
 	entry.Hostname = other.Hostname
 	bundle.TLSAllowlist = append(bundle.TLSAllowlist, entry)
@@ -281,11 +275,10 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 	s.recordSyncSuccess(bundle, "", time.Now(), false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
 	var calls atomic.Int32
-	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
+	receipt := testkit.Must(s.observePlatformTLSReadinessWithProbe(context.Background(), c, r, p, func(context.Context, string, string, bool, time.Duration) (*platformTLSCertificate, error) {
 		calls.Add(1)
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
-	})
-	mustNoErr(t, err)
+	}))(t)
 	s.platformTLSReadiness = receipt
 	s.platformTLSCandidate.State = "shadow_verified"
 	status := s.Status().PlatformTLSCandidate

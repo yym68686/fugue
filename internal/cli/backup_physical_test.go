@@ -137,9 +137,7 @@ func TestPhysicalActivationConflictDoesNotReportSuccessAndRetryWorks(t *testing.
 	}
 	testkit.Require(t, !physicalBackupActivated(f.cm, f.cluster), "failed activation reported active")
 	f.failPatch = false
-	if _, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(configurePhysicalBackup(context.Background(), f.kube, opts, 3)))
 }
 
 func TestPhysicalInvalidCountsAndSSHArguments(t *testing.T) {
@@ -152,9 +150,7 @@ func TestPhysicalInvalidCountsAndSSHArguments(t *testing.T) {
 	for _, host := range []string{"-oProxyCommand=bad", "host;command", "$(command)", "host alias"} {
 		_, opts := physicalFixture()
 		opts.ssh = host
-		if _, err := physicalKubeRunner(opts); err == nil {
-			t.Fatalf("unsafe SSH alias accepted: %q", host)
-		}
+		testkit.WantErrf(t, testkit.Err(physicalKubeRunner(opts)), "unsafe SSH alias accepted: %q", host)
 	}
 }
 

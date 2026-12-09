@@ -20,13 +20,7 @@ func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 		testkit.Requiref(t, r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases/fugue-fugue-registry-gc", "unexpected Kubernetes API path %s", r.URL.Path)
 		switch r.Method {
 		case http.MethodGet:
-			_ = json.NewEncoder(w).Encode(coordinationv1.Lease{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:            "fugue-fugue-registry-gc",
-					Namespace:       "fugue-system",
-					ResourceVersion: "7",
-				},
-			})
+			_ = json.NewEncoder(w).Encode(coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "fugue-fugue-registry-gc", Namespace: "fugue-system", ResourceVersion: "7"}})
 		case http.MethodPut:
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&updated))
 			_ = json.NewEncoder(w).Encode(updated)
@@ -40,10 +34,7 @@ func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 		controlPlaneNamespace: "fugue-system",
 		registryGCLeaseName:   "fugue-fugue-registry-gc",
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return &clusterNodeClient{
-				client:  kubeAPI.Client(),
-				baseURL: kubeAPI.URL,
-			}, nil
+			return &clusterNodeClient{client: kubeAPI.Client(), baseURL: kubeAPI.URL}, nil
 		},
 	}
 	mustNoErr(t, server.requestAppImageRegistryGarbageCollect(context.Background(), "stale app image deleted"))

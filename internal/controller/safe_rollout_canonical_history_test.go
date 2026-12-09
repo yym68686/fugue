@@ -53,9 +53,7 @@ func TestRecordedCanonicalSnapshotRequiresExactReadyHistory(t *testing.T) {
 			case "retired_bad_order":
 				historical.RetiredAt = &historical.CreatedAt
 			}
-			if _, err := st.CreateAppRelease(historical); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.CreateAppRelease(historical)))
 			got, ok, err := s.recoverRecordedCanonicalSnapshot(context.Background(), managed, live, desired, runtime.SchedulingConstraints{})
 			testkit.Requiref(t, !(err != nil || ok != (scenario == "exact" || scenario == "retired")), "recovery=%v err=%v", ok, err)
 			testkit.Require(t, !(ok && got.Spec.Image != source.Spec.Image), "recovery lost historical executable")

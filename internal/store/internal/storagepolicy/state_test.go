@@ -77,14 +77,10 @@ func TestStorageActivationsFailClosedIndependently(t *testing.T) {
 
 func TestCompilerInputBlockPolicy(t *testing.T) {
 	for _, raw := range []string{`{"version":1,"minimum_bytes":256,"boundary_bits":4}`, `{"version":1,"minimum_bytes":4096}`} {
-		if _, err := parseBlocks([]byte(raw)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(parseBlocks([]byte(raw))))
 	}
 	for _, raw := range []string{`{"version":2,"minimum_bytes":256}`, `{"version":1,"minimum_bytes":0}`, `{"version":1,"minimum_bytes":256,"boundary_bits":5}`, `{"version":1,"minimum_bytes":256,"rewrite_history":true}`} {
-		if _, err := parseBlocks([]byte(raw)); err == nil {
-			t.Fatal("unsafe profile accepted")
-		}
+		testkit.WantErr(t, testkit.Err(parseBlocks([]byte(raw))), "unsafe profile accepted")
 	}
 }
 

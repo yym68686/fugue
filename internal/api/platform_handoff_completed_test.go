@@ -85,12 +85,10 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			if !test.keep {
 				return
 			}
-			source, err := s.readRetainedTrafficSource(ctx, p.Intent.Scope)
-			mustNoErr(t, err)
+			source := testkit.Must(s.readRetainedTrafficSource(ctx, p.Intent.Scope))(t)
 			part := parts[0]
 			testkit.Require(t, !(!reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a"))), "retention changed the signed route or renewed the original expiry")
-			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-			mustNoErr(t, err)
+			compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot}))(t)
 			var routes []platformconfig.CompiledRoute
 			raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 			testkit.NoErr(t, json.Unmarshal(raw, &routes))
@@ -98,9 +96,7 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 				testkit.Require(t, !(r.AppID == "app-a" && (r.Status == model.EdgeRouteStatusUnavailable || len(r.Upstreams) != 1 || r.Upstreams[0].ReleaseID != "release-a" || r.CacheNamespace != "app-a_deploy-old")), "verified route was replaced or mislabeled", r)
 				testkit.Require(t, !(r.AppID == "app-b" && r.Enabled), "independent peer disable was lost")
 			}
-			if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
-				t.Fatal("exact automatic handoff failed admission", err)
-			}
+			testkit.NoErr(t, s.validateRetainedTrafficCompilation(ctx, compiled), "exact automatic handoff failed admission")
 			promoted = promoted.Add(-time.Second)
 			persistHandoffBusiness(t, db, b)
 			testkit.Require(t, s.validateRetainedTrafficCompilation(ctx, compiled) != nil, "stale handoff claim bypassed fresh release and operation proof")

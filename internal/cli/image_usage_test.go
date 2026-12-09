@@ -28,17 +28,8 @@ func TestRunProjectImageUsagePrintsMeasurementReasons(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"project", "images", "usage",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
-	for _, want := range []string{
-		"image_store_mode=distributed",
-		"measurement_status=partial",
-		"measurement_reasons=digest_conflict,missing_blob_size_evidence",
-	} {
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "images", "usage"}, &stdout, &stderr))
+	for _, want := range []string{"image_store_mode=distributed", "measurement_status=partial", "measurement_reasons=digest_conflict,missing_blob_size_evidence"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected output to contain %q, got %q", want, stdout.String())
 	}
 }

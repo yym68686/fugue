@@ -53,27 +53,18 @@ func TestManagedAppReconcileScaleToZeroIgnoresInjectedEnv(t *testing.T) {
 				}
 				writes := 0
 				client := managedAppLiveGuardClient(t, managed, live, true, ready, &writes)
-				_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", scheduling)
-				mustNoErr(t, err)
-				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", runtime.SchedulingConstraints{}); err != nil {
-					t.Fatalf("stopping without a new storage node pin must pass: %v", err)
-				}
-				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, model.OperationTypeScale, scheduling); err != nil {
-					t.Fatalf("explicit scale should pass: %v", err)
-				}
+				testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", scheduling)))
+				testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", runtime.SchedulingConstraints{})), "stopping without a new storage node pin must pass")
+				testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, model.OperationTypeScale, scheduling)), "explicit scale should pass")
 				normalized := prepared
 				normalized.Spec, _ = model.StripFugueInjectedAppEnvFromSpec(prepared.Spec)
 				testkit.Require(t, inferredManagedReconcileOperationType(current, normalized) == model.OperationTypeScale, "removing only injected fields did not restore scale classification")
-				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, normalized, "", scheduling); err != nil {
-					t.Fatalf("normalized automatic classification should pass: %v", err)
-				}
+				testkit.NoErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, normalized, "", scheduling)), "normalized automatic classification should pass")
 				userChange := normalized
 				userChange.Spec = normalized.Spec.DeepCopy()
 				userChange.Spec.Env["FUGUE_CUSTOM_SETTING"] = "changed-user-value"
 				testkit.Require(t, inferredManagedReconcileOperationType(current, userChange) == model.OperationTypeDeploy, "real user env change must remain distinguishable")
-				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, userChange, "", scheduling); err == nil {
-					t.Fatal("true user configuration change must retain the deployment guard")
-				}
+				testkit.WantErr(t, testkit.Err(svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, userChange, "", scheduling)), "true user configuration change must retain the deployment guard")
 				testkit.Requiref(t, writes == 0, "diagnostic wrote %d times", writes)
 			})
 		}

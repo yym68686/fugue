@@ -26,15 +26,13 @@ func TestBillingPauseListProjectsOnlyTenantEpisodes(t *testing.T) {
 }
 
 func TestBillingPauseHeldCanUseTheAdmissionTransaction(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT EXISTS(SELECT 1 FROM fugue_billing_workload_pauses WHERE tenant_id=$1 AND workload_id=$2)")).
 		WithArgs("tenant", "workload").WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
-	tx, err := db.BeginTx(t.Context(), nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	if held, err := Held(t.Context(), tx, "tenant", "workload"); err != nil || !held {
 		t.Fatalf("Hold = %t, %v", held, err)

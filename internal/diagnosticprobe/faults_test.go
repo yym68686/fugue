@@ -43,8 +43,7 @@ func TestFaultPerfArgsDeclareEventBeforeCgroup(t *testing.T) {
 
 func TestFaultMappingRequiresStableRangesOffsetsAndFileIdentity(t *testing.T) {
 	raw := "00400000-00410000 r-xp 00000000 08:01 123 /usr/bin/server\n7f000000-7f100000 rw-s 00001000 08:01 456 /var/lib/store/db\n7f200000-7f300000 rw-p 00000000 00:00 0\n"
-	maps, err := parseProcessMappings(raw)
-	testkit.NoErr(t, err)
+	maps := testkit.Must(parseProcessMappings(raw))(t)
 	for _, address := range []uint64{0x7f000000, 0x7f0fffff} {
 		m, ok := stableFaultMapping(maps, maps, address)
 		testkit.Requiref(t, !(!ok || m.path != "/var/lib/store/db" || m.inode != "456" || m.offset != 4096), "fault mapped to wrong backing file: %+v %v", m, ok)
@@ -55,15 +54,12 @@ func TestFaultMappingRequiresStableRangesOffsetsAndFileIdentity(t *testing.T) {
 		}
 	}
 	for _, replace := range []string{strings.Replace(raw, "08:01 456", "08:01 999", 1), strings.Replace(raw, "00001000", "00002000", 1), strings.Replace(raw, "7f100000", "7f180000", 1)} {
-		after, err := parseProcessMappings(replace)
-		testkit.NoErr(t, err)
+		after := testkit.Must(parseProcessMappings(replace))(t)
 		if _, ok := stableFaultMapping(maps, after, 0x7f000010); ok {
 			t.Fatal("changing mapping attributed as stable")
 		}
 	}
-	if _, err := parseProcessMappings("10-30 r--p 0 00:00 0\n20-40 r--p 0 00:00 0\n"); err == nil {
-		t.Fatal("overlapping mappings accepted")
-	}
+	testkit.WantErr(t, testkit.Err(parseProcessMappings("10-30 r--p 0 00:00 0\n20-40 r--p 0 00:00 0\n")), "overlapping mappings accepted")
 }
 
 func TestFaultCgroupResolutionVerifiesEveryFrozenPID(t *testing.T) {
@@ -81,23 +77,15 @@ func TestFaultCgroupResolutionVerifiesEveryFrozenPID(t *testing.T) {
 		t.Fatalf("invalid cgroup resolution: %q %v", got, err)
 	}
 	testkit.NoErr(t, os.WriteFile(filepath.Join(path, "cgroup.procs"), []byte("42\n"), 0600))
-	if _, err := faultTargetCgroup(proc, cgroups, ids); err == nil {
-		t.Fatal("partial membership accepted")
-	}
-	if _, err := faultTargetCgroup(proc, cgroups, nil); err == nil {
-		t.Fatal("unfrozen system-wide capture accepted")
-	}
+	testkit.WantErr(t, testkit.Err(faultTargetCgroup(proc, cgroups, ids)), "partial membership accepted")
+	testkit.WantErr(t, testkit.Err(faultTargetCgroup(proc, cgroups, nil)), "unfrozen system-wide capture accepted")
 }
 
 func TestFaultCaptureRejectsUnsafeWindowsAndTargets(t *testing.T) {
 	req := livediagnostics.ProbeRequest{DurationSeconds: 45, Target: livediagnostics.Target{Type: livediagnostics.TargetNodeProcess, ProcessName: "k3s"}}
 	for _, c := range []Collector{{CaptureSeconds: 31, IntervalSeconds: 120}, {CaptureSeconds: 4, IntervalSeconds: 120}, {CaptureSeconds: 20, IntervalSeconds: 10}} {
-		if _, err := processPageFaults(context.Background(), req, c); err == nil {
-			t.Fatal("unbounded fault request accepted")
-		}
+		testkit.WantErr(t, testkit.Err(processPageFaults(context.Background(), req, c)), "unbounded fault request accepted")
 	}
 	req.Target.Type = livediagnostics.TargetPlatformComponent
-	if _, err := processPageFaults(context.Background(), req, Collector{CaptureSeconds: 20, IntervalSeconds: 120}); err == nil {
-		t.Fatal("non-host target accepted")
-	}
+	testkit.WantErr(t, testkit.Err(processPageFaults(context.Background(), req, Collector{CaptureSeconds: 20, IntervalSeconds: 120})), "non-host target accepted")
 }

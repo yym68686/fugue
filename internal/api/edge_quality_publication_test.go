@@ -60,11 +60,8 @@ func TestPhysicalAliasKeepsActualQuerySeparateFromMeasuredService(t *testing.T) 
 		Policy: edgequality.DefaultDeliveryNetworkPolicy(), Candidates: []edgequality.Candidate{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID}}, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	bindPhysicalQualityEvidence(&snapshot, evidence)
 	testkit.Require(t, !(len(snapshot.Observations) != 1 || validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil || snapshot.NetworkSamples[0].Hostname != sample.Hostname), "alias discarded or relabeled its declared service evidence", snapshot)
-	receipt, err := edgequality.Capture(snapshot)
-	mustNoErr(t, err)
-	if _, err := edgequality.Replay(receipt); err != nil {
-		t.Fatal(err)
-	}
+	receipt := testkit.Must(edgequality.Capture(snapshot))(t)
+	testkit.NoErr(t, testkit.Err(edgequality.Replay(receipt)))
 	snapshot.DNSHostname = "foreign.example.test"
 	testkit.Require(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence) != nil, "service measurements rebound to an unrelated DNS query")
 	snapshot.DNSHostname = evidence.Hostname
@@ -76,10 +73,7 @@ func TestPhysicalPublicationRejectsAbsentActualDNSReceipt(t *testing.T) {
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, Hostname: "app.example.test", Scope: "global", TrafficClass: "streaming", CapturedAt: time.Now().UTC(), Policy: edgequality.DefaultNetworkPolicy()}
 	for _, raw := range []json.RawMessage{nil, json.RawMessage(`{}`), json.RawMessage(`{"write_succeeded":true}`)} {
 		snapshot.ActualDNSReceipt = raw
-		receipt, err := edgequality.Capture(snapshot)
-		mustNoErr(t, err)
-		if _, err := compileBoundPhysicalQualitySelection(receipt, snapshot.CapturedAt); err == nil {
-			t.Fatal("unbound shadow receipt became serving authority")
-		}
+		receipt := testkit.Must(edgequality.Capture(snapshot))(t)
+		testkit.WantErr(t, testkit.Err(compileBoundPhysicalQualitySelection(receipt, snapshot.CapturedAt)), "unbound shadow receipt became serving authority")
 	}
 }

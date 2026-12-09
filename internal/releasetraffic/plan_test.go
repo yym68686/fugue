@@ -24,11 +24,7 @@ func TestTrafficPlannerFailsClosedToStableWhenCandidateUnavailable(t *testing.T)
 
 	planned := PlanAppReleaseTraffic(binding, map[string]model.AppTrafficPolicy{binding.AppID: policy}, AppReleaseByID([]model.AppRelease{stable, candidate}))
 	testkit.Requiref(t, len(planned.Binding.Upstreams) == 2, "expected stable and candidate upstreams, got %+v", planned.Binding.Upstreams)
-	if planned.Binding.Upstreams[0].Weight != 100 || planned.Binding.Upstreams[0].Status != model.EdgeRouteStatusActive {
-		t.Fatalf("expected stable fail-closed to 100 active, got %+v", planned.Binding.Upstreams[0])
-	}
-	if planned.Binding.Upstreams[1].Weight != 0 || planned.Binding.Upstreams[1].Status != model.EdgeRouteStatusUnavailable {
-		t.Fatalf("expected candidate unavailable with zero weight, got %+v", planned.Binding.Upstreams[1])
-	}
+	testkit.Requiref(t, !(planned.Binding.Upstreams[0].Weight != 100 || planned.Binding.Upstreams[0].Status != model.EdgeRouteStatusActive), "expected stable fail-closed to 100 active, got %+v", planned.Binding.Upstreams[0])
+	testkit.Requiref(t, !(planned.Binding.Upstreams[1].Weight != 0 || planned.Binding.Upstreams[1].Status != model.EdgeRouteStatusUnavailable), "expected candidate unavailable with zero weight, got %+v", planned.Binding.Upstreams[1])
 	testkit.Requiref(t, strings.Contains(planned.StatusReason, "not ready"), "expected not ready reason, got %q", planned.StatusReason)
 }

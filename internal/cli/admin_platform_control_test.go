@@ -20,22 +20,19 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	invariant := model.InvariantDefinition{
-		ID:              "test.invariant",
-		Category:        "test",
-		Scope:           model.GatePolicyScopeCluster,
-		Owner:           "platform",
-		Description:     "test invariant",
-		Severity:        model.RobustnessSeverityBlockPublish,
-		DefaultMode:     model.GatePolicyModeShadow,
-		HardGate:        true,
-		EvidenceSources: []string{"test-probe"},
-		EvidenceFreshnessPolicy: model.InvariantEvidencePolicy{
-			MaxAge:         "1m",
-			MinimumSources: 1,
-		},
-		UnknownBehavior: model.InvariantEvidenceBehaviorHold,
-		StaleBehavior:   model.InvariantEvidenceBehaviorHold,
-		RunbookRef:      "docs/runbooks/invariant-registry.md",
+		ID:                      "test.invariant",
+		Category:                "test",
+		Scope:                   model.GatePolicyScopeCluster,
+		Owner:                   "platform",
+		Description:             "test invariant",
+		Severity:                model.RobustnessSeverityBlockPublish,
+		DefaultMode:             model.GatePolicyModeShadow,
+		HardGate:                true,
+		EvidenceSources:         []string{"test-probe"},
+		EvidenceFreshnessPolicy: model.InvariantEvidencePolicy{MaxAge: "1m", MinimumSources: 1},
+		UnknownBehavior:         model.InvariantEvidenceBehaviorHold,
+		StaleBehavior:           model.InvariantEvidenceBehaviorHold,
+		RunbookRef:              "docs/runbooks/invariant-registry.md",
 	}
 	contract := model.AutomaticActionContract{
 		ID:                "test.action",
@@ -53,16 +50,11 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer token" {
-			t.Fatalf("unexpected auth header %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "unexpected auth header")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/invariants":
-			_ = json.NewEncoder(w).Encode(model.InvariantDefinitionListResponse{
-				Invariants:  []model.InvariantDefinition{invariant},
-				GeneratedAt: now,
-			})
+			_ = json.NewEncoder(w).Encode(model.InvariantDefinitionListResponse{Invariants: []model.InvariantDefinition{invariant}, GeneratedAt: now})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/invariants/"+invariant.ID:
 			_ = json.NewEncoder(w).Encode(model.InvariantDefinitionResponse{Invariant: invariant})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/invariants/inventory":
@@ -80,18 +72,13 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 				},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/action-contracts":
-			_ = json.NewEncoder(w).Encode(model.AutomaticActionContractListResponse{
-				Contracts:   []model.AutomaticActionContract{contract},
-				GeneratedAt: now,
-			})
+			_ = json.NewEncoder(w).Encode(model.AutomaticActionContractListResponse{Contracts: []model.AutomaticActionContract{contract}, GeneratedAt: now})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/action-contracts/"+contract.ID:
 			_ = json.NewEncoder(w).Encode(model.AutomaticActionContractResponse{Contract: contract})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/action-safety/evaluate":
 			var request model.ActionSafetyRequest
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
-			if request.ContractID != contract.ID {
-				t.Fatalf("unexpected action safety request: %+v", request)
-			}
+			testkit.Requiref(t, request.ContractID == contract.ID, "unexpected action safety request: %+v", request)
 			_ = json.NewEncoder(w).Encode(model.ActionSafetyDecisionResponse{
 				Decision: model.ActionSafetyDecision{
 					Pass:          true,
@@ -117,8 +104,7 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 		Scope:            contract.Scope,
 		Subject:          "platform",
 	}
-	payload, err := json.Marshal(request)
-	mustNoErr(t, err)
+	payload := testkit.Must(json.Marshal(request))(t)
 	mustNoErr(t, os.WriteFile(requestPath, payload, 0o600))
 
 	cases := []struct {

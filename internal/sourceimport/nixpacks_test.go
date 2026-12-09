@@ -82,19 +82,15 @@ func TestDetectNixpacksProviderAndPort(t *testing.T) {
 		wantPublic bool
 	}{
 		{
-			name: "node-web",
-			files: map[string]string{
-				"package.json": `{"name":"demo","dependencies":{"next":"15.0.0"}}`,
-			},
+			name:       "node-web",
+			files:      map[string]string{"package.json": `{"name":"demo","dependencies":{"next":"15.0.0"}}`},
 			wantProv:   "nodejs",
 			wantPort:   3000,
 			wantPublic: true,
 		},
 		{
-			name: "node-worker",
-			files: map[string]string{
-				"package.json": `{"name":"demo","dependencies":{"telegraf":"4.0.0"}}`,
-			},
+			name:       "node-worker",
+			files:      map[string]string{"package.json": `{"name":"demo","dependencies":{"telegraf":"4.0.0"}}`},
 			wantProv:   "nodejs",
 			wantPort:   3000,
 			wantPublic: false,
@@ -148,15 +144,7 @@ else:
 			wantPort:   8080,
 			wantPublic: true,
 		},
-		{
-			name: "generic",
-			files: map[string]string{
-				"README.md": "demo",
-			},
-			wantProv:   "generic",
-			wantPort:   3000,
-			wantPublic: false,
-		},
+		{name: "generic", files: map[string]string{"README.md": "demo"}, wantProv: "generic", wantPort: 3000, wantPublic: false},
 	}
 
 	for _, tt := range tests {

@@ -36,8 +36,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 		template.Records[0].MinimumHealthyEdges = 1
 	}
 	digest := func(v any) string {
-		d, err := pc.Digest(v)
-		mustNoErr(t, err)
+		d := testkit.Must(pc.Digest(v))(t)
 		return d
 	}
 	config := config.DNSConfig{DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID, CachePath: filepath.Join(t.TempDir(), "dns"), BundleSigningKey: "fixture-strong-key", BundleSigningKeyID: "key"}
@@ -128,10 +127,8 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 	start := func() {
 		s.platformServing.Store(parent)
 		s.platformServingBound.Store(true)
-		udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-		mustNoErr(t, err)
-		tcp, err := net.Listen("tcp", "127.0.0.1:0")
-		mustNoErr(t, err)
+		udp := testkit.Must(net.ListenPacket("udp", "127.0.0.1:0"))(t)
+		tcp := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 		s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 		for _, srv := range []*dns.Server{{PacketConn: udp, Handler: s}, {Listener: tcp, Handler: s}} {
 			ready := make(chan struct{})
@@ -185,8 +182,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 		if phase == "withdraw" {
 			p.SkippedForwardFrom = first[host]
 		}
-		sig, err := routeartifact.SignHostedPacket(p, s.platformDNSKeys(), at)
-		mustNoErr(t, err)
+		sig := testkit.Must(routeartifact.SignHostedPacket(p, s.platformDNSKeys(), at))(t)
 		h := head{p: p, cmd: sig, fs: map[routeartifact.HostedRecipient][]dnsReadinessFact{}}
 		for _, pr := range v.DNS.Plan.Probes {
 			if pr.Hostname == host {

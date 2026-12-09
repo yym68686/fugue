@@ -37,9 +37,7 @@ func TestValidateUpstreamIntentsRejectsAmbiguousUnsafeTargets(t *testing.T) {
 }
 
 func TestUpstreamNormalizationCopiesAndRetainsOrderedTargets(t *testing.T) {
-	input := PlatformIntent{Generation: "ordered", Routes: []RouteIntent{{Hostname: "route.example", UpstreamURL: "https://fallback", Upstreams: []UpstreamIntent{
-		{Role: "stable", Weight: 80, UpstreamURL: "https://stable"}, {Role: "canary", Weight: 20, UpstreamURL: "https://canary"},
-	}}}}
+	input := PlatformIntent{Generation: "ordered", Routes: []RouteIntent{{Hostname: "route.example", UpstreamURL: "https://fallback", Upstreams: []UpstreamIntent{{Role: "stable", Weight: 80, UpstreamURL: "https://stable"}, {Role: "canary", Weight: 20, UpstreamURL: "https://canary"}}}}}
 	normalized := NormalizePlatformIntent(input)
 	testkit.Require(t, reflect.DeepEqual(input.Routes[0].Upstreams, normalized.Routes[0].Upstreams), "traffic partition reordered")
 	normalized.Routes[0].Upstreams[0].Weight = 50

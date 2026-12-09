@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -42,9 +43,7 @@ func TestDiscardNewSourceUploadRequiresExactCapabilityAndRefusesReferences(t *te
 		})
 	}
 
-	if _, err := stateStore.CreateAppDatabaseImportJob(appDatabaseImportLifecycleJob(app, upload)); err != nil {
-		t.Fatalf("create upload reference: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CreateAppDatabaseImportJob(appDatabaseImportLifecycleJob(app, upload))), "create upload reference")
 	if err := stateStore.DiscardNewSourceUpload(upload); !errors.Is(err, ErrConflict) {
 		t.Fatalf("DiscardNewSourceUpload referenced error = %v, want conflict", err)
 	}

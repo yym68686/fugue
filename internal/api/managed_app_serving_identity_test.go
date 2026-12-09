@@ -50,8 +50,7 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			app := model.App{ID: "app-a", TenantID: "tenant-a", Name: "worker", Spec: model.AppSpec{Image: "registry.example/worker:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "runtime-a"}}
-			managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-			mustNoErr(t, err)
+			managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 			managed.Metadata.Generation = 2
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
 			ns := runtime.NamespaceForTenant(app.TenantID)
@@ -60,25 +59,21 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 			name := "release-workload"
 			key := kubeNamespacedKey(ns, name)
 			var deployment kubeDeploymentRuntimeEvidence
-			err = decodeKubeObject(map[string]any{
+			testkit.NoErr(t, decodeKubeObject(map[string]any{
 				"metadata": map[string]any{"name": name, "namespace": ns, "generation": 2},
 				"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}},
 				"status":   map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
-			}, &deployment)
-			mustNoErr(t, err)
+			}, &deployment))
 			snapshot := managedAppKubeSnapshot{namespaces: map[string]struct{}{ns: {}}, deployments: map[string]kubeDeploymentRuntimeEvidence{key: deployment}, services: map[string]struct{}{key: {}}, endpointSlicesAvailable: true, endpointSlices: map[string]kubeEndpointRuntimeEvidence{key: {Present: true, ReadyAddresses: 1}}}
 			release := model.AppRelease{ID: "release-a", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, ServiceName: name, DeploymentName: name}
 			frozen := &managedAppStoreSnapshot{policies: map[string]model.AppTrafficPolicy{app.ID: {Mode: model.AppTrafficModeSingle, StableWeight: 100, StableReleaseID: release.ID}}, releases: map[string]model.AppRelease{release.ID: release}}
 			server := &Server{store: newStoreTestDatabase(t, "")}
 			test.change(&snapshot, key)
-			evidence, err := server.buildManagedAppRuntimeEvidenceWithStoreSnapshot(app, managed, true, snapshot, frozen)
-			mustNoErr(t, err)
+			evidence := testkit.Must(server.buildManagedAppRuntimeEvidenceWithStoreSnapshot(app, managed, true, snapshot, frozen))(t)
 			observed := server.applyManagedAppObservation(app, managedAppStatusCacheEntry{Managed: managed, Found: true, OK: test.complete, ClusterID: "cluster-a", Evidence: evidence, RefreshedAt: time.Now().UTC()}, nil, test.fresh, "")
 			testkit.Require(t, observed.ObservedStatus != nil, "observation missing")
 			got := observed.ObservedStatus.ServingReleaseID
-			if (got == release.ID) != test.wantIdentity || (!test.wantIdentity && got != "") {
-				t.Fatalf("serving identity=%q, want identity=%t; evidence=%+v status=%+v", got, test.wantIdentity, evidence, observed.ObservedStatus)
-			}
+			testkit.Requiref(t, !((got == release.ID) != test.wantIdentity || (!test.wantIdentity && got != "")), "serving identity=%q, want identity=%t; evidence=%+v status=%+v", got, test.wantIdentity, evidence, observed.ObservedStatus)
 		})
 	}
 }

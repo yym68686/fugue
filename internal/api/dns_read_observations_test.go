@@ -49,8 +49,7 @@ func TestDNSReadDatabaseCorrelationSeparatesSiblingCaptures(t *testing.T) {
 		fact := db.StartQuery(ctx, 1, 1, time.Time{}, "SELECT 1", nil)
 		db.FinishQuery(fact, context.DeadlineExceeded)
 	}
-	snapshot, err := db.Snapshot(t.Context())
-	mustNoErr(t, err)
+	snapshot := testkit.Must(db.Snapshot(t.Context()))(t)
 	failureView := snapshot.(map[string]any)["failures"].(map[string]any)
 	testkit.Require(t, failureView["total"] == uint64(2), "missing observed driver failures", failureView)
 	receipts := s.captureSnapshot().(map[string]any)["dns_failures"].(map[string]any)["receipts"].([]captureReceipt)
@@ -93,9 +92,7 @@ func TestDNSReadTimingsAggregateExactWallIntervalsWithoutChangingContext(t *test
 	want := dnsReadStageObservation{Phase: "initial_source", Stage: "assignment_resolution", Calls: 3,
 		ElapsedMillis: 9500, MaxMillis: 7000, HasDeadline: true, FirstStartOffset: 1000,
 		LastFinishOffset: 11000, FirstRemainingMillis: 9000, LastRemainingMillis: -1000}
-	if rows[0].DNSRead[0] != want {
-		t.Fatal("lost exact aggregate timing", rows[0].DNSRead[0], want)
-	}
+	testkit.Require(t, rows[0].DNSRead[0] == want, "lost exact aggregate timing", rows[0].DNSRead[0], want)
 	recheck := rows[0].DNSRead[2]
 	testkit.Require(t, !(recheck.FirstRemainingMillis != -2000 || recheck.LastRemainingMillis != -3000 || recheck.Calls != 1 || !recheck.HasDeadline), "expired budget clamped to zero or confused with no deadline", recheck)
 	unbounded := rows[0].DNSRead[3]

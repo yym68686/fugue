@@ -44,9 +44,7 @@ func TestOriginProbeAllRoutesUsesBoundedRoundRobinWithoutBusinessBytes(t *testin
 	now := time.Now()
 	for round := 0; round < 3; round++ {
 		service.probeOriginNetworkOnce(context.Background(), now.Add(time.Duration(round)*10*time.Second), dial, func(net.Conn) tcpdiag.Snapshot { return tcpdiag.Snapshot{Available: true, RTTUsec: 1000} })
-		if attempts.Load() != int32((round+1)*2) {
-			t.Fatal("probe exceeded or ignored cycle budget", attempts.Load())
-		}
+		testkit.Require(t, attempts.Load() == int32((round+1)*2), "probe exceeded or ignored cycle budget", attempts.Load())
 	}
 	seen := map[string]bool{}
 	for _, sample := range service.originNetworkSamples() {
@@ -152,9 +150,7 @@ func TestOriginProbeUniversalBatchBoundsConcurrentSockets(t *testing.T) {
 			t.Fatal("bounded batch did not issue concurrent probes")
 		}
 	}
-	if attempts.Load() != 4 {
-		t.Fatal("probe sockets exceed concurrency budget", attempts.Load())
-	}
+	testkit.Require(t, attempts.Load() == 4, "probe sockets exceed concurrency budget", attempts.Load())
 	close(release)
 	select {
 	case <-finished:

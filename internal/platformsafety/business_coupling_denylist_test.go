@@ -22,8 +22,7 @@ func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
 	root := filepath.Clean("../..")
 	command := exec.Command("git", "ls-files", "-z")
 	command.Dir = root
-	output, err := command.Output()
-	testkit.NoErr(t, err)
+	output := testkit.Must(command.Output())(t)
 	zeroApp := strings.Join([]string{"0", "-", "0"}, "")
 	legacyResponsePath := "/v1/" + strings.Join([]string{"res", "ponses"}, "")
 	legacySynthetic := strings.Join([]string{"responses", "synthetic"}, "_")
@@ -42,8 +41,7 @@ func TestTrackedPlatformSourcesContainNoBusinessCoupling(t *testing.T) {
 		if rawPath == "" {
 			continue
 		}
-		body, err := os.ReadFile(filepath.Join(root, rawPath))
-		testkit.NoErr(t, err)
+		body := testkit.Must(os.ReadFile(filepath.Join(root, rawPath)))(t)
 		text := strings.ToLower(string(businessCouplingSource(rawPath, body)))
 		for _, term := range terms {
 			for _, variant := range businessCouplingVariants(term) {
@@ -384,13 +382,8 @@ func allowedRegistryRangeToken(path, text string, index int, token string) bool 
 	}
 	line := strings.TrimSpace(text[lineStart:lineEnd])
 	allowed := map[string]map[string]struct{}{
-		"cmd/fugue-image-cache/main.go": {
-			`return "` + token + `"`: {},
-		},
-		"scripts/verify_registry_image.py": {
-			`{"range": "bytes=` + token + `"},`: {},
-			`match = re.fullmatch(r"bytes\s+` + token + `/(\d+)", content_range, flags=re.ignorecase)`: {},
-		},
+		"cmd/fugue-image-cache/main.go":    {`return "` + token + `"`: {}},
+		"scripts/verify_registry_image.py": {`{"range": "bytes=` + token + `"},`: {}, `match = re.fullmatch(r"bytes\s+` + token + `/(\d+)", content_range, flags=re.ignorecase)`: {}},
 		"scripts/test_verify_registry_image.py": {
 			`if self.headers.get("range") == "bytes=` + token + `" and body:`: {},
 			`content_range = f"bytes ` + token + `/{len(body)}"`:              {},

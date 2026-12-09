@@ -86,14 +86,11 @@ func TestDNSQueryRejectsUnboundIncompleteOrFabricatedInputs(t *testing.T) {
 			r := dnsQueryFixture()
 			mutate(&r)
 			rebindPlacement(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("invalid query authorization accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "invalid query authorization accepted")
 		})
 	}
 	r := dnsQueryFixture()
-	compiled, err := Compile(r)
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(r))(t)
 	views := compiledQueryViews(t, compiled)
 	global := flattenedRecords(t, compiled)
 	var consumerViews []DNSConsumerView

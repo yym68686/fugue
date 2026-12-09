@@ -38,9 +38,7 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	exec(cursorSchema)
 	exec(appObservationSchema)
@@ -90,10 +88,8 @@ func TestPostgresShadowIntentsAreFencedObserveOnlyAndReplayable(t *testing.T) {
 	}
 	candidate := func(evidence model.AutomationEvaluationEvidence) model.AutomationActionIntent {
 		t.Helper()
-		result, err := automation.EvaluatePolicy(automation.EvaluationInput{Policy: policy, RuleID: "rule", Evidence: evidence, Now: evidence.WindowEndedAt})
-		testkit.NoErr(t, err)
-		intent, err := automation.NewObservedActionIntent(policy, result)
-		testkit.NoErr(t, err)
+		result := testkit.Must(automation.EvaluatePolicy(automation.EvaluationInput{Policy: policy, RuleID: "rule", Evidence: evidence, Now: evidence.WindowEndedAt}))(t)
+		intent := testkit.Must(automation.NewObservedActionIntent(policy, result))(t)
 		return intent
 	}
 	intent := candidate(evidence)

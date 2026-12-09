@@ -12,15 +12,14 @@ import (
 func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 	t.Parallel()
 	var calls atomic.Int32
-	handler, err := edgeControlRouteIntentTLSHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := testkit.Must(edgeControlRouteIntentTLSHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
 		testkit.Checkf(t, r.Header.Get("Authorization") == "Bearer exact-token", "authorization was not preserved")
 		for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
 			testkit.Checkf(t, r.Header.Get(name) == "", "untrusted forwarding header %s reached the API", name)
 		}
 		w.WriteHeader(http.StatusNoContent)
-	}), "fugue-api-tls.fugue-system.svc")
-	testkit.NoErr(t, err)
+	}), "fugue-api-tls.fugue-system.svc"))(t)
 
 	request := httptest.NewRequest(http.MethodGet, "https://fugue-api-tls.fugue-system.svc:8443/v1/edge/route-intents", nil)
 	request.Host = "fugue-api-tls.fugue-system.svc:8443"
@@ -30,15 +29,11 @@ func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 	request.Header.Set("X-Forwarded-For", "203.0.113.7")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusNoContent || calls.Load() != 1 {
-		t.Fatalf("exact RouteIntent request was not served: status=%d calls=%d", recorder.Code, calls.Load())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusNoContent || calls.Load() != 1), "exact RouteIntent request was not served: status=%d calls=%d", recorder.Code, calls.Load())
 	request.URL.RawQuery = "edge_group_id=edge-group-test"
 	groupRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(groupRecorder, request)
-	if groupRecorder.Code != http.StatusNoContent || calls.Load() != 2 {
-		t.Fatalf("documented group query rejected by TLS boundary: status=%d calls=%d", groupRecorder.Code, calls.Load())
-	}
+	testkit.Requiref(t, !(groupRecorder.Code != http.StatusNoContent || calls.Load() != 2), "documented group query rejected by TLS boundary: status=%d calls=%d", groupRecorder.Code, calls.Load())
 	request.URL.RawQuery = "edge_group_id=cell-public-a"
 	neutral := httptest.NewRecorder()
 	handler.ServeHTTP(neutral, request)
@@ -69,9 +64,7 @@ func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 		}
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
-		if recorder.Code != http.StatusNotFound {
-			t.Errorf("%s %s host=%s tls=%t: got %d", test.method, test.target, test.host, test.tls, recorder.Code)
-		}
+		testkit.Checkf(t, recorder.Code == http.StatusNotFound, "%s %s host=%s tls=%t: got %d", test.method, test.target, test.host, test.tls, recorder.Code)
 	}
 	wrongSNI := httptest.NewRequest(http.MethodGet, "https://fugue-api-tls.fugue-system.svc:8443/v1/edge/route-intents", nil)
 	wrongSNI.Host = "fugue-api-tls.fugue-system.svc:8443"
@@ -79,9 +72,7 @@ func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 	wrongSNIRecorder := httptest.NewRecorder()
 	handler.ServeHTTP(wrongSNIRecorder, wrongSNI)
 	testkit.Requiref(t, wrongSNIRecorder.Code == http.StatusNotFound, "wrong SNI reached RouteIntent handler: status=%d", wrongSNIRecorder.Code)
-	if calls.Load() != 3 {
-		t.Fatalf("rejected request reached API handler: calls=%d", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 3, "rejected request reached API handler: calls=%d", calls.Load())
 }
 
 func TestEdgeControlRouteIntentTLSConfigDefaultsOffAndRequiresExactContract(t *testing.T) {
@@ -103,21 +94,18 @@ func TestEdgeControlRouteIntentTLSConfigDefaultsOffAndRequiresExactContract(t *t
 		{"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR": ":8443", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/tmp/tls", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME": "fugue-api-tls.fugue-system.svc"},
 		{"FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_BIND_ADDR": ":8443", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_PROJECTION_DIR": "/var/run/secrets/fugue-api-tls", "FUGUE_EDGE_CONTROL_ROUTE_INTENT_TLS_SERVER_NAME": "other.fugue-system.svc"},
 	} {
-		if _, err := edgeControlRouteIntentTLSConfigFromEnv(from(values)); err == nil {
-			t.Fatalf("invalid partial or drifted contract was accepted: %+v", values)
-		}
+		testkit.WantErrf(t, testkit.Err(edgeControlRouteIntentTLSConfigFromEnv(from(values))), "invalid partial or drifted contract was accepted: %+v", values)
 	}
 }
 
 func TestEdgeControlTLSExposesOnlyCanonicalIdentityExchange(t *testing.T) {
 	const host = "fugue-api-tls.platform-system.svc"
 	var calls int
-	handler, err := edgeControlRouteIntentTLSHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := testkit.Must(edgeControlRouteIntentTLSHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		testkit.Require(t, !(r.Header.Get("Authorization") != "Bearer bound-pod-token" || r.Header.Get("X-Forwarded-For") != ""), "identity exchange changed authentication boundary")
 		w.WriteHeader(204)
-	}), host)
-	testkit.NoErr(t, err)
+	}), host))(t)
 	for _, tc := range []struct {
 		method, path, sni string
 		want              int

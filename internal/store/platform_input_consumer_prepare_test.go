@@ -20,46 +20,32 @@ func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTest
 	s, _, pins := inputActivationFixture(t, 1)
 	release := lkgInputRelease(t, s, "activation-artifact-000")
 	set, claims, h := consumerInputEnvelope(t, s, release)
-	set, err := normalizePlatformExpectedConsumerSetForStore(set)
-	mustNoErr(t, err)
+	set = testkit.Must(normalizePlatformExpectedConsumerSetForStore(set))(t)
 	c := ConsumerInputPreparationContract{Version: 1, Mode: mode, ExpectedSetID: set.ID, OperationKey: "neutral-consumer-prepare", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 1, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
 	if mode == "register" {
 		c.Registration = &set
 	} else {
-		if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 		c.Heartbeat = &h
 	}
 	for _, p := range pins {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: p.Key, Digest: p.Digest, ExpectedToken: p.Token, Release: true, Apply: true})))
 	}
 	for _, q := range []string{
 		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
 		`DELETE FROM fugue_platform_input_hot_chunks`,
 		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
 	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}
 	backend := "sha256:" + strings.Repeat("b", 64)
 	for _, p := range pins {
-		if _, err := copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: p.Digest, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := routeCompilerInputArchive(t.Context(), s.db, objects, backend, p.Digest); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: p.Digest, Apply: true})))
+		testkit.NoErr(t, testkit.Err(routeCompilerInputArchive(t.Context(), s.db, objects, backend, p.Digest)))
 	}
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
-	plan, err := s.planConsumerInputPreparation(t.Context(), c, backend)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
+	plan := testkit.Must(s.planConsumerInputPreparation(t.Context(), c, backend))(t)
 	return s, objects, plan, claims
 }
 
@@ -87,8 +73,7 @@ func TestConsumerPreparationPostgresColdRestoreConfirmFreshBusiness(t *testing.T
 			objects.failGet = true
 			r, err = RunConsumerInputPreparationConfirmation(t.Context(), s.databaseURL, s.platformArtifactSigningKeyring(), plan.Ticket)
 			testkit.Require(t, !(err != nil || !r.Prepared || r.ConsumerActivated || r.RetirementAuthorized || consumerInputCounts(t, s) != before), "fresh trusted confirm", r, err)
-			db, err := openPostgresDatabase(s.databaseURL)
-			mustNoErr(t, err)
+			db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -106,15 +91,11 @@ func TestConsumerPreparationPostgresStaleWorkAndConfirmation(t *testing.T) {
 			t.Run(change+map[bool]string{false: "-preGET", true: "-postrestore"}[after], func(t *testing.T) {
 				s, objects, p, _ := consumerPreparationFixture(t, "trusted")
 				if after {
-					if _, err := restoreConsumerInputs(t.Context(), s.db, p.Ticket, p.VerificationKey, objects); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(restoreConsumerInputs(t.Context(), s.db, p.Ticket, p.VerificationKey, objects)))
 				}
 				q := map[string]string{"expectation": `UPDATE fugue_platform_expected_consumer_sets SET updated_at=updated_at`, "artifact": `UPDATE fugue_platform_artifacts SET updated_at=updated_at`, "epoch": `UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`, "geometry": `UPDATE fugue_platform_input_manifests SET created_at=created_at+interval '1 second'`, "pin": `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`}[change]
 				if q != "" {
-					if _, err := s.db.Exec(q); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 				} else {
 					s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("changed", "changed", "", "", nil))
 				}
@@ -160,8 +141,7 @@ func TestConsumerPreparationPostgresTicketBindsRequestPurposeAndBudget(t *testin
 		}
 		testkit.Require(t, bad.Validate(p.VerificationKey, time.Now()) != nil, "tampered ticket", change)
 	}
-	publicationKey, err := s.platformArtifactTrust.Snapshot().PreparationVerificationKey(artifacttrust.PublicationPreparation)
-	mustNoErr(t, err)
+	publicationKey := testkit.Must(s.platformArtifactTrust.Snapshot().PreparationVerificationKey(artifacttrust.PublicationPreparation))(t)
 	testkit.Require(t, p.Ticket.Validate(publicationKey, time.Now()) != nil, "cross-purpose key accepted")
 	bad := p.Ticket.Contract
 	bad.ExpectedPlanSHA256 = ""

@@ -18,10 +18,7 @@ func TestPatchAPIKeyUpdatesLabelAndScopes(t *testing.T) {
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", targetSecret, map[string]any{}, http.StatusForbidden)
 
 	targetKey := firstNonAdminAPIKey(t, s)
-	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/api-keys/"+targetKey.ID, adminSecret, map[string]any{
-		"label":  "preview-ops",
-		"scopes": []string{"app.write", "app.deploy"},
-	})
+	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/api-keys/"+targetKey.ID, adminSecret, map[string]any{"label": "preview-ops", "scopes": []string{"app.write", "app.deploy"}})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -41,10 +38,7 @@ func TestRotateAPIKeyInvalidatesOldSecretAndReturnsNewSecret(t *testing.T) {
 	s, server, adminSecret, targetSecret, targetKey, app := setupAPIKeyTestServer(t)
 	_ = s
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/api-keys/"+targetKey.ID+"/rotate", adminSecret, map[string]any{
-		"label":  "preview-ops",
-		"scopes": []string{"app.write", "app.deploy"},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/api-keys/"+targetKey.ID+"/rotate", adminSecret, map[string]any{"label": "preview-ops", "scopes": []string{"app.write", "app.deploy"}})
 	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
@@ -131,8 +125,7 @@ func TestDeleteAPIKeyRevokesSecretAndRemovesItFromList(t *testing.T) {
 
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", targetSecret, nil, http.StatusUnauthorized)
 
-	keys, err := s.ListAPIKeys("", true)
-	mustNoErr(t, err)
+	keys := testkit.Must(s.ListAPIKeys("", true))(t)
 	testkit.Requiref(t, len(keys) == 1, "expected 1 api key after delete, got %d", len(keys))
 	testkit.Requiref(t, keys[0].ID != targetKey.ID, "expected deleted key %q to be absent", targetKey.ID)
 }
@@ -144,13 +137,7 @@ func setupAPIKeyTestServer(t *testing.T) (*store.Store, *Server, string, string,
 
 	tenant := mustCreateTenant(t, s, "API Key Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	_, adminSecret := mustCreateAPIKey(t, s, tenant.ID, "key-admin", []string{"apikey.write", "app.write", "app.deploy"})
 	targetKey, targetSecret := mustCreateAPIKey(t, s, tenant.ID, "preview", []string{"app.write"})
 
@@ -161,8 +148,7 @@ func setupAPIKeyTestServer(t *testing.T) (*store.Store, *Server, string, string,
 func firstNonAdminAPIKey(t *testing.T, s *store.Store) model.APIKey {
 	t.Helper()
 
-	keys, err := s.ListAPIKeys("", true)
-	mustNoErr(t, err)
+	keys := testkit.Must(s.ListAPIKeys("", true))(t)
 	for _, key := range keys {
 		if key.Label != "key-admin" {
 			return key

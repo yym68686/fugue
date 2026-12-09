@@ -23,17 +23,13 @@ import (
 
 func fixtureCertificate(t *testing.T, host string, lifetime time.Duration) (string, string, *x509.Certificate) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
+	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: host},
 		DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(lifetime),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key)
-	testkit.NoErr(t, err)
-	parsed, err := x509.ParseCertificate(der)
-	testkit.NoErr(t, err)
-	privateDER, err := x509.MarshalECPrivateKey(key)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key))(t)
+	parsed := testkit.Must(x509.ParseCertificate(der))(t)
+	privateDER := testkit.Must(x509.MarshalECPrivateKey(key))(t)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateDER})), parsed
 }
@@ -88,8 +84,7 @@ func TestSynchronizerImportsOnlyValidatedNewerCertificate(t *testing.T) {
 	defer api.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(leaf)
-	s := Synchronizer{Config: Config{APIURL: api.URL, APITokenFile: tokenPath, AppID: appID,
-		Hostnames: []string{host}, CaddyDataDir: root, MinimumDaysLeft: 21}, Roots: roots, Client: api.Client()}
+	s := Synchronizer{Config: Config{APIURL: api.URL, APITokenFile: tokenPath, AppID: appID, Hostnames: []string{host}, CaddyDataDir: root, MinimumDaysLeft: 21}, Roots: roots, Client: api.Client()}
 	for index, want := range []string{"imported", "unchanged", "imported", "standby_newer"} {
 		if index == 2 {
 			certPEM, keyPEM, leaf = fixtureCertificate(t, host, 60*24*time.Hour)
@@ -123,9 +118,7 @@ func TestSynchronizerRejectsUntrustedAndPrivateTokenFile(t *testing.T) {
 	testkit.NoErr(t, os.WriteFile(token, []byte("test-token"), 0o644))
 	s := Synchronizer{Config: Config{APIURL: "https://api.example.test", APITokenFile: token, AppID: "app-test",
 		Hostnames: []string{host}, CaddyDataDir: root, MinimumDaysLeft: 21}}
-	if _, err := s.Run(t.Context()); err == nil {
-		t.Fatal("world-readable API token accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.Run(t.Context())), "world-readable API token accepted")
 	testkit.NoErr(t, os.Chmod(token, 0o600))
 	if _, err := s.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "trusted") {
 		t.Fatalf("untrusted source accepted: %v", err)

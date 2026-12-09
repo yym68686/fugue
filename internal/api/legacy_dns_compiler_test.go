@@ -122,10 +122,7 @@ func (s *Server) loadEdgeDNSBundleCompileSnapshot(ctx context.Context, zones []s
 		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
-		snapshot.zoneDataByName[zone] = edgeDNSZoneCompileData{
-			acmeChallenges: acmeChallenges,
-			hostedRecords:  hostedRecords,
-		}
+		snapshot.zoneDataByName[zone] = edgeDNSZoneCompileData{acmeChallenges: acmeChallenges, hostedRecords: hostedRecords}
 	}
 	return snapshot, nil
 }

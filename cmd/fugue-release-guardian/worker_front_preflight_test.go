@@ -30,9 +30,7 @@ func TestWorkerObservationOnlyReadsOneDeclaredFile(t *testing.T) {
 		{"fixture-system", "edge", []string{"cat", frontActivationStatePath, "-"}},
 		{"fixture-system", "edge", []string{frontActivationCASBinary, "--prepare-publication"}},
 	} {
-		if _, err := r.Exec(context.Background(), tc.ns, "fixture-worker", tc.container, tc.args...); err == nil {
-			t.Fatal("observer allowed unrelated command")
-		}
+		testkit.WantErr(t, testkit.Err(r.Exec(context.Background(), tc.ns, "fixture-worker", tc.container, tc.args...)), "observer allowed unrelated command")
 	}
 	testkit.Require(t, d.calls == 0, "observer passed a rejected command to Kubernetes")
 	if data, err := r.Exec(context.Background(), r.namespace, "fixture-worker", "edge", "cat", frontActivationStatePath); err != nil || string(data) != "record" || d.calls != 1 {

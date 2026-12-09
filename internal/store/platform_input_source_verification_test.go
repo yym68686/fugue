@@ -24,10 +24,8 @@ func sourceVerificationFixture(t *testing.T, s *Store) (model.PlatformArtifact, 
 	mustNoErr(t, err)
 	create := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
-		a, err := s.CreatePlatformArtifact(a)
-		mustNoErr(t, err)
-		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "neutral-source", Pass: true}})
-		mustNoErr(t, err)
+		a = testkit.Must(s.CreatePlatformArtifact(a))(t)
+		a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "neutral-source", Pass: true}}))(t)
 		return a
 	}
 	return create(compiled.RouteArtifact), []model.PlatformArtifact{create(compiled.IntentArtifact), create(compiled.PolicyArtifact)}
@@ -59,8 +57,7 @@ func TestCompilerOriginalSourcesAuthenticateExactTypedSources(t *testing.T) {
 		var err error
 		a.ContentHash, err = artifactcontent.Hash(a.Content)
 		mustNoErr(t, err)
-		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		mustNoErr(t, err)
+		a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 		return a
 	}
 	for _, name := range []string{"parent signature", "source signature", "missing intent", "revoked key", "wrong typed digest", "unknown typed field", "typed generation", "typed scope", "typed schema", "source metadata", "metadata lineage"} {
@@ -115,9 +112,7 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 	roleName := model.NewID("source_verify_role")
 	role := quotePostgresIntegrationIdentifier(t, roleName)
 	password := postgresFixturePassword()
-	if _, err := db.Exec("CREATE ROLE " + role + " LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '" + password + "'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + role, "DROP ROLE " + role} {
 			if _, err := db.Exec(q); err != nil {
@@ -125,9 +120,7 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 			}
 		}
 	})
-	if _, err := db.Exec("GRANT USAGE ON SCHEMA " + quotePostgresIntegrationIdentifier(t, schema) + " TO " + role + "; GRANT SELECT ON ALL TABLES IN SCHEMA " + quotePostgresIntegrationIdentifier(t, schema) + " TO " + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec("GRANT USAGE ON SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role+"; GRANT SELECT ON ALL TABLES IN SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role)))
 	u, err := url.Parse(address)
 	mustNoErr(t, err)
 	u.User = url.UserPassword(roleName, password)
@@ -146,18 +139,13 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 	testkit.Require(t, !(err != nil || !report.Verified || !report.ReadOnly || report.Snapshot == "" || len(report.Sources) != 2 || report.ClosureComplete || report.RetirementAuthorized || report.OriginalExternalAuthorityVerified), "bounded read-only proof incomplete", report, err)
 	before, err := s.GetPlatformArtifact(parent.ID)
 	mustNoErr(t, err)
-	if _, err = s.db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('oversized',$2::text) WHERE id=$1`, sources[0].ID, strings.Repeat("x", 8<<20)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('oversized',$2::text) WHERE id=$1`, sources[0].ID, strings.Repeat("x", 8<<20))))
 	report, err = runCompilerInputSourceVerification(t.Context(), s.db, s.platformArtifactSigningKeyring(), c)
 	testkit.Require(t, !(err == nil || report.Verified || len(report.Sources) != 0), "oversized source supplied partial success", report, err)
-	if _, err = s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, sources[0].ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, sources[0].ID)))
 	report, err = runCompilerInputSourceVerification(t.Context(), s.db, s.platformArtifactSigningKeyring(), c)
 	testkit.Require(t, !(err == nil || report.Verified || len(report.Sources) != 0), "missing source supplied partial success", report, err)
-	after, err := s.GetPlatformArtifact(parent.ID)
-	mustNoErr(t, err)
+	after := testkit.Must(s.GetPlatformArtifact(parent.ID))(t)
 	b, _ := json.Marshal(before)
 	a, _ := json.Marshal(after)
 	testkit.Require(t, string(a) == string(b), "verification altered retained parent")

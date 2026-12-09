@@ -73,8 +73,7 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	v.Schema, v.Candidate, v.HTTP, v.HTTPS = "fugue.worker-transport-fixed/v1", workerImagePin{}, 0, 0
 	set := func() {
 		t.Helper()
-		raw, err := json.Marshal(v)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(json.Marshal(v))(t)
 		c.WorkerTransport = string(raw)
 	}
 	set()
@@ -82,17 +81,13 @@ func TestFixedWorkerTransportSelectsOnlyTheTwoDeclaredImages(t *testing.T) {
 	testkit.Requiref(t, len(c.workerTargets) == 2, "fixed transport bound %d endpoints, want two", len(c.workerTargets))
 	req := activationRequest(ActivationOperationInit, 0, "b", "b", "bundle-b", 0)
 	req.WorkerSourceCommit, req.WorkerImageDigest = v.Retained[1].Source, v.Retained[1].Image
-	if _, err := ApplyActivationCAS(c.ActiveSlotFile, req, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(c.ActiveSlotFile, req, time.Now().UTC())))
 	s := NewService(c, nil)
 	if slot, _, targets, ok := s.selectedWorker(c); !ok || slot != "b" || targets != c.Slots["b"] {
 		t.Fatalf("active B not mapped to its declared transport: %q %+v %t", slot, targets, ok)
 	}
 	req = activationRequest(ActivationOperationPromote, 1, "b", "a", "unknown-a", 0)
-	if _, err := ApplyActivationCAS(c.ActiveSlotFile, req, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(c.ActiveSlotFile, req, time.Now().UTC())))
 	if _, _, _, ok := s.selectedWorker(c); ok {
 		t.Fatal("unlisted activation fell back to the reused slot")
 	}

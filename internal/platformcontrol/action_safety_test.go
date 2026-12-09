@@ -112,12 +112,7 @@ func TestActionSafetyEvaluatorRequiresAuditWALIdempotencyAndFencing(t *testing.T
 	request.IdempotencyKey = ""
 	request.FencingToken = 0
 	decision := evaluator.Evaluate(request)
-	for _, code := range []string{
-		"request.audit_not_ready",
-		"request.wal_not_ready",
-		"request.idempotency_key_missing",
-		"request.fencing_token_missing",
-	} {
+	for _, code := range []string{"request.audit_not_ready", "request.wal_not_ready", "request.idempotency_key_missing", "request.fencing_token_missing"} {
 		assertActionViolation(t, decision, code)
 	}
 }

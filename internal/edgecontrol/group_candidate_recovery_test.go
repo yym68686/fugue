@@ -55,10 +55,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "candidate-recovery-audit-tail",
 		LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
 		Authority: "edge-control", PublicationEnabled: true, RecordedAt: refreshedAt.Add(time.Minute)}
-	if _, err := store.AppendGroupAuthorityCAS(context.Background(), groupID, requestAuthoritySequence,
-		authority.Published.CandidateLedgerSequence, failed, nil); err != nil {
-		t.Fatalf("append publication-preserving audit tail: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(context.Background(), groupID, requestAuthoritySequence, authority.Published.CandidateLedgerSequence, failed, nil)), "append publication-preserving audit tail")
 	recoveryMetrics := NewGroupCandidateRecoveryMetrics()
 	handler, err := NewGroupCandidateRecoveryHandler(GroupCandidateRecoveryHandlerConfig{
 		Store: store, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Metrics: recoveryMetrics, Now: func() time.Time { return now.Add(time.Minute) },

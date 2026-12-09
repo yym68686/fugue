@@ -46,11 +46,9 @@ func TestEnvelopeSignatureHook(t *testing.T) {
 		t.Fatalf("expected signature requirement error, got %v", err)
 	}
 	called := false
-	if _, err := DecodeEnvelope(body, ReadEnvelopeOptions{Now: now, VerifySignature: func(Envelope) error {
+	testkit.NoErr(t, testkit.Err(DecodeEnvelope(body, ReadEnvelopeOptions{Now: now, VerifySignature: func(Envelope) error {
 		called = true
 		return nil
-	}}); err != nil {
-		t.Fatalf("signature hook should allow envelope: %v", err)
-	}
+	}})), "signature hook should allow envelope")
 	testkit.Require(t, called, "expected signature hook to be called")
 }

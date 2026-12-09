@@ -17,11 +17,7 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Retention Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Retention Project", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "active", "", model.AppSpec{
-		Image:     "registry.pull.example/fugue-apps/demo:current",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	app, err := stateStore.CreateApp(tenant.ID, project.ID, "active", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:current", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	image, err := stateStore.UpsertImage(model.Image{
@@ -32,7 +28,7 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
 	mustNoErr(t, err)
-	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
@@ -42,28 +38,20 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 		ClusterNodeName: "worker-1",
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  timePointer(time.Now().UTC()),
-	}); err != nil {
-		t.Fatalf("create active replica: %v", err)
-	}
+	})), "create active replica")
 	now := time.Now().UTC()
 	cacheNode, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:          "node-1",
-		RuntimeID:       "runtime_managed_shared",
-		ClusterNodeName: "worker-1",
-		ObservedAt:      now,
-		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{
-			Digest:    digest,
-			SizeBytes: 1024,
-		}},
+		NodeID:            "node-1",
+		RuntimeID:         "runtime_managed_shared",
+		ClusterNodeName:   "worker-1",
+		ObservedAt:        now,
+		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{Digest: digest, SizeBytes: 1024}},
 	}, nil)
 	mustNoErr(t, err)
 	_ = cacheNode
 	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageCacheInventoryTTL:           2 * time.Hour,
-			ImageStoreOrphanPruneGracePeriod: time.Nanosecond,
-		},
+		Store:            stateStore,
+		Config:           config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour, ImageStoreOrphanPruneGracePeriod: time.Nanosecond},
 		registryPushBase: "registry.push.example",
 		registryPullBase: "registry.pull.example",
 	}

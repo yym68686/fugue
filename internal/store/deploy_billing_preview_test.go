@@ -14,15 +14,11 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	// This fixture runs after the same explicit migrations as import persistence.
 	prepareImportBuildPostgres(t, s)
 	app, op := importBuildFixture(t, s)
-	if _, err := s.FailManagedOperationGuarded(op, "fixture complete"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "fixture complete")))
 	resources := model.DefaultManagedAppResources()
 	spec := app.Spec
 	spec.Resources = &resources
-	if _, err := s.db.Exec(`UPDATE fugue_tenant_billing SET balance_microcents=0 WHERE tenant_id=$1`, app.TenantID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_tenant_billing SET balance_microcents=0 WHERE tenant_id=$1`, app.TenantID)))
 	snapshot := func() string {
 		t.Helper()
 		var result string
@@ -37,13 +33,9 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec}); !errors.Is(err, ErrBillingBalanceDepleted) {
 		t.Fatal("preview differs from admission", err)
 	}
-	if _, err := s.TopUpTenantBilling(app.TenantID, 1000, "fund release"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.TopUpTenantBilling(app.TenantID, 1000, "fund release")))
 	before = snapshot()
 	mustNoErr(t, s.CheckDeployBilling(context.Background(), app.ID, spec))
 	testkit.Require(t, snapshot() == before, "funded preview wrote billing")
-	if _, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &spec})))
 }

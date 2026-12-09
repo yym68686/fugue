@@ -30,9 +30,7 @@ func TestRendererWideNarrowStatesAndMouseOptional(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(narrow, want), "expected narrow render to contain %q, got %q", want, narrow)
 	}
 	for _, line := range strings.Split(strings.TrimRight(narrow, "\n"), "\n") {
-		if utf8.RuneCountInString(line) > 42 {
-			t.Fatalf("expected narrow render line <= 42 cells, got %d %q\n%s", utf8.RuneCountInString(line), line, narrow)
-		}
+		testkit.Requiref(t, utf8.RuneCountInString(line) <= 42, "expected narrow render line <= 42 cells, got %d %q\n%s", utf8.RuneCountInString(line), line, narrow)
 	}
 }
 

@@ -89,8 +89,7 @@ func (a *checkpointLeaseAPI) Update(_ context.Context, lease *coordinationv1.Lea
 
 func checkpointStore(t *testing.T, api *checkpointLeaseAPI) *logCheckpoint {
 	t.Helper()
-	store, err := newLogCheckpoint(api, "system", "log-cursors")
-	mustNoErr(t, err)
+	store := testkit.Must(newLogCheckpoint(api, "system", "log-cursors"))(t)
 	return store
 }
 
@@ -245,8 +244,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	c, target, rotated, _ := rotationFixture(t, 10, "A stdout F before\nB stdout F retained\n", "C stdout F after\n")
 	c.deliveries = &logDeliveryTracker{}
 	rotationPoll(t, c, target)
-	state, err := c.checkpointState()
-	mustNoErr(t, err)
+	state := testkit.Must(c.checkpointState())(t)
 	persisted, _ := json.Marshal(state)
 	// The admitted boundary is still unexported, so the durable cursor must
 	// replay it rather than treating queue admission as an acknowledgement.
@@ -261,8 +259,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	testkit.Require(t, replacement.pipeline.kubernetesLogCursorGaps.Load() == 0, "retained boundary was incorrectly reported missing")
 	// A missing persisted witness remains a real gap after process replacement.
 	other, otherTarget, otherRotated, _ := rotationFixture(t, 10, "B stdout F retained\n", "C stdout F after\n")
-	reloaded, err := decodeLogCheckpoint(string(persisted))
-	mustNoErr(t, err)
+	reloaded := testkit.Must(decodeLogCheckpoint(string(persisted)))(t)
 	other.restored = reloaded.Sources
 	otherRotated.Store(true)
 	rotationPoll(t, other, otherTarget)
@@ -276,8 +273,7 @@ func TestLogCheckpointReplayKeepsEqualTimestampOccurrencesAcrossBudgets(t *testi
 	cur := c.cursors[key]
 	cur.Boundary[sha256.Sum256([]byte("before"))] = 2
 	c.cursors[key] = cur
-	state, err := c.checkpointState()
-	mustNoErr(t, err)
+	state := testkit.Must(c.checkpointState())(t)
 	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
 	replacement.restored = state.Sources
 	rotated.Store(true)
@@ -392,8 +388,7 @@ func TestLogCheckpointPersistsDiscoveryBeforeOpeningAnySource(t *testing.T) {
 				testkit.Check(t, !(err != nil || len(state.Sources) != 1), "source was opened before its initial frontier was durable")
 			}))
 			defer server.Close()
-			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			mustNoErr(t, err)
+			client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 			c := newKubernetesLogCollectorWithClient(NewPipeline(Config{Enabled: true, QueueSize: 32}, nil), client)
 			c.checkpoint, c.deliveries = store, &logDeliveryTracker{}
 			c.collectOnce(t.Context())
@@ -496,8 +491,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 				key := logCheckpointKey(fmt.Sprint(i))
 				state.Sources[key], original[key] = position, position
 			}
-			bounded, err := compactLogCheckpoint(state)
-			mustNoErr(t, err)
+			bounded := testkit.Must(compactLogCheckpoint(state))(t)
 			raw, _ := json.Marshal(bounded)
 			testkit.Require(t, !(len(raw) > logCheckpointLimit || len(bounded.Sources) > logCheckpointSources || bounded.ReplayFloor == 0), "checkpoint not bounded", len(raw), len(bounded.Sources))
 			for key, before := range original {
@@ -507,8 +501,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 					t.Fatal("compaction advanced unread frontier")
 				}
 			}
-			decoded, err := decodeLogCheckpoint(string(raw))
-			mustNoErr(t, err)
+			decoded := testkit.Must(decodeLogCheckpoint(string(raw)))(t)
 			c := &kubernetesLogCollector{restored: decoded.Sources, replayFloor: decoded.ReplayFloor, replayFilter: decoded.ReplayFilter}
 			for i := range logCheckpointSources + 100 {
 				identity := fmt.Sprint(i)
@@ -601,8 +594,7 @@ func TestLogCheckpointUnprovenReplaySurvivesBudgetsAndAnotherRestart(t *testing.
 func TestLogCheckpointRetentionResetDoesNotKeepObsoleteWitness(t *testing.T) {
 	c, target, rotated, _ := rotationFixture(t, 10, "A stdout F before\nB stdout F retained\n", "C stdout F after\n")
 	rotationPoll(t, c, target)
-	state, err := c.checkpointState()
-	mustNoErr(t, err)
+	state := testkit.Must(c.checkpointState())(t)
 	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
 	replacement.pipeline.cfg.Retention = 5 * time.Minute
 	replacement.restored = state.Sources

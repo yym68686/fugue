@@ -47,8 +47,7 @@ func TestReleaseSnapshotsRedactedInCLIOutput(t *testing.T) {
 				args = append(args, tc.args...)
 				var stdout, stderr bytes.Buffer
 				mustNoErr(t, runWithStreams(args, &stdout, &stderr))
-				saved, err := os.ReadFile(outputFile)
-				mustNoErr(t, err)
+				saved := testkit.Must(os.ReadFile(outputFile))(t)
 				for _, output := range []string{stdout.String(), string(saved)} {
 					for _, secret := range []string{"synthetic-env-secret", "synthetic-db-secret"} {
 						testkit.Requiref(t, strings.Contains(output, secret) == raw, "secret visibility does not match explicit raw opt-in: raw=%t", raw)

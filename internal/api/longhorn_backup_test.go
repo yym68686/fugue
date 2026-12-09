@@ -32,8 +32,7 @@ func TestResolveBackupEngineRejectsRemoteRequirementOnLogicalDump(t *testing.T) 
 }
 
 func TestResolveBackupEngineMakesLonghornRemoteExplicit(t *testing.T) {
-	target, engine, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false)
-	mustNoErr(t, err)
+	target, engine := testkit.Must2(backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false))(t)
 	testkit.Requiref(t, !(engine != model.BackupEngineLonghornSnapshot || !target.RemoteSnapshotRequired || target.Engine != engine), "expected explicit remote Longhorn target, got engine=%q target=%+v", engine, target)
 }
 
@@ -43,9 +42,7 @@ func TestResolveBackupEngineRejectsLonghornForNonDatabaseTarget(t *testing.T) {
 }
 
 func TestLonghornObjectNameMalformedResponseDoesNotPanic(t *testing.T) {
-	if got := backupworker.LonghornObjectName(map[string]any{"metadata": "malformed"}); got != "" {
-		t.Fatalf("expected empty name, got %q", got)
-	}
+	testkit.Equal(t, backupworker.LonghornObjectName(map[string]any{"metadata": "malformed"}), "", "expected empty name, got")
 }
 
 func TestLonghornBackupLockConflictIsRetryable(t *testing.T) {
@@ -75,13 +72,7 @@ func TestLonghornErrorBackupEligibilityIsConservative(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-48 * time.Hour).Format(time.RFC3339Nano)
 	base := func(status map[string]any) map[string]any {
-		return map[string]any{
-			"metadata": map[string]any{
-				"creationTimestamp": old,
-				"labels":            map[string]any{"fugue.pro/backup-run": "run-1"},
-			},
-			"status": status,
-		}
+		return map[string]any{"metadata": map[string]any{"creationTimestamp": old, "labels": map[string]any{"fugue.pro/backup-run": "run-1"}}, "status": status}
 	}
 	errorMessage := "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore"
 	testkit.Require(t, longhornErrorBackupEligible(base(map[string]any{"state": "Error", "error": errorMessage}), now, 24*time.Hour), "old Error CR without remote identity should be eligible")

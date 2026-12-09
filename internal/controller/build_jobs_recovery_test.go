@@ -59,12 +59,8 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
 				t.Error(err)
 			}
-			if options.Preconditions["uid"] != "lease-uid" || options.Preconditions["resourceVersion"] != "7" {
-				t.Error("reservation deletion was not fenced")
-			}
-			if jobPresent || podRunning {
-				t.Error("released capacity before the workload stopped")
-			}
+			testkit.Check(t, !(options.Preconditions["uid"] != "lease-uid" || options.Preconditions["resourceVersion"] != "7"), "reservation deletion was not fenced")
+			testkit.Check(t, !(jobPresent || podRunning), "released capacity before the workload stopped")
 			leasePresent = false
 			write(map[string]any{})
 		default:

@@ -67,9 +67,7 @@ func TestConfiguredTelemetryBurstFitsWithoutIncreasingPayloadBudget(t *testing.T
 			break
 		}
 	}
-	if !rejected || p.Snapshot().QueuedBytes > 16<<20 || cfg.MemoryLimitBytes != 16<<20 || cfg.BatchSize != 128 {
-		t.Fatalf("larger count capacity bypassed payload/batch protection: %+v", p.Snapshot())
-	}
+	testkit.Requiref(t, !(!rejected || p.Snapshot().QueuedBytes > 16<<20 || cfg.MemoryLimitBytes != 16<<20 || cfg.BatchSize != 128), "larger count capacity bypassed payload/batch protection: %+v", p.Snapshot())
 }
 
 func TestBoundTelemetryAgentMemoryPreservesStricterConfiguration(t *testing.T) {

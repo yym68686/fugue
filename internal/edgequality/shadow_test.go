@@ -43,8 +43,7 @@ func fixture() Snapshot {
 
 func evaluateTest(t *testing.T, snapshot Snapshot) Result {
 	t.Helper()
-	result, err := Evaluate(snapshot)
-	testkit.NoErr(t, err)
+	result := testkit.Must(Evaluate(snapshot))(t)
 	testkit.Require(t, !(!result.DNSUnchanged || result.PromotionReady || result.ProbeExecuted || result.Mode != "shadow"), "shadow acquired serving authority", result)
 	return result
 }
@@ -53,8 +52,7 @@ func TestPhysicalQualitySustainedPerEdgeAndReplay(t *testing.T) {
 	snapshot := fixture()
 	result := evaluateTest(t, snapshot)
 	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != 3), result)
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	raw, _ := json.Marshal(receipt)
 	var decoded Receipt
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
@@ -62,9 +60,7 @@ func TestPhysicalQualitySustainedPerEdgeAndReplay(t *testing.T) {
 		t.Fatal(err, replayed)
 	}
 	decoded.Snapshot.Policy.AdvantageMS++
-	if _, err := Replay(decoded); err == nil {
-		t.Fatal("accepted altered policy")
-	}
+	testkit.WantErr(t, testkit.Err(Replay(decoded)), "accepted altered policy")
 }
 
 func TestPhysicalQualityNeverScoresApplicationWait(t *testing.T) {
@@ -80,16 +76,11 @@ func TestPhysicalQualityNeverScoresApplicationWait(t *testing.T) {
 func TestPhysicalQualityReceiptSurvivesEmbeddedJSONReordering(t *testing.T) {
 	snapshot := fixture()
 	snapshot.ActualDNSReceipt = json.RawMessage(`{"schema":"answer-v1","publication":{"fencing_token":9007199254740993,"digest":"expected"},"decision_id":"decision-a"}`)
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	receipt.Snapshot.ActualDNSReceipt = json.RawMessage(`{"decision_id":"decision-a","publication":{"digest":"expected","fencing_token":9007199254740993},"schema":"answer-v1"}`)
-	if _, err := Replay(receipt); err != nil {
-		t.Fatal("JSON presentation changed the evidence identity", err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(receipt)), "JSON presentation changed the evidence identity")
 	receipt.Snapshot.ActualDNSReceipt = json.RawMessage(`{"decision_id":"decision-a","publication":{"digest":"expected","fencing_token":9007199254740992},"schema":"answer-v1"}`)
-	if _, err := Replay(receipt); err == nil {
-		t.Fatal("large integer evidence was rounded or tampered")
-	}
+	testkit.WantErr(t, testkit.Err(Replay(receipt)), "large integer evidence was rounded or tampered")
 }
 
 func TestPhysicalQualityLegacyDigestRemainsReplayable(t *testing.T) {
@@ -98,13 +89,9 @@ func TestPhysicalQualityLegacyDigestRemainsReplayable(t *testing.T) {
 	receipt.DigestFormat = ""
 	receipt.Digest, err = receiptDigest(receipt)
 	testkit.NoErr(t, err)
-	if _, err := Replay(receipt); err != nil {
-		t.Fatal("original receipt stopped replaying", err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(receipt)), "original receipt stopped replaying")
 	receipt.DigestFormat = "future-unknown"
-	if _, err := Replay(receipt); err == nil {
-		t.Fatal("unknown digest algorithm accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Replay(receipt)), "unknown digest algorithm accepted")
 }
 
 func TestPhysicalQualityUnknownBoundedAndProbesRotate(t *testing.T) {
@@ -223,13 +210,9 @@ func TestPhysicalQualityBadInputAndDuplicateSamples(t *testing.T) {
 	for _, value := range []float64{-1, math.NaN(), math.Inf(1)} {
 		snapshot = fixture()
 		snapshot.Observations[0].ClientNetworkMS = &value
-		if _, err := Evaluate(snapshot); err == nil {
-			t.Fatal("accepted invalid numeric metric")
-		}
+		testkit.WantErr(t, testkit.Err(Evaluate(snapshot)), "accepted invalid numeric metric")
 	}
 	snapshot = fixture()
 	snapshot.Policy.BucketSeconds = 0
-	if _, err := Evaluate(snapshot); err == nil {
-		t.Fatal("accepted unbounded policy")
-	}
+	testkit.WantErr(t, testkit.Err(Evaluate(snapshot)), "accepted unbounded policy")
 }

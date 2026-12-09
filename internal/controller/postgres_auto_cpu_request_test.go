@@ -37,10 +37,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	observation.Namespace = namespace
 	observation.Labels[cloudNativePGClusterLabel] = cluster.Metadata.Name
 	observation.OwnerReferences[0].Name = cluster.Metadata.Name
-	observation.DesiredResources = kubeResourceRequirements{
-		Requests: map[string]string{"cpu": "100m", "memory": "512Mi"},
-		Limits:   map[string]string{"memory": "768Mi"},
-	}
+	observation.DesiredResources = kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "512Mi"}, Limits: map[string]string{"memory": "768Mi"}}
 	now := time.Now().UTC()
 	var samples []model.ResourceUsageSample
 	cpu := int64(11)
@@ -105,9 +102,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	testkit.Requiref(t, !(op.Type != model.OperationTypeDatabaseResize || op.RequestedByID != actor || op.ServiceID != service.ID || op.DesiredSpec.Postgres.RuntimeResources == nil || *op.DesiredSpec.Postgres.RuntimeResources != want), "unexpected queued intent %+v", op)
 	stored, err := st.GetBackingService(service.ID)
 	testkit.Requiref(t, !(err != nil || stored.Spec.Postgres.RuntimeResources != nil), "unverified runtime target persisted: err=%v", err)
-	if reads.Load() != 6 {
-		t.Fatalf("expected Cluster and Pod reads before, during and after the probe, got %d", reads.Load())
-	}
+	testkit.Requiref(t, reads.Load() == 6, "expected Cluster and Pod reads before, during and after the probe, got %d", reads.Load())
 }
 
 func TestManagedPostgresAutoCPURecommendationPreservesLiveEnvelope(t *testing.T) {
@@ -205,8 +200,7 @@ func TestExecuteManagedPostgresCPUDownscalePreservesPodAndLimits(t *testing.T) {
 	f.snapshot.Observation.InitContainers = []kubeResizeContainerSpec{{Name: "bootstrap-controller", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "1m", "memory": "256Mi"}}}}
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["cpu"] = "15m"
-	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestDownscaleEnabled: true}, 5*time.Second, time.Millisecond, f.hooks())
-	mustNoErr(t, err)
+	final := testkit.Must(executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestDownscaleEnabled: true}, 5*time.Second, time.Millisecond, f.hooks()))(t)
 	testkit.Requiref(t, !(f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount), "unexpected mutation/restart %+v", final.Observation)
 	mustNoErr(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", final, target))
 }

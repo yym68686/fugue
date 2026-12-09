@@ -50,7 +50,5 @@ func TestEmbeddedRegistryLoggerMatchesActualSuccessAndErrorShapes(t *testing.T) 
 	testkit.Require(t, !(ok.Code != 200 || output.Len() != 0), "successful local registry check logged or failed")
 	missing := httptest.NewRecorder()
 	handler.ServeHTTP(missing, httptestRequest("HEAD", "/v2/sample/manifests/missing", "", nil))
-	if missing.Code != 404 || !strings.Contains(output.String(), "404 NAME_UNKNOWN") {
-		t.Fatalf("missing registry failure: %d %s", missing.Code, output.String())
-	}
+	testkit.Requiref(t, !(missing.Code != 404 || !strings.Contains(output.String(), "404 NAME_UNKNOWN")), "missing registry failure: %d %s", missing.Code, output.String())
 }

@@ -20,8 +20,7 @@ func TestDatabaseObserverNeverRetainsPayloadAndKeepsLargeOperations(t *testing.T
 		id := r.Start(context.Background(), 31, 1, time.Now(), "SELECT 1", nil)
 		r.Finish(id, false)
 	}
-	v, err := r.Snapshot(context.Background())
-	testkit.NoErr(t, err)
+	v := testkit.Must(r.Snapshot(context.Background()))(t)
 	raw, _ := json.Marshal(v)
 	testkit.Require(t, !(strings.Contains(string(raw), "private-payload") || strings.Contains(string(raw), "INSERT INTO")), "SQL or value escaped observer")
 	m := v.(map[string]any)

@@ -179,10 +179,8 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 	_ = registryFile.Close()
 	mustNoErr(t, err)
 	for _, group := range registry.Groups {
-		raw, err := os.ReadFile(filepath.Join("../..", group.Control.ManifestPath))
-		mustNoErr(t, err)
-		raw, err = declarativerelease.MaterializeManifestTemplate(raw, group.Control.ManifestVariables)
-		mustNoErr(t, err)
+		raw := testkit.Must(os.ReadFile(filepath.Join("../..", group.Control.ManifestPath)))(t)
+		raw = testkit.Must(declarativerelease.MaterializeManifestTemplate(raw, group.Control.ManifestVariables))(t)
 		for _, other := range registry.Groups {
 			if other.ID == group.ID {
 				continue

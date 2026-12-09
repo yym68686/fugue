@@ -14,12 +14,8 @@ func verifiedPinAdmissionFixture(t *testing.T) (*sql.DB, string, compilerInputPi
 	t.Helper()
 	db, address, _ := hotInventoryTestDatabase(t)
 	digest := seedHotInventoryHistory(t, db)
-	if _, err := db.Exec(`INSERT INTO fugue_platform_input_hot_chunks SELECT * FROM fugue_platform_input_chunks WHERE content_hash=$1`, digest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`UPDATE fugue_platform_input_manifests SET storage_location='hot' WHERE content_hash=$1`, digest); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_hot_chunks SELECT * FROM fugue_platform_input_chunks WHERE content_hash=$1`, digest)))
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_input_manifests SET storage_location='hot' WHERE content_hash=$1`, digest)))
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	pin, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "activation/neutral", Digest: digest, MaxRawBytes: 1024, Apply: true})
 	testkit.Require(t, !(err != nil || !pin.Verified), pin, err)
@@ -55,9 +51,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	other, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer other.Rollback()
-	if err = lockCompilerInputVerifiedPins(t.Context(), other, []compilerInputPinBinding{binding}); err != nil {
-		t.Fatal("shared activation blocked", err)
-	}
+	testkit.NoErr(t, lockCompilerInputVerifiedPins(t.Context(), other, []compilerInputPinBinding{binding}), "shared activation blocked")
 	testkit.NoErr(t, other.Commit())
 	release := CompilerInputLocalPinOptions{Key: binding.Key, Digest: binding.Digest, Apply: true, Release: true, ExpectedToken: binding.Token}
 	started := time.Now()
@@ -69,13 +63,9 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 		t.Fatal("failed release changed pin", state, err)
 	}
 	// Stand in for an activation's durable row mutation, in the SAME txn.
-	if _, err = tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('pin-admission-test','committed')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('pin-admission-test','committed')`)))
 	testkit.NoErr(t, tx.Commit())
-	if _, err = RunCompilerInputLocalPin(t.Context(), address, release); err != nil {
-		t.Fatal("pin not releasable after transaction ended", err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), address, release)), "pin not releasable after transaction ended")
 	var value string
 	if err = db.QueryRow(`SELECT value FROM fugue_meta WHERE key='pin-admission-test'`).Scan(&value); err != nil || value != "committed" {
 		t.Fatal(value, err)
@@ -101,11 +91,8 @@ func TestVerifiedPinAdmissionPostgresRejectsEveryChangedWitness(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			db, _, binding := verifiedPinAdmissionFixture(t)
-			if _, err := db.Exec(change); err != nil {
-				t.Fatal(err)
-			}
-			tx, err := db.BeginTx(t.Context(), nil)
-			mustNoErr(t, err)
+			testkit.NoErr(t, testkit.Err(db.Exec(change)))
+			tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
 			testkit.Require(t, lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}) != nil, "changed durable witness admitted")
 		})
@@ -141,11 +128,8 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 		testkit.Require(t, errors.Is(err, ErrConflict), "old/read-only transaction admitted", err)
 	}
 	for _, limit := range []string{"0", "100ms", "10s"} {
-		tx, err := db.BeginTx(t.Context(), nil)
-		mustNoErr(t, err)
-		if _, err = tx.Exec(`SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)`, limit); err != nil {
-			t.Fatal(err)
-		}
+		tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
+		testkit.NoErr(t, testkit.Err(tx.Exec(`SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)`, limit)))
 		testkit.NoErr(t, lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}))
 		var lockMS, statementMS int
 		testkit.NoErr(t, tx.QueryRow(`SELECT (SELECT setting::integer FROM pg_settings WHERE name='lock_timeout'),(SELECT setting::integer FROM pg_settings WHERE name='statement_timeout')`).Scan(&lockMS, &statementMS))
@@ -186,19 +170,13 @@ func TestVerifiedPinAdmissionPostgresMultiPinFailureRollsBackActivation(t *testi
 	bindings := []compilerInputPinBinding{{Key: second.Key, Token: second.Token, Digest: second.Digest}, first}
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
-	if err = lockCompilerInputVerifiedPins(t.Context(), tx, bindings); err != nil {
-		t.Fatal("multiple independently owned pins rejected", err)
-	}
+	testkit.NoErr(t, lockCompilerInputVerifiedPins(t.Context(), tx, bindings), "multiple independently owned pins rejected")
 	testkit.Require(t, bindings[0].Key == second.Key, "input bindings mutated by lock ordering")
 	_ = tx.Rollback()
-	if _, err = db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, second.Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, second.Key)))
 	tx, err = db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
-	if _, err = tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('must-not-activate','pending')`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('must-not-activate','pending')`)))
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, bindings); !errors.Is(err, ErrConflict) {
 		t.Fatal("partial verified subset accepted", err)
 	}

@@ -19,8 +19,7 @@ import (
 func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t *testing.T) {
 	state, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	app = deployAppForEdgeRouteTest(t, state, app)
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 3
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 3}
 	proof := edgeRouteObservationTestProvenance()
@@ -38,12 +37,10 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	})
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 	server.log = nil
-	before, err := server.deriveEdgeRouteIntentSnapshot(req, state)
-	mustNoErr(t, err)
+	before := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, state))(t)
 	var logs bytes.Buffer
 	server.log = log.New(&logs, "", 0)
-	after, err := server.deriveEdgeRouteIntentSnapshot(req, state)
-	mustNoErr(t, err)
+	after := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, state))(t)
 	testkit.Require(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "diagnostic logging changed route intent")
 	testkit.Requiref(t, !(len(after.Routes) != 1 || after.Routes[0].OriginStatus != model.EdgeRouteStatusUnavailable || !strings.Contains(after.Routes[0].OriginStatusReason, "deployment_generation_unobserved")), "generation protection was weakened: %+v", after.Routes)
 	var event struct {
@@ -70,9 +67,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	mustNoErr(t, json.Unmarshal([]byte(event.Material), &material))
 	testkit.Requiref(t, !(material.DeploymentKubernetesGeneration != 9 || material.DeploymentObservedGeneration != 8 || material.DeploymentReadyReplicas != 1 || material.EndpointReady == nil || !*material.EndpointReady || !material.ObservationFresh), "generation/serving evidence was lost: %+v", material)
 	logs.Reset()
-	if _, err := server.deriveEdgeRouteIntentSnapshot(req, state); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.deriveEdgeRouteIntentSnapshot(req, state)))
 	if len(observations()) != 0 {
 		t.Fatalf("unchanged polling duplicated evidence: %s", logs.String())
 	}

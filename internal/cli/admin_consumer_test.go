@@ -54,7 +54,7 @@ func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"admin", "consumer", "expected",
@@ -62,8 +62,7 @@ func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 		"--kind", model.PlatformArtifactKindCaddyRouteConfig,
 		"--scope", "global",
 		"--limit", "10",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	for _, expected := range []string{
 		"expectedconsumerset-cli-test",
 		"release-set-cli-test",

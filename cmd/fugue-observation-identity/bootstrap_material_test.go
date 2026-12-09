@@ -33,8 +33,7 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 	}
 	load := func(name string) []byte {
 		t.Helper()
-		b, err := os.ReadFile(filepath.Join(dir, name))
-		testkit.NoErr(t, err)
+		b := testkit.Must(os.ReadFile(filepath.Join(dir, name)))(t)
 		return b
 	}
 	cert := func(name string) *x509.Certificate {
@@ -54,23 +53,17 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 	roots := x509.NewCertPool()
 	roots.AddCert(trust)
 	trustedName := "enrollment.diagnostics.svc"
-	if _, err := issuerTLS.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: trustedName}); err != nil {
-		t.Fatal("issuer HTTPS is unavailable under its own dedicated trust", err)
-	}
+	testkit.NoErr(t, testkit.Err(issuerTLS.Leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: trustedName})), "issuer HTTPS is unavailable under its own dedicated trust")
 	for _, option := range []x509.VerifyOptions{
 		{Roots: roots, DNSName: "another.diagnostics.svc"},
 		{Roots: roots, DNSName: trustedName, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
 		{Roots: roots, DNSName: trustedName, CurrentTime: time.Now().Add(31 * 24 * time.Hour)},
 	} {
-		if _, err := issuerTLS.Leaf.Verify(option); err == nil {
-			t.Fatal("issuer HTTPS is trusted outside its intended name, use or lifetime")
-		}
+		testkit.WantErr(t, testkit.Err(issuerTLS.Leaf.Verify(option)), "issuer HTTPS is trusted outside its intended name, use or lifetime")
 	}
 	diagnostics := x509.NewCertPool()
 	diagnostics.AddCert(signer)
-	if _, err := issuerTLS.Leaf.Verify(x509.VerifyOptions{Roots: diagnostics, DNSName: trustedName}); err == nil {
-		t.Fatal("diagnostic clients would trust the issuer HTTPS leaf as workload identity")
-	}
+	testkit.WantErr(t, testkit.Err(issuerTLS.Leaf.Verify(x509.VerifyOptions{Roots: diagnostics, DNSName: trustedName})), "diagnostic clients would trust the issuer HTTPS leaf as workload identity")
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	testkit.NoErr(t, err)
 	// Separate keys with the same trust root are not an independent issuer.

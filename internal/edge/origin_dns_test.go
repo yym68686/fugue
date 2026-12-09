@@ -70,10 +70,7 @@ func answerOriginDNSTestQuery(t *testing.T, w dns.ResponseWriter, q *dns.Msg) {
 		t.Errorf("unexpected DNS question: %v", q.Question)
 		m.Rcode = dns.RcodeNameError
 	} else if question := q.Question[0]; question.Qtype == dns.TypeA {
-		m.Answer = []dns.RR{&dns.A{
-			Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeA, Class: dns.ClassINET},
-			A:   net.IPv4(127, 0, 0, 1),
-		}}
+		m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: question.Name, Rrtype: dns.TypeA, Class: dns.ClassINET}, A: net.IPv4(127, 0, 0, 1)}}
 	}
 	if err := w.WriteMsg(m); err != nil {
 		t.Error(err)
@@ -118,8 +115,7 @@ func TestEdgeOriginDNSFallbackUsesSameNameserverAsUDP(t *testing.T) {
 			}, 10*time.Millisecond)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			conn, err := resolver.Dial(ctx, "udp", server)
-			mustNoErr(t, err)
+			conn := testkit.Must(resolver.Dial(ctx, "udp", server))(t)
 			defer conn.Close()
 			deadline, _ := ctx.Deadline()
 			mustNoErr(t, conn.SetDeadline(deadline))
@@ -165,9 +161,7 @@ func TestEdgeOriginDNSFallbackDeliversPostOnceWithOriginalHost(t *testing.T) {
 	defer cancel()
 	recorder := httptest.NewRecorder()
 	proxy.ServeHTTP(recorder, httptest.NewRequestWithContext(ctx, http.MethodPost, "http://example.invalid/write", strings.NewReader("payload")))
-	if recorder.Code != http.StatusOK || recorder.Body.String() != "ok" || requests.Load() != 1 || udpQueries.Load() == 0 || tcpQueries.Load() == 0 {
-		t.Fatalf("status=%d body=%q origin=%d udp=%d tcp=%d", recorder.Code, recorder.Body.String(), requests.Load(), udpQueries.Load(), tcpQueries.Load())
-	}
+	testkit.Requiref(t, !(recorder.Code != http.StatusOK || recorder.Body.String() != "ok" || requests.Load() != 1 || udpQueries.Load() == 0 || tcpQueries.Load() == 0), "status=%d body=%q origin=%d udp=%d tcp=%d", recorder.Code, recorder.Body.String(), requests.Load(), udpQueries.Load(), tcpQueries.Load())
 	if trace := observation.originTraceSnapshot(); trace.OriginConnectionReused || !trace.OriginWroteRequest {
 		t.Fatalf("expected a fresh origin socket and a written request: %+v", trace)
 	}

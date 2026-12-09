@@ -102,9 +102,7 @@ func TestNetworkWitnessRequiresExactPublicTLSProof(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			sample, proof := networkWitnessFixture(now)
 			test.edit(&sample, &proof)
-			if _, err := FromProof(sample, "203.0.113.5", proof, now); err == nil {
-				t.Fatal("invalid witness accepted")
-			}
+			testkit.WantErr(t, testkit.Err(FromProof(sample, "203.0.113.5", proof, now)), "invalid witness accepted")
 		})
 	}
 	sample, proof := networkWitnessFixture(now)

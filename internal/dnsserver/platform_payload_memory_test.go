@@ -12,8 +12,7 @@ import (
 
 func TestCompactDNSPublicationInputsRetainsBindingAndComparison(t *testing.T) {
 	a := celldns.Compile(t, celldns.TransitionRequest(t)).DNSArtifact
-	raw, err := json.Marshal(a.Content)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(a.Content))(t)
 	var original, equivalent, changed dnsServingPayload
 	for _, p := range []*dnsServingPayload{&original, &equivalent, &changed} {
 		testkit.NoErr(t, json.Unmarshal(raw, p))
@@ -30,7 +29,5 @@ func TestCompactDNSPublicationInputsRetainsBindingAndComparison(t *testing.T) {
 	}
 	testkit.Require(t, !(!reflect.DeepEqual(original.previousBindings, oldBindings) || !reflect.DeepEqual(original.cellBindings, oldCells)), "compaction changed proof bindings")
 	testkit.Require(t, !(!reflect.DeepEqual(original, equivalent) || reflect.DeepEqual(original, changed)), "compaction weakened exact source comparison")
-	if err = platformconfig.ValidateDNSCellPlan(a); err != nil {
-		t.Fatal("compaction mutated authenticated artifact", err)
-	}
+	testkit.NoErr(t, platformconfig.ValidateDNSCellPlan(a), "compaction mutated authenticated artifact")
 }

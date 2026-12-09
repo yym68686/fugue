@@ -14,15 +14,10 @@ import (
 func TestPGUpsertAppImageTrackingCreatesMissingRow(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
-	s := &Store{
-		databaseURL: "postgres://example",
-		db:          db,
-		dbReady:     true,
-	}
+	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	const (
 		appID     = "app_123"
@@ -135,13 +130,7 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 		))
 	mock.ExpectCommit()
 
-	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
-		TenantID: tenantID,
-		AppID:    appID,
-		ImageRef: imageRef,
-		Enabled:  true,
-	})
-	mustNoErr(t, err)
+	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenantID, AppID: appID, ImageRef: imageRef, Enabled: true}))(t)
 	testkit.Requiref(t, !(tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef), "unexpected tracking row: %+v", tracking)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

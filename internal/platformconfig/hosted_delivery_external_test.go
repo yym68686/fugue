@@ -60,13 +60,9 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			case model.PlatformArtifactKindDNSAnswerBundle:
 				a.ArtifactID, a.ContentHash = p.Base.DNSArtifactID, p.Base.DNSArtifactDigest
 				base, e := routeartifact.HostedDNSMemberBase(p.Host, r.Node, r.Group, source.Prior)
-				if e != nil {
-					t.Fatal("could not independently resolve the full's DNS membership", e)
-				}
+				testkit.Require(t, e == nil, "could not independently resolve the full's DNS membership", e)
 				rr, ok := base[r]
-				if !ok || !reflect.DeepEqual(rr.Records, members[r].Records) {
-					t.Fatal("full disagrees with compiler about wire RR, owner, or TTL")
-				}
+				testkit.Require(t, !(!ok || !reflect.DeepEqual(rr.Records, members[r].Records)), "full disagrees with compiler about wire RR, owner, or TTL")
 				if _, e := routeartifact.HostedDNSMemberBase(p.Host, r.Node, "another-group", source.Prior); e == nil {
 					t.Fatal("base taken from another group")
 				}
@@ -93,8 +89,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			testkit.NoErr(t, err)
 			packet.Previous, packet.PriorParts = draft, map[string]string{}
 			for _, part := range prepared.Parts {
-				k, err := prepared.PartKey(part)
-				testkit.NoErr(t, err)
+				k := testkit.Must(prepared.PartKey(part))(t)
 				packet.PriorParts[k] = part.ContentDigest
 			}
 			signed, e := routeartifact.SignHostedPacket(packet, keys, now)
@@ -110,8 +105,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			}
 			for _, part := range out.Parts {
 				current[part.Recipient] = part.Content
-				k, err := out.PartKey(part)
-				testkit.NoErr(t, err)
+				k := testkit.Must(out.PartKey(part))(t)
 				forwardPins[k] = part.ContentDigest
 			}
 			back, _, err := send(claims, a, set, "withdraw")

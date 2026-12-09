@@ -21,9 +21,7 @@ import (
 
 func TestConfiguredDataTransferBlobPageLimit(t *testing.T) {
 	t.Setenv("FUGUE_DATA_BLOB_PAGE_LIMIT", "64")
-	if got := configuredDataTransferBlobPageLimit(); got != 64 {
-		t.Fatalf("expected env-configured page limit 64, got %d", got)
-	}
+	testkit.Equal(t, configuredDataTransferBlobPageLimit(), 64, "expected env-configured page limit 64, got")
 
 	t.Setenv("FUGUE_DATA_BLOB_PAGE_LIMIT", "not-a-number")
 	if got := configuredDataTransferBlobPageLimit(); got != defaultDataTransferBlobPageLimit {
@@ -42,18 +40,14 @@ func TestDataAssetSelectorsMatchPathAndReportAmbiguity(t *testing.T) {
 		{Name: "a-kernel", Path: "./a/kernel.pt", Required: true},
 		{Name: "b-kernel", Path: "./b/kernel.pt", Required: true},
 	})}
-	selected, err := selectDataAssets(cfg, []string{"kernel.pt", "./a/kernel.pt", "b-kernel"})
-	mustNoErr(t, err)
+	selected := testkit.Must(selectDataAssets(cfg, []string{"kernel.pt", "./a/kernel.pt", "b-kernel"}))(t)
 	got := []string{}
 	for _, asset := range selected {
 		got = append(got, asset.Name)
 	}
 	testkit.Requiref(t, strings.Join(got, ",") == "root-kernel,a-kernel,b-kernel", "unexpected selected assets: %v", got)
 
-	ambiguousCfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{
-		{Name: "a-kernel", Path: "./a/kernel.pt", Required: true},
-		{Name: "b-kernel", Path: "./b/kernel.pt", Required: true},
-	})}
+	ambiguousCfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{{Name: "a-kernel", Path: "./a/kernel.pt", Required: true}, {Name: "b-kernel", Path: "./b/kernel.pt", Required: true}})}
 	if _, err := selectDataAssets(ambiguousCfg, []string{"kernel.pt"}); err == nil || !strings.Contains(err.Error(), "ambiguous") {
 		t.Fatalf("expected ambiguous selector error, got %v", err)
 	}
@@ -82,8 +76,7 @@ func TestDownloadDataBlobMultipartResume(t *testing.T) {
 	defer blobServer.Close()
 
 	root := t.TempDir()
-	previous, err := os.Getwd()
-	mustNoErr(t, err)
+	previous := testkit.Must(os.Getwd())(t)
 	mustNoErr(t, os.Chdir(root))
 	defer os.Chdir(previous)
 
@@ -103,8 +96,7 @@ func TestDownloadDataBlobMultipartResume(t *testing.T) {
 	}
 	targetPath := filepath.Join(root, "data", "sample.bin")
 	mustNoErr(t, client.downloadDataBlobMultipart(blobServer.URL, targetPath, expectedSHA, int64(len(content)), true, true, 3, 5, nil))
-	restored, err := os.ReadFile(targetPath)
-	mustNoErr(t, err)
+	restored := testkit.Must(os.ReadFile(targetPath))(t)
 	testkit.Requiref(t, string(restored) == string(content), "unexpected restored content %q", string(restored))
 	testkit.Requiref(t, requestedRanges["bytes=0-4"] == 0, "expected completed first part to be skipped, got ranges %+v", requestedRanges)
 	testkit.Requiref(t, len(requestedRanges) == 5, "expected five missing ranges, got %+v", requestedRanges)
@@ -138,15 +130,13 @@ func TestDownloadDataBlobUsesDedicatedObjectClientWithoutAPITimeout(t *testing.T
 	}
 
 	root := t.TempDir()
-	previous, err := os.Getwd()
-	mustNoErr(t, err)
+	previous := testkit.Must(os.Getwd())(t)
 	mustNoErr(t, os.Chdir(root))
 	defer os.Chdir(previous)
 
 	targetPath := filepath.Join(root, "data", "slow.bin")
 	mustNoErr(t, client.DownloadDataBlobWithProgress("https://r2.example.com/bucket/slow.bin", targetPath, expectedSHA, int64(len(content)), true, true, 1, nil))
-	restored, err := os.ReadFile(targetPath)
-	mustNoErr(t, err)
+	restored := testkit.Must(os.ReadFile(targetPath))(t)
 	testkit.Requiref(t, string(restored) == string(content), "unexpected restored content %q", restored)
 	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
 	testkit.Requiref(t, objectAttempts == 1, "expected one data object request, got %d", objectAttempts)
@@ -166,29 +156,23 @@ ignore:
   - cache
 `)
 	mustNoErr(t, os.WriteFile(filepath.Join(root, dataConfigPath), rawConfig, 0o644))
-	cfg, err := readDataConfig(root)
-	mustNoErr(t, err)
+	cfg := testkit.Must(readDataConfig(root))(t)
 	testkit.Requiref(t, !(cfg.Workspace != "parser-test" || len(cfg.Assets) != 1 || cfg.Assets[0].Name != "dataset"), "unexpected config: %+v", cfg)
 	if cleaned, err := cleanConfigPath("data/../data"); err != nil || cleaned != "./data" {
 		t.Fatalf("unexpected clean path %q err=%v", cleaned, err)
 	}
-	if _, err := cleanConfigPath("../outside"); err == nil {
-		t.Fatal("expected escaping path to fail")
-	}
+	testkit.WantErr(t, testkit.Err(cleanConfigPath("../outside")), "expected escaping path to fail")
 	testkit.Require(t, !(!shouldIgnoreDataPath("nested/file.tmp", "file.tmp", cfg.Ignore) || !shouldIgnoreDataPath("cache", "cache", cfg.Ignore)), "expected ignore rules to match")
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "data"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "sample.txt"), []byte("sample"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "skip.tmp"), []byte("skip"), 0o644))
-	estimate, err := estimateDataManifestScan(root, cfg, "")
-	mustNoErr(t, err)
+	estimate := testkit.Must(estimateDataManifestScan(root, cfg, ""))(t)
 	testkit.Requiref(t, !(estimate.Files != 1 || estimate.Bytes != int64(len("sample"))), "unexpected scan estimate: %+v", estimate)
-	manifest, paths, err := scanDataManifest(root, cfg, "")
-	mustNoErr(t, err)
+	manifest, paths := testkit.Must2(scanDataManifest(root, cfg, ""))(t)
 	testkit.Requiref(t, !(manifest.FileCount != 1 || manifest.TotalBytes != int64(len("sample")) || len(paths) != 1), "unexpected manifest: %+v paths=%+v", manifest, paths)
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "large-untracked"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "large-untracked", "blob.bin"), []byte("0123456789"), 0o644))
-	dirs, err := findUntrackedLargeDataDirectories(root, cfg, 5)
-	mustNoErr(t, err)
+	dirs := testkit.Must(findUntrackedLargeDataDirectories(root, cfg, 5))(t)
 	testkit.Requiref(t, !(len(dirs) != 1 || dirs[0].Path != "./large-untracked"), "unexpected large dir hints: %+v", dirs)
 }
 
@@ -236,18 +220,14 @@ func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *
 		renamed := filepath.Join(root, "data", "renamed.txt")
 		mustNoErr(t, os.Rename(source, renamed))
 		dataHashCacheNow = func() time.Time { return time.Unix(3000, 0) }
-		renamedManifest, _, err := scanDataManifest(root, cfg, "")
-		mustNoErr(t, err)
+		renamedManifest, _ := testkit.Must2(scanDataManifest(root, cfg, ""))(t)
 		renamedDigest := manifestDigestForTest(t, renamedManifest, "renamed.txt")
 		renamedEntry := dataHashCacheEntryForTest(t, root, "./data/renamed.txt")
 		testkit.Requiref(t, renamedDigest == changedDigest, "expected renamed digest %s, got %s", changedDigest, renamedDigest)
 		testkit.Requiref(t, renamedEntry.ComputedAt == secondComputedAt, "expected rename to reuse cache computed_at %q, got %+v", secondComputedAt, renamedEntry)
-		cache, err := loadDataHashCache(root)
-		mustNoErr(t, err)
+		cache := testkit.Must(loadDataHashCache(root))(t)
 		for _, entry := range cache.Entries {
-			if entry.Path == "./data/sample.txt" {
-				t.Fatalf("expected deleted path to be removed from cache, got %+v", cache.Entries)
-			}
+			testkit.Requiref(t, entry.Path != "./data/sample.txt", "expected deleted path to be removed from cache, got %+v", cache.Entries)
 		}
 	}
 }
@@ -255,10 +235,7 @@ func TestDataManifestHashCacheReusesUnchangedFilesAndInvalidatesChangedFiles(t *
 func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 	root := t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, ".fugue"), 0o755))
-	cfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{
-		{Name: "kernel-pt", Path: "./kernel.pt", Required: true},
-		{Name: "other-pt", Path: "./other.pt", Required: true},
-	})}
+	cfg := dataConfig{Assets: normalizeConfigAssets([]model.DataAsset{{Name: "kernel-pt", Path: "./kernel.pt", Required: true}, {Name: "other-pt", Path: "./other.pt", Required: true}})}
 	kernelPath := filepath.Join(root, "kernel.pt")
 	otherPath := filepath.Join(root, "other.pt")
 	mustNoErr(t, os.WriteFile(kernelPath, []byte("kernel"), 0o644))
@@ -271,9 +248,7 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 	defer func() { dataHashCacheNow = originalNow }()
 	firstComputedAt := time.Unix(1000, 0).UTC().Format(time.RFC3339Nano)
 	dataHashCacheNow = func() time.Time { return time.Unix(1000, 0) }
-	if _, _, err := scanDataManifest(root, cfg, ""); err != nil {
-		t.Fatalf("full scan: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(scanDataManifest(root, cfg, "")), "full scan")
 	otherEntry := dataHashCacheEntryForTest(t, root, "./other.pt")
 	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "unexpected other cache entry %+v", otherEntry)
 
@@ -283,19 +258,14 @@ func TestDataManifestHashCachePreservesUnscannedAssets(t *testing.T) {
 	if _, _, _, err := scanDataManifestWithConcurrencyAllowMissing(root, selectedCfg, "", nil, 1); err != nil {
 		t.Fatalf("selected missing scan: %v", err)
 	}
-	cache, err := loadDataHashCache(root)
-	mustNoErr(t, err)
+	cache := testkit.Must(loadDataHashCache(root))(t)
 	for _, entry := range cache.Entries {
-		if entry.Path == "./kernel.pt" {
-			t.Fatalf("expected evicted asset cache to be removed, got %+v", cache.Entries)
-		}
+		testkit.Requiref(t, entry.Path != "./kernel.pt", "expected evicted asset cache to be removed, got %+v", cache.Entries)
 	}
 	otherEntry = dataHashCacheEntryForTest(t, root, "./other.pt")
 	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "expected unscanned asset cache to be preserved, got %+v", otherEntry)
 
-	if _, _, err := scanDataManifest(root, dataConfig{Assets: []model.DataAsset{cfg.Assets[dataConfigAssetIndex(cfg, "other-pt")]}}, ""); err != nil {
-		t.Fatalf("other scan: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(scanDataManifest(root, dataConfig{Assets: []model.DataAsset{cfg.Assets[dataConfigAssetIndex(cfg, "other-pt")]}}, "")), "other scan")
 	otherEntry = dataHashCacheEntryForTest(t, root, "./other.pt")
 	testkit.Requiref(t, otherEntry.ComputedAt == firstComputedAt, "expected preserved cache to avoid rehash, got %+v", otherEntry)
 }
@@ -308,25 +278,20 @@ func TestBuildPullPlanConflictsAndPolicies(t *testing.T) {
 		{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: 6, SHA256: testCLIDigest("remote")},
 	}})
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data"), []byte("local-file"), 0o644))
-	plan, err := buildPullPlan(root, cfg, manifest, false, false, false)
-	mustNoErr(t, err)
+	plan := testkit.Must(buildPullPlan(root, cfg, manifest, false, false, false))(t)
 	testkit.Requiref(t, !(len(plan.Conflicts) == 0 || !strings.Contains(plan.Conflicts[0].Reason, "directory")), "expected file-vs-dir conflict, got %+v", plan)
 
 	root = t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(root, "data"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "sample.txt"), []byte("local"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(root, "data", "extra.txt"), []byte("extra"), 0o644))
-	plan, err = buildPullPlan(root, cfg, manifest, false, false, false)
-	mustNoErr(t, err)
+	plan = testkit.Must(buildPullPlan(root, cfg, manifest, false, false, false))(t)
 	testkit.Requiref(t, !(len(plan.Conflicts) != 1 || len(plan.Warnings) != 1), "expected checksum conflict and extra warning, got %+v", plan)
-	keepPlan, err := buildPullPlan(root, cfg, manifest, false, true, false)
-	mustNoErr(t, err)
+	keepPlan := testkit.Must(buildPullPlan(root, cfg, manifest, false, true, false))(t)
 	testkit.Requiref(t, !(len(keepPlan.Conflicts) != 0 || len(keepPlan.Warnings) < 2), "expected keep-local warnings without conflicts, got %+v", keepPlan)
-	overwritePlan, err := buildPullPlan(root, cfg, manifest, true, false, false)
-	mustNoErr(t, err)
+	overwritePlan := testkit.Must(buildPullPlan(root, cfg, manifest, true, false, false))(t)
 	testkit.Requiref(t, !(len(overwritePlan.Conflicts) != 0 || len(overwritePlan.Download) == 0), "expected overwrite download without conflicts, got %+v", overwritePlan)
-	prunePlan, err := buildPullPlan(root, cfg, manifest, true, false, true)
-	mustNoErr(t, err)
+	prunePlan := testkit.Must(buildPullPlan(root, cfg, manifest, true, false, true))(t)
 	testkit.Requiref(t, !(len(prunePlan.Prune) != 1 || !strings.HasSuffix(prunePlan.Prune[0], "extra.txt")), "expected extra file prune, got %+v", prunePlan)
 }
 
@@ -344,9 +309,7 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 		t.Fatalf("load transfer state ok=%t err=%v", ok, err)
 	}
 	mustNoErr(t, os.WriteFile(dataTransferStatePath(root, "broken"), []byte("{"), 0o600))
-	if _, _, err := loadDataTransferState(root, "broken"); err == nil {
-		t.Fatal("expected broken transfer state to fail")
-	}
+	testkit.WantErr(t, testkit.Err2(loadDataTransferState(root, "broken")), "expected broken transfer state to fail")
 	if state, ok, err := findDataTransferState(root, model.DataTransferDirectionUpload, "", "", ""); err != nil || !ok || state.TransferID != "transfer_1" {
 		t.Fatalf("expected find transfer state to skip broken state, got state=%+v ok=%t err=%v", state, ok, err)
 	}
@@ -360,10 +323,9 @@ func TestManifestDiffTransferStateAndProgressRenderer(t *testing.T) {
 	source := filepath.Join(root, "source.bin")
 	mustNoErr(t, os.WriteFile(source, payload, 0o600))
 	var progressed int64
-	gotDigest, err := sha256LocalFileWithProgress(source, func(delta int64) {
+	gotDigest := testkit.Must(sha256LocalFileWithProgress(source, func(delta int64) {
 		progressed += delta
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, progressed == int64(len(payload)), "expected hash progress %d, got %d", len(payload), progressed)
 	testkit.Requiref(t, gotDigest == testCLIDigest(string(payload)), "unexpected digest %s", gotDigest)
 }
@@ -399,8 +361,7 @@ func TestUploadDataPlanBlobsUsesConcurrencyForSingleBlobUploads(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 	blobs := make([]dataBlobPlan, 0, 4)
 	pathsByDigest := map[string]string{}
 	for idx := 0; idx < 4; idx++ {
@@ -408,12 +369,7 @@ func TestUploadDataPlanBlobsUsesConcurrencyForSingleBlobUploads(t *testing.T) {
 		filePath := filepath.Join(root, fmt.Sprintf("file-%d.bin", idx))
 		mustNoErr(t, os.WriteFile(filePath, []byte(strings.Repeat("x", 1024)), 0o600))
 		pathsByDigest[digest] = filePath
-		blobs = append(blobs, dataBlobPlan{
-			SHA256:     digest,
-			Size:       1024,
-			UploadMode: model.DataBlobUploadModeSingle,
-			UploadURL:  server.URL + "/upload/" + digest,
-		})
+		blobs = append(blobs, dataBlobPlan{SHA256: digest, Size: 1024, UploadMode: model.DataBlobUploadModeSingle, UploadURL: server.URL + "/upload/" + digest})
 	}
 	cli := &CLI{stdout: io.Discard, stderr: io.Discard}
 	mustNoErr(t, cli.uploadDataPlanBlobs(client, "workspace-1", "transfer-1", "manifest-1", blobs, pathsByDigest, false, true, 4, 4096, 0, 4, nil))
@@ -452,20 +408,13 @@ func TestUploadDataPlanBlobsContinuesAfterTransientCheckpointFailure(t *testing.
 		}
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 	digest := strings.Repeat("a", 64)
 	source := filepath.Join(root, "blob.bin")
 	mustNoErr(t, os.WriteFile(source, []byte("payload"), 0o600))
 	var stderr bytes.Buffer
 	cli := &CLI{stdout: io.Discard, stderr: &stderr}
-	err = cli.uploadDataPlanBlobs(client, "workspace-1", "transfer-1", "manifest-1", []dataBlobPlan{{
-		SHA256:     digest,
-		Size:       7,
-		UploadMode: model.DataBlobUploadModeSingle,
-		UploadURL:  server.URL + "/upload/blob",
-	}}, map[string]string{digest: source}, true, true, 1, 7, 0, 1, nil)
-	mustNoErr(t, err)
+	testkit.NoErr(t, cli.uploadDataPlanBlobs(client, "workspace-1", "transfer-1", "manifest-1", []dataBlobPlan{{SHA256: digest, Size: 7, UploadMode: model.DataBlobUploadModeSingle, UploadURL: server.URL + "/upload/blob"}}, map[string]string{digest: source}, true, true, 1, 7, 0, 1, nil))
 	mu.Lock()
 	gotPuts := puts
 	gotCheckpoints := checkpoints
@@ -499,8 +448,7 @@ func TestPutDataBlobRetriesTransientObjectFailure(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 	var progressed int64
 	testkit.NoErr(t, client.PutDataBlobWithProgress(server.URL+"/upload/blob", source, func(delta int64) {
 		progressed += delta
@@ -533,8 +481,7 @@ func TestCheckpointDataTransferRetriesTransientReadFailure(t *testing.T) {
 		_, _ = w.Write([]byte(`{"checkpointed":true}`))
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
 	mustNoErr(t, client.CheckpointDataTransfer("transfer-1", -1, -1, []dataBlobPlan{{SHA256: strings.Repeat("a", 64), Size: 1}}))
 	mu.Lock()
 	defer mu.Unlock()
@@ -561,11 +508,8 @@ func TestRefreshDataTransferAuthorizationRetriesTransientStatus(t *testing.T) {
 		_, _ = w.Write([]byte(`{"transfer":{"id":"transfer-1"},"blobs":[]}`))
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, "token")
-	mustNoErr(t, err)
-	if _, err := client.RefreshDataTransferAuthorizationPage("transfer-1", 0, 10); err != nil {
-		t.Fatalf("refresh transfer authorization: %v", err)
-	}
+	client := testkit.Must(NewClient(server.URL, "token"))(t)
+	testkit.NoErr(t, testkit.Err(client.RefreshDataTransferAuthorizationPage("transfer-1", 0, 10)), "refresh transfer authorization")
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Requiref(t, attempts == 2, "expected retry, got %d attempts", attempts)
@@ -581,17 +525,11 @@ func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
 		WorkspaceID:    "workspace-1",
 		Version:        "old-version",
 		ManifestDigest: "old-manifest",
-		Blobs: []dataBlobPlan{
-			{SHA256: completedDigest, Exists: true, UploadURL: "https://old.example/upload"},
-			{SHA256: otherDigest, Exists: true},
-		},
+		Blobs:          []dataBlobPlan{{SHA256: completedDigest, Exists: true, UploadURL: "https://old.example/upload"}, {SHA256: otherDigest, Exists: true}},
 	}
 	refresh := dataTransferAuthorizationResponse{
 		Transfer: model.DataTransfer{ID: "transfer-1", WorkspaceID: "workspace-1", Version: "new-version"},
-		Blobs: []dataBlobPlan{
-			{SHA256: completedDigest, UploadURL: "https://new.example/upload"},
-			{SHA256: newDigest, UploadURL: "https://new.example/new"},
-		},
+		Blobs:    []dataBlobPlan{{SHA256: completedDigest, UploadURL: "https://new.example/upload"}, {SHA256: newDigest, UploadURL: "https://new.example/new"}},
 	}
 
 	state := uploadResumeStateFromRefresh(refresh, "new-manifest", loaded, true)
@@ -609,10 +547,7 @@ func TestUploadResumeStatePreservesCompletedBlobs(t *testing.T) {
 }
 
 func TestDataControlPlanePlainStatusErrorsAreTransient(t *testing.T) {
-	for _, err := range []error{
-		fmt.Errorf("request failed: status=401 body=unauthorized"),
-		fmt.Errorf("request failed: status=500 body=app lookup failed"),
-	} {
+	for _, err := range []error{fmt.Errorf("request failed: status=401 body=unauthorized"), fmt.Errorf("request failed: status=500 body=app lookup failed")} {
 		if !isTransientDataControlPlaneError(err) {
 			t.Fatalf("expected %q to be transient", err.Error())
 		}
@@ -622,12 +557,7 @@ func TestDataControlPlanePlainStatusErrorsAreTransient(t *testing.T) {
 func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 	root := t.TempDir()
 	transferID := "data_transfer_concurrent"
-	testkit.NoErr(t, saveDataTransferState(root, dataTransferState{
-		TransferID:     transferID,
-		Direction:      model.DataTransferDirectionUpload,
-		WorkspaceID:    "data_ws_123",
-		ManifestDigest: "manifest",
-	}), "seed transfer state")
+	testkit.NoErr(t, saveDataTransferState(root, dataTransferState{TransferID: transferID, Direction: model.DataTransferDirectionUpload, WorkspaceID: "data_ws_123", ManifestDigest: "manifest"}), "seed transfer state")
 
 	const blobCount = 16
 	var wg sync.WaitGroup
@@ -647,12 +577,7 @@ func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 					SHA256:     sha,
 					Size:       64,
 					UploadMode: model.DataBlobUploadModeMultipart,
-					Parts: []model.DataTransferPart{{
-						PartNumber: partNumber,
-						Size:       64,
-						ETag:       fmt.Sprintf("etag-%d", partNumber),
-						Completed:  true,
-					}},
+					Parts:      []model.DataTransferPart{{PartNumber: partNumber, Size: 64, ETag: fmt.Sprintf("etag-%d", partNumber), Completed: true}},
 				})
 				return state, nil
 			})
@@ -667,15 +592,13 @@ func TestUpdateDataTransferStateMergesConcurrentBlobUpdates(t *testing.T) {
 		mustNoErr(t, err)
 	}
 
-	state, ok, err := loadDataTransferState(root, transferID)
-	mustNoErr(t, err)
+	state, ok := testkit.Must2(loadDataTransferState(root, transferID))(t)
 	testkit.Require(t, ok, "transfer state missing")
 	testkit.Requiref(t, len(state.Blobs) == blobCount, "expected %d blobs, got %d: %+v", blobCount, len(state.Blobs), state.Blobs)
 	for _, blob := range state.Blobs {
 		testkit.Requiref(t, !(len(blob.Parts) != 1 || !blob.Parts[0].Completed || strings.TrimSpace(blob.Parts[0].ETag) == ""), "blob was not fully persisted: %+v", blob)
 	}
-	matches, err := filepath.Glob(filepath.Join(root, dataTransferStateDir, ".*.tmp"))
-	mustNoErr(t, err)
+	matches := testkit.Must(filepath.Glob(filepath.Join(root, dataTransferStateDir, ".*.tmp")))(t)
 	testkit.Requiref(t, len(matches) == 0, "temporary transfer state files were not cleaned up: %v", matches)
 }
 
@@ -697,8 +620,7 @@ func manifestDigestForTest(t *testing.T, manifest model.DataManifest, relativePa
 
 func dataHashCacheEntryForTest(t *testing.T, root, cachePath string) dataHashCacheEntry {
 	t.Helper()
-	cache, err := loadDataHashCache(root)
-	mustNoErr(t, err)
+	cache := testkit.Must(loadDataHashCache(root))(t)
 	for _, entry := range cache.Entries {
 		if entry.Path == cachePath {
 			return entry
@@ -710,8 +632,7 @@ func dataHashCacheEntryForTest(t *testing.T, root, cachePath string) dataHashCac
 
 func runDataCLIInDir(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	stdout, _, err := runDataCLIInDirErr(dir, args...)
-	mustNoErr(t, err)
+	stdout, _ := testkit.Must2(runDataCLIInDirErr(dir, args...))(t)
 	return stdout
 }
 

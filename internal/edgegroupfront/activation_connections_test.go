@@ -36,8 +36,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		if to == "b" {
 			req.WorkerImageDigest = "sha256:" + strings.Repeat("b", 64)
 		}
-		r, err := ApplyActivationCAS(path, req, now.Add(time.Duration(generation)*time.Second))
-		testkit.NoErr(t, err)
+		r := testkit.Must(ApplyActivationCAS(path, req, now.Add(time.Duration(generation)*time.Second)))(t)
 		return r.Current
 	}
 	previous := change(ActivationOperationInit, 0, "a", "a", 0)
@@ -88,17 +87,14 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	})
 	dial := func() (net.Conn, *bufio.Reader) {
 		t.Helper()
-		conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
-		testkit.NoErr(t, err)
+		conn := testkit.Must(net.DialTimeout("tcp", listener.Addr().String(), time.Second))(t)
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn, bufio.NewReader(conn)
 	}
 	roundTrip := func(conn net.Conn, reader *bufio.Reader, name, wantSlot string) {
 		t.Helper()
 		testkit.NoErr(t, conn.SetDeadline(time.Now().Add(time.Second)))
-		if _, err := fmt.Fprintf(conn, "GET /%s HTTP/1.1\r\nHost: synthetic.example.test\r\n\r\n", name); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(fmt.Fprintf(conn, "GET /%s HTTP/1.1\r\nHost: synthetic.example.test\r\n\r\n", name)))
 		response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
 		testkit.NoErr(t, err)
 		body, err := io.ReadAll(response.Body)

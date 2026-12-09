@@ -8,23 +8,12 @@ import (
 
 func TestMergedAppEnvRepairsLegacyManagedPostgresBindingHost(t *testing.T) {
 	app := model.App{
-		Spec: model.AppSpec{
-			Env: map[string]string{
-				"APP_ENV": "prod",
-			},
-		},
+		Spec: model.AppSpec{Env: map[string]string{"APP_ENV": "prod"}},
 		BackingServices: []model.BackingService{
 			{
 				ID:   "service_demo",
 				Type: model.BackingServiceTypePostgres,
-				Spec: model.BackingServiceSpec{
-					Postgres: &model.AppPostgresSpec{
-						Database:    "demo",
-						User:        "root",
-						Password:    "secret",
-						ServiceName: "demo-postgres",
-					},
-				},
+				Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret", ServiceName: "demo-postgres"}},
 			},
 		},
 		Bindings: []model.ServiceBinding{

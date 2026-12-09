@@ -38,9 +38,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 				{Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}}},
 	}
 	now := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
-	localState := corev1.Volume{Name: "activation", VolumeSource: corev1.VolumeSource{
-		HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/fugue/edge-owned/" + group + "/front"},
-	}}
+	localState := corev1.Volume{Name: "activation", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/fugue/edge-owned/" + group + "/front"}}}
 	mount := func(readOnly bool) corev1.VolumeMount {
 		return corev1.VolumeMount{Name: "activation", MountPath: "/var/lib/fugue-edge-front", ReadOnly: readOnly}
 	}
@@ -59,9 +57,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 	}
 	f := base(3, "selected-front")
 	f.Labels["app"] = "front"
-	f.Spec.Containers = []corev1.Container{{Name: "edge-front", VolumeMounts: []corev1.VolumeMount{
-		mount(false), {Name: "journal", MountPath: "/var/run/fugue-worker-transaction", ReadOnly: true},
-	}}}
+	f.Spec.Containers = []corev1.Container{{Name: "edge-front", VolumeMounts: []corev1.VolumeMount{mount(false), {Name: "journal", MountPath: "/var/run/fugue-worker-transaction", ReadOnly: true}}}}
 	f.Spec.Volumes = append(f.Spec.Volumes, corev1.Volume{Name: "journal", VolumeSource: corev1.VolumeSource{
 		ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: releaseguardian.NodeWorkerProjectionName(group, node)},
 			Items: []corev1.KeyToPath{{Key: "journal.json", Path: "journal.json"}}, Optional: func() *bool { v := true; return &v }()},
@@ -94,7 +90,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 			TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: f.Name, UID: f.UID},
 			Conditions: discoveryv1.EndpointConditions{Ready: localPointer(true), Serving: localPointer(true), Terminating: localPointer(false)}}},
 	}
-	journal, err := (edgegroupfront.NodeWorkerJournal{
+	journal := testkit.Must((edgegroupfront.NodeWorkerJournal{
 		Schema:    edgegroupfront.NodeWorkerJournalSchema,
 		Recipient: edgegroupfront.NativeRecipient{PodUID: string(f.UID), Node: node, Group: group, Incarnation: digest("d")},
 		NodeUID:   string(n.UID), ServiceUID: string(s.UID), PredecessorWorkerUID: string(old.UID), CandidateWorkerUID: string(next.UID),
@@ -108,8 +104,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		},
 		Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "test.p21.r1", WorkerSourceCommit: source("a"), WorkerImageDigest: digest("a")},
 		CreatedAt: now.Add(time.Second),
-	}).Seal()
-	testkit.NoErr(t, err)
+	}).Seal())(t)
 	client := fake.NewSimpleClientset(n, s, &f, &old, &next, endpoint)
 	return &frontAuthorityActivator{client: client, config: frontAuthorityConfig{Namespace: namespace, GroupID: group}}, client, journal
 }
@@ -118,10 +113,8 @@ func TestBoundedDrainRejectsAnotherIngressButNotAnUnselectedFront(t *testing.T) 
 	_, client, j := nodeWorkerRuntimeFixture(t)
 	ctx := context.Background()
 	core := client.CoreV1()
-	front, err := core.Pods("fugue-system").Get(ctx, "selected-front", metav1.GetOptions{})
-	testkit.NoErr(t, err)
-	public, err := core.Services("fugue-system").Get(ctx, "node-public", metav1.GetOptions{})
-	testkit.NoErr(t, err)
+	front := testkit.Must(core.Pods("fugue-system").Get(ctx, "selected-front", metav1.GetOptions{}))(t)
+	public := testkit.Must(core.Services("fugue-system").Get(ctx, "node-public", metav1.GetOptions{}))(t)
 	probe := public.DeepCopy()
 	probe.Name, probe.UID = "node-probe", "another-service"
 	r := nodeWorkerRuntime{front: *front, service: *public, probe: *probe}
@@ -150,9 +143,7 @@ func TestIndependentRuntimeRejectsDriftInFullPublicSelectorAndPhysicalOwner(t *t
 		r, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
 		testkit.Requiref(t, !(err != nil || r.prior.target != "192.0.2.7:28443" || r.next.target != "192.0.2.7:38443"), "exact one-node observation failed: %v", err)
 		testkit.NoErr(t, mutate(client, r))
-		if _, err := a.observeNodeWorkerRuntime(ctx, j, true, true); err == nil {
-			t.Fatal("unsafe scope was accepted")
-		}
+		testkit.WantErr(t, testkit.Err(a.observeNodeWorkerRuntime(ctx, j, true, true)), "unsafe scope was accepted")
 	}
 	t.Run("remote-selected-Pod", func(t *testing.T) {
 		test(t, func(c *fake.Clientset, r nodeWorkerRuntime) error {
@@ -193,34 +184,23 @@ func TestIndependentRuntimeRejectsDriftInFullPublicSelectorAndPhysicalOwner(t *t
 func TestFailedCandidateMayMakeFrontUnreadyButCannotPreventSafeRecovery(t *testing.T) {
 	ctx := context.Background()
 	a, client, j := nodeWorkerRuntimeFixture(t)
-	r, err := a.observeNodeWorkerRuntime(ctx, j, true, true)
-	testkit.NoErr(t, err)
+	r := testkit.Must(a.observeNodeWorkerRuntime(ctx, j, true, true))(t)
 	ns := r.front.Namespace
 	testkit.NoErr(t, client.CoreV1().Pods(ns).Delete(ctx, r.next.pod.Name, metav1.DeleteOptions{}))
 	f := r.front.DeepCopy()
 	f.Status.ContainerStatuses[0].Ready = false
 	f.Status.Conditions[0].Status = corev1.ConditionFalse
-	if _, err := client.CoreV1().Pods(ns).UpdateStatus(ctx, f, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods(ns).UpdateStatus(ctx, f, metav1.UpdateOptions{})))
 	s := r.slices[0].DeepCopy()
 	s.Endpoints[0].Conditions.Ready, s.Endpoints[0].Conditions.Serving = localPointer(false), localPointer(false)
-	if _, err := client.DiscoveryV1().EndpointSlices(ns).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.observeNodeWorkerRuntime(ctx, j, false, true); err == nil {
-		t.Fatal("reported readiness while Front and Endpoints were unready")
-	}
+	testkit.NoErr(t, testkit.Err(client.DiscoveryV1().EndpointSlices(ns).Update(ctx, s, metav1.UpdateOptions{})))
+	testkit.WantErr(t, testkit.Err(a.observeNodeWorkerRuntime(ctx, j, false, true)), "reported readiness while Front and Endpoints were unready")
 	if next, err := a.observeNodeWorkerRuntime(ctx, j, false, false); err != nil || next.prior.target != "192.0.2.7:28443" {
 		t.Fatalf("wrongly excluded exact original listener from recovery: %+v %v", next.prior.target, err)
 	}
 	s.Endpoints[0].Conditions.Terminating = localPointer(true)
-	if _, err := client.DiscoveryV1().EndpointSlices(ns).Update(ctx, s, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.observeNodeWorkerRuntime(ctx, j, false, false); err == nil {
-		t.Fatal("accepted an unrelated endpoint teardown as an unready recovery target")
-	}
+	testkit.NoErr(t, testkit.Err(client.DiscoveryV1().EndpointSlices(ns).Update(ctx, s, metav1.UpdateOptions{})))
+	testkit.WantErr(t, testkit.Err(a.observeNodeWorkerRuntime(ctx, j, false, false)), "accepted an unrelated endpoint teardown as an unready recovery target")
 }
 
 func TestNodeWorkerConnectionWitnessRejectsReconnectAndWrongUpperPort(t *testing.T) {
@@ -232,8 +212,7 @@ func TestNodeWorkerConnectionWitnessRejectsReconnectAndWrongUpperPort(t *testing
 		for _, x := range facts {
 			items = append(items, map[string]any{"id": x.ID, "started_at": x.StartedAt, "protocol": "https", "slot": x.Slot, "target": x.Target})
 		}
-		b, err := json.Marshal(map[string]any{"count": len(items), "active": items})
-		testkit.NoErr(t, err)
+		b := testkit.Must(json.Marshal(map[string]any{"count": len(items), "active": items}))(t)
 		return b
 	}
 	refs := []releaseguardian.NodeWorkerConnection{original, fresh}

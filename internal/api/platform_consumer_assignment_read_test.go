@@ -72,10 +72,8 @@ func TestConsumerReadsDiscardMixedParentAuthority(t *testing.T) {
 
 func assignmentReadStageCounts(t *testing.T, s *Server) map[string]uint64 {
 	t.Helper()
-	value, err := s.OperationSnapshot(context.Background())
-	mustNoErr(t, err)
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	value := testkit.Must(s.OperationSnapshot(context.Background()))(t)
+	raw := testkit.Must(json.Marshal(value))(t)
 	var snapshot struct {
 		Stages []struct {
 			Stage string `json:"stage"`

@@ -24,16 +24,13 @@ import (
 
 func edgeTLSServer(t *testing.T, hostname string, handler http.Handler) (*httptest.Server, *x509.CertPool) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
+	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	now := time.Now()
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, BasicConstraintsValid: true, IsCA: true}
-	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
-	testkit.NoErr(t, err)
-	parsed, err := x509.ParseCertificate(der)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key))(t)
+	parsed := testkit.Must(x509.ParseCertificate(der))(t)
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)
 	s := httptest.NewUnstartedServer(handler)
@@ -63,13 +60,9 @@ func selectedClient(t *testing.T, server *httptest.Server, roots *x509.CertPool,
 	raw := encodeGrant(t, g, private)
 	s := &Selector{}
 	testkit.NoErr(t, s.Install(raw, keys, g.Audience, g.Origin, now))
-	v, err := Verify(raw, keys, g.Audience, g.Origin, nil, now)
-	testkit.NoErr(t, err)
-	if _, err = s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
-		t.Fatal(err)
-	}
-	client, err := NewHTTPClient(s, func() map[string]TrustKey { return keys }, 2*time.Second)
-	testkit.NoErr(t, err)
+	v := testkit.Must(Verify(raw, keys, g.Audience, g.Origin, nil, now))(t)
+	testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, v.Digest(), now, time.Millisecond, 2*time.Millisecond), keys, now)))
+	client := testkit.Must(NewHTTPClient(s, func() map[string]TrustKey { return keys }, 2*time.Second))(t)
 	t.Cleanup(client.CloseIdleConnections)
 	target := strings.TrimPrefix(server.URL, "https://")
 	dials := &atomic.Int32{}
@@ -93,11 +86,9 @@ func TestSelectedTransportPreservesHostnameTLSAndCredentials(t *testing.T) {
 		w.Write([]byte("ok"))
 	}))
 	client, dials := selectedClient(t, s, roots, 30*time.Second)
-	req, err := http.NewRequest(http.MethodPost, "https://api.example.test/v1/agent/heartbeat?probe=false", bytes.NewBufferString(`{"status":"ready"}`))
-	testkit.NoErr(t, err)
+	req := testkit.Must(http.NewRequest(http.MethodPost, "https://api.example.test/v1/agent/heartbeat?probe=false", bytes.NewBufferString(`{"status":"ready"}`)))(t)
 	req.Header.Set("Authorization", "Bearer fixture-token")
-	resp, err := client.Do(req)
-	testkit.NoErr(t, err)
+	resp := testkit.Must(client.Do(req))(t)
 	resp.Body.Close()
 	testkit.Require(t, !(calls.Load() != 1 || dials.Load() != 1 || req.URL.Host != "api.example.test" || req.GetBody == nil), "request was replayed or caller request was mutated")
 }
@@ -130,9 +121,7 @@ func TestSelectedTransportNeverReplaysMutationOrFollowsRedirect(t *testing.T) {
 			}
 			testkit.Require(t, !(scenario == "response lost" && err == nil), "lost mutation response was hidden")
 			testkit.Require(t, !(scenario == "redirect" && (err != nil || response.StatusCode != 307)), "redirect was not returned without replay", err)
-			if calls.Load() != 1 || dials.Load() != 1 {
-				t.Fatal("mutating request was replayed", calls.Load(), dials.Load())
-			}
+			testkit.Require(t, !(calls.Load() != 1 || dials.Load() != 1), "mutating request was replayed", calls.Load(), dials.Load())
 		})
 	}
 }
@@ -210,17 +199,14 @@ func TestSelectedTransportJoinsInFlightGrantBeforeSending(t *testing.T) {
 			testkit.NoErr(t, m.Step(context.Background()))
 			g = activateControl(t, m, g, private, now)
 			*now = now.Add(time.Duration(g.Policy.ProbeIntervalSeconds) * time.Second)
-			v, err := m.selector.permission(m.currentKeys(), *now)
-			testkit.NoErr(t, err)
+			v := testkit.Must(m.selector.permission(m.currentKeys(), *now))(t)
 			round := measurementRound(g, v.Digest(), *now, time.Millisecond, time.Millisecond)
 			for i := range round.Measurements {
 				round.Measurements[i].Success = false
 				round.Measurements[i].Disqualified = true
 			}
 			if !negativeProof {
-				if _, err = m.selector.Observe(round, m.currentKeys(), *now); err == nil {
-					t.Fatal("negative evidence did not remove eligibility")
-				}
+				testkit.WantErr(t, testkit.Err(m.selector.Observe(round, m.currentKeys(), *now)), "negative evidence did not remove eligibility")
 			}
 			*now = now.Add(time.Second)
 			next := cloneGrant(g)
@@ -319,9 +305,7 @@ func TestSelectedTransportJoinsInFlightGrantBeforeSending(t *testing.T) {
 				cancel()
 				select {
 				case e := <-responded:
-					if !errors.Is(e, context.Canceled) {
-						t.Error("cancellation lost", e)
-					}
+					testkit.Check(t, errors.Is(e, context.Canceled), "cancellation lost", e)
 				case <-time.After(time.Second):
 					t.Error("waiting ignored cancellation")
 				}
@@ -347,9 +331,7 @@ func TestSelectedTransportJoinsInFlightGrantBeforeSending(t *testing.T) {
 					t.Fatal("failed replacement authorized request", stepErr, e, calls.Load(), dials.Load())
 				}
 			}
-			if fetches.Load() != 1 || !body.closed.Load() {
-				t.Fatal("request created extra acquisitions or leaked body", fetches.Load(), body.closed.Load())
-			}
+			testkit.Require(t, !(fetches.Load() != 1 || !body.closed.Load()), "request created extra acquisitions or leaked body", fetches.Load(), body.closed.Load())
 		})
 	}
 }
@@ -391,12 +373,9 @@ func TestSelectedTransportKeepsPositiveFastPathDuringRefresh(t *testing.T) {
 		t.Error("healthy selected path consulted pending refresh")
 		return make(chan struct{})
 	}
-	response, err := client.Get("https://api.example.test/v1/agent/operations")
-	testkit.NoErr(t, err)
+	response := testkit.Must(client.Get("https://api.example.test/v1/agent/operations"))(t)
 	response.Body.Close()
-	if calls.Load() != 1 || dials.Load() != 1 {
-		t.Fatal("healthy request did not send once", calls.Load(), dials.Load())
-	}
+	testkit.Require(t, !(calls.Load() != 1 || dials.Load() != 1), "healthy request did not send once", calls.Load(), dials.Load())
 }
 
 func TestSelectedTransportRefreshWaitRespectsExistingClientTimeout(t *testing.T) {
@@ -414,7 +393,5 @@ func TestSelectedTransportRefreshWaitRespectsExistingClientTimeout(t *testing.T)
 	req, _ := http.NewRequest(http.MethodPost, "https://api.example.test/v1/agent/heartbeat", body)
 	start := time.Now()
 	_, err = client.Do(req)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second || dials.Load() != 0 || body.reads.Load() != 0 || !body.closed.Load() {
-		t.Fatal("pending refresh escaped timeout or sent request", err, dials.Load(), body.reads.Load(), body.closed.Load())
-	}
+	testkit.Require(t, !(!errors.Is(err, context.DeadlineExceeded) || time.Since(start) > time.Second || dials.Load() != 0 || body.reads.Load() != 0 || !body.closed.Load()), "pending refresh escaped timeout or sent request", err, dials.Load(), body.reads.Load(), body.closed.Load())
 }

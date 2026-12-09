@@ -104,9 +104,7 @@ func TestWarmLoopWaitsForFirstRefreshToReportCancellation(t *testing.T) {
 	}
 	select {
 	case err := <-reported:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("warm refresh reported %v", err)
-		}
+		testkit.Requiref(t, errors.Is(err, context.Canceled), "warm refresh reported %v", err)
 	default:
 		t.Fatal("warm loop stopped before reporting the refresh error")
 	}

@@ -22,8 +22,7 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 	const receiver = "public.ecr.aws/docker/library/busybox:1.36"
 	run := func(args ...string) []byte {
 		t.Helper()
-		out, err := exec.Command("docker", args...).CombinedOutput()
-		mustNoErr(t, err)
+		out := testkit.Must(exec.Command("docker", args...).CombinedOutput())(t)
 		return out
 	}
 	prefix := fmt.Sprintf("fugue-cold-test-%d", time.Now().UnixNano())

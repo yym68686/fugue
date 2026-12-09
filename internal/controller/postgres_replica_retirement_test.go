@@ -215,9 +215,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 				err = run(ctx)
 				cancel()
 				current, _ := db.GetOperation(op.ID)
-				if !errors.Is(err, errPostgresReplicaRetirementUnsettled) || current.Status != model.OperationStatusRunning || mutations.Load() != 1 {
-					t.Fatalf("operation must wait for standby storage: %s, mutations=%d, %v", current.Status, mutations.Load(), err)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errPostgresReplicaRetirementUnsettled) || current.Status != model.OperationStatusRunning || mutations.Load() != 1), "operation must wait for standby storage: %s, mutations=%d, %v", current.Status, mutations.Load(), err)
 				allowReclaim.Store(true)
 			}
 			err = run(context.Background())
@@ -225,13 +223,9 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			current, _ := db.GetOperation(op.ID)
 			switch scenario {
 			case "stale-replica":
-				if err == nil || errors.Is(err, errPostgresReplicaRetirementUnsettled) || mutations.Load() != 0 {
-					t.Fatalf("stale UID unexpectedly mutated or became unsettled: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || errors.Is(err, errPostgresReplicaRetirementUnsettled) || mutations.Load() != 0), "stale UID unexpectedly mutated or became unsettled: %v", err)
 			case "primary-replaced", "postmaster-restarted":
-				if !errors.Is(err, errPostgresReplicaRetirementUnsettled) || after.Spec.Postgres.Instances != 2 || current.Status != model.OperationStatusRunning {
-					t.Fatalf("primary continuity failure was hidden: %v, %s", err, current.Status)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errPostgresReplicaRetirementUnsettled) || after.Spec.Postgres.Instances != 2 || current.Status != model.OperationStatusRunning), "primary continuity failure was hidden: %v, %s", err, current.Status)
 			default:
 				if err != nil || after.Spec.Postgres.Instances != 1 || after.Spec.Postgres.SynchronousReplicas != 0 || current.Status != model.OperationStatusCompleted {
 					t.Fatalf("expected committed retirement: err=%v status=%s db=%+v", err, current.Status, after.Spec.Postgres)
@@ -240,21 +234,15 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 				if scenario == "sync-then-scale" {
 					want = 2
 				}
-				if mutations.Load() != want {
-					t.Fatalf("unexpected additional mutation: %d", mutations.Load())
-				}
+				testkit.Requiref(t, mutations.Load() == want, "unexpected additional mutation: %d", mutations.Load())
 				rendered := runtime.PostgresAffinity(*after.Spec.Postgres, []runtime.SchedulingConstraints{runtime.SchedulingForRuntime(rt)})
 				desired := map[string]any{"apiVersion": runtime.CloudNativePGAPIVersion, "kind": runtime.CloudNativePGClusterKind, "spec": map[string]any{"instances": 1, "affinity": rendered}}
 				preserveRetiredPostgresReplicaAffinity(cluster, desired)
-				if !reflect.DeepEqual(pgretire.Object(desired["spec"])["affinity"], affinity) {
-					t.Fatal("ordinary reconcile would rewrite retired Cluster affinity")
-				}
+				testkit.Require(t, reflect.DeepEqual(pgretire.Object(desired["spec"])["affinity"], affinity), "ordinary reconcile would rewrite retired Cluster affinity")
 				replacement := map[string]any{"enablePodAntiAffinity": false}
 				pgretire.Object(desired["spec"])["affinity"] = replacement
 				preserveRetiredPostgresReplicaAffinity(cluster, desired)
-				if !reflect.DeepEqual(pgretire.Object(desired["spec"])["affinity"], replacement) {
-					t.Fatal("retirement interfered with an explicit new placement")
-				}
+				testkit.Require(t, reflect.DeepEqual(pgretire.Object(desired["spec"])["affinity"], replacement), "retirement interfered with an explicit new placement")
 			}
 		})
 	}

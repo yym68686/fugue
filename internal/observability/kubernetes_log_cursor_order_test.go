@@ -37,8 +37,7 @@ func TestCursorBoundaryContainsOnlyItsTimestamp(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{
@@ -56,7 +55,5 @@ func TestCursorBoundaryContainsOnlyItsTimestamp(t *testing.T) {
 	poll()
 	got := rotationMessages(t, p)
 	testkit.Requiref(t, reflect.DeepEqual(got, []string{"later-written-first", "earlier-written-last", "next", "next"}), "changed source record multiplicity: %v", got)
-	if retainedReads.Load() != 0 || p.kubernetesLogCursorGaps.Load() != 0 || p.kubernetesLogRotationReplays.Load() != 0 {
-		t.Fatalf("unordered records caused spurious recovery: retained=%d gaps=%d replays=%d", retainedReads.Load(), p.kubernetesLogCursorGaps.Load(), p.kubernetesLogRotationReplays.Load())
-	}
+	testkit.Requiref(t, !(retainedReads.Load() != 0 || p.kubernetesLogCursorGaps.Load() != 0 || p.kubernetesLogRotationReplays.Load() != 0), "unordered records caused spurious recovery: retained=%d gaps=%d replays=%d", retainedReads.Load(), p.kubernetesLogCursorGaps.Load(), p.kubernetesLogRotationReplays.Load())
 }

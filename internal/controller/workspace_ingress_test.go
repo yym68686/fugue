@@ -19,8 +19,7 @@ import (
 func TestWorkspaceApplicationIngress(t *testing.T) {
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Spec: model.AppSpec{Ports: []int{8080}}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.UID = "app-uid"
 	owner := runtime.ManagedAppOwnerReference(managed)
 	const controlNamespace = "platform-system"

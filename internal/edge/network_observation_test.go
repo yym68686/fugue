@@ -182,11 +182,9 @@ func TestNetworkExtensionDoesNotBreakHeartbeatAgainstOldAPI(t *testing.T) {
 	defer server.Close()
 	service := &Service{HTTPClient: server.Client()}
 	payload := []byte(`{"edge_id":"edge-a","performance_samples":[{"id":"ordinary-sample"}],"network_samples":[{"id":"network-sample"}]}`)
-	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"?token=test-token", bytes.NewReader(payload))
-	mustNoErr(t, err)
+	request := testkit.Must(http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"?token=test-token", bytes.NewReader(payload)))(t)
 	request.Header.Set(edgeServingActiveHeader, "true")
-	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-	mustNoErr(t, err)
+	response := testkit.Must(service.sendHeartbeatWithOptionalNetworkSamples(request))(t)
 	defer response.Body.Close()
 	testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "old API compatibility failed", response.StatusCode, attempts)
 }
@@ -207,10 +205,8 @@ func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
 	}))
 	defer server.Close()
 	service := &Service{HTTPClient: server.Client()}
-	request, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{"edge_id":"edge-a","network_samples":[{"service_connect_failed":false}]}`))
-	mustNoErr(t, err)
-	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-	mustNoErr(t, err)
+	request := testkit.Must(http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{"edge_id":"edge-a","network_samples":[{"service_connect_failed":false}]}`)))(t)
+	response := testkit.Must(service.sendHeartbeatWithOptionalNetworkSamples(request))(t)
 	defer response.Body.Close()
 	testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "old API compatibility lost", response.StatusCode, attempts)
 }
@@ -265,10 +261,8 @@ func TestClientNetworkExtensionDoesNotBreakHeartbeatAgainstOriginOnlyAPI(t *test
 			defer server.Close()
 			service := &Service{HTTPClient: server.Client()}
 			payload := []byte(`{"edge_id":"edge-a","performance_samples":[{"id":"ordinary-sample"}],"network_samples":[{"id":"network-sample","client_network":{}}]}`)
-			request, err := http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(payload))
-			mustNoErr(t, err)
-			response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-			mustNoErr(t, err)
+			request := testkit.Must(http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(payload)))(t)
+			response := testkit.Must(service.sendHeartbeatWithOptionalNetworkSamples(request))(t)
 			defer response.Body.Close()
 			testkit.Require(t, !(response.StatusCode != http.StatusOK || attempts != 2), "origin-only API compatibility failed", response.StatusCode, attempts)
 		})

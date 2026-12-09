@@ -14,9 +14,7 @@ import (
 func TestTLSIssuancePolicyAndPublicChallengeIsolation(t *testing.T) {
 	state, server, ordinary, admin, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	host := "customer.external.test"
-	if _, err := state.PutAppDomain(model.AppDomain{Hostname: host, AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.PutAppDomain(model.AppDomain{Hostname: host, AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified})))
 	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true, DirectoryURL: "https://ca.example/directory", IssuerID: "issuer-fixture", Contact: "mailto:ops@example.test", RenewBeforeHours: 720, RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{{Hostname: host, AppID: app.ID, TenantID: app.TenantID, Mode: "http-01", ValidationTargets: []string{"192.0.2.8"}}}}
 	path := "/v1/admin/tls-issuance/policy"
 	if r := performJSONRequest(t, server, http.MethodPut, path, ordinary, policy); r.Code != 403 {

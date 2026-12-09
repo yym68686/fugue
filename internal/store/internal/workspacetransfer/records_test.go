@@ -13,8 +13,7 @@ import (
 )
 
 func TestCompleteRejectsStaleTransferBeforeChangingWorkspace(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	workspace := model.DataWorkspace{ID: "workspace", TenantID: "tenant", StorageBackendID: "source"}

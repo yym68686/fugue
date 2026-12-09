@@ -18,9 +18,7 @@ func TestDNSRouteSourcesPreserveExactBaselineAndCanonicalApproval(t *testing.T) 
 	for _, transition := range []bool{false, true} {
 		r, _, _ := celldns.SourceAuthorizedRequest(t, transition)
 		c := celldns.Compile(t, r)
-		if _, err := cellpublication.VerifyDNSArtifact(c.DNSArtifact, celldns.Keys()); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(cellpublication.VerifyDNSArtifact(c.DNSArtifact, celldns.Keys())))
 		want := platformconfig.NormalizePlatformIntent(r.Intent).DNSRouteSources
 		for _, a := range []model.PlatformArtifact{c.DNSArtifact, cloneDNSArtifact(t, c.DNSArtifact)} {
 			got, err := platformconfig.DNSRouteSourceAuthorizations(a)
@@ -76,9 +74,7 @@ func TestDNSRouteSourcesRejectCrossAuthorityAndUnboundInputs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r, _, _ := celldns.SourceAuthorizedRequest(t, true)
 			mutate(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("invalid source approval compiled")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "invalid source approval compiled")
 		})
 	}
 }

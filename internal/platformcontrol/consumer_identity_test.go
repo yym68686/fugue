@@ -26,15 +26,9 @@ func TestWorkerReplacementEnrollmentUsesOnlyFreshExactIdentity(t *testing.T) {
 		topology := ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: replacement.NodeID, EdgeGroupID: "edge-group-a"}}, WorkerEnrollments: map[string]string{replacement.NodeID: replacement.WorkerEnrollmentID}}
 		set, err := BuildExpectedConsumerSet(ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set", ArtifactKind: kind, Generation: "generation", ScopeKey: "global", Topology: topology, PreparedAt: now})
 		testkit.Require(t, !(err != nil || len(set.Consumers) != 1 || set.Consumers[0].ConsumerID != replacement.ConsumerID() || set.Consumers[0].NodeID != replacement.NodeID), "physical and logical membership were not kept separate", set, err)
-		if _, err := BindPlatformConsumerHeartbeatToExpectedSet(replacement, set, PlatformConsumerHeartbeatEnvelope{}); err != nil {
-			t.Fatal("replacement could not report its own expectation", err)
-		}
-		if _, err := BindPlatformConsumerHeartbeatToExpectedSet(legacy, set, PlatformConsumerHeartbeatEnvelope{}); err == nil {
-			t.Fatal("legacy credential inherited the new membership")
-		}
-		if _, err := BindPlatformConsumerHeartbeatToExpectedSet(replacement, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: legacy.ConsumerID()}); err == nil {
-			t.Fatal("replacement could report as the legacy identity")
-		}
+		testkit.NoErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(replacement, set, PlatformConsumerHeartbeatEnvelope{})), "replacement could not report its own expectation")
+		testkit.WantErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(legacy, set, PlatformConsumerHeartbeatEnvelope{})), "legacy credential inherited the new membership")
+		testkit.WantErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(replacement, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: legacy.ConsumerID()})), "replacement could report as the legacy identity")
 		fact := model.PlatformConsumerInstance{ConsumerID: legacy.ConsumerID(), Component: legacy.Component, NodeID: legacy.NodeID, IdentityVerified: true, ArtifactKind: kind, ScopeKey: "global"}
 		if out := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{fact}, now); out.Pass || out.RequiredObserved != 0 {
 			t.Fatal("replacement reused old evidence", out)
@@ -49,19 +43,13 @@ func TestWorkerReplacementEnrollmentUsesOnlyFreshExactIdentity(t *testing.T) {
 		{Component: replacement.Component, NodeID: replacement.NodeID, ScopeKey: "global", WorkerFrontServiceUID: replacement.WorkerFrontServiceUID, CredentialID: replacement.CredentialID, ArtifactKinds: replacement.ArtifactKinds},
 		{Component: replacement.Component, NodeID: replacement.NodeID, ScopeKey: "global", WorkerEnrollmentID: replacement.WorkerEnrollmentID, WorkerFrontServiceUID: "not-a-service-uid", CredentialID: replacement.CredentialID, ArtifactKinds: replacement.ArtifactKinds},
 	} {
-		if _, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), invalid, now, time.Minute); err == nil {
-			t.Fatal("replacement identity accepted a foreign scope or unbound credential")
-		}
+		testkit.WantErr(t, testkit.Err(IssuePlatformComponentIdentity(platformComponentTestKeyring(), invalid, now, time.Minute)), "replacement identity accepted a foreign scope or unbound credential")
 	}
 }
 
 func TestAuthorityConsumersKeepStableNodeAndSeparateExpectedOwnership(t *testing.T) {
 	now := time.Now().UTC()
-	topology := ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{
-		{ID: "node-a", EdgeGroupID: "edge-group-old"},
-		{ID: "node-a", EdgeGroupID: "cell-a"},
-		{ID: "node-a", EdgeGroupID: "cell-b"},
-	}}
+	topology := ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "node-a", EdgeGroupID: "edge-group-old"}, {ID: "node-a", EdgeGroupID: "cell-a"}, {ID: "node-a", EdgeGroupID: "cell-b"}}}
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 		t.Run(kind, func(t *testing.T) {
 			set, err := BuildExpectedConsumerSet(ExpectedConsumerSetBuildRequest{ReleaseSetID: "release-set", ArtifactKind: kind, Generation: "generation", ScopeKey: "global", PreparedAt: now, Topology: topology})
@@ -80,9 +68,7 @@ func TestAuthorityConsumersKeepStableNodeAndSeparateExpectedOwnership(t *testing
 					if other == h.ConsumerID {
 						continue
 					}
-					if _, err := BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: other}); err == nil {
-						t.Fatal("credential crossed authority", authority, other)
-					}
+					testkit.WantErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: other})), "credential crossed authority", authority, other)
 				}
 			}
 			// Only the exact remaining authority survives projection. Historical
@@ -103,19 +89,13 @@ func TestScopedConsumerRejectsInvalidOrUnboundAuthority(t *testing.T) {
 	for _, authority := range []string{"cell-", "cell-A", " cell-a", "cell-a/other", "cell-a:other", "edge-group-a"} {
 		claims := platformComponentTestClaims()
 		claims.AuthorityID = authority
-		if _, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute); err == nil {
-			t.Fatal("invalid authority accepted", authority)
-		}
+		testkit.WantErr(t, testkit.Err(IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute)), "invalid authority accepted", authority)
 	}
 	claims := platformComponentTestClaims()
 	claims.AuthorityID, claims.Component = "cell-a", model.PlatformConsumerComponentNodeUpdater
-	if _, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute); err == nil {
-		t.Fatal("unrelated node component acquired cell authority")
-	}
+	testkit.WantErr(t, testkit.Err(IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute)), "unrelated node component acquired cell authority")
 	claims.Component, claims.NodeID = model.PlatformConsumerComponentEdgeWorker, "other:node"
-	if _, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute); err == nil {
-		t.Fatal("ambiguous consumer ID accepted")
-	}
+	testkit.WantErr(t, testkit.Err(IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, now, time.Minute)), "ambiguous consumer ID accepted")
 	legacy := PlatformComponentIdentityClaims{Component: "edge-worker", NodeID: "node-a"}
 	testkit.Require(t, !ExpectedConsumerIdentityMatches(model.PlatformExpectedConsumer{ConsumerID: "edge-worker:node-a", Component: "edge-worker", NodeID: "node-a", Cohort: "cell-a"}, legacy), "legacy representation authorized a neutral cohort")
 	dns := PlatformComponentIdentityClaims{Component: "dns-server", NodeID: "node-a"}

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -38,15 +39,11 @@ func prepareTrafficLKGFixtureWithEdgeNodes(t *testing.T, s *Store, scope, channe
 	prepareCompiledInputPin(t, s, compiled)
 	policy, err := s.CreatePlatformArtifact(compiled.PolicyArtifact)
 	mustNoErr(t, err)
-	if _, err = s.ValidatePlatformArtifact(policy.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true, Severity: model.RobustnessSeverityInfo}}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact(policy.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true, Severity: model.RobustnessSeverityInfo}})))
 	children := []model.PlatformArtifact{}
 	for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-		stored, err := s.CreatePlatformArtifact(child)
-		mustNoErr(t, err)
-		stored, err = s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true, Severity: model.RobustnessSeverityInfo}})
-		mustNoErr(t, err)
+		stored := testkit.Must(s.CreatePlatformArtifact(child))(t)
+		stored = testkit.Must(s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true, Severity: model.RobustnessSeverityInfo}}))(t)
 		children = append(children, stored)
 	}
 	parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{children[0].ID, children[1].ID, children[2].ID}, now)
@@ -87,8 +84,7 @@ func prepareTrafficLKGFixtureWithEdgeNodes(t *testing.T, s *Store, scope, channe
 			heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: consumer.ConsumerID, Component: consumer.Component, NodeID: consumer.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: scope, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: "0123456789abcdef0123456789abcdef", GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}
 			heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
 			mustNoErr(t, err)
-			fact, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
-			mustNoErr(t, err)
+			fact := testkit.Must(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 			fixture.consumers = append(fixture.consumers, fact)
 		}
 	}

@@ -83,13 +83,9 @@ func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T
 				case strings.HasSuffix(r.URL.Path, "/persistentvolumeclaims/database-2") && r.Method == http.MethodPatch:
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
-					if len(body) != 1 || body["metadata"] == nil {
-						t.Errorf("modified non-metadata state: %v", body)
-					}
+					testkit.Checkf(t, !(len(body) != 1 || body["metadata"] == nil), "modified non-metadata state: %v", body)
 					meta := body["metadata"].(map[string]any)
-					if meta["uid"] != "claim-id" || meta["resourceVersion"] != "42" || len(meta["ownerReferences"].([]any)) != 1 {
-						t.Errorf("lost identity or unrelated owner: %v", meta)
-					}
+					testkit.Checkf(t, !(meta["uid"] != "claim-id" || meta["resourceVersion"] != "42" || len(meta["ownerReferences"].([]any)) != 1), "lost identity or unrelated owner: %v", meta)
 					if scenario == "conflict" {
 						w.WriteHeader(http.StatusConflict)
 						return

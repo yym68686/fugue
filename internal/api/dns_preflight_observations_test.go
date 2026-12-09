@@ -24,9 +24,7 @@ func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {
 		model.PlatformConsumerAssignment{ExpectedConsumerSetID: "expected-set", FencingToken: 8937},
 		model.PlatformConsumerInstance{ExpectedConsumerSetID: "observed-set", FencingToken: 8927},
 	)
-	observeCapture(failedCtx, captureEvent{
-		Stage: "source_assignment_rejected", Rejection: "fact_expected_set", DNSAuthority: authority,
-	})
+	observeCapture(failedCtx, captureEvent{Stage: "source_assignment_rejected", Rejection: "fact_expected_set", DNSAuthority: authority})
 	observeCapture(failedCtx, captureEvent{Stage: "source_rejected", Rejection: "consumer_assignment_unavailable"})
 	readFailure := dnsPreflightFactFailureFromReceipt(s.finishCaptureTrace(failed, "source", errDNSRuntimeFacts, 0, 0))
 	reads := map[string]dnsInventoryFactRead{
@@ -110,9 +108,7 @@ func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {
 }
 
 func TestDNSPreflightFactWitnessLeavesDroppedTerminalPredicateUnknown(t *testing.T) {
-	got := dnsPreflightFactFailureFromReceipt(captureReceipt{Outcome: "source", Dropped: 1, Events: []captureEvent{{
-		Stage: "source_rejected", Rejection: "consumer_inventory_read",
-	}}})
+	got := dnsPreflightFactFailureFromReceipt(captureReceipt{Outcome: "source", Dropped: 1, Events: []captureEvent{{Stage: "source_rejected", Rejection: "consumer_inventory_read"}}})
 	testkit.Requiref(t, !(got.Outcome != "source" || got.EventsDropped != 1 || got.Predicate != nil || got.Input != nil), "recorded prefix substituted for a dropped terminal predicate: %+v", got)
 }
 

@@ -19,18 +19,12 @@ func TestLoopbackMetricsFixedReadAndMissingFamilies(t *testing.T) {
 	defer server.Close()
 	u, _ := url.Parse(server.URL)
 	port, _ := strconv.Atoi(u.Port())
-	raw, err := LoopbackMetrics(context.Background(), port)
-	testkit.NoErr(t, err)
-	v, err := selectedMetrics(raw, []string{"work_seconds", "missing"}, port)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(LoopbackMetrics(context.Background(), port))(t)
+	v := testkit.Must(selectedMetrics(raw, []string{"work_seconds", "missing"}, port))(t)
 	p, ok := v.(partialValue)
 	testkit.Requiref(t, !(!ok || len(p.Gaps) != 1), "missing family not explicit: %+v", v)
 	m := p.Value.(map[string]any)["metrics"].(map[string][]string)
 	testkit.Require(t, !(len(m["work_seconds"]) != 3 || m["other"] != nil), "metric selection ignored")
-	if _, err := selectedMetrics(raw, []string{"invalid/path"}, port); err == nil {
-		t.Fatal("invalid metric family")
-	}
-	if _, err := LoopbackMetrics(context.Background(), 80); err == nil {
-		t.Fatal("invalid port")
-	}
+	testkit.WantErr(t, testkit.Err(selectedMetrics(raw, []string{"invalid/path"}, port)), "invalid metric family")
+	testkit.WantErr(t, testkit.Err(LoopbackMetrics(context.Background(), 80)), "invalid port")
 }

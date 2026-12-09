@@ -74,8 +74,7 @@ func TestDNSAuthorityRecheckPreservesEveryPredicateAndShortCircuit(t *testing.T)
 				testkit.Require(t, event.ErrorClass == wantClass, "incorrect error classification", event)
 				testkit.Require(t, !(wantReason == "assignment" && !reflect.DeepEqual(event.Mismatches, []string{"artifact_id"}) || wantReason != "assignment" && len(event.Mismatches) != 0), "incorrect mismatch fields", event)
 				if wantReason == "parent_digest" {
-					want := captureDNSParent{ExpectedDigestHash: captureIdentityHash(initial.parent.ContentHash),
-						ObservedDigestHash: captureIdentityHash(current.parent.ContentHash)}
+					want := captureDNSParent{ExpectedDigestHash: captureIdentityHash(initial.parent.ContentHash), ObservedDigestHash: captureIdentityHash(current.parent.ContentHash)}
 					testkit.Require(t, !(event.DNSParent == nil || *event.DNSParent != want), "authority reread did not retain the exact compared parents", event)
 				} else if event.DNSParent != nil {
 					t.Fatal("parent evidence attached to a different first rejection", event)

@@ -44,8 +44,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	signFor := func(e NodeWorkerCanaryEvidence, f NodeWorkerFence) NodeWorkerCanaryEvidence {
 		t.Helper()
 		e.FenceUID, e.PlanDigest = string(f.UID), f.PlanDigest
-		e, err := SignNodeWorkerCanaryEvidence(e, f, key)
-		mustNoErr(t, err)
+		e = testkit.Must(SignNodeWorkerCanaryEvidence(e, f, key))(t)
 		return e
 	}
 	testkit.Require(t, store.CreateNodeWorkerCanaryEvidence(ctx, legacy, signFor(arm, legacy)) != nil, "legacy protocol unexpectedly inherited independent evidence")
@@ -62,9 +61,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	changed, err = changed.Seal()
 	mustNoErr(t, err)
 	testkit.Require(t, store.ReserveNodeWorkerSubmission(ctx, changed, plan.SourceCommit, plan.DeclarationDigest) != nil, "a different journal reused the existing release submission")
-	if _, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, d("9")); err == nil {
-		t.Fatal("a different declaration reused the existing release submission")
-	}
+	testkit.WantErr(t, testkit.Err(store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, d("9"))), "a different declaration reused the existing release submission")
 	fence, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
 	mustNoErr(t, err)
 	base.JournalDigest, base.Group = j.Digest, j.Recipient.Group

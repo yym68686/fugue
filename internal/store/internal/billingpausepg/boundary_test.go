@@ -14,7 +14,7 @@ func TestBillingPauseWritesStayInTheirRepository(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	write := regexp.MustCompile(`(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\s+(?:"?public"?\s*\.\s*)?"?fugue_billing_workload_pauses\b`)
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -37,7 +37,6 @@ func TestBillingPauseWritesStayInTheirRepository(t *testing.T) {
 			}
 			testkit.Checkf(t, !write.Match(source), "%s: billing hold episodes must be changed through their transaction repository", relative)
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

@@ -28,9 +28,7 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 	testkit.Require(t, left.Selection.DNSReceiptID != right.Selection.DNSReceiptID, "execution predecessor identity was discarded")
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(left.Evidence, &evidence))
-	if _, err := compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt); err != nil {
-		t.Fatal("unified evidence does not replay", err)
-	}
+	testkit.NoErr(t, testkit.Err(compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt)), "unified evidence does not replay")
 	coverage, err := businessExplorationCoverageFact(route, "dns-a", evidence)
 	mustNoErr(t, err)
 	snapshot := platformconfig.RuntimeSnapshot{Facts: map[string]any{"business_exploration_coverage": []map[string]any{coverage}}}
@@ -43,13 +41,7 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 	storedDigest, err := platformconfig.RuntimeSnapshotDigest(stored)
 	testkit.Require(t, !(err != nil || storedDigest != digest), "unified coverage changed compiler input identity after storage", err)
 	evidence.Sources = evidence.Sources[:1]
-	if _, err := compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt); err == nil {
-		t.Fatal("partial DNS predecessor set accepted")
-	}
-	if _, err := captureBusinessPublication(first, route, first.Snapshot.CapturedAt); err == nil {
-		t.Fatal("legacy single-DNS path bypassed unified publication")
-	}
-	if _, err := captureUnifiedBusinessPublications([]edgequality.Receipt{first, first}, route, first.Snapshot.CapturedAt); err == nil {
-		t.Fatal("duplicate DNS substituted for required member")
-	}
+	testkit.WantErr(t, testkit.Err(compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt)), "partial DNS predecessor set accepted")
+	testkit.WantErr(t, testkit.Err(captureBusinessPublication(first, route, first.Snapshot.CapturedAt)), "legacy single-DNS path bypassed unified publication")
+	testkit.WantErr(t, testkit.Err(captureUnifiedBusinessPublications([]edgequality.Receipt{first, first}, route, first.Snapshot.CapturedAt)), "duplicate DNS substituted for required member")
 }

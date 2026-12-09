@@ -14,10 +14,7 @@ func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
 
 	_, server, tenantKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	for _, path := range []string{
-		"/v1/admin/automations",
-		"/v1/admin/automations/system.dns.answer_filter",
-	} {
+	for _, path := range []string{"/v1/admin/automations", "/v1/admin/automations/system.dns.answer_filter"} {
 		mustJSONRequest(t, server, http.MethodGet, path, tenantKey, nil, http.StatusForbidden)
 	}
 }
@@ -42,12 +39,10 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 			policy.Generation != 1 ||
 			len(policy.Rules) != 1), "incomplete managed automation policy: %+v", policy)
 		testkit.Requiref(t, !(policy.CreatedAt.IsZero() || policy.UpdatedAt.IsZero() || policy.UpdatedAt.Before(policy.CreatedAt)), "managed automation policy has invalid timestamps: %+v", policy)
-		if policy.Rules[0].Safety.ActionContractID == "" ||
+		testkit.Requiref(t, !(policy.Rules[0].Safety.ActionContractID == "" ||
 			policy.Rules[0].Safety.GatePolicyID == "" ||
 			policy.Rules[0].Trigger.Source == "" ||
-			policy.Rules[0].Action.Type == "" {
-			t.Fatalf("incomplete managed automation rule: %+v", policy.Rules[0])
-		}
+			policy.Rules[0].Action.Type == ""), "incomplete managed automation rule: %+v", policy.Rules[0])
 	}
 
 	policyID := "system." + platformcontrol.ActionContractDNSAnswerFilter
@@ -65,14 +60,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	t.Parallel()
 
 	fixture := setupAutomationAPITestServer(t)
-	create := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodPost,
-		"/v1/automations",
-		fixture.writeKey,
-		automationCreateRequest(fixture.app),
-	)
+	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, automationCreateRequest(fixture.app))
 	mustStatus(t, create, http.StatusCreated)
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
@@ -120,54 +108,25 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations/"+created.ID, fixture.platformAdminKey, nil, http.StatusOK)
 
 	updateRequest := automationUpdateRequest(created.Generation)
-	update := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodPut,
-		"/v1/automations/"+created.ID,
-		fixture.writeKey,
-		updateRequest,
-	)
+	update := performJSONRequest(t, fixture.server, http.MethodPut, "/v1/automations/"+created.ID, fixture.writeKey, updateRequest)
 	mustStatus(t, update, http.StatusOK)
 	var updatedResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, update, &updatedResponse)
 	updated := updatedResponse.Policy
 	testkit.Requiref(t, !(updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow || updated.Name != "API recovery shadow"), "unexpected updated automation policy: %+v", updated)
 
-	staleUpdate := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodPut,
-		"/v1/automations/"+created.ID,
-		fixture.writeKey,
-		updateRequest,
-	)
+	staleUpdate := performJSONRequest(t, fixture.server, http.MethodPut, "/v1/automations/"+created.ID, fixture.writeKey, updateRequest)
 	mustStatus(t, staleUpdate, http.StatusConflict)
-	staleDelete := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodDelete,
-		"/v1/automations/"+created.ID+"?expected_generation=1",
-		fixture.writeKey,
-		nil,
-	)
+	staleDelete := performJSONRequest(t, fixture.server, http.MethodDelete, "/v1/automations/"+created.ID+"?expected_generation=1", fixture.writeKey, nil)
 	mustStatus(t, staleDelete, http.StatusConflict)
-	remove := performJSONRequest(
-		t,
-		fixture.server,
-		http.MethodDelete,
-		"/v1/automations/"+created.ID+"?expected_generation=2",
-		fixture.writeKey,
-		nil,
-	)
+	remove := performJSONRequest(t, fixture.server, http.MethodDelete, "/v1/automations/"+created.ID+"?expected_generation=2", fixture.writeKey, nil)
 	mustStatus(t, remove, http.StatusOK)
 	var removed model.DeleteAutomationPolicyResponse
 	mustDecodeJSON(t, remove, &removed)
 	testkit.Requiref(t, !(!removed.Deleted || removed.Policy.ID != created.ID || removed.Policy.Generation != 2), "unexpected delete response: %+v", removed)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusNotFound)
 
-	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
 	actions := map[string]bool{}
 	for _, event := range events {
 		if event.TargetType == "automation_policy" && event.TargetID == created.ID {
@@ -177,11 +136,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 				event.Metadata["generation"] == ""), "automation audit event lost policy identity: %+v", event)
 		}
 	}
-	for _, action := range []string{
-		"automation.policy.create",
-		"automation.policy.update",
-		"automation.policy.delete",
-	} {
+	for _, action := range []string{"automation.policy.create", "automation.policy.update", "automation.policy.delete"} {
 		testkit.Requiref(t, actions[action], "missing automation mutation audit %q in %+v", action, actions)
 	}
 }
@@ -317,13 +272,7 @@ func setupAutomationAPITestServer(t *testing.T) automationAPIFixture {
 	_, noScopeKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-no-scope", []string{"app.read"})
 	otherTenant := mustCreateTenant(t, stateStore, "Other Automation Tenant")
 	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "other", "")
-	otherApp, err := stateStore.CreateApp(otherTenant.ID, otherProject.ID, "other", "", model.AppSpec{
-		Image:     "ghcr.io/example/other:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	otherApp := testkit.Must(stateStore.CreateApp(otherTenant.ID, otherProject.ID, "other", "", model.AppSpec{Image: "ghcr.io/example/other:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	_, otherReadKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "other-automation-reader", []string{automationReadScope})
 	return automationAPIFixture{
 		store:            stateStore,
@@ -340,12 +289,9 @@ func setupAutomationAPITestServer(t *testing.T) automationAPIFixture {
 
 func automationCreateRequest(app model.App) model.CreateAutomationPolicyRequest {
 	return model.CreateAutomationPolicyRequest{
-		Name: "API recovery",
-		Kind: model.AutomationPolicyKindAppRecovery,
-		Scope: model.AutomationScope{
-			Type: model.AutomationScopeApp,
-			ID:   app.ID,
-		},
+		Name:     "API recovery",
+		Kind:     model.AutomationPolicyKindAppRecovery,
+		Scope:    model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID},
 		Mode:     model.GatePolicyModeDisabled,
 		Priority: 100,
 		Rules:    []model.AutomationRuleInput{automationRuleInput(1)},
@@ -370,21 +316,14 @@ func automationRuleInput(minimumSamples int) model.AutomationRuleInput {
 		ID:          "restart-on-503-504",
 		Description: "propose a restart after repeated upstream unavailable responses",
 		Trigger: model.AutomationTriggerInput{
-			Type:   model.AutomationTriggerRequestMetric,
-			Source: "app_request_outcomes",
-			RequestMetric: &model.AutomationRequestMetricSelector{
-				Metric:      "http_status",
-				Window:      "2m",
-				StatusCodes: []int{504, 503, 503},
-			},
+			Type:                  model.AutomationTriggerRequestMetric,
+			Source:                "app_request_outcomes",
+			RequestMetric:         &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "2m", StatusCodes: []int{504, 503, 503}},
 			RequiredEvidence:      []string{"operator_context"},
 			MinimumSamples:        minimumSamples,
 			MinimumFailureDomains: 0,
 		},
-		Action: model.AutomationActionInput{
-			Type:       "restart_app",
-			Parameters: map[string]string{"reason": "repeated 503/504 responses"},
-		},
+		Action: model.AutomationActionInput{Type: "restart_app", Parameters: map[string]string{"reason": "repeated 503/504 responses"}},
 	}
 }
 

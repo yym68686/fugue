@@ -47,8 +47,7 @@ func TestAgentFailureReceiptsDoNotClassifyOtherCaptureKindsAsRequests(t *testing
 func TestCaptureSnapshotCannotRewriteRetainedEvidence(t *testing.T) {
 	s := &Server{}
 	ctx, trace := s.beginCaptureTrace(context.Background(), "dns-runtime-facts")
-	observeCapture(ctx, captureEvent{Stage: "original", Mismatches: []string{"fence"},
-		DNSReplacement: &captureDNSReplacement{Base: "state_replaced"}})
+	observeCapture(ctx, captureEvent{Stage: "original", Mismatches: []string{"fence"}, DNSReplacement: &captureDNSReplacement{Base: "state_replaced"}})
 	finished := s.finishCaptureTrace(trace, "authority", errors.New("private-error"), 0, 1)
 	finished.Events[0].Mismatches[0] = "changed by request"
 	first := s.captures.Snapshot()

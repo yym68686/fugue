@@ -30,9 +30,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	f, err := store.ClaimNodeWorker(ctx, j)
 	mustNoErr(t, err)
 	start := j.CreatedAt.Add(3 * time.Second)
-	if _, err := store.ProjectNodeWorkerDrain(ctx, f, start); err == nil {
-		t.Fatal("projected an authorization without the cutover checkpoint")
-	}
+	testkit.WantErr(t, testkit.Err(store.ProjectNodeWorkerDrain(ctx, f, start)), "projected an authorization without the cutover checkpoint")
 	active := j.Expected
 	active.Generation++
 	active.PreviousSlot, active.ActiveSlot = active.ActiveSlot, j.Candidate.Slot
@@ -58,9 +56,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	fresh, err := restarted.ProjectNodeWorkerDrain(ctx, f, now)
 	testkit.Requiref(t, !(err != nil || fresh.Start != first.Start || fresh.Deadline != first.Deadline || fresh.HealthyAt != now ||
 		first.Previous != j.Expected || first.Serving != active || !first.Deadline.Equal(start.Add(10*time.Minute))), "wrong grant after restart: first=%+v refreshed=%+v err=%v", first, fresh, err)
-	if _, err := restarted.ProjectNodeWorkerDrain(ctx, f, start); err == nil {
-		t.Fatal("older health overwrote a fresh witness")
-	}
+	testkit.WantErr(t, testkit.Err(restarted.ProjectNodeWorkerDrain(ctx, f, start)), "older health overwrote a fresh witness")
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil), "verified cutover was conflated with completed drain: %+v, %v", status, err)
 	for _, invalid := range []edgegroupfront.WorkerDrainGrant{

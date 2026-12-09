@@ -80,9 +80,7 @@ func TestTaskPreparationPostgresSingleConnectionAndPreviewTupleBinding(t *testin
 	s.db.SetMaxOpenConns(1)
 	s.db.SetMaxIdleConns(1)
 	before := s.db.Stats()
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET updated_at=updated_at WHERE id=$1`, c.TaskID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET updated_at=updated_at WHERE id=$1`, c.TaskID)))
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
 	testkit.Require(t, !(!errors.Is(err, ErrConflict) || report.Prepared || report.Usage.GetRequests != 0), "stale physical tuple plan accepted", report, err)
 	c.ExpectedPlanSHA256 = ""
@@ -101,14 +99,10 @@ func TestTaskPreparationNoPutCannotReachStorage(t *testing.T) {
 func inputTaskAdmissionFixture(t *testing.T, inputs int) (*Store, []compilerInputPinBinding) {
 	t.Helper()
 	s, _, pins := inputActivationFixture(t, inputs)
-	if _, err := s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at)
- VALUES('admission-updater','ready','neutral','neutral-hash',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,payload_json,status,created_at,updated_at)
- VALUES('admission-task','admission-updater','neutral',jsonb_build_object('artifact_id','activation-root'),'pending',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at)
+ VALUES('admission-updater','ready','neutral','neutral-hash',now(),now())`)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,payload_json,status,created_at,updated_at)
+ VALUES('admission-task','admission-updater','neutral',jsonb_build_object('artifact_id','activation-root'),'pending',now(),now())`)))
 	return s, pins
 }
 
@@ -116,8 +110,7 @@ func TestTaskClaimPostgresRejectsChangesBetweenPrepareAndClaim(t *testing.T) {
 	for _, change := range []string{"payload", "owner", "terminal", "pin", "keyring"} {
 		t.Run(change, func(t *testing.T) {
 			s, _ := inputTaskAdmissionFixture(t, 1)
-			proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-			mustNoErr(t, err)
+			proof, pins := testkit.Must2(s.prepareNodeTaskInputAdmission(t.Context(), "admission-task"))(t)
 			query := map[string]string{
 				"payload":  `UPDATE fugue_node_update_tasks SET payload_json='{}'`,
 				"owner":    `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`,
@@ -125,9 +118,7 @@ func TestTaskClaimPostgresRejectsChangesBetweenPrepareAndClaim(t *testing.T) {
 				"pin":      `UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL`,
 			}[change]
 			if query != "" {
-				if _, err := s.db.Exec(query); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			} else {
 				s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("changed", "changed", "", "", nil))
 			}
@@ -149,9 +140,7 @@ func TestTaskClaimPostgresRejectsChangesBetweenPrepareAndClaim(t *testing.T) {
 
 func TestTaskClaimPostgresConsumesCompleteSignedClosureWithOldChunksAbsent(t *testing.T) {
 	s, pins := inputTaskAdmissionFixture(t, 2)
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 	task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater")
 	testkit.Require(t, !(err != nil || task.Status != model.NodeUpdateTaskStatusRunning || task.ClaimedAt == nil), task, err)
 	claimed := *task.ClaimedAt
@@ -160,17 +149,11 @@ func TestTaskClaimPostgresConsumesCompleteSignedClosureWithOldChunksAbsent(t *te
 	task, err = s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID)
 	testkit.Require(t, !(err != nil || task.ClaimedAt == nil || !task.ClaimedAt.Equal(claimed)), task, err)
 	for _, pin := range pins {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{
-			Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true})))
 	}
 	// The real pending/running task remains a retention root after its
 	// temporary preparation pins are gone. This is not full retirement.
-	proof, err := s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{
-		Source: "test", ID: task.ID, Reference: inputarchive.HotReference{Kind: "task", ID: task.ID},
-	}})
+	proof, err := s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{Source: "test", ID: task.ID, Reference: inputarchive.HotReference{Kind: "task", ID: task.ID}}})
 	testkit.Require(t, !(err != nil || len(proof.inputs) != 2), proof, err)
 }
 
@@ -186,9 +169,7 @@ func TestTaskClaimPostgresRefusesUnpreparedOrChangedDependenciesWithoutClaim(t *
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _ := inputTaskAdmissionFixture(t, 1)
-			if _, err := s.db.Exec(change); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(change)))
 			if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err == nil || task.ID != "" {
 				t.Fatal("unprepared claim succeeded", task, err)
 			}
@@ -203,18 +184,14 @@ func TestTaskClaimPostgresRefusesUnpreparedOrChangedDependenciesWithoutClaim(t *
 
 func TestTaskClaimPostgresPreservesOwnershipAndUnreferencedTasks(t *testing.T) {
 	s, _ := inputTaskAdmissionFixture(t, 0)
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET payload_json='{}'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET payload_json='{}'`)))
 	if _, err := s.ClaimNodeUpdateTask("admission-task", "other-updater"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("ownership bypassed", err)
 	}
 	if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err != nil || task.Status != "running" {
 		t.Fatal(task, err)
 	}
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET status='completed'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET status='completed'`)))
 	if _, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); !errors.Is(err, ErrConflict) {
 		t.Fatal("terminal task reactivated", err)
 	}
@@ -227,9 +204,7 @@ func TestTaskClaimPostgresUnrelatedMaintenanceDoesNotRequireArchiveAdmission(t *
 		`UPDATE fugue_platform_input_archive_control SET writes_fenced=true`,
 		`DROP TABLE fugue_platform_input_local_pins`,
 	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	s.ConfigurePlatformArtifactSigning(bundleauth.Keyring{})
 	task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater")
@@ -238,9 +213,7 @@ func TestTaskClaimPostgresUnrelatedMaintenanceDoesNotRequireArchiveAdmission(t *
 	if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err != nil || task.ClaimedAt == nil || !task.ClaimedAt.Equal(claimed) {
 		t.Fatal("unrelated running-task replay changed", task, err)
 	}
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET status='pending',claimed_at=NULL,payload_json='{"input_snapshot_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET status='pending',claimed_at=NULL,payload_json='{"input_snapshot_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}'`)))
 	if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err == nil || task.ID != "" {
 		t.Fatal("declared dependency bypassed archive admission", task, err)
 	}
@@ -250,31 +223,21 @@ func coldTaskAdmissionFixture(t *testing.T) (*Store, *archiveTestObjects, string
 	t.Helper()
 	s, pins := inputTaskAdmissionFixture(t, 1)
 	for _, pin := range pins {
-		if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, ExpectedToken: pin.Token, Release: true, Apply: true})))
 	}
 	for _, q := range []string{
 		`INSERT INTO fugue_platform_input_chunks(content_hash,ordinal,chunk_hash,data) SELECT content_hash,ordinal,chunk_hash,data FROM fugue_platform_input_hot_chunks`,
 		`DELETE FROM fugue_platform_input_hot_chunks`,
 		`UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
 	} {
-		if _, err := s.db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 	}
 	objects := &archiveTestObjects{}
 	backend := "sha256:" + strings.Repeat("b", 64)
 	digest := pins[0].Digest
-	if _, err := copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := routeCompilerInputArchive(t.Context(), s.db, objects, backend, digest); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true})))
+	testkit.NoErr(t, testkit.Err(routeCompilerInputArchive(t.Context(), s.db, objects, backend, digest)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 	c := NodeTaskInputPreparationContract{Version: 1, TaskID: "admission-task", UpdaterID: "admission-updater", OperationKey: "neutral-prepare", MaxInputs: 1, MaxRawBytes: 1024, MaxStoredBytes: 1024, MaxGetBytes: 65536, MaxGetRequests: 1, MaxSeconds: 30}
 	preview, err := s.prepareNodeTaskInputs(t.Context(), c, false, nil, "")
 	testkit.Require(t, !(err != nil || preview.Prepared || preview.InputCount != 1 || preview.PlanSHA256 == "" || preview.RawBytes < 1), preview, err)
@@ -284,9 +247,7 @@ func coldTaskAdmissionFixture(t *testing.T) (*Store, *archiveTestObjects, string
 
 func TestTaskPreparationPostgresColdRestoreFullPinThenFreshClaimWithoutOldTable(t *testing.T) {
 	s, objects, backend, c := coldTaskAdmissionFixture(t)
-	if _, err := s.ClaimNodeUpdateTask(c.TaskID, c.UpdaterID); err == nil {
-		t.Fatal("cold task claimed before preparation")
-	}
+	testkit.WantErr(t, testkit.Err(s.ClaimNodeUpdateTask(c.TaskID, c.UpdaterID)), "cold task claimed before preparation")
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
 	testkit.Require(t, !(err != nil || !report.Prepared || report.TaskActivated || report.RetirementAuthorized || len(report.Pins) != 1 || !report.Pins[0].Verified || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0), report, err)
 	var status string
@@ -309,14 +270,10 @@ func TestTaskPreparationPostgresColdRestoreFullPinThenFreshClaimWithoutOldTable(
 
 func TestTaskClaimPostgresSelectsCurrentPinInsteadOfStaleVerifiedPin(t *testing.T) {
 	s, pins := inputTaskAdmissionFixture(t, 1)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_archive_control SET epoch=epoch+1`)))
 	pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "new-epoch-pin", Digest: pins[0].Digest, MaxRawBytes: 1024, Apply: true})
 	testkit.Require(t, !(err != nil || !pin.Verified), pin, err)
-	if _, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err != nil {
-		t.Fatal("stale verified pin shadowed the current pin", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ClaimNodeUpdateTask("admission-task", "admission-updater")), "stale verified pin shadowed the current pin")
 }
 
 func TestTaskPreparationPostgresRefusesUnavailableCorruptChangedAndOverBudget(t *testing.T) {

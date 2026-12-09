@@ -32,17 +32,10 @@ func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *tes
 	declared := []model.PlatformRoute{{Hostname: "platform.example.test"}, {Hostname: "disabled.example.test"}, {Hostname: "owned.example.test"}}
 	result, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, declared)
 	testkit.Require(t, !(err != nil || len(result) != 2), result, err)
-	if result[0].Hostname != "disabled.example.test" || result[0].Status != "disabled" || result[0].TTL != 300 || result[0].EdgeGroupMode != "region_aware" {
-		t.Fatal("disabled entry lost semantics", result[0])
-	}
-	if result[1].Hostname != "platform.example.test" || result[1].UpstreamURL != "http://platform:8080" || result[1].EdgeGroupMode != "pinned" || result[1].EdgeGroupID != "edge-group-a" || result[1].TTL != 180 || result[1].TLSPolicy != "platform" {
-		t.Fatal("platform summary is lossy", result[1])
-	}
+	testkit.Require(t, !(result[0].Hostname != "disabled.example.test" || result[0].Status != "disabled" || result[0].TTL != 300 || result[0].EdgeGroupMode != "region_aware"), "disabled entry lost semantics", result[0])
+	testkit.Require(t, !(result[1].Hostname != "platform.example.test" || result[1].UpstreamURL != "http://platform:8080" || result[1].EdgeGroupMode != "pinned" || result[1].EdgeGroupID != "edge-group-a" || result[1].TTL != 180 || result[1].TLSPolicy != "platform"), "platform summary is lossy", result[1])
 	weighted := routes[0]
 	weighted.Upstreams = []platformconfig.UpstreamIntent{{UpstreamURL: "http://first:8080", Weight: 60}, {UpstreamURL: "http://second:8080", Weight: 40}}
-	compiled, err = platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "weighted", Routes: []platformconfig.RouteIntent{weighted}}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy"}})
-	mustNoErr(t, err)
-	if _, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, declared); err == nil {
-		t.Fatal("weighted route collapsed to arbitrary origin")
-	}
+	compiled = testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "weighted", Routes: []platformconfig.RouteIntent{weighted}}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy"}}))(t)
+	testkit.WantErr(t, testkit.Err(discoveryPlatformRouteSummary(compiled.RouteArtifact, declared)), "weighted route collapsed to arbitrary origin")
 }

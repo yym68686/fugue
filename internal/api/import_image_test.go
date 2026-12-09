@@ -17,10 +17,7 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	tenant := mustCreateTenant(t, s, "Import Image Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	startupCommand := "npm run serve"
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", apiKey, map[string]any{
 		"tenant_id":       tenant.ID,
@@ -28,22 +25,9 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 		"service_port":    9090,
 		"startup_command": startupCommand,
 		"persistent_storage": map[string]any{
-			"mounts": []map[string]any{
-				{
-					"kind": "directory",
-					"path": "/var/lib/data",
-				},
-				{
-					"kind":         "file",
-					"path":         "/srv/config.json",
-					"seed_content": "{\"demo\":true}",
-				},
-			},
+			"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"demo\":true}"}},
 		},
-		"env": map[string]string{
-			"OPENAI_API_KEY": "sk-demo",
-			"APP_ENV":        "production",
-		},
+		"env": map[string]string{"OPENAI_API_KEY": "sk-demo", "APP_ENV": "production"},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 
@@ -58,8 +42,7 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	testkit.Requiref(t, response.App.Source.Type == model.AppSourceTypeDockerImage, "expected source type %q, got %q", model.AppSourceTypeDockerImage, response.App.Source.Type)
 	testkit.Requiref(t, response.App.Source.ImageRef == "ghcr.io/example/demo:1.2.3", "expected image_ref to be preserved, got %q", response.App.Source.ImageRef)
 
-	app, err := s.GetApp(response.App.ID)
-	mustNoErr(t, err)
+	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	if got := app.Spec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected app env OPENAI_API_KEY=sk-demo, got %q", got)
 	}
@@ -77,18 +60,11 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	if got := app.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
 		t.Fatalf("expected default persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
 	}
-	if got := app.Spec.PersistentStorage.Mounts[0].Mode; got != 0o755 {
-		t.Fatalf("expected directory mount mode 0755, got %o", got)
-	}
-	if got := app.Spec.PersistentStorage.Mounts[1].Mode; got != 0o644 {
-		t.Fatalf("expected file mount mode 0644, got %o", got)
-	}
-	if got := app.Spec.PersistentStorage.Mounts[1].SeedContent; got != "{\"demo\":true}" {
-		t.Fatalf("expected persistent storage seed content, got %q", got)
-	}
+	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[0].Mode, 0o755, "expected directory mount mode 0755, got")
+	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[1].Mode, 0o644, "expected file mount mode 0644, got")
+	testkit.Equal(t, app.Spec.PersistentStorage.Mounts[1].SeedContent, "{\"demo\":true}", "expected persistent storage seed content, got")
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected desired source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
 	testkit.Requiref(t, op.DesiredSource.ImageRef == "ghcr.io/example/demo:1.2.3", "expected queued image_ref to match request, got %q", op.DesiredSource.ImageRef)
@@ -119,10 +95,7 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Import Image Background Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", apiKey, map[string]any{
 		"tenant_id":    tenant.ID,
 		"image_ref":    "ghcr.io/example/demo:1.2.3",
@@ -137,16 +110,14 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 
-	app, err := s.GetApp(response.App.ID)
-	mustNoErr(t, err)
+	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	testkit.Requiref(t, len(app.Spec.Ports) == 0, "expected background app to clear service ports, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected background app route to stay empty, got %+v", app.Route)
 	}
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
 	testkit.Requiref(t, len(op.DesiredSpec.Ports) == 0, "expected background desired spec to clear service ports, got %v", op.DesiredSpec.Ports)
@@ -160,9 +131,7 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 	tenant := mustCreateTenant(t, s, "Import Image Internal Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPushBase: "registry.internal.example"})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", apiKey, map[string]any{
 		"tenant_id":    tenant.ID,
 		"image_ref":    "ghcr.io/example/demo:1.2.3",
@@ -183,16 +152,14 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 		t.Fatalf("expected internal app route to stay empty, got %+v", response.App.Route)
 	}
 
-	app, err := s.GetApp(response.App.ID)
-	mustNoErr(t, err)
+	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	testkit.Requiref(t, !(len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777), "expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected stored internal app route to stay empty, got %+v", app.Route)
 	}
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
 	testkit.Requiref(t, !(len(op.DesiredSpec.Ports) != 1 || op.DesiredSpec.Ports[0] != 7777), "expected internal desired spec to preserve service port 7777, got %v", op.DesiredSpec.Ports)

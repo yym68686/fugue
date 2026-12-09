@@ -66,9 +66,7 @@ func TestReportDNSAssignmentFailureJoinsOneExactResponse(t *testing.T) {
 			service.platformServing.Store(state)
 			ctx, _ := startDNSSyncTrace(t.Context(), logger, "serving")
 			err := service.reportDNSAssignmentState(ctx, platformconsumer.Client{BaseURL: server.URL}, platformconsumer.Identity{Token: "private token fixture"}, a, state, platformcontrol.PlatformConsumerHeartbeatEnvelope{})
-			if !platformconsumer.IsUnavailable(err) || posts.Load() != test.wantPosts || calls.Load() != test.wantPosts+1 || service.platformServing.Load() != state {
-				t.Fatal("diagnostics changed the report path", err, calls.Load(), posts.Load())
-			}
+			testkit.Require(t, !(!platformconsumer.IsUnavailable(err) || posts.Load() != test.wantPosts || calls.Load() != test.wantPosts+1 || service.platformServing.Load() != state), "diagnostics changed the report path", err, calls.Load(), posts.Load())
 			var observation struct {
 				Step    string                                      `json:"failure_step"`
 				Request *platformconsumer.RequestFailureObservation `json:"request_failure"`

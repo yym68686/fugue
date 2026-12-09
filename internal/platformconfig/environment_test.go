@@ -21,10 +21,8 @@ func TestImportEnvironmentPreservesAllStaticDNSRecords(t *testing.T) {
 		if envelope {
 			input = map[string]any{"records": rows}
 		}
-		raw, err := json.Marshal(input)
-		mustNoErr(t, err)
-		result, err := ImportEnvironment(map[string]string{"FUGUE_DNS_STATIC_RECORDS_JSON": string(raw)}, "dns-import")
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(input))(t)
+		result := testkit.Must(ImportEnvironment(map[string]string{"FUGUE_DNS_STATIC_RECORDS_JSON": string(raw)}, "dns-import"))(t)
 		testkit.Requiref(t, len(result.Intent.DNS) == len(rows), "lost records: %+v", result.Intent.DNS)
 		byType := map[string]DNSIntent{}
 		for _, row := range result.Intent.DNS {
@@ -63,8 +61,6 @@ func TestImportEnvironmentRejectsUnknownRoutePolicy(t *testing.T) {
 		`[{"hostname":"a.example","upstream_url":"http://origin","unknown_field":true}]`,
 		`[{"hostname":"a.example","upstream_url":"http://origin"},{"hostname":"a.example","upstream_url":"http://other"}]`,
 	} {
-		if _, err := ImportEnvironment(map[string]string{"FUGUE_PLATFORM_ROUTES_JSON": raw}, "invalid-routes"); err == nil {
-			t.Fatalf("invalid routes accepted: %s", raw)
-		}
+		testkit.WantErrf(t, testkit.Err(ImportEnvironment(map[string]string{"FUGUE_PLATFORM_ROUTES_JSON": raw}, "invalid-routes")), "invalid routes accepted: %s", raw)
 	}
 }

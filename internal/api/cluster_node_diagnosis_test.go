@@ -23,9 +23,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name": "gcp1",
-						},
+						"metadata": map[string]any{"name": "gcp1"},
 						"status": map[string]any{
 							"conditions": []map[string]string{
 								{"type": "Ready", "status": "True"},
@@ -41,26 +39,11 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"namespace": "fugue-system",
-							"name":      "fugue-fugue-node-janitor-abc12",
-						},
-						"spec": map[string]any{
-							"nodeName": "gcp1",
-						},
+						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-abc12"},
+						"spec":     map[string]any{"nodeName": "gcp1"},
 						"status": map[string]any{
-							"phase": "Running",
-							"containerStatuses": []map[string]any{
-								{
-									"name":  "node-janitor",
-									"ready": true,
-									"state": map[string]any{
-										"running": map[string]any{
-											"startedAt": "2026-04-16T00:00:00Z",
-										},
-									},
-								},
-							},
+							"phase":             "Running",
+							"containerStatuses": []map[string]any{{"name": "node-janitor", "ready": true, "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}},
 						},
 					},
 				},
@@ -69,18 +52,12 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":      "gcp1.182739",
-							"namespace": "tenant-123",
-						},
-						"involvedObject": map[string]any{
-							"kind": "Node",
-							"name": "gcp1",
-						},
-						"type":          "Warning",
-						"reason":        "NodeHasDiskPressure",
-						"message":       "Node gcp1 status is now: NodeHasDiskPressure",
-						"lastTimestamp": "2026-04-16T00:00:00Z",
+						"metadata":       map[string]any{"name": "gcp1.182739", "namespace": "tenant-123"},
+						"involvedObject": map[string]any{"kind": "Node", "name": "gcp1"},
+						"type":           "Warning",
+						"reason":         "NodeHasDiskPressure",
+						"message":        "Node gcp1 status is now: NodeHasDiskPressure",
+						"lastTimestamp":  "2026-04-16T00:00:00Z",
 					},
 				},
 			})
@@ -89,16 +66,8 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 				"node": map[string]any{
 					"nodeName": "gcp1",
 					"cpu":      map[string]any{"usageNanoCores": 1},
-					"memory": map[string]any{
-						"availableBytes":  1024,
-						"usageBytes":      2048,
-						"workingSetBytes": 1536,
-					},
-					"fs": map[string]any{
-						"availableBytes": 1024,
-						"capacityBytes":  4096,
-						"usedBytes":      3072,
-					},
+					"memory":   map[string]any{"availableBytes": 1024, "usageBytes": 2048, "workingSetBytes": 1536},
+					"fs":       map[string]any{"availableBytes": 1024, "capacityBytes": 4096, "usedBytes": 3072},
 				},
 			})
 		default:
@@ -107,15 +76,9 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	}))
 	defer kubeServer.Close()
 
-	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
-		ControlPlaneNamespace: "fugue-system",
-	})
+	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.filesystemExecRunner = &fakeFilesystemExecRunner{
 		outputs: [][]byte{
@@ -166,47 +129,19 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"namespace": "fugue-system",
-							"name":      "fugue-fugue-node-janitor-pending",
-						},
-						"spec": map[string]any{
-							"nodeName": "gcp1",
-						},
+						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-pending"},
+						"spec":     map[string]any{"nodeName": "gcp1"},
 						"status": map[string]any{
-							"phase": "Pending",
-							"containerStatuses": []map[string]any{
-								{
-									"name": "node-janitor",
-									"state": map[string]any{
-										"waiting": map[string]any{
-											"reason": "ContainerCreating",
-										},
-									},
-								},
-							},
+							"phase":             "Pending",
+							"containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}},
 						},
 					},
 					{
-						"metadata": map[string]any{
-							"namespace": "fugue-system",
-							"name":      "fugue-fugue-node-janitor-other",
-						},
-						"spec": map[string]any{
-							"nodeName": "gcp2",
-						},
+						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-other"},
+						"spec":     map[string]any{"nodeName": "gcp2"},
 						"status": map[string]any{
-							"phase": "Running",
-							"containerStatuses": []map[string]any{
-								{
-									"name": "node-janitor",
-									"state": map[string]any{
-										"running": map[string]any{
-											"startedAt": "2026-04-16T00:00:00Z",
-										},
-									},
-								},
-							},
+							"phase":             "Running",
+							"containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}},
 						},
 					},
 				},
@@ -218,11 +153,7 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 	defer kubeServer.Close()
 
 	server := &Server{controlPlaneNamespace: "fugue-system"}
-	client := &clusterNodeClient{
-		client:      kubeServer.Client(),
-		baseURL:     kubeServer.URL,
-		bearerToken: "test-token",
-	}
+	client := &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}
 
 	namespace, podName, err := server.findNodeJanitorPod(t.Context(), client, "gcp1")
 	testkit.Requiref(t, err != nil, "expected pending janitor pod to be rejected, got namespace=%q pod=%q", namespace, podName)

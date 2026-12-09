@@ -32,8 +32,7 @@ import (
 func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
 	service := NewService(config.EdgeConfig{EdgeGroupID: "group-a", CaddyListenAddr: "127.0.0.1:18443", CaddyProxyListenAddr: "127.0.0.1:7833"}, nil)
 	bundle := model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{{Hostname: "app.example.test", EdgeGroupID: "group-a", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive}}}
-	raw, _, err := service.buildCaddyConfig(bundle)
-	mustNoErr(t, err)
+	raw, _ := testkit.Must2(service.buildCaddyConfig(bundle))(t)
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &document))
 	routes := document["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["fugue_edge"].(map[string]any)["routes"].([]any)

@@ -16,8 +16,7 @@ func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
 	mustNoErr(t, err)
 	a, err := s.GetPlatformArtifact(set.ReleaseSetID)
 	mustNoErr(t, err)
-	reads := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash,
-		ReleaseID: set.ArtifactReleaseID, ExpectedConsumerSetID: set.ID}}
+	reads := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: set.ArtifactReleaseID, ExpectedConsumerSetID: set.ID}}
 	before := consumerInputCounts(t, s)
 	if err := s.CheckPlatformInputRead(t.Context(), reads); !errors.Is(err, ErrConflict) || before != consumerInputCounts(t, s) {
 		t.Fatal("cold read bypassed verified pins or changed state", err)
@@ -25,17 +24,14 @@ func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
 	r, err := restoreConsumerInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects)
 	testkit.Require(t, !(err != nil || r.Usage.GetRequests != 1 || r.Usage.PutRequests != 0), r, err)
 	objects.failGet = true
-	db, err := openPostgresDatabase(s.databaseURL)
-	mustNoErr(t, err)
+	db := testkit.Must(openPostgresDatabase(s.databaseURL))(t)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 	if err := fresh.CheckPlatformInputRead(t.Context(), reads); err != nil || before != consumerInputCounts(t, fresh) {
 		t.Fatal("fresh uncached reader needed old chunks/GET or changed business state", err)
 	}
-	if _, err := db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE state='verified'`)))
 	if err := fresh.CheckPlatformInputRead(t.Context(), reads); !errors.Is(err, ErrConflict) {
 		t.Fatal("reader reused stale verified evidence", err)
 	}
@@ -45,9 +41,7 @@ func TestPlatformInputReadPostgresExactLKGSelectorIncludingAbsence(t *testing.T)
 	for _, change := range []string{"initial-empty", "insert", "update", "delete", "aba", "keyring", "pin", "epoch", "expired"} {
 		t.Run(change, func(t *testing.T) {
 			s, _, _ := inputActivationFixture(t, 1)
-			if _, err := s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.ValidatePlatformArtifact("activation-root", []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true}})))
 			reads := []PlatformInputReadSelection{{LKGKind: model.PlatformArtifactKindReleaseSet, LKGScope: "global"}}
 			if change != "initial-empty" && change != "insert" {
 				insertTaskConfigurationLKG(t, s, "activation-root")

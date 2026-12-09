@@ -81,12 +81,9 @@ func TestImageCacheUploadGCDoesNotRemoveOpenUpload(t *testing.T) {
 	defer file.Close()
 	old := time.Now().Add(-2 * time.Hour)
 	testkit.NoErr(t, os.Chtimes(path, old, old), "age active upload")
-	cleanup, err := cache.cleanupStaleBlobUploads(time.Now())
-	testkit.NoErr(t, err)
+	cleanup := testkit.Must(cache.cleanupStaleBlobUploads(time.Now()))(t)
 	testkit.Requiref(t, !(len(cleanup.Deleted) != 0 || len(cleanup.Skipped) != 1 || cleanup.Skipped[0].Reason != "active_upload"), "active upload cleanup = %+v", cleanup)
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("active upload was removed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(path)), "active upload was removed")
 }
 
 func TestImageCacheUploadGCRetainsFilesWhenObservationDenied(t *testing.T) {
@@ -98,7 +95,5 @@ func TestImageCacheUploadGCRetainsFilesWhenObservationDenied(t *testing.T) {
 	testkit.NoErr(t, os.Chtimes(name, old, old))
 	result, err := cache.cleanupStaleBlobUploads(time.Now())
 	testkit.Requiref(t, !(!errors.Is(err, os.ErrPermission) || len(result.Deleted) != 0), "uncertain observation allowed deletion: %+v %v", result, err)
-	if _, err := os.Stat(name); err != nil {
-		t.Fatal("protected upload missing", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(name)), "protected upload missing")
 }

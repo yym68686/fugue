@@ -3,6 +3,7 @@ package edgecontrol
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -21,8 +22,6 @@ func TestLoadGroupBundleReaderKeyringAllowsSharedTokenAcrossEdges(t *testing.T) 
 	}
 	path := t.TempDir() + "/reader.json"
 	writePrivateJSONFixture(t, path, keyring)
-	if _, err := loadGroupBundleReaderKeyring(path, keyring.GroupID); err != nil {
-		t.Fatalf("shared reader token must be valid for multiple edge IDs: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(loadGroupBundleReaderKeyring(path, keyring.GroupID)), "shared reader token must be valid for multiple edge IDs")
 	mustNoErr(t, authenticateGroupBundleReader(path, keyring.GroupID, "bwg", "shared-reader-token", now))
 }

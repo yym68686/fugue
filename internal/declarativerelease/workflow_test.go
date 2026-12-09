@@ -22,22 +22,19 @@ func TestAPIDeploymentHasGuardianRecoveryBudget(t *testing.T) {
 	job := yamlMappingValue(t, jobs, "deploy_api")
 	minutes, err := strconv.Atoi(yamlMappingValue(t, job, "timeout-minutes").Value)
 	testkit.Requiref(t, !(err != nil || minutes < 45), "API deployment must leave time for Guardian recovery, worker continuity checks, and receipt upload; got timeout=%d err=%v", minutes, err)
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	testkit.Require(t, strings.Contains(string(encoded), "deploy-declarative-component"), "API release bypasses the standard declarative component workflow")
 }
 
 func TestControllerReleaseSynchronizesManagedAppSchemaBeforeRollout(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "deploy_controller")
 	steps := yamlMappingValue(t, job, "steps")
 	syncIndex, rolloutIndex := -1, -1
 	for index, step := range steps.Content {
-		encoded, err := yaml.Marshal(step)
-		mustNoErr(t, err)
+		encoded := testkit.Must(yaml.Marshal(step))(t)
 		source := string(encoded)
 		if strings.Contains(source, "bash scripts/sync_managed_app_crd.sh") {
 			syncIndex = index
@@ -54,28 +51,23 @@ func TestControllerReleaseSynchronizesManagedAppSchemaBeforeRollout(t *testing.T
 }
 
 func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "cnpg_backup_count_retention")
-	if got := yamlMappingValue(t, job, "needs").Value; got != "production_maintenance_plan" {
-		t.Fatalf("backup policy executor must depend only on declaration selection, not a database-backed build: %s", got)
-	}
+	testkit.Equal(t, yamlMappingValue(t, job, "needs").Value, "production_maintenance_plan", "backup policy executor must depend only on declaration selection, not a database-backed build")
 	when := yamlMappingValue(t, job, "if").Value
 	testkit.Requiref(t, !(!strings.Contains(when, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
 		!strings.Contains(when, "needs.production_maintenance_plan.outputs.cnpg_retention == 'true'")), "unrelated pushes or schedule ticks must not reinstall the backup policy executor: %s", when)
 	testkit.Require(t, yamlMappingValue(t, job, "environment").Value == "production", "backup policy executor requires production environment authorization")
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	for _, required := range []string{"scripts.test_cnpg_backup_retention", "--install", "git diff --exit-code HEAD origin/main", "control-plane-backup-retention/install.json"} {
 		testkit.Requiref(t, strings.Contains(string(encoded), required), "backup executor lost release gate: %s", required)
 	}
 }
 
 func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "k3s_transport_integration")
@@ -85,8 +77,7 @@ func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 	}
 	permissions := yamlMappingValue(t, job, "permissions")
 	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, permissions), []string{"contents"}) || yamlMappingValue(t, permissions, "contents").Value != "read"), "dependency verification only requires repository read permission")
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
 	for _, required := range []string{"scripts.test_verify_k3s_transport", "verify_k3s_transport.py prepare", "verify_k3s_transport.py verify", "k3s-transport-evidence", "if-no-files-found: error"} {
 		testkit.Requiref(t, strings.Contains(source, required), "missing transport verification gate: %s", required)
@@ -97,14 +88,12 @@ func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 }
 
 func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	job := yamlMappingValue(t, jobs, "front_observation")
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	source := string(encoded)
 	for _, required := range []string{"git diff --name-only --diff-filter=AM", "front-observation-profiles.txt", "while IFS= read -r config", `[[ "$count" -le 32 ]]`, "git diff --quiet HEAD origin/main"} {
 		testkit.Requiref(t, strings.Contains(source, required), "Front observation lost bounded explicit selection: %s", required)
@@ -113,8 +102,7 @@ func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
 }
 
 func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
@@ -124,8 +112,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	external := yamlMappingValue(t, jobs, "front_external_observation")
 	condition := yamlMappingValue(t, external, "if").Value
 	testkit.Require(t, !(!strings.Contains(condition, "outputs.observation_target != ''") || strings.Contains(condition, "outputs.selected == 'true'")), "handoff cannot require a probe mutation to obtain fresh external evidence")
-	restricted, err := yaml.Marshal(yamlMappingValue(t, jobs, "front_restricted_egress_observation"))
-	mustNoErr(t, err)
+	restricted := testkit.Must(yaml.Marshal(yamlMappingValue(t, jobs, "front_restricted_egress_observation")))(t)
 	testkit.Require(t, !(!strings.Contains(string(restricted), `--listener "$PROBE_LISTENER"`) || strings.Contains(string(restricted), "while IFS=")), "restricted egress observation must select the exact declared listener")
 	drain := yamlMappingValue(t, jobs, "front_drain_observation")
 	handoff := yamlMappingValue(t, jobs, "front_serving_handoff")
@@ -133,8 +120,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, handoffOutputs, "observation_target").Value, "needs.front_probe_transport.outputs.observation_target"), "public acceptance must retain this run's exact ingress witness target")
 	verification := yamlMappingValue(t, jobs, "front_public_verification")
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, yamlMappingValue(t, verification, "env"), "PROBE_LISTENER").Value, "needs.front_serving_handoff.outputs.observation_target"), "public verification must select the handed-off ingress only")
-	verificationSource, err := yaml.Marshal(verification)
-	mustNoErr(t, err)
+	verificationSource := testkit.Must(yaml.Marshal(verification))(t)
 	for _, required := range []string{`--listener "$PROBE_LISTENER"`, `test -n "$PROBE_LISTENER"`} {
 		testkit.Requiref(t, strings.Contains(string(verificationSource), required), "public verification lost exact nonempty target: %s", required)
 	}
@@ -143,8 +129,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	for _, required := range []string{"needs.front_serving_handoff.outputs.selected == 'true'", "needs.front_public_verification.result == 'success'"} {
 		testkit.Require(t, strings.Contains(drainCondition, required), "drain observation requires a verified handoff in this run")
 	}
-	drainSource, err := yaml.Marshal(drain)
-	mustNoErr(t, err)
+	drainSource := testkit.Must(yaml.Marshal(drain))(t)
 	testkit.Require(t, !(strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`)), "drain observation must not select historical or uncommitted public transports")
 }
 
@@ -197,8 +182,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		{"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"},
 	} {
 		t.Run(rehearsal.file, func(t *testing.T) {
-			raw, err := os.ReadFile("../../.github/workflows/" + rehearsal.file)
-			mustNoErr(t, err)
+			raw := testkit.Must(os.ReadFile("../../.github/workflows/" + rehearsal.file))(t)
 			var doc yaml.Node
 			if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) != 1 {
 				t.Fatalf("invalid rehearsal: %v", err)
@@ -239,9 +223,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 					action, _, _ := strings.Cut(step.Content[i+1].Value, "@")
 					switch action {
 					case "actions/checkout":
-						if yamlMappingValue(t, yamlMappingValue(t, step, "with"), "persist-credentials").Value != "false" {
-							t.Fatal("rehearsal checkout must not persist repository credentials")
-						}
+						testkit.Require(t, yamlMappingValue(t, yamlMappingValue(t, step, "with"), "persist-credentials").Value == "false", "rehearsal checkout must not persist repository credentials")
 					case "actions/setup-go":
 					default:
 						t.Fatalf("unapproved action in isolated rehearsal: %s", action)
@@ -304,8 +286,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, yamlMappingValue(t, artifactSteps.Content[0], "with"), "persist-credentials").Value != "false" ||
 		yamlMappingValue(t, artifactSteps.Content[1], "uses").Value != "./.github/actions/build-node-file-artifact" ||
 		yamlMappingValue(t, yamlMappingValue(t, artifactSteps.Content[1], "with"), "registry-token").Value != "${{ secrets.GITHUB_TOKEN }}"), "node file artifact must use credential-free checkout and the package-only build action")
-	artifactRaw, err := os.ReadFile("../../.github/actions/build-node-file-artifact/action.yml")
-	mustNoErr(t, err)
+	artifactRaw := testkit.Must(os.ReadFile("../../.github/actions/build-node-file-artifact/action.yml"))(t)
 	var artifactDoc yaml.Node
 	if err := yaml.Unmarshal(artifactRaw, &artifactDoc); err != nil || len(artifactDoc.Content) != 1 {
 		t.Fatalf("invalid node file artifact action: %v", err)
@@ -352,8 +333,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	testkit.Require(t, !(compileIndex < 0 || gateIndex <= compileIndex), "Go dependency download and fixture compilation must stay outside the bounded prepush check")
-	fixtureBuild, err := os.ReadFile("../../scripts/production_synthetic_ci_build.sh")
-	mustNoErr(t, err)
+	fixtureBuild := testkit.Must(os.ReadFile("../../scripts/production_synthetic_ci_build.sh"))(t)
 	testkit.Require(t, strings.Contains(string(fixtureBuild), "\ngo mod download\ngo test ./... -run '^$'\n"), "the hosted preparation must warm Go dependencies and compile all tests")
 	previewDB := yamlMappingValue(t, jobs, "guardian_route_preview_database")
 	previewGuard := yamlMappingValue(t, previewDB, "if").Value
@@ -378,8 +358,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	originTrust := yamlMappingValue(t, jobs, "origin_vip_authority_trust")
 	testkit.Require(t, !(yamlMappingValue(t, originTrust, "needs").Value != "prepush" || yamlMappingValue(t, originTrust, "environment").Value != "production" ||
 		!strings.Contains(yamlMappingValue(t, originTrust, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepush.result == 'success'")), "origin VIP authority trust must use the existing production CI boundary")
-	trustSteps, err := yaml.Marshal(yamlMappingValue(t, originTrust, "steps"))
-	mustNoErr(t, err)
+	trustSteps := testkit.Must(yaml.Marshal(yamlMappingValue(t, originTrust, "steps")))(t)
 	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`,
 		"git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
 		testkit.Requiref(t, strings.Contains(string(trustSteps), marker), "origin VIP authority trust lacks a production guard: %s", marker)
@@ -513,8 +492,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		!strings.Contains(relayWhen, "needs.prepush.outputs.edge_origin_relay_trust == 'true'") ||
 		yamlMappingValue(t, relayQueue, "group").Value != "fugue-production-edge-origin-relay-trust" ||
 		yamlMappingValue(t, relayQueue, "cancel-in-progress").Value != "false" || yamlMappingValue(t, relayQueue, "queue").Value != "max"), "origin relay trust admission lost its main-only scoped environment, exact intent or queue")
-	relaySource, err := yaml.Marshal(relayTrust)
-	mustNoErr(t, err)
+	relaySource := testkit.Must(yaml.Marshal(relayTrust))(t)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.stage_edge_origin_relay_trust", "secrets.FUGUE_ORIGIN_RELAY_LEAF_PACKAGES", "edge-origin-relay-trust-receipt.json"} {
 		testkit.Requiref(t, strings.Contains(string(relaySource), required), "origin relay trust lane is missing declaration, leaf-only input or evidence: %s", required)
 	}
@@ -528,8 +506,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, policyConcurrency, "group").Value != yamlMappingValue(t, relayQueue, "group").Value ||
 		yamlMappingValue(t, policyConcurrency, "cancel-in-progress").Value != "false" ||
 		yamlMappingValue(t, policyConcurrency, "queue").Value != "max"), "relay lease publication must obey the tested main declaration and serialize with trust staging")
-	relayPolicySource, err := yaml.Marshal(relayPolicy)
-	mustNoErr(t, err)
+	relayPolicySource := testkit.Must(yaml.Marshal(relayPolicy))(t)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.release_edge_origin_relay_policy", "secrets.FUGUE_ORIGIN_RELAY_SIGNED_LEASE", "edge-origin-relay-policy-receipt.json"} {
 		testkit.Requiref(t, strings.Contains(string(relayPolicySource), required), "relay policy lane is missing exact declaration, signed envelope or evidence: %s", required)
 	}
@@ -544,16 +521,13 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(yamlMappingValue(t, cleanupQueue, "group").Value != "fugue-production-postgres-protection" ||
 		yamlMappingValue(t, cleanupQueue, "cancel-in-progress").Value != "false" ||
 		yamlMappingValue(t, cleanupQueue, "queue").Value != "max"), "executor publication must queue with database recovery without cancellation")
-	cleanupYAML, err := yaml.Marshal(cleanup)
-	mustNoErr(t, err)
+	cleanupYAML := testkit.Must(yaml.Marshal(cleanup))(t)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.install_longhorn_snapshot_cleanup", "tests/snapshot-native-fold", "if: always()", "longhorn-cleanup-executor.json"} {
 		testkit.Requiref(t, strings.Contains(string(cleanupYAML), required), "cleanup lane lost its release, freshness or evidence gate: %s", required)
 	}
 	testkit.Require(t, !(strings.Contains(string(cleanupYAML), "--apply") || strings.Contains(string(cleanupYAML), "scripts.reconcile_longhorn_snapshot_cleanup")), "the publication job must leave native reclamation to the online service")
 	externalObservation := yamlMappingValue(t, jobs, "edge_capacity_external_observation")
-	if got := yamlMappingValue(t, externalObservation, "if").Value; got != "${{ github.event_name == 'schedule' }}" {
-		t.Fatalf("external edge observation must remain scheduled: %s", got)
-	}
+	testkit.Equal(t, yamlMappingValue(t, externalObservation, "if").Value, "${{ github.event_name == 'schedule' }}", "external edge observation must remain scheduled")
 	for _, key := range yamlMappingKeys(t, externalObservation) {
 		testkit.Require(t, key != "needs", "external edge observation must be independently scheduled")
 	}
@@ -564,8 +538,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	observerWhen := yamlMappingValue(t, observerRelease, "if").Value
 	testkit.Require(t, !(!strings.Contains(observerWhen, "github.event_name == 'push' && github.ref == 'refs/heads/main'") ||
 		!strings.Contains(observerWhen, "needs.production_maintenance_plan.outputs.cleanup_observer == 'true'")), "the in-cluster snapshot observer must be installed only by tested main releases")
-	observerYAML, err := yaml.Marshal(observerRelease)
-	mustNoErr(t, err)
+	observerYAML := testkit.Must(yaml.Marshal(observerRelease))(t)
 	for _, gate := range []string{"git diff --exit-code HEAD origin/main", "--dry-run=server", "create pods --subresource=exec", "delete snapshots.longhorn.io", "authorizes_deletion == false", "metadata.creationTimestamp > $published", "spec.timeZone", ".phase == \"blocked\""} {
 		testkit.Requiref(t, strings.Contains(string(observerYAML), gate), "snapshot observer release lacks the observation-only gate %s", gate)
 	}
@@ -574,8 +547,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, yamlMappingValue(t, yamlMappingValue(t, jobs, name), "needs").Value == "production_maintenance_plan", "%s must follow declaration selection rather than the release lane", name)
 	}
 	recovery := yamlMappingValue(t, jobs, "postgres_volume_recovery")
-	recoverySource, err := yaml.Marshal(recovery)
-	mustNoErr(t, err)
+	recoverySource := testkit.Must(yaml.Marshal(recovery))(t)
 	testkit.Require(t, !(!strings.Contains(string(recoverySource), `"$REQUEST/review.json" "$REQUEST/approval.json" --apply`) ||
 		strings.Contains(string(recoverySource), "local-snapshot-review/approval.json")), "snapshot apply must consume only the newly selected approval")
 	dnsWhen := yamlMappingValue(t, yamlMappingValue(t, jobs, "dns_observation_policy"), "if").Value
@@ -586,12 +558,8 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(yamlMappingValue(t, releaseHold, "needs").Value != "edge_release_hold_plan" ||
 		yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "group").Value != "${{ needs.edge_release_hold_plan.outputs.concurrency }}" ||
 		yamlMappingValue(t, yamlMappingValue(t, releaseHold, "concurrency"), "cancel-in-progress").Value != "false"), "release hold configuration must remain independent of builds and share the affected component fence")
-	if got := yamlMappingValue(t, dnsPromotion, "needs").Value; got != "dns_authority_promotion_plan" {
-		t.Fatalf("private DNS configuration must not depend on a code rollout: %s", got)
-	}
-	if got := yamlMappingValue(t, yamlMappingValue(t, dnsPromotion, "concurrency"), "group").Value; got != "fugue-production-dns-authority-configuration" {
-		t.Fatal("private DNS promotion must serialize with its staging authority")
-	}
+	testkit.Equal(t, yamlMappingValue(t, dnsPromotion, "needs").Value, "dns_authority_promotion_plan", "private DNS configuration must not depend on a code rollout")
+	testkit.Equal(t, yamlMappingValue(t, yamlMappingValue(t, dnsPromotion, "concurrency"), "group").Value, "fugue-production-dns-authority-configuration", "private DNS promotion must serialize with its staging authority")
 	testkit.Require(t, strings.Contains(string(raw), `scripts/build_dns_observation_verifier.sh "$revision" "$RUNNER_TEMP/private-dns-verifier"`), "private DNS recovery must select an explicit compatible verifier revision")
 	nodePolicy := yamlMappingValue(t, jobs, "node_resource_policy")
 	controlPlaneCPU := yamlMappingValue(t, jobs, "control_plane_cpu")
@@ -601,9 +569,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		!strings.Contains(controlPlaneWhen, "needs.production_maintenance_plan.outputs.control_plane_cpu == 'true'") ||
 		yamlMappingValue(t, yamlMappingValue(t, controlPlaneCPU, "concurrency"), "group").Value !=
 			yamlMappingValue(t, yamlMappingValue(t, nodePolicy, "concurrency"), "group").Value), "control-plane CPU policy must run only on a declared production change and share the host-maintenance fence")
-	if got := yamlMappingValue(t, nodePolicy, "needs").Value; got != "production_maintenance_plan" {
-		t.Fatalf("local node capacity policy publication must remain independent of code builds: %s", got)
-	}
+	testkit.Equal(t, yamlMappingValue(t, nodePolicy, "needs").Value, "production_maintenance_plan", "local node capacity policy publication must remain independent of code builds")
 	localNodePolicyWhen := yamlMappingValue(t, nodePolicy, "if").Value
 	testkit.Requiref(t, !(strings.Contains(localNodePolicyWhen, "'schedule'") ||
 		!strings.Contains(localNodePolicyWhen, "needs.production_maintenance_plan.outputs.local_node_resources == 'true'")), "the control-plane host timer must reconcile independently of Actions: %s", localNodePolicyWhen)
@@ -632,15 +598,13 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	sshTransport := yamlMappingValue(t, jobs, "managed_ssh_transport")
 	testkit.Require(t, yamlMappingValue(t, sshTransport, "environment").Value == "production", "SSH transport bypasses production environment")
 	testkit.Require(t, yamlMappingValue(t, sshTransport, "timeout-minutes").Value == "40", "SSH transport budget must accommodate eight sequential bounded observation windows and compensation")
-	sshTransportRaw, err := yaml.Marshal(sshTransport)
-	mustNoErr(t, err)
+	sshTransportRaw := testkit.Must(yaml.Marshal(sshTransport))(t)
 	for _, required := range []string{"transport-operation.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.run_managed_ssh_transport", "scripts.test_select_managed_ssh_transport", "scripts.test_observe_managed_ssh_front", "FUGUE_MANAGED_SSH_CANARY_KEY", "cmd/fugue-ssh-probe"} {
 		testkit.Require(t, strings.Contains(string(sshTransportRaw), required), "SSH transport lost independently declared verification", required)
 	}
 	sshFrontStage := yamlMappingValue(t, jobs, "managed_ssh_front_stage")
 	testkit.Require(t, yamlMappingValue(t, sshFrontStage, "environment").Value == "production", "SSH front staging bypasses production environment")
-	sshFrontStageRaw, err := yaml.Marshal(sshFrontStage)
-	mustNoErr(t, err)
+	sshFrontStageRaw := testkit.Must(yaml.Marshal(sshFrontStage))(t)
 	for _, required := range []string{"front-stage.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.stage_managed_ssh_fronts", "--verify-artifact-run", "actions/download-artifact@", "scripts.test_stage_managed_ssh_fronts", "--validate-only"} {
 		testkit.Require(t, strings.Contains(string(sshFrontStageRaw), required), "SSH front staging lost independent intent or artifact gates", required)
 	}
@@ -659,15 +623,13 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, !(yamlMappingValue(t, job, "needs").Value != "production_maintenance_plan" ||
 			yamlMappingValue(t, job, "if").Value != want), "%s must be selected before entering production, independently of builds and releases", name)
 	}
-	fixedNodeRetentionRaw, err := yaml.Marshal(fixedNodeRetention)
-	mustNoErr(t, err)
+	fixedNodeRetentionRaw := testkit.Must(yaml.Marshal(fixedNodeRetention))(t)
 	for _, required := range []string{"scripts/reconcile_fixed_node_retention.py", "scripts.test_reconcile_fixed_node_retention", "deploy/environments/production/fixed-node-retention", "--apply"} {
 		testkit.Require(t, strings.Contains(string(fixedNodeRetentionRaw), required), "fixed-node retention changes must rerun the production reconciler", required)
 	}
 	sshFrontArtifact := yamlMappingValue(t, jobs, "managed_ssh_front_artifact")
 	testkit.Require(t, !(yamlMappingValue(t, sshFrontArtifact, "needs").Value != "prepush" || yamlMappingValue(t, sshFrontArtifact, "runs-on").Value != "ubuntu-latest"), "SSH front artifact must be verified away from production")
-	sshFrontArtifactRaw, err := yaml.Marshal(sshFrontArtifact)
-	mustNoErr(t, err)
+	sshFrontArtifactRaw := testkit.Must(yaml.Marshal(sshFrontArtifact))(t)
 	for _, required := range []string{"Dockerfile.ssh-front", "scripts.verify_ssh_front_image", "scripts.test_verify_ssh_front_image", "--metadata-file", "org.opencontainers.image.revision", "fugue-ssh-front-artifact-"} {
 		testkit.Require(t, strings.Contains(string(sshFrontArtifactRaw), required), "SSH front artifact lost its provenance or acceptance gate", required)
 	}
@@ -682,8 +644,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Require(t, !(key == "needs" || key == "concurrency" || key == "environment"), "SSH runtime selection must remain independent of code builds and writer fences")
 	}
 	testkit.Require(t, yamlMappingValue(t, sshRuntime, "environment").Value == "production", "SSH runtime configuration bypasses production environment")
-	sshRuntimeRaw, err := yaml.Marshal(sshRuntime)
-	mustNoErr(t, err)
+	sshRuntimeRaw := testkit.Must(yaml.Marshal(sshRuntime))(t)
 	for _, required := range []string{"git fetch origin main", "git diff --quiet HEAD origin/main", "artifactSourceCommit", "artifactRunID", "actions/download-artifact@", "--verify-artifact-run", "scripts.test_reconcile_managed_ssh_runtime", "--validate-only", "fugue-production-managed-ssh-runtime", "managed-ssh-receipt.json"} {
 		testkit.Require(t, strings.Contains(string(sshRuntimeRaw), required), "SSH runtime publication lost its verified artifact gate", required)
 	}
@@ -692,21 +653,18 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, yamlMappingValue(t, storagePolicy, "environment").Value == "production", "storage policy bypasses production environment")
 	sshArtifact := yamlMappingValue(t, jobs, "managed_ssh_artifact")
 	testkit.Require(t, !(yamlMappingValue(t, sshArtifact, "needs").Value != "prepush" || yamlMappingValue(t, sshArtifact, "runs-on").Value != "ubuntu-latest"), "managed SSH artifact must be built and tested off production")
-	sshArtifactRaw, err := yaml.Marshal(sshArtifact)
-	mustNoErr(t, err)
+	sshArtifactRaw := testkit.Must(yaml.Marshal(sshArtifact))(t)
 	for _, required := range []string{"Dockerfile.managed-ssh", "scripts.verify_managed_ssh_image", "org.opencontainers.image.revision", "managed-ssh-receipt.json", "--platform linux/amd64", "--push"} {
 		testkit.Require(t, strings.Contains(string(sshArtifactRaw), required), "managed SSH image lost immutable build or real runtime verification", required)
 	}
 	sshControl := yamlMappingValue(t, jobs, "deploy_ssh_control")
-	sshControlRaw, err := yaml.Marshal(sshControl)
-	mustNoErr(t, err)
+	sshControlRaw := testkit.Must(yaml.Marshal(sshControl))(t)
 	for _, required := range []string{"deploy_schema", "fugue-production-ssh-control", "./.github/actions/deploy-declarative-component", "component: ssh-control"} {
 		testkit.Require(t, strings.Contains(string(sshControlRaw), required), "managed SSH controller bypasses normal component release", required)
 	}
 	sshKeys := yamlMappingValue(t, jobs, "managed_ssh_keyrings")
 	testkit.Require(t, yamlMappingValue(t, sshKeys, "environment").Value == "production", "SSH keyring publication requires the production environment")
-	sshKeysRaw, err := yaml.Marshal(sshKeys)
-	mustNoErr(t, err)
+	sshKeysRaw := testkit.Must(yaml.Marshal(sshKeys))(t)
 	for _, required := range []string{"deploy/environments/production/managed-ssh/keys.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.test_reconcile_managed_ssh_keys", "--validate-only", "fugue-production-managed-ssh-keyrings", "selected == 'true'", "secrets.FUGUE_MANAGED_SSH_KEYRINGS_JSON"} {
 		testkit.Require(t, strings.Contains(string(sshKeysRaw), required), "SSH keyring recovery lost its explicit configuration gate", required)
 	}
@@ -718,19 +676,16 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Require(t, !(key == "needs" || key == "environment" || key == "concurrency"), "producer configuration selection cannot depend on builds or acquire production locks")
 	}
 	testkit.Require(t, !(yamlMappingValue(t, renewalSelectionPlan, "runs-on").Value != "ubuntu-latest" || yamlMappingValue(t, yamlMappingValue(t, renewalSelectionPlan, "permissions"), "contents").Value != "read"), "producer configuration selection requires only a disposable read-only runner")
-	producerSelectionRaw, err := yaml.Marshal(renewalSelectionPlan)
-	mustNoErr(t, err)
+	producerSelectionRaw := testkit.Must(yaml.Marshal(renewalSelectionPlan))(t)
 	testkit.Require(t, !(strings.Contains(string(producerSelectionRaw), "secrets.") || !strings.Contains(string(producerSelectionRaw), "producer-renewal/renewal.json") || !strings.Contains(string(producerSelectionRaw), "renewal=true")), "producer renewal selection lost its read-only declaration boundary")
-	renewalRaw, err := yaml.Marshal(renewal)
-	mustNoErr(t, err)
+	renewalRaw := testkit.Must(yaml.Marshal(renewal))(t)
 	testkit.Require(t, yamlMappingValue(t, renewal, "environment").Value == "production", "producer recovery bypasses production environment")
 	for _, required := range []string{"deploy/environments/production/producer-renewal/renewal.json", "git fetch origin main", "scripts.test_renew_producer_publication", "scripts.renew_producer_publication", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'"} {
 		testkit.Require(t, strings.Contains(string(renewalRaw), required), "producer recovery lost declaration gate", required)
 	}
 	retirement := yamlMappingValue(t, jobs, "dns_selector_retirement")
 	testkit.Require(t, !(yamlMappingValue(t, retirement, "needs").Value != "dns_selector_retirement_plan" || yamlMappingValue(t, retirement, "environment").Value != "production"), "retirement configuration must remain independent of code release")
-	retirementRaw, err := yaml.Marshal(retirement)
-	mustNoErr(t, err)
+	retirementRaw := testkit.Must(yaml.Marshal(retirement))(t)
 	for _, required := range []string{"git fetch origin main", "scripts.test_retire_dns_selector", "scripts.retire_dns_selector", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'"} {
 		testkit.Require(t, strings.Contains(string(retirementRaw), required), "retirement lost transactional declaration gate", required)
 	}
@@ -740,8 +695,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, key := range yamlMappingKeys(t, dnsProbePlan) {
 		testkit.Require(t, key != "needs", "DNS network configuration recovery cannot depend on code release jobs")
 	}
-	dnsProbeRaw, err := yaml.Marshal(dnsProbeEgress)
-	mustNoErr(t, err)
+	dnsProbeRaw := testkit.Must(yaml.Marshal(dnsProbeEgress))(t)
 	for _, required := range []string{"git fetch origin main", "scripts.test_reconcile_dns_probe_egress", "scripts.reconcile_dns_probe_egress", "--validate-only", "--apply --evidence", "fugue-production-dns-probe-egress", "dns-probe-egress.json"} {
 		testkit.Require(t, strings.Contains(string(dnsProbeRaw), required), "DNS egress configuration lost validation or retained evidence", required)
 	}
@@ -749,14 +703,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	dnsStagePlan := yamlMappingValue(t, jobs, "dns_authority_stage_plan")
 	testkit.Require(t, !(yamlMappingValue(t, dnsStage, "needs").Value != "dns_authority_stage_plan" || yamlMappingValue(t, dnsStagePlan, "runs-on").Value != "ubuntu-latest" || !strings.Contains(yamlMappingValue(t, dnsStage, "if").Value, "needs.dns_authority_stage_plan.outputs.selected == 'true'")), "DNS configuration must independently select one changed declaration without depending on code builds")
 	testkit.Require(t, yamlMappingValue(t, dnsStage, "environment").Value == "production", "DNS staging bypasses production environment")
-	dnsStageRaw, err := yaml.Marshal(dnsStage)
-	mustNoErr(t, err)
+	dnsStageRaw := testkit.Must(yaml.Marshal(dnsStage))(t)
 	for _, required := range []string{"deploy/environments/production/dns-authority-stage", "one DNS staging declaration per atom", "scripts.stage_dns_authority_transition", "fugue-production-dns-authority-configuration", "git fetch origin main", "selected == 'true'", "FUGUE_API_KEY", "dns-authority-stage.json"} {
 		testkit.Require(t, strings.Contains(string(dnsStageRaw), required), "DNS staging lost explicit input/serialization/evidence gate", required)
 	}
 	memberEnrollment := yamlMappingValue(t, jobs, "cell_member_enrollment")
-	memberRaw, err := yaml.Marshal(memberEnrollment)
-	mustNoErr(t, err)
+	memberRaw := testkit.Must(yaml.Marshal(memberEnrollment))(t)
 	for _, required := range []string{"deploy/environments/production/cell-member-enrollment", "one Cell member per enrollment atom", "scripts.enroll_cell_member", "selected == 'true'", "fugue-production-cell-member-enrollment", "git fetch origin main"} {
 		testkit.Require(t, strings.Contains(string(memberRaw), required), "member enrollment lost explicit declaration gate", required)
 	}
@@ -767,13 +719,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, key := range yamlMappingKeys(t, producerPlan) {
 		testkit.Require(t, key != "needs", "existing Cell configuration must remain independent of code builds")
 	}
-	producerPlanRaw, err := yaml.Marshal(producerPlan)
-	mustNoErr(t, err)
+	producerPlanRaw := testkit.Must(yaml.Marshal(producerPlan))(t)
 	for _, required := range []string{"deploy/environments/production/cell-producers", "deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one Cell producer declaration per configuration atom", "shadow=true", "reconfiguration=true"} {
 		testkit.Require(t, strings.Contains(string(producerPlanRaw), required), "producer queue admission lost shared one-declaration selection", required)
 	}
-	reconfigurationRaw, err := yaml.Marshal(reconfiguration)
-	mustNoErr(t, err)
+	reconfigurationRaw := testkit.Must(yaml.Marshal(reconfiguration))(t)
 	for _, required := range []string{"deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one existing Cell producer per configuration atom", "scripts.reconfigure_cell_producer", "scripts.expand_cell_membership", "selected == 'true'", "fugue-production-cell-producer-shadow"} {
 		testkit.Requiref(t, strings.Contains(string(reconfigurationRaw), required), "existing Cell configuration lacks scoped selection, CAS or serialization: %s", required)
 	}
@@ -802,8 +752,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Require(t, key != "needs", "cell trust configuration recovery cannot depend on a code release")
 	}
 	testkit.Require(t, !(yamlMappingValue(t, cellTrust, "environment").Value != "production" || !strings.Contains(source, "scripts/reconcile_cell_trust.py") || !strings.Contains(source, "secrets[steps.trust.outputs.material_secret]")), "cell trust must use the explicit encrypted production declaration")
-	cellTrustRaw, err := yaml.Marshal(cellTrust)
-	mustNoErr(t, err)
+	cellTrustRaw := testkit.Must(yaml.Marshal(cellTrust))(t)
 	for _, required := range []string{"fugue.cell-trust/v2", "'git', 'show'", "digest(previous) != config['previousDigest']", "previous['generation'] != config['previousGeneration']", "--previous", "cell-trust-previous.json", "git diff --quiet HEAD origin/main"} {
 		testkit.Require(t, strings.Contains(string(cellTrustRaw), required), "reader addition lost its exact Git predecessor or current-main gate", required)
 	}
@@ -815,8 +764,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	agentPolicy := yamlMappingValue(t, jobs, "agent_edge_shadow_policy")
 	testkit.Require(t, !(yamlMappingValue(t, agentPolicy, "environment").Value != "production" || !strings.Contains(source, "scripts/publish_agent_edge_shadow.py deploy/environments/production/agent-edge-policy/shadow.json")), "Agent observation policy must use its independent declarative publisher")
 	agentTrust := yamlMappingValue(t, jobs, "agent_edge_trust")
-	trustSource, err := yaml.Marshal(agentTrust)
-	mustNoErr(t, err)
+	trustSource := testkit.Must(yaml.Marshal(agentTrust))(t)
 	testkit.Require(t, !(yamlMappingValue(t, agentTrust, "environment").Value != "production" ||
 		!strings.Contains(string(trustSource), "secrets.FUGUE_AGENT_EDGE_SIGNING_KEYRING") ||
 		!strings.Contains(string(trustSource), "scripts/reconcile_agent_edge_trust.py") ||
@@ -825,8 +773,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	for _, key := range yamlMappingKeys(t, dnsTransport) {
 		testkit.Require(t, !(key == "needs" && yamlMappingValue(t, dnsTransport, key).Value != "dns_configuration_plan"), "DNS transport recovery must not depend on rebuilding consumer code")
 	}
-	dnsTransportSource, err := os.ReadFile("../../scripts/dns_transport_ci.sh")
-	mustNoErr(t, err)
+	dnsTransportSource := testkit.Must(os.ReadFile("../../scripts/dns_transport_ci.sh"))(t)
 	dnsTransportScript := string(dnsTransportSource)
 	testkit.Require(t, !(yamlMappingValue(t, dnsTransport, "environment").Value != "production" ||
 		!strings.Contains(source, "scripts/dns_transport_ci.sh prewrite") ||
@@ -922,13 +869,11 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	} {
 		testkit.Requiref(t, !strings.Contains(source, forbidden), "CI workflow retained fixed group job %q", forbidden)
 	}
-	cliRaw, err := os.ReadFile("../../cmd/fugue-declarative-release/main.go")
-	mustNoErr(t, err)
+	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)
 	for _, forbidden := range []string{`"emit-monitor-output"`, `case "monitor":`} {
 		testkit.Requiref(t, !strings.Contains(string(cliRaw), forbidden), "declarative release CLI retained retired cron writer command %q", forbidden)
 	}
-	actionRaw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	mustNoErr(t, err)
+	actionRaw := testkit.Must(os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml"))(t)
 	var actionDocument yaml.Node
 	mustNoErr(t, yaml.Unmarshal(actionRaw, &actionDocument))
 	action := string(actionRaw)
@@ -955,8 +900,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 }
 
 func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml"))(t)
 	var document yaml.Node
 	if err := yaml.Unmarshal(raw, &document); err != nil || len(document.Content) != 1 {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
@@ -992,8 +936,7 @@ func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
 }
 
 func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
@@ -1009,14 +952,11 @@ func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, yamlMappingValue(t, jobs, name), "if").Value, "github.event.schedule == '23 18 * * *'"), "frequent observation must not reschedule daily work: %s", name)
 	}
 	audit := yamlMappingValue(t, jobs, "audit")
-	if got := yamlMappingValue(t, audit, "if").Value; got != "github.event_name == 'push' && github.ref == 'refs/heads/main'" {
-		t.Fatalf("production workflow must not run the daily audit: %s", got)
-	}
+	testkit.Equal(t, yamlMappingValue(t, audit, "if").Value, "github.event_name == 'push' && github.ref == 'refs/heads/main'", "production workflow must not run the daily audit")
 }
 
 func TestDailyAuditHasNoProductionAccess(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/daily-audit.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/daily-audit.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	root := document.Content[0]
@@ -1100,13 +1040,10 @@ func yamlMappingKeys(t *testing.T, mapping *yaml.Node) []string {
 }
 
 func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
-	file, err := os.Open("../../deploy/releases/components.json")
-	mustNoErr(t, err)
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	defer file.Close()
-	registry, err := DecodeRegistry(file)
-	mustNoErr(t, err)
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	registry := testkit.Must(DecodeRegistry(file))(t)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var workflow struct {
 		Jobs map[string]struct {
 			If    string `yaml:"if"`
@@ -1140,14 +1077,11 @@ func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 // TLS route probe client as DNS. Changes to either dependency must be owned by
 // the selected controller intent without selecting unrelated components.
 func TestControllerPlanIncludesDeliveryAndProbeDependencies(t *testing.T) {
-	file, err := os.Open("../../deploy/releases/components.json")
-	mustNoErr(t, err)
+	file := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	defer file.Close()
-	registry, err := DecodeRegistry(file)
-	mustNoErr(t, err)
+	registry := testkit.Must(DecodeRegistry(file))(t)
 	changed := []string{"cmd/fugue-declarative-release/main.go", "cmd/fugue-declarative-release/postgres_cpu_policy.go", "internal/controller/safe_rollout_observers.go", "internal/routeprobe/probe.go", "deploy/releases/controller/intent.json"}
-	plan, err := BuildPlan(registry, strings.Repeat("a", 40), strings.Repeat("b", 40), changed)
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, strings.Repeat("a", 40), strings.Repeat("b", 40), changed))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "controller"), "unexpected release selection: %#v", plan.Releases)
 	for _, path := range changed[:len(changed)-1] {
 		found := false
@@ -1161,8 +1095,7 @@ func TestControllerPlanIncludesDeliveryAndProbeDependencies(t *testing.T) {
 }
 
 func TestDNSSlotRetirementIsIndependentAndSharesTransportFence(t *testing.T) {
-	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
@@ -1170,8 +1103,7 @@ func TestDNSSlotRetirementIsIndependentAndSharesTransportFence(t *testing.T) {
 	dependencies := yamlMappingValue(t, job, "needs")
 	testkit.Require(t, !(dependencies.Kind != yaml.SequenceNode || len(dependencies.Content) != 2 || dependencies.Content[0].Value != "dns_configuration_plan" || dependencies.Content[1].Value != "dns_transport"), "retirement must follow independent transport configuration, never code builds")
 	testkit.Require(t, strings.Contains(yamlMappingValue(t, job, "if").Value, "needs.dns_transport.result == 'success'"), "retirement cannot run after a failed selected handoff")
-	encoded, err := yaml.Marshal(job)
-	mustNoErr(t, err)
+	encoded := testkit.Must(yaml.Marshal(job))(t)
 	for _, required := range []string{"fugue-production-dns-transport", "git diff --exit-code HEAD origin/main", "--evidence", "--apply", "scripts.test_retire_dns_slots", "scripts.verify_dns_configuration_revision", "production"} {
 		testkit.Require(t, strings.Contains(string(encoded), required), "retirement lost a required release fence", required)
 	}

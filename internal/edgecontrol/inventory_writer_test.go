@@ -28,9 +28,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	mustNoErr(t, err)
 	nodeID := "edge-us-node-1"
 	keyringDir, token := writeInventoryPlatformIdentityGroupFixture(t, now, groupID, nodeID)
-	if _, err := loadInventoryPlatformIdentityKeyring(filepath.Join(keyringDir, groupID+".json"), "edge-group-country-de"); err == nil {
-		t.Fatal("US inventory platform identity keyring was accepted for DE")
-	}
+	testkit.WantErr(t, testkit.Err(loadInventoryPlatformIdentityKeyring(filepath.Join(keyringDir, groupID+".json"), "edge-group-country-de")), "US inventory platform identity keyring was accepted for DE")
 	handler, err := NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{
 		Store: store, GroupIDs: []string{groupID}, KeyringDir: keyringDir,
 		Authority: "edge-control", PublicationEnabled: true, Path: GroupAuthorityInventoryHeartbeatPathV1, Now: func() time.Time { return now },
@@ -153,9 +151,7 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 		inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "legacy-"+groupID+"-b", "legacy-"+groupID+"-1", false)
 		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
-	signer := &fixtureGroupSigner{keys: map[string][]byte{
-		groups[0]: bytes.Repeat([]byte{0x51}, 32), groups[1]: bytes.Repeat([]byte{0x52}, 32),
-	}, validFor: time.Hour}
+	signer := &fixtureGroupSigner{keys: map[string][]byte{groups[0]: bytes.Repeat([]byte{0x51}, 32), groups[1]: bytes.Repeat([]byte{0x52}, 32)}, validFor: time.Hour}
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	initial, err := compiler.Reconcile(ctx, routeIntentFixture(), groups)
@@ -216,13 +212,9 @@ func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 		{name: "wrong key", mutate: func(value *GroupInventoryHeartbeat) { value.KeyID = "writer-unknown" }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			store, err := OpenPersistentGroupStore(privateStateDir(t))
-			mustNoErr(t, err)
+			store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 			keyFile, secret := writeInventoryWriterKeyringFixture(t, now, false)
-			handler, err := NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{
-				Store: store, GroupIDs: []string{groupID}, KeyringFile: keyFile, Now: func() time.Time { return now },
-			})
-			mustNoErr(t, err)
+			handler := testkit.Must(NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringFile: keyFile, Now: func() time.Time { return now }}))(t)
 			inventory := groupInventoryFixture(groupID, model.EdgeSlotA, "epoch-de-a", "inventory-de-1", false)
 			envelope := GroupInventoryHeartbeat{
 				Schema: GroupInventoryHeartbeatSchemaV1, KeyID: "writer-current", GroupID: groupID,
@@ -245,8 +237,7 @@ func TestGroupInventoryHeartbeatKeyringProjectionRotatesAndRevokes(t *testing.T)
 
 	now := time.Date(2026, 8, 4, 16, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-us"
-	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	mustNoErr(t, err)
+	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	root := t.TempDir()
 	firstSecret := []byte("0123456789abcdef0123456789abcdef")
 	secondSecret := []byte("abcdef0123456789abcdef0123456789")
@@ -254,10 +245,7 @@ func TestGroupInventoryHeartbeatKeyringProjectionRotatesAndRevokes(t *testing.T)
 	writeInventoryKeyringVersion(t, root, "..v2", now, "writer-second", secondSecret, false)
 	mustNoErr(t, os.Symlink("..v1", filepath.Join(root, "..data")))
 	mustNoErr(t, os.Symlink("..data/keyring.json", filepath.Join(root, "keyring.json")))
-	handler, err := NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{
-		Store: store, GroupIDs: []string{groupID}, KeyringFile: filepath.Join(root, "keyring.json"), Now: func() time.Time { return now },
-	})
-	mustNoErr(t, err)
+	handler := testkit.Must(NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringFile: filepath.Join(root, "keyring.json"), Now: func() time.Time { return now }}))(t)
 	makeEnvelope := func(sequence uint64, keyID string, secret []byte) GroupInventoryHeartbeat {
 		inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-"+keyID, false)
 		inventory.Sequence = sequence
@@ -285,8 +273,7 @@ func performInventoryHeartbeat(t *testing.T, handler http.Handler, envelope Grou
 
 func performInventoryHeartbeatAtPath(t *testing.T, handler http.Handler, envelope GroupInventoryHeartbeat, path string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(envelope)
-	mustNoErr(t, err)
+	body := testkit.Must(json.Marshal(envelope))(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, path, bytesReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -296,8 +283,7 @@ func performInventoryHeartbeatAtPath(t *testing.T, handler http.Handler, envelop
 
 func performAuthorityInventoryHeartbeat(t *testing.T, handler http.Handler, envelope GroupInventoryHeartbeat, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, err := json.Marshal(envelope)
-	mustNoErr(t, err)
+	body := testkit.Must(json.Marshal(envelope))(t)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, GroupAuthorityInventoryHeartbeatPathV1, bytesReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -424,19 +410,14 @@ func writeInventoryPlatformIdentityGroupFixture(t *testing.T, now time.Time, gro
 	root := t.TempDir()
 	activeKey := "inventory-platform-identity-key-0123456789abcdef"
 	activeKeyID := "inventory-platform-current"
-	value := inventoryPlatformIdentityKeyringFile{
-		Schema: InventoryPlatformIdentityKeyringSchemaV1, Generation: 1, GroupID: groupID,
-		ActiveKeyID: activeKeyID, ActiveKey: activeKey,
-	}
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	value := inventoryPlatformIdentityKeyringFile{Schema: InventoryPlatformIdentityKeyringSchemaV1, Generation: 1, GroupID: groupID, ActiveKeyID: activeKeyID, ActiveKey: activeKey}
+	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(root, groupID+".json"), raw, 0o600))
 	keyring := platformcontrol.DerivePlatformComponentIdentityKeyring(activeKey, activeKeyID, "", "", nil)
-	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "inventory-producer-credential", Component: model.PlatformConsumerComponentEdgeWorker,
 		NodeID: nodeID, ScopeKey: groupID, ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
-	}, now, 5*time.Minute)
-	mustNoErr(t, err)
+	}, now, 5*time.Minute))(t)
 	return root, token
 }
 
@@ -452,8 +433,7 @@ func writeInventoryKeyringVersion(t *testing.T, root, name string, now time.Time
 			"not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix(), "revoked": revoked,
 		}},
 	}
-	data, err := json.Marshal(value)
-	mustNoErr(t, err)
+	data := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(directory, "keyring.json"), data, 0o600))
 }
 

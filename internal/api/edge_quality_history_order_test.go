@@ -12,8 +12,7 @@ import (
 
 func TestHistoricalPublishedOrderRequiresExactActualPredecessorAndOriginalTime(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
-	previous, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	mustNoErr(t, err)
+	previous := testkit.Must(compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt))(t)
 	at := previous.CapturedAt.Add(-48 * time.Hour)
 	previous.QualityState, previous.QualityObservedAt = "retained", &at
 	for _, scenario := range []string{"match", "order changed", "quality time changed", "missing time", "business", "scope changed"} {

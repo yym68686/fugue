@@ -25,12 +25,8 @@ func TestCompilerInputWriteFenceRejectsAlteredCatalog(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := archiveTestStore(t)
 			resetArchiveFenceFixture(t, s)
-			if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.db.ExecContext(t.Context(), mutate); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)))
+			testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), mutate)))
 			state, err := compilerInputArchiveWriteFenceState(t.Context(), s.db)
 			testkit.Require(t, !(err != nil || !state.Present || state.installed()), "altered trigger reported as installed", state, err)
 			var nameOnly bool
@@ -52,12 +48,8 @@ func TestCompilerInputWriteFenceRejectsAlteredCatalog(t *testing.T) {
 func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplicaWrites(t *testing.T) {
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
-	if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`ALTER TABLE fugue_platform_input_chunks ENABLE TRIGGER fugue_platform_input_chunks_archive_write_fence`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ALTER TABLE fugue_platform_input_chunks ENABLE TRIGGER fugue_platform_input_chunks_archive_write_fence`)))
 	state, err := compilerInputArchiveWriteFenceState(t.Context(), s.db)
 	testkit.Require(t, !(err != nil || !state.Compatible || state.installed()), "origin-only fence was not distinguished", state, err)
 	upgraded, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
@@ -69,9 +61,7 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 	conn, err := s.db.Conn(t.Context())
 	mustNoErr(t, err)
 	defer conn.Close()
-	if _, err = conn.ExecContext(t.Context(), `SET session_replication_role=replica`); err != nil {
-		t.Fatal("disposable fixture requires permission to exercise replica mode", err)
-	}
+	testkit.NoErr(t, testkit.Err(conn.ExecContext(t.Context(), `SET session_replication_role=replica`)), "disposable fixture requires permission to exercise replica mode")
 	defer func() {
 		if _, err := conn.ExecContext(t.Context(), `RESET session_replication_role`); err != nil {
 			t.Error(err)

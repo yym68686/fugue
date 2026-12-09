@@ -39,9 +39,8 @@ func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
 
 func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
+	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-rejoin",
 		"198.51.100.10",
@@ -51,10 +50,8 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		model.NodeUpdaterCurrentVersion,
 		"join-v1",
 		[]string{"heartbeat", model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
-	)
-	mustNoErr(t, err)
-	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	mustNoErr(t, err)
+	))(t)
+	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 
 	var mu sync.Mutex
 	nodePresent := false
@@ -92,10 +89,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 			for key, value := range payload.StringData {
 				data[key] = base64.StdEncoding.EncodeToString([]byte(value))
 			}
-			bootstrapSecret = map[string]any{
-				"metadata": payload.Metadata,
-				"data":     data,
-			}
+			bootstrapSecret = map[string]any{"metadata": payload.Metadata, "data": data}
 			postCount++
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{}`))
@@ -117,11 +111,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		ClusterJoinBootstrapTokenTTL: 15 * time.Minute,
 	})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 
 	first, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
@@ -140,8 +130,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		t.Fatalf("bootstrap Secret data has unexpected shape: %#v", bootstrapSecret["data"])
 	}
 	encodedExpiration := secretData["expiration"]
-	persistedExpiration, err := base64.StdEncoding.DecodeString(encodedExpiration)
-	mustNoErr(t, err)
+	persistedExpiration := testkit.Must(base64.StdEncoding.DecodeString(encodedExpiration))(t)
 	if got, want := string(persistedExpiration), first.Credential.ExpiresAt.Format(time.RFC3339); got != want {
 		t.Fatalf("persisted expiration = %q, credential expiration = %q", got, want)
 	}
@@ -158,8 +147,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	testkit.Requiref(t, !(third.Status != model.NodeUpdaterClusterRejoinStatusNotRequired || third.Reason != "node_present"), "unexpected node-present plan: %+v", third)
 	testkit.Requiref(t, deleteCount == 1, "bootstrap Secret deletes = %d, want 1", deleteCount)
 
-	events, err := stateStore.ListAuditEvents("", true, 100)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents("", true, 100))(t)
 	actionCounts := map[string]int{}
 	for _, event := range events {
 		actionCounts[event.Action]++
@@ -177,9 +165,8 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 
 func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutation(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
+	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-mismatch",
 		"198.51.100.11",
@@ -189,10 +176,8 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 		model.NodeUpdaterCurrentVersion,
 		"join-v1",
 		[]string{model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
-	)
-	mustNoErr(t, err)
-	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	mustNoErr(t, err)
+	))(t)
+	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 	updater.MachineID = "different-machine"
 
 	kubernetesClientCalls := 0
@@ -214,9 +199,8 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 
 func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
+	_, nodeKeySecret := testkit.Must2(stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode))(t)
+	updater, updaterToken := testkit.Must2(stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-legacy-rejoin",
 		"198.51.100.12",
@@ -226,16 +210,11 @@ func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t
 		"v28",
 		"join-v1",
 		[]string{model.NodeUpdaterCapabilityRejoinK3SNode},
-	)
-	mustNoErr(t, err)
-	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	mustNoErr(t, err)
+	))(t)
+	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 
 	kubernetesClientCalls := 0
-	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
-		ClusterJoinServer:            "https://control-plane.example:6443",
-		ClusterJoinBootstrapTokenTTL: 15 * time.Minute,
-	})
+	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{ClusterJoinServer: "https://control-plane.example:6443", ClusterJoinBootstrapTokenTTL: 15 * time.Minute})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		kubernetesClientCalls++
 		return nil, nil
@@ -441,7 +420,7 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	principal := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "operator-key"}
-	outcome, err := server.deleteClusterNodeWithAudit(
+	outcome := testkit.Must(server.deleteClusterNodeWithAudit(
 		context.Background(),
 		&clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"},
 		principal,
@@ -449,11 +428,9 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 		"tenant-1",
 		"test_explicit_deletion",
 		map[string]string{"runtime_id": "runtime-1"},
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, outcome == clusterNodeDeleteOutcomeDeleted, "deletion outcome = %q", outcome)
-	events, err := stateStore.ListAuditEvents("", true, 10)
-	mustNoErr(t, err)
+	events := testkit.Must(stateStore.ListAuditEvents("", true, 10))(t)
 	testkit.Requiref(t, len(events) == 2, "audit event count = %d, want 2: %+v", len(events), events)
 	var operationID string
 	for _, event := range events {

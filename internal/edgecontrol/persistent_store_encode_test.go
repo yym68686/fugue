@@ -11,15 +11,10 @@ import (
 func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T) {
 	t.Parallel()
 	state := persistentGroupState{
-		Schema:   persistentGroupStateSchemaV1,
-		GroupID:  "edge-group-test",
-		Revision: 42,
-		Inventory: &GroupInventorySnapshot{
-			Schema:     GroupInventorySchemaV1,
-			GroupID:    "edge-group-test",
-			Sequence:   3,
-			Generation: "inv-3",
-		},
+		Schema:    persistentGroupStateSchemaV1,
+		GroupID:   "edge-group-test",
+		Revision:  42,
+		Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: "edge-group-test", Sequence: 3, Generation: "inv-3"},
 		Ledger: []GroupShadowLedgerEntry{
 			{
 				Schema:                         GroupShadowLedgerSchemaV1,
@@ -38,13 +33,11 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 	}
 
 	gotState := state
-	gotBytes, err := encodePersistentGroupStateWithDigest(&gotState)
-	mustNoErr(t, err)
+	gotBytes := testkit.Must(encodePersistentGroupStateWithDigest(&gotState))(t)
 
 	wantState := state
 	wantState.Digest = persistentGroupStateDigest(wantState)
-	wantBytes, err := json.Marshal(wantState)
-	mustNoErr(t, err)
+	wantBytes := testkit.Must(json.Marshal(wantState))(t)
 
 	testkit.Requiref(t, gotState.Digest == wantState.Digest, "digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)
 	testkit.Requiref(t, bytes.Equal(gotBytes, wantBytes), "encoded bytes differ:\ngot:  %s\nwant: %s", string(gotBytes), string(wantBytes))

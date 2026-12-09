@@ -50,9 +50,7 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 		validated, err := s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "synthetic", Pass: true}})
 		testkit.Require(t, !(err != nil || !reflect.DeepEqual(validated.Content, a.Content)), "validation lost body", err)
 		if enabled {
-			if _, err := db.Exec(`DELETE FROM fugue_platform_artifact_contents WHERE content_hash=$1`, a.ContentHash); err == nil {
-				t.Fatal("referenced body deletion accepted")
-			}
+			testkit.WantErr(t, testkit.Err(db.Exec(`DELETE FROM fugue_platform_artifact_contents WHERE content_hash=$1`, a.ContentHash)), "referenced body deletion accepted")
 			// Reader-only rollback does not depend on the writer policy.
 			rollback := &Store{db: db, databaseURL: address, dbReady: true}
 			got, err := rollback.GetPlatformArtifact(a.ID)
@@ -71,20 +69,14 @@ func TestArtifactContentReferenceMissingAndCorruptBodiesFailClosed(t *testing.T)
 	})
 	a, err := s.CreatePlatformArtifact(platformArtifactEnsureFixture("reference-corruption", 100))
 	mustNoErr(t, err)
-	if _, err := db.Exec(`UPDATE fugue_platform_artifact_contents SET content_json='{"corrupt":true}' WHERE content_hash=$1`, a.ContentHash); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifact_contents SET content_json='{"corrupt":true}' WHERE content_hash=$1`, a.ContentHash)))
 	got, err := s.GetPlatformArtifact(a.ID)
 	testkit.Require(t, !(err == nil && s.VerifyPlatformArtifactIntegrity(got) == nil), "corrupt CAS passed signature")
 	if _, _, err := s.EnsurePlatformArtifact(platformArtifactEnsureFixture("reference-corruption", 100)); !errors.Is(err, ErrConflict) {
 		t.Fatal("corrupt reuse accepted", err)
 	}
-	if _, err := db.Exec(`UPDATE fugue_platform_artifact_contents SET content_kind='' WHERE content_hash=$1`, a.ContentHash); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.GetPlatformArtifact(a.ID); err == nil {
-		t.Fatal("missing/wrong-kind body became empty artifact")
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifact_contents SET content_kind='' WHERE content_hash=$1`, a.ContentHash)))
+	testkit.WantErr(t, testkit.Err(s.GetPlatformArtifact(a.ID)), "missing/wrong-kind body became empty artifact")
 }
 
 func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing.T) {
@@ -93,15 +85,12 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 	configureTestPlatformArtifactSigning(s)
 	artifacts := []model.PlatformArtifact{}
 	for range 5 {
-		a, err := s.CreatePlatformArtifact(platformArtifactEnsureFixture(model.NewID("generation"), 100))
-		mustNoErr(t, err)
+		a := testkit.Must(s.CreatePlatformArtifact(platformArtifactEnsureFixture(model.NewID("generation"), 100)))(t)
 		artifacts = append(artifacts, a)
 	}
 	// Legacy CAS rows predate the explicit kind. Exact verified matches can
 	// be classified before compaction; a missing kind is not a missing body.
-	if _, err := db.Exec(`UPDATE fugue_platform_artifact_contents SET content_kind=''`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_platform_artifact_contents SET content_kind=''`)))
 	if count, err := s.deduplicatePlatformArtifactContent(t.Context()); err != nil || count != 0 {
 		t.Fatal("inactive writer migrated history", count, err)
 	}
@@ -113,8 +102,7 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 	count, err = s.deduplicatePlatformArtifactContent(t.Context())
 	testkit.Require(t, !(err != nil || count != 1), "durable keyset resume", count, err)
 	for _, before := range artifacts {
-		after, err := s.GetPlatformArtifact(before.ID)
-		mustNoErr(t, err)
+		after := testkit.Must(s.GetPlatformArtifact(before.ID))(t)
 		want, _ := json.Marshal(before)
 		got, _ := json.Marshal(after)
 		testkit.Require(t, !(string(want) != string(got) || s.VerifyPlatformArtifactIntegrity(after) != nil), "migration changed signed history")

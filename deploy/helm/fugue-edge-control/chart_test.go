@@ -207,8 +207,7 @@ func objectByKind(t *testing.T, objects []*unstructured.Unstructured, kind strin
 
 func decodeTyped(t *testing.T, object *unstructured.Unstructured, target any) {
 	t.Helper()
-	encoded, err := json.Marshal(object.Object)
-	testkit.NoErr(t, err)
+	encoded := testkit.Must(json.Marshal(object.Object))(t)
 	testkit.NoErr(t, json.Unmarshal(encoded, target))
 }
 

@@ -21,14 +21,11 @@ import (
 
 func membershipInput(t *testing.T, s *Store, kind, scope string, value any) model.PlatformArtifact {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	var content map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &content))
-	a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: content["generation"].(string), Content: content})
-	mustNoErr(t, err)
-	a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
+	a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: content["generation"].(string), Content: content}))(t)
+	a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 	return a
 }
 
@@ -82,8 +79,7 @@ func membershipFixture(t *testing.T, address string) reconfigurationFixture {
 	f.policy.DNSPolicyArtifactID, f.policy.DNSPolicyDigest = newProjection.ID, newProjection.ContentHash
 	f.next = f.save(t, f.policy)
 	for _, id := range []string{p.StaticIntentArtifactID, f.policy.StaticIntentArtifactID} {
-		a, err := f.s.GetPlatformArtifact(id)
-		mustNoErr(t, err)
+		a := testkit.Must(f.s.GetPlatformArtifact(id))(t)
 		if _, err := platformproducer.DecodeStaticIntent(a); err != nil {
 			t.Fatalf("fixture input %s: %v; kind=%s content=%v", id, err, a.ArtifactKind, a.Content)
 		}

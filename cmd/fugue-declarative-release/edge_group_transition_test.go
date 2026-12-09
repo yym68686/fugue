@@ -53,9 +53,7 @@ func TestEdgeWorkloadRefusesDurableFrontRepairFence(t *testing.T) {
 			}
 			if tc.nodeMode {
 				objects = append(objects, &unstructured.Unstructured{Object: map[string]any{
-					"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{
-						"name": releaseguardian.NodeWorkerModeName(group), "namespace": namespace,
-					},
+					"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]any{"name": releaseguardian.NodeWorkerModeName(group), "namespace": namespace},
 				}})
 			}
 			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
@@ -111,9 +109,7 @@ func TestReadEdgeFrontConnectionCountFailsClosedOnObserverFailure(t *testing.T) 
 	count, err := cluster.readEdgeFrontConnectionCount(context.Background(), edgeGroupPod{Name: "front", PodIP: host, HealthPort: port})
 	testkit.Requiref(t, !(err != nil || count != 0), "healthy observer: count=%d err=%v", count, err)
 	server.Close()
-	if _, err := cluster.readEdgeFrontConnectionCount(context.Background(), edgeGroupPod{Name: "front", PodIP: host, HealthPort: port}); err == nil {
-		t.Fatal("observer failure was not fail-closed")
-	}
+	testkit.WantErr(t, testkit.Err(cluster.readEdgeFrontConnectionCount(context.Background(), edgeGroupPod{Name: "front", PodIP: host, HealthPort: port})), "observer failure was not fail-closed")
 }
 
 func TestFrontDeletionRequiresObservedZeroConnections(t *testing.T) {
@@ -236,8 +232,7 @@ func TestCurrentAuthorityMustConvergeToExactStagedCandidate(t *testing.T) {
 func TestEdgeSharedResourcesExcludeOnlyDeclaredABWorkloads(t *testing.T) {
 	transition := edgeTransitionFixture()
 	item := func(apiVersion, kind, name string) map[string]any {
-		return map[string]any{"apiVersion": apiVersion, "kind": kind,
-			"metadata": map[string]any{"name": name, "namespace": "fugue-system"}}
+		return map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": map[string]any{"name": name, "namespace": "fugue-system"}}
 	}
 	manifest, _ := json.Marshal(map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{
 		item("apps/v1", "DaemonSet", transition.FrontName), item("apps/v1", "DaemonSet", transition.WorkerAName),
@@ -245,9 +240,7 @@ func TestEdgeSharedResourcesExcludeOnlyDeclaredABWorkloads(t *testing.T) {
 	}})
 	shared, err := edgeSharedResourceIdentities(manifest, transition)
 	testkit.Requiref(t, !(err != nil || len(shared) != 1 || shared[0].Kind != "ServiceAccount" || shared[0].Name != "edge-worker-us"), "shared identities=%+v err=%v", shared, err)
-	manifest, _ = json.Marshal(map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{
-		item("apps/v1", "DaemonSet", "undeclared-worker"),
-	}})
+	manifest, _ = json.Marshal(map[string]any{"apiVersion": "release.fugue.dev/v2", "kind": "ComponentResourceSet", "items": []any{item("apps/v1", "DaemonSet", "undeclared-worker")}})
 	if _, err := edgeSharedResourceIdentities(manifest, transition); err == nil || !strings.Contains(err.Error(), "undeclared DaemonSet") {
 		t.Fatalf("undeclared workload was accepted: %v", err)
 	}
@@ -298,11 +291,9 @@ func TestStageCandidateRefreshesCASStateAfterSequenceConflict(t *testing.T) {
 	defer server.Close()
 
 	runtime := kubectlEdgeGroupRuntime{client: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		release: declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
-		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de",
-			CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
-	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40),
-		ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
+		release:    declarativerelease.PlanRelease{Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
+		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de", CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
+	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40), ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
 	receipt, err := runtime.StageCandidate(context.Background(), edgeGroupState{ActiveSlot: "a"}, "b", target)
 	testkit.Requiref(t, !(err != nil || receipt.WorkerSlot != "b" || statusReads != 2 || len(postedEpochs) != 2 || postedEpochs[0] != 7 || postedEpochs[1] != 8), "candidate CAS retry did not refresh state: receipt=%+v reads=%d epochs=%v err=%v", receipt, statusReads, postedEpochs, err)
 }
@@ -345,12 +336,10 @@ func TestStageCandidateRecoversPublishedLKGAfterSequenceConflict(t *testing.T) {
 				writer.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if recovery.Schema != edgeCandidateRecoverySchema || recovery.GroupID != "edge-group-country-de" ||
+			testkit.Checkf(t, !(recovery.Schema != edgeCandidateRecoverySchema || recovery.GroupID != "edge-group-country-de" ||
 				recovery.ExpectedAuthoritySequence != 12 || recovery.ExpectedPublicationSequence != 10 ||
 				recovery.ExpectedRecoveryEpoch != 2 || recovery.ExpectedCandidateEpoch != 7 ||
-				recovery.ExpectedWorkerSourceSHA != failedSourceSHA || recovery.Signature == "" {
-				t.Errorf("candidate recovery request is not bound to failed candidate: %+v", recovery)
-			}
+				recovery.ExpectedWorkerSourceSHA != failedSourceSHA || recovery.Signature == ""), "candidate recovery request is not bound to failed candidate: %+v", recovery)
 			_ = json.NewEncoder(writer).Encode(edgeCandidateRecoveryReceipt{Schema: edgeCandidateRecoveryReceiptSchema,
 				GroupID: "edge-group-country-de", FencedCandidateEpoch: 7, FencedWorkerSourceSHA: failedSourceSHA,
 				CurrentPublicationSequence: 10, CurrentRecoveryEpoch: 2,
@@ -364,11 +353,9 @@ func TestStageCandidateRecoversPublishedLKGAfterSequenceConflict(t *testing.T) {
 				writer.WriteHeader(http.StatusBadRequest)
 				return
 			}
-			if recovery.Schema != edgeGroupRecoverySchema || recovery.GroupID != "edge-group-country-de" ||
+			testkit.Checkf(t, !(recovery.Schema != edgeGroupRecoverySchema || recovery.GroupID != "edge-group-country-de" ||
 				recovery.ExpectedPublicationSequence != 10 || recovery.ExpectedRecoveryEpoch != 2 ||
-				recovery.TargetBundleGeneration != "routes.p160.r1" || recovery.Signature == "" {
-				t.Errorf("recovery request is not bound to published LKG: %+v", recovery)
-			}
+				recovery.TargetBundleGeneration != "routes.p160.r1" || recovery.Signature == ""), "recovery request is not bound to published LKG: %+v", recovery)
 			_ = json.NewEncoder(writer).Encode(edgeGroupRecoveryReceipt{Schema: edgeGroupRecoveryReceiptSchema,
 				GroupID: "edge-group-country-de", PublicationSequence: 11, RecoveryEpoch: 3,
 				BundleGeneration: "routes", PublishedBundleDigest: "sha256:" + strings.Repeat("4", 64),
@@ -400,11 +387,9 @@ func TestStageCandidateRecoversPublishedLKGAfterSequenceConflict(t *testing.T) {
 	defer server.Close()
 
 	runtime := kubectlEdgeGroupRuntime{client: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		release: declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
-		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de",
-			CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
-	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40),
-		ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
+		release:    declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
+		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de", CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
+	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40), ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
 	receipt, err := runtime.StageCandidate(context.Background(), edgeGroupState{ActiveSlot: "a"}, "b", target)
 	testkit.Requiref(t, !(err != nil || receipt.WorkerSlot != "b" || statusReads != 3 || stagePosts != 2 || recoveryPosts != 1 || candidateRecoveryPosts != 1 ||
 		strings.Join(operations, ",") != "stage,fence,recover,stage" ||
@@ -470,9 +455,7 @@ func TestStageCandidateRecoversExistingFailedCandidateBeforeFirstStage(t *testin
 			stagePosts++
 			operations = append(operations, "stage")
 			var staged edgeCandidateStageRequest
-			if err := json.NewDecoder(request.Body).Decode(&staged); err != nil {
-				t.Fatalf("decode staged request: %v", err)
-			}
+			testkit.NoErr(t, json.NewDecoder(request.Body).Decode(&staged), "decode staged request")
 			_ = json.NewEncoder(writer).Encode(edgeCandidateStageReceipt{Schema: edgeCandidateReceiptSchema, GroupID: staged.GroupID,
 				CandidateEpoch: staged.ExpectedCandidateEpoch + 1, CandidateRecordDigest: "sha256:" + strings.Repeat("8", 64),
 				ReleaseRecordDigest: staged.ReleaseRecordDigest, WorkerSourceSHA: staged.WorkerSourceSHA, WorkerImageDigest: staged.WorkerImageDigest,
@@ -502,8 +485,7 @@ func TestServingLKGRecoverySkipsAlreadyRenewedBundleFamily(t *testing.T) {
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("d", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("e", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotB, PreviousFrontGeneration: 136,
 		PreviousBundleGeneration: "routes.p5.r1", PreviousWorkerSourceSHA: lkgSource, PreviousWorkerImageDigest: lkgImage, AuthorityEpoch: 23}
-	raw, err := json.Marshal(current)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(current))(t)
 	authorityObject := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]interface{}{"name": "fugue-current-authority-edge-group-country-de", "namespace": "fugue-system", "uid": "authority-uid", "resourceVersion": "41"},
@@ -525,13 +507,12 @@ func TestServingLKGRecoverySkipsAlreadyRenewedBundleFamily(t *testing.T) {
 
 func TestServingLKGRecoveryDoesNotSkipFailedPublication(t *testing.T) {
 	lkgSource, lkgImage := strings.Repeat("1", 40), "sha256:"+strings.Repeat("2", 64)
-	raw, err := json.Marshal(releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
+	raw := testkit.Must(json.Marshal(releaseguardian.CurrentAuthority{APIVersion: releaseguardian.APIVersion, Kind: releaseguardian.CurrentAuthorityKind,
 		GroupID: "edge-group-country-de", CurrentRecordDigest: "sha256:" + strings.Repeat("a", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA,
 		CurrentFrontGeneration: 137, CurrentBundleGeneration: "routes.p10.r2", CurrentWorkerSourceSHA: strings.Repeat("c", 40),
 		CurrentWorkerImageDigest: "sha256:" + strings.Repeat("d", 64), PreviousRecordDigest: "sha256:" + strings.Repeat("e", 64),
 		PreviousWorkerSlot: releaseguardian.AuthoritySlotB, PreviousFrontGeneration: 136, PreviousBundleGeneration: "routes.p5.r1",
-		PreviousWorkerSourceSHA: lkgSource, PreviousWorkerImageDigest: lkgImage, AuthorityEpoch: 23})
-	testkit.NoErr(t, err)
+		PreviousWorkerSourceSHA: lkgSource, PreviousWorkerImageDigest: lkgImage, AuthorityEpoch: 23}))(t)
 	authorityObject := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "v1", "kind": "ConfigMap", "metadata": map[string]interface{}{"name": "fugue-current-authority-edge-group-country-de", "namespace": "fugue-system", "uid": "authority-uid", "resourceVersion": "41"},
 		"data": map[string]interface{}{"authority.json": string(raw)},
@@ -558,10 +539,7 @@ func TestRefreshPublishedLKGReconcilesTransportFailure(t *testing.T) {
 	for _, test := range []struct {
 		name      string
 		committed bool
-	}{
-		{name: "committed response lost", committed: true},
-		{name: "request lost", committed: false},
-	} {
+	}{{name: "committed response lost", committed: true}, {name: "request lost", committed: false}} {
 		t.Run(test.name, func(t *testing.T) {
 			publicationSequence, recoveryEpoch := uint64(10), uint64(2)
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -578,8 +556,7 @@ func TestRefreshPublishedLKGReconcilesTransportFailure(t *testing.T) {
 			}))
 			defer server.Close()
 
-			runtime := kubectlEdgeGroupRuntime{transition: declarativerelease.EdgeGroupABTransition{
-				GroupID: "edge-group-country-de", CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
+			runtime := kubectlEdgeGroupRuntime{transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de", CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
 			status := edgeCandidateStageStatus{GroupID: "edge-group-country-de", CurrentPublicationSequence: 10,
 				BundleGeneration: "routes.p160.r1", PublishedBundleDigest: "sha256:" + strings.Repeat("4", 64), RecoveryEpoch: 2}
 			err := runtime.refreshPublishedLKG(context.Background(), status)
@@ -618,11 +595,9 @@ func TestStageCandidateFailsClosedWhenPublishedLKGRecoveryFails(t *testing.T) {
 	defer server.Close()
 
 	runtime := kubectlEdgeGroupRuntime{client: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()),
-		release: declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
-		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de",
-			CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
-	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40),
-		ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
+		release:    declarativerelease.PlanRelease{SupersedesFailedConfigSHA: strings.Repeat("f", 40), Workload: declarativerelease.Workload{Namespace: "fugue-system"}},
+		transition: declarativerelease.EdgeGroupABTransition{GroupID: "edge-group-country-de", CandidateStageURL: server.URL + edgeCandidateStagePath, CandidateKeyring: keyringPath}}
+	target := declarativerelease.TargetIdentity{ConfigSHA: strings.Repeat("5", 40), ImageRef: "ghcr.io/yym68686/fugue-edge@sha256:" + strings.Repeat("6", 64)}
 	_, err := runtime.StageCandidate(context.Background(), edgeGroupState{ActiveSlot: "a"}, "b", target)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refresh published Edge Control LKG after candidate sequence conflict: Edge Control recovery HTTP 404") ||
 		statusReads != 2 || recoveryPosts != 1 || stagePosts != 1), "recovery failure was not fail-closed: reads=%d recoveries=%d stages=%d err=%v", statusReads, recoveryPosts, stagePosts, err)
@@ -698,9 +673,7 @@ func TestServingAuthorityWitnessAllowsExplicitDegradedPublicationRefresh(t *test
 	before := edgeGroupState{ActiveSlot: "a", FrontHealth: map[string]edgeFrontHealth{"node-1": health}}
 	witness, err := edgeServingAuthorityWitnessFromCurrentWithDegradedRecovery(before, current, current.GroupID, "current-uid", "123", true)
 	testkit.Requiref(t, !(err != nil || witness == nil || witness.WorkerSlot != "a" || witness.BundleVersion != health.BundleGeneration || witness.FrontGeneration != health.Generation), "degraded publication refresh witness=%+v err=%v", witness, err)
-	if _, err := edgeServingAuthorityWitnessFromCurrentWithDegradedRecovery(before, current, current.GroupID, "current-uid", "123", false); err == nil {
-		t.Fatal("degraded witness was accepted without explicit authorization")
-	}
+	testkit.WantErr(t, testkit.Err(edgeServingAuthorityWitnessFromCurrentWithDegradedRecovery(before, current, current.GroupID, "current-uid", "123", false)), "degraded witness was accepted without explicit authorization")
 }
 
 func TestServingAuthorityWitnessAllowsCommittedFailedAuthorityWithExactLKGFront(t *testing.T) {
@@ -715,9 +688,7 @@ func TestServingAuthorityWitnessAllowsCommittedFailedAuthorityWithExactLKGFront(
 	before := edgeGroupState{ActiveSlot: "a", FrontHealth: map[string]edgeFrontHealth{"node-1": health}}
 	witness, err := edgeServingAuthorityWitnessFromCurrentWithExpectedLKG(before, current, current.GroupID, "current-uid", "123", true, strings.Repeat("4", 40), "sha256:"+strings.Repeat("5", 64))
 	testkit.Requiref(t, !(err != nil || witness == nil || witness.WorkerSlot != "a" || witness.WorkerSourceSHA != health.WorkerSourceCommit || witness.WorkerImageDigest != health.WorkerImageDigest), "exact LKG Front witness was rejected: witness=%+v err=%v", witness, err)
-	if _, err := edgeServingAuthorityWitnessFromCurrentWithExpectedLKG(before, current, current.GroupID, "current-uid", "123", true, strings.Repeat("6", 40), "sha256:"+strings.Repeat("6", 64)); err == nil {
-		t.Fatal("Front identity outside the declared LKG was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(edgeServingAuthorityWitnessFromCurrentWithExpectedLKG(before, current, current.GroupID, "current-uid", "123", true, strings.Repeat("6", 40), "sha256:"+strings.Repeat("6", 64))), "Front identity outside the declared LKG was accepted")
 }
 
 func TestServingAuthorityWitnessAllowsCommittedFailedAuthorityOnPreviousLKGSlot(t *testing.T) {
@@ -888,15 +859,13 @@ func TestServingAuthorityWitnessUsesCurrentWorkerPublicationAfterAuthorityBundle
 	now := time.Date(2026, 8, 27, 18, 0, 0, 0, time.UTC)
 	source := strings.Repeat("a", 40)
 	image := "sha256:" + strings.Repeat("b", 64)
-	witness := &edgeServingAuthorityWitness{WorkerSlot: "a", WorkerSourceSHA: source, WorkerImageDigest: image,
-		BundleVersion: "edgegroupbundle_old.p26702.r513"}
+	witness := &edgeServingAuthorityWitness{WorkerSlot: "a", WorkerSourceSHA: source, WorkerImageDigest: image, BundleVersion: "edgegroupbundle_old.p26702.r513"}
 	worker := edgeGroupPod{Name: "worker-a", NodeName: "edge-de", Ready: true, SourceCommit: source,
 		ImageRef: "ghcr.io/example/fugue-edge@" + image, RouteBundleSource: edgeGroupAuthoritySource,
 		BundleGeneration: "edgegroupbundle_current.p26746.r513", ServingGeneration: "edgegroupbundle_current",
 		PublicationSequence: 26746, InventoryProducerActive: true, InventoryHeartbeatGeneration: 34953,
 		InventoryHeartbeatAt: now.Add(-time.Second)}
-	before := edgeGroupState{Front: map[string]edgeGroupPod{"edge-de": {Name: "front", NodeName: "edge-de"}},
-		WorkerA: map[string]edgeGroupPod{"edge-de": worker}}
+	before := edgeGroupState{Front: map[string]edgeGroupPod{"edge-de": {Name: "front", NodeName: "edge-de"}}, WorkerA: map[string]edgeGroupPod{"edge-de": worker}}
 	status := edgeCandidateStageStatus{Ready: true, ServingHealthy: true, PublicationDecision: "published", LKGState: "current",
 		BundleGeneration: "edgegroupbundle_current", CurrentPublicationSequence: 26750, RecoveryEpoch: 513,
 		PublishedBundleDigest: "sha256:" + strings.Repeat("c", 64)}
@@ -1154,8 +1123,7 @@ func TestParseEdgeGroupPodsSnapshotPreservesUnreadyImmutableIdentity(t *testing.
 	if _, err := parseEdgeGroupPodsWithReadiness(raw, "edge", 1, "edge-group-country-us", true); err == nil || !strings.Contains(err.Error(), "readiness") {
 		t.Fatalf("strict worker read accepted an unready active slot: %v", err)
 	}
-	got, err := parseEdgeGroupPodsWithReadiness(raw, "edge", 1, "edge-group-country-us", false)
-	testkit.NoErr(t, err)
+	got := testkit.Must(parseEdgeGroupPodsWithReadiness(raw, "edge", 1, "edge-group-country-us", false))(t)
 	worker := got["node-1"]
 	testkit.Requiref(t, !(worker.Ready || worker.UID != "uid-b" || worker.ResourceVersion != "42" || worker.SourceCommit != strings.Repeat("1", 40) ||
 		worker.ImageRef != "ghcr.io/example/fugue-edge@sha256:"+strings.Repeat("a", 64) || worker.ImageID == ""), "unready worker identity was not preserved exactly: %+v", worker)
@@ -1170,9 +1138,7 @@ func TestParseEdgeGroupPodsSnapshotPreservesUnreadyImmutableIdentity(t *testing.
 	delete(pod["status"].(map[string]any)["containerStatuses"].([]any)[0].(map[string]any), "imageID")
 	delete(pod["metadata"].(map[string]any)["annotations"].(map[string]any), "fugue.pro/source-commit")
 	raw, _ = json.Marshal(map[string]any{"items": []any{pod}})
-	if _, err := parseEdgeGroupPodsWithReadiness(raw, "edge", 1, "edge-group-country-us", false); err != nil {
-		t.Fatalf("snapshot rejected pod without runtime-only evidence: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(parseEdgeGroupPodsWithReadiness(raw, "edge", 1, "edge-group-country-us", false)), "snapshot rejected pod without runtime-only evidence")
 }
 
 func TestParseEdgeGroupPodsAcceptsReadyLKGWithHistoricalRestarts(t *testing.T) {
@@ -1198,9 +1164,7 @@ func TestEdgeGroupTargetMatchingRequiresExactSourceAndImmutableRef(t *testing.T)
 	if digest, err := immutableDigestFromRef(target.ImageRef); err != nil || digest != "sha256:"+strings.Repeat("a", 64) {
 		t.Fatalf("immutable digest parse=%q err=%v", digest, err)
 	}
-	if _, err := immutableDigestFromRef("ghcr.io/example/fugue-edge:latest"); err == nil {
-		t.Fatal("mutable edge reference yielded a digest")
-	}
+	testkit.WantErr(t, testkit.Err(immutableDigestFromRef("ghcr.io/example/fugue-edge:latest")), "mutable edge reference yielded a digest")
 }
 
 func TestEdgeForwardPreflightStopsBeforeWorkerOrAuthorityMutation(t *testing.T) {
@@ -1228,13 +1192,9 @@ func TestExecuteEdgeGroupABRollsInactiveAndObservesOriginalFormerActive(t *testi
 	final.WorkerA = before.WorkerA
 	runtime := &fakeEdgeGroupRuntime{
 		snapshots: []edgeGroupState{before, final},
-		rolls: map[string]map[string]edgeGroupPod{
-			transition.WorkerBName: final.WorkerB,
-			transition.FrontName:   final.Front,
-			transition.WorkerAName: final.WorkerA,
-		},
-		waits:    []map[string]edgeFrontHealth{{"node-1": final.FrontHealth["node-1"]}},
-		declared: map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: target},
+		rolls:     map[string]map[string]edgeGroupPod{transition.WorkerBName: final.WorkerB, transition.FrontName: final.Front, transition.WorkerAName: final.WorkerA},
+		waits:     []map[string]edgeFrontHealth{{"node-1": final.FrontHealth["node-1"]}},
+		declared:  map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: target},
 	}
 	release := declarativerelease.PlanRelease{
 		ExpectedPreviousConfigSHA: old.ConfigSHA,
@@ -1266,9 +1226,7 @@ func TestStandbyMaintenanceDoesNotReplaceFormerActiveOnObservationFailure(t *tes
 			if scenario == "lost-identity" {
 				pod.UID = "unexpected-replacement"
 			}
-			runtime := &fakeEdgeGroupRuntime{
-				rolls: map[string]map[string]edgeGroupPod{transition.WorkerAName: {"node-1": pod}},
-			}
+			runtime := &fakeEdgeGroupRuntime{rolls: map[string]map[string]edgeGroupPod{transition.WorkerAName: {"node-1": pod}}}
 			if scenario == "unavailable" {
 				runtime.candidateWaitErrors = []error{context.DeadlineExceeded}
 			}
@@ -1295,12 +1253,8 @@ func TestExecuteEdgeGroupABKeepsPreviousAuthoritySlotAtExactLKG(t *testing.T) {
 	final := edgeStateFixture("b", target, finalHealth)
 	final.WorkerA = edgeStateFixture("a", old, edgeFrontHealth{ActiveSlot: "a"}).WorkerA
 	runtime := &fakeEdgeGroupRuntime{
-		snapshots: []edgeGroupState{before, final},
-		rolls: map[string]map[string]edgeGroupPod{
-			transition.WorkerBName: final.WorkerB,
-			transition.FrontName:   final.Front,
-			transition.WorkerAName: final.WorkerA,
-		},
+		snapshots:     []edgeGroupState{before, final},
+		rolls:         map[string]map[string]edgeGroupPod{transition.WorkerBName: final.WorkerB, transition.FrontName: final.Front, transition.WorkerAName: final.WorkerA},
 		waits:         []map[string]edgeFrontHealth{{"node-1": finalHealth}},
 		declared:      map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: target},
 		stageDegraded: true,
@@ -1349,12 +1303,8 @@ func TestExecuteEdgeGroupABDoesNotMutateDriftedActiveWorkerBeforePromotion(t *te
 	}
 	final.WorkerA = edgeStateFixture("a", old, edgeFrontHealth{ActiveSlot: "a"}).WorkerA
 	runtime := &fakeEdgeGroupRuntime{
-		snapshots: []edgeGroupState{before, final},
-		rolls: map[string]map[string]edgeGroupPod{
-			transition.WorkerBName: final.WorkerB,
-			transition.WorkerAName: final.WorkerA,
-			transition.FrontName:   final.Front,
-		},
+		snapshots:       []edgeGroupState{before, final},
+		rolls:           map[string]map[string]edgeGroupPod{transition.WorkerBName: final.WorkerB, transition.WorkerAName: final.WorkerA, transition.FrontName: final.Front},
 		waits:           []map[string]edgeFrontHealth{{"node-1": finalHealth}},
 		declared:        map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: frontTarget},
 		rollTargets:     make(map[string]declarativerelease.TargetIdentity),
@@ -1365,9 +1315,7 @@ func TestExecuteEdgeGroupABDoesNotMutateDriftedActiveWorkerBeforePromotion(t *te
 		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
 	joined := strings.Join(runtime.calls, "\n")
-	if strings.Contains(joined, "apply:"+transition.WorkerAName) || strings.Contains(joined, "roll:"+transition.WorkerAName) {
-		t.Fatalf("drifted active Worker was rewritten from a stale declaration: %v", runtime.calls)
-	}
+	testkit.Requiref(t, !(strings.Contains(joined, "apply:"+transition.WorkerAName) || strings.Contains(joined, "roll:"+transition.WorkerAName)), "drifted active Worker was rewritten from a stale declaration: %v", runtime.calls)
 	testkit.Requiref(t, len(runtime.requests) == 0, "executor wrote traffic activation during promotion: %+v", runtime.requests)
 	if got := runtime.rollTargets[transition.FrontName]; got != frontTarget {
 		t.Fatalf("Front recovery used Worker target: got=%+v want=%+v", got, frontTarget)
@@ -1384,12 +1332,8 @@ func TestExecuteEdgeGroupABRetriesFrontAfterExactAuthorityCommits(t *testing.T) 
 	final := edgeStateFixture("b", target, finalHealth)
 	final.WorkerA = before.WorkerA
 	runtime := &fakeEdgeGroupRuntime{
-		snapshots: []edgeGroupState{before, final},
-		rolls: map[string]map[string]edgeGroupPod{
-			transition.WorkerBName: final.WorkerB,
-			transition.FrontName:   final.Front,
-			transition.WorkerAName: final.WorkerA,
-		},
+		snapshots:     []edgeGroupState{before, final},
+		rolls:         map[string]map[string]edgeGroupPod{transition.WorkerBName: final.WorkerB, transition.FrontName: final.Front, transition.WorkerAName: final.WorkerA},
 		waits:         []map[string]edgeFrontHealth{{"node-1": finalHealth}},
 		declared:      map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: target},
 		applyFailures: map[string]int{transition.FrontName: 1},
@@ -1399,10 +1343,8 @@ func TestExecuteEdgeGroupABRetriesFrontAfterExactAuthorityCommits(t *testing.T) 
 		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
 	joined := strings.Join(runtime.calls, "\n")
-	if strings.Count(joined, "apply:"+transition.FrontName) != 2 || strings.Count(joined, "wait-current-authority") != 1 ||
-		strings.Index(joined, "wait-current-authority") > strings.LastIndex(joined, "apply:"+transition.FrontName) {
-		t.Fatalf("Front did not retry strictly after the committed authority: %v", runtime.calls)
-	}
+	testkit.Requiref(t, !(strings.Count(joined, "apply:"+transition.FrontName) != 2 || strings.Count(joined, "wait-current-authority") != 1 ||
+		strings.Index(joined, "wait-current-authority") > strings.LastIndex(joined, "apply:"+transition.FrontName)), "Front did not retry strictly after the committed authority: %v", runtime.calls)
 }
 
 func TestExecuteEdgeGroupABDoesNotRollbackCommittedAuthorityWhenStandbyStagingFails(t *testing.T) {
@@ -1415,17 +1357,13 @@ func TestExecuteEdgeGroupABDoesNotRollbackCommittedAuthorityWhenStandbyStagingFa
 	final := edgeStateFixture("b", target, finalHealth)
 	final.WorkerA = before.WorkerA
 	runtime := &fakeEdgeGroupRuntime{
-		snapshots: []edgeGroupState{before, final},
-		rolls: map[string]map[string]edgeGroupPod{
-			transition.WorkerBName: final.WorkerB,
-			transition.FrontName:   final.Front,
-		},
+		snapshots:  []edgeGroupState{before, final},
+		rolls:      map[string]map[string]edgeGroupPod{transition.WorkerBName: final.WorkerB, transition.FrontName: final.Front},
 		waits:      []map[string]edgeFrontHealth{{"node-1": finalHealth}},
 		declared:   map[string]declarativerelease.TargetIdentity{transition.WorkerAName: old, transition.WorkerBName: target, transition.FrontName: target},
 		standbyErr: errors.New("standby sequence changed"),
 	}
-	release := declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA,
-		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
+	release := declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
 	testkit.NoErr(t, executeEdgeGroupAB(context.Background(), runtime, release, transition, target))
 	want := []string{"snapshot", "apply-shared", "stage:b", "apply:b", "roll:" + transition.WorkerBName, "wait-candidate-authority:" + transition.WorkerBName, "wait-current-authority", "wait-front:b", "apply:" + transition.FrontName,
 		"roll:" + transition.FrontName, "wait-worker-authority:" + transition.WorkerBName, "stage-standby:a", "snapshot"}
@@ -1450,8 +1388,7 @@ func TestExecuteEdgeGroupABDoesNotCompensateGuardianActivationOnObservationFailu
 			ActiveSlot: "b", BundleGeneration: "new-bundle", WorkerSourceCommit: target.ConfigSHA, WorkerImageDigest: digestFromTarget(t, target),
 			Authority: edgeActivationAuthority, Operation: edgeActivationPromote},
 	}
-	release := declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA,
-		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
+	release := declarativerelease.PlanRelease{ExpectedPreviousConfigSHA: old.ConfigSHA, Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &transition}}
 	if err := executeEdgeGroupAB(context.Background(), runtime, release, transition, target); err == nil || !strings.Contains(err.Error(), "observe Guardian authority switch") {
 		t.Fatalf("Guardian observation failure was not reported: %v", err)
 	}
@@ -1607,10 +1544,7 @@ func edgeGroupPodFixture(name, uid, node, group, source, digest string) map[stri
 			"labels":      map[string]any{"fugue.io/edge-group-id": group},
 			"annotations": map[string]any{"fugue.pro/source-commit": source},
 		},
-		"spec": map[string]any{
-			"nodeName":   node,
-			"containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/fugue-edge@sha256:" + digest}},
-		},
+		"spec": map[string]any{"nodeName": node, "containers": []any{map[string]any{"name": "edge", "image": "ghcr.io/example/fugue-edge@sha256:" + digest}}},
 		"status": map[string]any{
 			"conditions":        []any{map[string]any{"type": "Ready", "status": "True"}},
 			"containerStatuses": []any{map[string]any{"name": "edge", "imageID": "containerd://sha256:" + digest, "restartCount": 0}},
@@ -1637,8 +1571,7 @@ func edgeStateFixture(active string, target declarativerelease.TargetIdentity, h
 
 func digestFromTarget(t *testing.T, target declarativerelease.TargetIdentity) string {
 	t.Helper()
-	digest, err := immutableDigestFromRef(target.ImageRef)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(immutableDigestFromRef(target.ImageRef))(t)
 	return digest
 }
 

@@ -73,8 +73,7 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 		{Name: "FUGUE_DNS_ZONE", Value: "example.test"}, {Name: "FUGUE_EDGE_GROUP_ID", Value: "group-a"}, {Name: "FUGUE_DNS_EXTRA_ZONES", Value: "static.test"},
 	}}}}}}}
 	hosted := []model.HostedZone{{ZoneName: "new.test", Status: model.HostedZoneStatusPendingDelegation}, {ZoneName: "degraded.test", Status: model.HostedZoneStatusDegraded}, {ZoneName: "deleted.test", Status: model.HostedZoneStatusDeleted}, {ZoneName: "suspended.test", Status: model.HostedZoneStatusSuspended}}
-	zones, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted)
-	mustNoErr(t, err)
+	zones := testkit.Must(dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted))(t)
 	want := []string{"degraded.test", "example.test", "new.test", "static.test"}
 	testkit.Requiref(t, reflect.DeepEqual(zones["group-a"], want), "wrong desired zones: %v", zones)
 	nodes := []model.DNSNode{
@@ -86,15 +85,9 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 	mustNoErr(t, projectDNSConsumerDeclarations(&result, nodes, zones, 60, now))
 	testkit.Requiref(t, !(len(result.Intent.DNSConsumers) != 1 || !reflect.DeepEqual(result.Intent.DNSConsumers[0].Zones, want) || result.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8"), "history altered desired topology: %+v", result.Intent.DNSConsumers)
 	duplicate := workload.DeepCopy()
-	if _, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload, *duplicate}, hosted); err == nil {
-		t.Fatal("ambiguous group accepted")
-	}
+	testkit.WantErr(t, testkit.Err(dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload, *duplicate}, hosted)), "ambiguous group accepted")
 	duplicate.DeletionTimestamp = &metav1.Time{Time: now}
-	if _, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload, *duplicate}, hosted); err != nil {
-		t.Fatal("removed workload blocks capture", err)
-	}
+	testkit.NoErr(t, testkit.Err(dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload, *duplicate}, hosted)), "removed workload blocks capture")
 	workload.Spec.Template.Spec.Containers[0].Env[0].ValueFrom = &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{Key: "zone"}}
-	if _, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted); err == nil {
-		t.Fatal("unresolved external declaration accepted")
-	}
+	testkit.WantErr(t, testkit.Err(dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted)), "unresolved external declaration accepted")
 }

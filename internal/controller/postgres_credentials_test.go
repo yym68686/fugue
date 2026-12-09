@@ -173,15 +173,12 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 	ctx := context.Background()
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "credential migration")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})))
 	svc := &Service{Store: s}
 	apps := []model.App{}
 	for _, name := range []string{"first", "second"} {
 		project := mustCreateProject(t, s, tenant.ID, name, "")
-		app, err := s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/missing:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: name, ServiceName: "cluster-" + name, StorageSize: "1Gi"}})
-		mustNoErr(t, err)
+		app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/missing:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: name, ServiceName: "cluster-" + name, StorageSize: "1Gi"}}))(t)
 		apps = append(apps, app)
 		for _, obj := range runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
 			if cloudNativePGObject(obj) {
@@ -218,8 +215,7 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 	for round := 0; round < 3; round++ {
 		for i, app := range apps {
 			beforeServices := cloneControllerBackingServices(app.BackingServices)
-			next, err := svc.reconcileManagedPostgresCredentials(ctx, c, namespace, app)
-			mustNoErr(t, err)
+			next := testkit.Must(svc.reconcileManagedPostgresCredentials(ctx, c, namespace, app))(t)
 			testkit.Require(t, reflect.DeepEqual(beforeServices, app.BackingServices), "credential assignment changed the caller's already-applied operation snapshot")
 			apps[i] = next
 		}

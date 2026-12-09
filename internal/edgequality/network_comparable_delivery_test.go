@@ -16,9 +16,7 @@ func TestComparableDeliveryUsesCompletedTransfersWithoutInventingRetransmissions
 	}
 	historical, err := Capture(snapshot)
 	testkit.Require(t, !(err != nil || historical.Result.Hypothesis != "hold"), "historical V5 semantics changed", historical.Result, err)
-	if _, err := Replay(historical); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Replay(historical)))
 	snapshot.Policy.Version = ComparableDeliveryPolicyVersion
 	result := evaluateTest(t, snapshot)
 	testkit.Require(t, !(result.Hypothesis != "switch" || result.ProposedEdgeID != "edge-b" || result.SustainedBuckets != snapshot.Policy.RequiredBuckets), "missing optional packet counters vetoed measured successful transfers", result)

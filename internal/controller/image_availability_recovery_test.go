@@ -24,9 +24,7 @@ func TestVerifiedReplicaRestoresLostImageWithoutResurrectingRetirement(t *testin
 	testkit.Require(t, !(err != nil || got.LifecycleState != model.ImageLifecycleAvailable), "fresh verification did not restore available image", got.LifecycleState, err)
 	for _, state := range []string{model.ImageLifecycleDeleting, model.ImageLifecycleDeleted} {
 		got.LifecycleState = state
-		if _, err = st.UpsertImage(got); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.UpsertImage(got)))
 		svc.restoreLostDistributedImageFromLocations(im, []model.ImageLocation{{TenantID: im.TenantID, Digest: im.CanonicalDigest, Status: model.ImageLocationStatusPresent, LastSeenAt: &now}})
 		current, err := st.GetImage(im.ID, "", true)
 		testkit.Require(t, !(err != nil || current.LifecycleState != state), "stale lost snapshot resurrected retirement", current.LifecycleState, err)

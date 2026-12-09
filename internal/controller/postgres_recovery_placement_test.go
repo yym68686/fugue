@@ -44,9 +44,7 @@ func TestRecoverySelectsReadyStorageNodeWithinRuntime(t *testing.T) {
 	got, err := recoveryStorageTargetNode(context.Background(), client, rt, "network-storage", "")
 	testkit.Requiref(t, !(err != nil || got != "eligible"), "selection=%q error=%v", got, err)
 	for _, requested := range []string{"csi-only", "foreign", "unready"} {
-		if _, err := recoveryStorageTargetNode(context.Background(), client, rt, "network-storage", requested); err == nil {
-			t.Fatalf("accepted unsupported requested node %s", requested)
-		}
+		testkit.WantErrf(t, testkit.Err(recoveryStorageTargetNode(context.Background(), client, rt, "network-storage", requested)), "accepted unsupported requested node %s", requested)
 	}
 }
 
@@ -72,9 +70,7 @@ func TestRecoveryReschedulesOnlyUnstartedJoinAndPreservesPVC(t *testing.T) {
 					}
 					json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"metadata": map[string]any{"name": "db-2-join-pod", "ownerReferences": []any{map[string]any{"apiVersion": "batch/v1", "kind": "Job", "name": "db-2-join", "uid": "job-id", "controller": true}}}, "spec": map[string]any{"nodeName": node, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]string{"claimName": claim}}}}, "status": status}}})
 				case strings.Contains(r.URL.Path, "/persistentvolumeclaims/"):
-					if r.Method != http.MethodGet {
-						t.Fatal("recovery deleted a data claim")
-					}
+					testkit.Require(t, r.Method == http.MethodGet, "recovery deleted a data claim")
 					json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"labels": map[string]string{"cnpg.io/cluster": "db", "cnpg.io/pvcRole": "PG_DATA"}}, "spec": map[string]string{"storageClassName": "network-storage", "volumeName": "retained-pv"}})
 				case strings.HasSuffix(r.URL.Path, "/jobs/db-2-join") && r.Method == http.MethodGet:
 					owner := "cluster-id"
@@ -87,9 +83,7 @@ func TestRecoveryReschedulesOnlyUnstartedJoinAndPreservesPVC(t *testing.T) {
 						Preconditions map[string]string `json:"preconditions"`
 					}
 					json.NewDecoder(r.Body).Decode(&body)
-					if body.Preconditions["uid"] != "job-id" || body.Preconditions["resourceVersion"] != "42" {
-						t.Errorf("missing identity preconditions: %+v", body)
-					}
+					testkit.Checkf(t, !(body.Preconditions["uid"] != "job-id" || body.Preconditions["resourceVersion"] != "42"), "missing identity preconditions: %+v", body)
 					deleted = true
 					json.NewEncoder(w).Encode(map[string]any{})
 				default:
@@ -180,9 +174,7 @@ func TestRecoveryRetainsOnlyAbandonedInitializingReplicaClaims(t *testing.T) {
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
 					m := body["metadata"].(map[string]any)
-					if m["uid"] != "claim-id" || m["resourceVersion"] != "42" || len(m["ownerReferences"].([]any)) != 0 {
-						t.Errorf("unsafe retention patch: %v", body)
-					}
+					testkit.Checkf(t, !(m["uid"] != "claim-id" || m["resourceVersion"] != "42" || len(m["ownerReferences"].([]any)) != 0), "unsafe retention patch: %v", body)
 					if _, ok := body["spec"]; ok {
 						t.Fatal("retention must not change the bound volume")
 					}

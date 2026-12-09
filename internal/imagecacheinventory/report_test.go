@@ -24,8 +24,7 @@ func TestReportBindsIdentityAndDiscardUncountableGraphEvidence(t *testing.T) {
 	var report Report
 	testkit.NoErr(t, json.Unmarshal([]byte(payload), &report))
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("UTC+1", 3600))
-	node, manifests, err := report.Prepare(model.NodeUpdater{ID: "auth", MachineID: "machine", ClusterNodeName: "worker", RuntimeID: "runtime"}, now)
-	testkit.NoErr(t, err)
+	node, manifests := testkit.Must2(report.Prepare(model.NodeUpdater{ID: "auth", MachineID: "machine", ClusterNodeName: "worker", RuntimeID: "runtime"}, now))(t)
 	testkit.Requiref(t, !(node.ReportedByNodeUpdaterID != "auth" || node.NodeID != "machine" || node.ClusterNodeName != "worker" ||
 		node.RuntimeID != "runtime" || node.ManifestCount != 2 || node.SnapshotComplete || node.ObservedAt != now.UTC()), "unexpected node snapshot: %+v", node)
 	testkit.Requiref(t, len(manifests) == 1, "expected one manifest, got %+v", manifests)

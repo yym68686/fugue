@@ -21,16 +21,11 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 			var replace func() error
 			{
 				dsn := disposablePhysicalDNSDatabase(t)
-				db, err := openPostgresDatabase(dsn)
-				mustNoErr(t, err)
+				db := testkit.Must(openPostgresDatabase(dsn))(t)
 				t.Cleanup(func() { db.Close() })
 				s = &Store{databaseURL: dsn, db: db, dbReady: true}
-				if _, err := pgInsertPlatformArtifact(ctx, db, a); err != nil {
-					t.Fatal(err)
-				}
-				if _, err := pgInsertPlatformArtifactRelease(ctx, db, r); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifact(ctx, db, a)))
+				testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(ctx, db, r)))
 				put = func(m model.PlatformReleaseMessage) error {
 					_, e := pgInsertPlatformReleaseMessage(ctx, db, m)
 					return e
@@ -77,15 +72,11 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 				}
 			}
 			duplicate := original
-			if _, err := s.db.ExecContext(ctx, `UPDATE fugue_platform_release_messages SET scope_json=scope_json || '{"future-scope":"other"}'::jsonb WHERE id=$1`, original.ID); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_platform_release_messages SET scope_json=scope_json || '{"future-scope":"other"}'::jsonb WHERE id=$1`, original.ID)))
 			if m, err := s.CurrentFullRollbackMessage(ctx, r); m != nil || !errors.Is(err, ErrConflict) {
 				t.Fatalf("unknown scope field lost: %v %v", m, err)
 			}
-			if _, err := s.db.ExecContext(ctx, `UPDATE fugue_platform_release_messages SET scope_json=scope_json - 'future-scope' WHERE id=$1`, original.ID); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_platform_release_messages SET scope_json=scope_json - 'future-scope' WHERE id=$1`, original.ID)))
 
 			duplicate.ID = "duplicate"
 			write(duplicate)

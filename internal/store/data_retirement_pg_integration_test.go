@@ -68,15 +68,9 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
 	mustNoErr(t, err)
 	m := model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: "abcd", Size: 1, AssetName: "data", RelativePath: "sample"}}}
-	if _, err = s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: m}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Manifest: m}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err = s.CreateDataGrant(model.DataGrant{WorkspaceID: w.ID, Mode: "read-only"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: m})))
+	testkit.NoErr(t, testkit.Err(s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Manifest: m})))
+	testkit.NoErr(t, testkit.Err2(s.CreateDataGrant(model.DataGrant{WorkspaceID: w.ID, Mode: "read-only"})))
 	tr, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "prewarm", Status: "completed", Cache: &model.DataPrewarmCache{State: "ready"}})
 	mustNoErr(t, err)
 	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{TenantID: tenant.ID, Name: "dataset-policy", Target: model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: w.ID}, Enabled: false})
@@ -87,9 +81,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	if _, err = s.SetBackupPolicyEnabled(policy.ID, tenant.ID, false, true, ""); !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("Postgres policy enable bypassed the freeze", err)
 	}
-	if _, err = s.SetBackupPolicyEnabled(policy.ID, tenant.ID, false, false, "operator kill switch"); err != nil {
-		t.Fatal("freeze blocked policy disable", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SetBackupPolicyEnabled(policy.ID, tenant.ID, false, false, "operator kill switch")), "freeze blocked policy disable")
 	if _, err = s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "two"}); !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("snapshot freeze missing", err)
 	}
@@ -104,9 +96,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	tr, err = s.GetDataTransfer(tr.ID)
 	mustNoErr(t, err)
 	tr.Cache.State = "removed"
-	if _, err = s.UpdateDataTransfer(tr); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateDataTransfer(tr)))
 	j, err = releaseWorkspaceRetirementForTest(t, s, j)
 	mustNoErr(t, err)
 	refs, err := s.ListDataGCReferences(context.Background())

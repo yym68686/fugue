@@ -102,8 +102,7 @@ func TestStaticEdgeAuthoritativeRealUDPAndTCP(t *testing.T) {
 		q := new(dns.Msg)
 		q.SetQuestion("example.test.", dns.TypeA)
 		q.RecursionDesired = false
-		a, err := exchangeStaticEdgeDNS(context.Background(), address, network, q, time.Second)
-		mustNoErr(t, err)
+		a := testkit.Must(exchangeStaticEdgeDNS(context.Background(), address, network, q, time.Second))(t)
 		testkit.NoErr(t, verifyStaticEdgeDNSAnswer(q, a, "192.0.2.20"))
 	}
 }

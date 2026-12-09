@@ -16,8 +16,7 @@ import (
 
 func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
@@ -36,8 +35,7 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	mock.ExpectExec("(?s)UPDATE fugue_operations.*").WithArgs(args...).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("(?s)UPDATE fugue_apps.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	op, err := s.FailOperation("op-demo", "  capacity exhausted  ")
-	mustNoErr(t, err)
+	op := testkit.Must(s.FailOperation("op-demo", "  capacity exhausted  "))(t)
 	testkit.Requiref(t, !(op.Status != model.OperationStatusFailed || op.ResultMessage != "capacity exhausted" || op.ErrorMessage != "capacity exhausted" || op.CompletedAt == nil), "unexpected terminal operation: %+v", op)
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
@@ -45,8 +43,7 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 9, 0, 0, 0, time.UTC)
@@ -66,8 +63,7 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").
 		WithArgs(op.ID).
 		WillReturnRows(sqlmock.NewRows(strings.Split(releaseAttemptSelectColumns, ", ")).AddRow(attemptValues...))
@@ -76,10 +72,7 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	for _, scope := range []struct {
 		value string
 		limit int
-	}{
-		{value: op.ID, limit: operationEvidenceRetentionLimitPerOperation},
-		{value: op.AppID, limit: operationEvidenceRetentionLimitPerApp},
-	} {
+	}{{value: op.ID, limit: operationEvidenceRetentionLimitPerOperation}, {value: op.AppID, limit: operationEvidenceRetentionLimitPerApp}} {
 		// Migration ledgers have a 90-day retention boundary and must be
 		// pruned independently from ordinary 30-day operation evidence, even
 		// when both writes happen inside this atomic release-failure path.
@@ -110,15 +103,10 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
-	s := &Store{
-		databaseURL: "postgres://example",
-		db:          db,
-		dbReady:     true,
-	}
+	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	const (
 		appID       = "app_123"
@@ -136,8 +124,7 @@ func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 	serviceSpecJSON := `{"postgres":{"database":"demo","user":"demo","password":"secret","service_name":"demo-postgres","runtime_id":"runtime_managed_shared","storage_size":"1Gi","instances":1}}`
 
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
@@ -228,8 +215,7 @@ ORDER BY b.created_at ASC, s.created_at ASC
 			now,
 		))
 
-	app, err := s.pgGetAppTx(context.Background(), tx, appID, true)
-	mustNoErr(t, err)
+	app := testkit.Must(s.pgGetAppTx(context.Background(), tx, appID, true))(t)
 
 	if app.Spec.Postgres != nil {
 		t.Fatalf("expected tx-loaded app spec postgres to remain externalized, got %+v", app.Spec.Postgres)
@@ -254,15 +240,10 @@ ORDER BY b.created_at ASC, s.created_at ASC
 func TestPGSyncManagedAppRuntimeStatusUsesNarrowUpdates(t *testing.T) {
 	t.Parallel()
 
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 
-	s := &Store{
-		databaseURL: "postgres://example",
-		db:          db,
-		dbReady:     true,
-	}
+	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	const (
 		appID       = "app_123"
@@ -409,18 +390,11 @@ WHERE id = $1
 
 	mock.ExpectCommit()
 
-	err = s.pgSyncManagedAppRuntimeStatus(
+	testkit.NoErr(t, s.pgSyncManagedAppRuntimeStatus(
 		appID,
 		&releaseStartedAt,
 		&releaseReadyAt,
-		[]ManagedBackingServiceRuntimeStatus{
-			{
-				ServiceID:               serviceID,
-				CurrentRuntimeStartedAt: &serviceStartedAt,
-				CurrentRuntimeReadyAt:   &serviceReadyAt,
-			},
-		},
-	)
-	mustNoErr(t, err)
+		[]ManagedBackingServiceRuntimeStatus{{ServiceID: serviceID, CurrentRuntimeStartedAt: &serviceStartedAt, CurrentRuntimeReadyAt: &serviceReadyAt}},
+	))
 	mustNoErr(t, mock.ExpectationsWereMet())
 }

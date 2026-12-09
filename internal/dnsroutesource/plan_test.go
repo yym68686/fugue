@@ -29,13 +29,11 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 			now := time.Now().UTC()
 			snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 			original, _ := json.Marshal(snapshot)
-			plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-			testkit.NoErr(t, err)
+			plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now))(t)
 			after, _ := json.Marshal(snapshot)
 			testkit.Require(t, string(original) == string(after), "projection mutated signed source")
 			chosen := plans.Choose(func(string) bool { return true })
-			plan, err := plans.Replay(chosen)
-			testkit.NoErr(t, err)
+			plan := testkit.Must(plans.Replay(chosen))(t)
 			testkit.Require(t, !(len(plan.Records) == 0 || len(plan.Probes) == 0), "lost requirements")
 			var hosts []string
 			for _, record := range plan.Records {
@@ -74,21 +72,16 @@ func TestSourcePlansPreserveDNSOwnershipAndFollowAuthorizedReleases(t *testing.T
 				scope.Lanes[0].ActiveReleaseID = pub.Release.ID
 			}
 			next.SelectionDigest, _ = dnsroutesource.SelectionDigest(next)
-			newer, err := dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now)
-			testkit.NoErr(t, err)
+			newer := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now))(t)
 			testkit.Require(t, !(!dnsroutesource.Monotonic(snapshot, next) || dnsroutesource.Monotonic(next, snapshot)), "fence monotonicity violated")
 			testkit.Require(t, !reflect.DeepEqual(plans.Bindings, newer.Bindings), "new release not bound")
 			forged := clone(next)
 			forged.Scopes[0].Publications[0].ProducerPolicy.Provenance.Signature = "forged"
 			forged.SelectionDigest, _ = dnsroutesource.SelectionDigest(forged)
-			if _, err := dnsroutesource.Build(compiled.DNSArtifact, forged, celldns.Keys(), now); err == nil {
-				t.Fatal("forged policy accepted")
-			}
+			testkit.WantErr(t, testkit.Err(dnsroutesource.Build(compiled.DNSArtifact, forged, celldns.Keys(), now)), "forged policy accepted")
 			changed := *chosen
 			changed.Selections = map[string]string{"foreign": "foreign"}
-			if _, err := plans.Replay(&changed); err == nil {
-				t.Fatal("unapproved target selected")
-			}
+			testkit.WantErr(t, testkit.Err(plans.Replay(&changed)), "unapproved target selected")
 			for _, r := range plan.Records {
 				testkit.Require(t, platformconfig.DNSReadinessQuorum(r, func(platformconfig.DNSReadinessTarget) bool { return true }), "physical quorum not preserved")
 			}
@@ -114,8 +107,7 @@ func TestSourceLKGRequiresVerifiedUnexpiredFullAndCoherentTarget(t *testing.T) {
 	old.Release.Status = model.PlatformArtifactReleaseStatusSuperseded
 	old.Release.VerificationState = model.PlatformArtifactVerificationStateVerified
 	old.Release.VerifiedLKGGeneration = a.Generation
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash, ArtifactProvenance: a.Provenance, VerifiedByReleaseID: old.Release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}, celldns.Keys())
-	testkit.NoErr(t, err)
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey, SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash, ArtifactProvenance: a.Provenance, VerifiedByReleaseID: old.Release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Minute), CreatedAt: now, UpdatedAt: now}, celldns.Keys()))(t)
 	old.LKG = &lkg
 	next := scope.Publications[0]
 	next.Release.ID += "-next"
@@ -125,33 +117,23 @@ func TestSourceLKGRequiresVerifiedUnexpiredFullAndCoherentTarget(t *testing.T) {
 	scope.Lanes[0].FencingToken = next.Release.FencingToken
 	scope.Lanes[0].Version++
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
-	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	testkit.NoErr(t, err)
+	plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now))(t)
 	chosen := plans.Choose(func(id string) bool {
 		p := plans.Probes[id]
 		return plans.Bindings[p.CellPublicationDigest].ReleaseID != next.Release.ID
 	})
-	plan, err := plans.Replay(chosen)
-	testkit.NoErr(t, err)
+	plan := testkit.Must(plans.Replay(chosen))(t)
 	for _, p := range plan.Probes {
 		testkit.Require(t, !(p.EdgeID == "edge-a" && plans.Bindings[p.CellPublicationDigest].ReleaseID != old.Release.ID), "verified LKG not retained while candidate applies")
 	}
-	if _, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now.Add(2*time.Minute)); err == nil {
-		t.Fatal("expired LKG revived")
-	}
+	testkit.WantErr(t, testkit.Err(dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now.Add(2*time.Minute))), "expired LKG revived")
 	var compiler dnsroutesource.Compiler
-	if _, err := compiler.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := compiler.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now.Add(2*time.Minute)); err == nil {
-		t.Fatal("warm pure projection bypassed LKG expiry")
-	}
+	testkit.NoErr(t, testkit.Err(compiler.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)))
+	testkit.WantErr(t, testkit.Err(compiler.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now.Add(2*time.Minute))), "warm pure projection bypassed LKG expiry")
 	bad := clone(snapshot)
 	bad.Scopes[0].Publications[1].Release.VerificationState = model.PlatformArtifactVerificationStateFailed
 	bad.SelectionDigest, _ = dnsroutesource.SelectionDigest(bad)
-	if _, err := dnsroutesource.Build(compiled.DNSArtifact, bad, celldns.Keys(), now); err == nil {
-		t.Fatal("failed candidate used as fallback")
-	}
+	testkit.WantErr(t, testkit.Err(dnsroutesource.Build(compiled.DNSArtifact, bad, celldns.Keys(), now)), "failed candidate used as fallback")
 }
 
 func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
@@ -159,8 +141,7 @@ func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
 	compiled := celldns.Compile(t, req)
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
-	before, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	testkit.NoErr(t, err)
+	before := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now))(t)
 	next := clone(snapshot)
 	pub := &next.Scopes[0].Publications[0]
 	var routes []platformconfig.CompiledRoute
@@ -185,8 +166,7 @@ func TestApplicationGenerationChangeUsesNewAuthorizedRouteDigest(t *testing.T) {
 	next.Scopes[0].Lanes[0].FencingToken = pub.Release.FencingToken
 	next.Scopes[0].Lanes[0].ActiveReleaseID = pub.Release.ID
 	next.SelectionDigest, _ = dnsroutesource.SelectionDigest(next)
-	after, err := dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now)
-	testkit.NoErr(t, err)
+	after := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, next, celldns.Keys(), now))(t)
 	changed := false
 	for _, p := range before.Probes {
 		if p.EdgeID != "edge-a" {

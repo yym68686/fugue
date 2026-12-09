@@ -16,8 +16,7 @@ import (
 
 func adoptionTestBackend(t *testing.T, s *Store) model.BackupBackend {
 	t.Helper()
-	backend, err := s.CreateBackupBackend(model.BackupBackend{Name: model.NewID("test"), Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture-bucket", Endpoint: "https://example.invalid", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
-	mustNoErr(t, err)
+	backend := testkit.Must(s.CreateBackupBackend(model.BackupBackend{Name: model.NewID("test"), Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture-bucket", Endpoint: "https://example.invalid", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}}))(t)
 	return backend
 }
 

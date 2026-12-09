@@ -27,12 +27,11 @@ func candidateCanaryFixture(t *testing.T) (CandidateAuthority, CurrentAuthority,
 
 func candidateWorkerCohortFixture(t *testing.T, candidate CandidateAuthority) CandidateWorkerCohort {
 	t.Helper()
-	cohort, err := (CandidateWorkerCohort{
+	cohort := testkit.Must((CandidateWorkerCohort{
 		GroupID: candidate.GroupID, WorkerSlot: candidate.WorkerSlot, BundleGeneration: candidate.BundleGeneration,
 		WorkerSourceSHA: candidate.WorkerSourceSHA, WorkerImageDigest: candidate.WorkerImageDigest,
 		Instances: []CandidateWorkerInstance{{NodeName: "edge-node-a", PodUID: "pod-uid-candidate-a"}},
-	}).Seal()
-	mustNoErr(t, err)
+	}).Seal())(t)
 	return cohort
 }
 
@@ -63,12 +62,10 @@ func TestCandidateCanaryRequiresThreeCandidateBoundRouteSuccesses(t *testing.T) 
 	candidate, current, now := candidateCanaryFixture(t)
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey))(t)
 	testkit.Requiref(t, !(result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || result.CandidateRecordDigest != candidate.RecordDigest || result.WorkerSlot != AuthoritySlotB), "candidate canary result is not exact: %+v", result)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
-	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
-	mustNoErr(t, err)
+	publicKey := testkit.Must(CandidateCanaryPublicKey(candidateCanaryTestKey))(t)
 	mustNoErr(t, result.VerifySignature(publicKey))
 	tampered := result
 	tampered.RouteState = HealthDegraded
@@ -83,9 +80,7 @@ func TestCandidateCanaryAcceptsAnExactAttestedPreviousControlAndRejectsReplay(t 
 	for index := range previousSamples {
 		previousSamples[index].ObservedReleaseDigest = otherDigest
 	}
-	if _, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), previousSamples, now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err != nil {
-		t.Fatalf("exact previous attestation rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), previousSamples, now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "exact previous attestation rejected")
 	for _, mutate := range []func(*CandidateRouteSample){
 		func(sample *CandidateRouteSample) { sample.ObservedRecordDigest = candidate.RecordDigest },
 		func(sample *CandidateRouteSample) { sample.ObservedWorkerSlot = candidate.WorkerSlot },
@@ -93,9 +88,7 @@ func TestCandidateCanaryAcceptsAnExactAttestedPreviousControlAndRejectsReplay(t 
 	} {
 		drifted := append([]CandidateRouteSample(nil), previousSamples...)
 		mutate(&drifted[0])
-		if _, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), drifted, now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err == nil {
-			t.Fatal("replayed previous attestation was accepted")
-		}
+		testkit.WantErr(t, testkit.Err(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), drifted, now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "replayed previous attestation was accepted")
 	}
 }
 
@@ -103,8 +96,7 @@ func TestCandidateCanaryAttributesMissingRouteToCandidateWhenPreviousIsHealthy(t
 	candidate, current, now := candidateCanaryFixture(t)
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey))(t)
 	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthHealthy), "missing candidate route was misattributed: %+v", result)
 }
 
@@ -112,8 +104,7 @@ func TestCandidateCanaryAttributesSharedOriginFailureToDependency(t *testing.T) 
 	candidate, current, now := candidateCanaryFixture(t)
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, false, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey))(t)
 	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded), "shared route failure was misattributed: %+v", result)
 }
 
@@ -122,8 +113,7 @@ func TestCandidateCanaryAllowsSignedRecoveryFromDegradedPreviousRoute(t *testing
 	candidate.AllowDegradedPrevious = true
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey))(t)
 	testkit.Requiref(t, !(result.RouteState != HealthHealthy || result.DependencyState != HealthHealthy || !result.AllowDegradedPrevious || !result.DegradedPreviousRecovery), "authorized degraded previous recovery was not explicit: %+v", result)
 }
 
@@ -131,8 +121,7 @@ func TestCandidateCanaryDoesNotRecoverDegradedPreviousWithoutAuthorization(t *te
 	candidate, current, now := candidateCanaryFixture(t)
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	result, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, false, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey))(t)
 	testkit.Requiref(t, !(result.RouteState != HealthDegraded || result.DependencyState != HealthDegraded || result.AllowDegradedPrevious || result.DegradedPreviousRecovery), "unauthorized degraded previous route was accepted: %+v", result)
 }
 
@@ -157,14 +146,10 @@ func TestCandidateCanaryCannotEvaluateCurrentSlotOrUnloadedCandidate(t *testing.
 	previous := candidate
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
 	candidate.WorkerSlot = current.CurrentWorkerSlot
-	if _, err := EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err == nil {
-		t.Fatal("current slot was accepted as a candidate")
-	}
+	testkit.WantErr(t, testkit.Err(EvaluateCandidateCanary(candidate, current, candidateWorkerCohortFixture(t, candidate), routeSamples(candidate, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "current slot was accepted as a candidate")
 	legacy, current, now := candidateCanaryFixture(t)
 	legacy.AuthoritySequence, legacy.CandidateSequence = 0, 0
 	previous = legacy
 	previous.RecordDigest, previous.WorkerSlot = current.CurrentRecordDigest, current.CurrentWorkerSlot
-	if _, err := EvaluateCandidateCanary(legacy, current, candidateWorkerCohortFixture(t, legacy), routeSamples(legacy, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey); err == nil {
-		t.Fatal("legacy candidate without promotion witness was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(EvaluateCandidateCanary(legacy, current, candidateWorkerCohortFixture(t, legacy), routeSamples(legacy, now, true, true), routeSamples(previous, now, true, false), now, 30*time.Second, "candidate-canary-v1", candidateCanaryTestKey)), "legacy candidate without promotion witness was accepted")
 }

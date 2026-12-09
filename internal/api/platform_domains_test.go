@@ -12,14 +12,10 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 	t.Parallel()
 
 	_, server, apiKey, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	tenantRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", apiKey, map[string]any{
-		"app_id": app.ID,
-	})
+	tenantRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", apiKey, map[string]any{"app_id": app.ID})
 	mustStatus(t, tenantRecorder, http.StatusForbidden)
 
-	rootRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/fugue.pro", platformAdminKey, map[string]any{
-		"app_id": app.ID,
-	})
+	rootRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/fugue.pro", platformAdminKey, map[string]any{"app_id": app.ID})
 	mustStatus(t, rootRecorder, http.StatusOK)
 	var rootResponse struct {
 		Binding model.PlatformDomainBinding `json:"binding"`
@@ -30,11 +26,7 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		rootResponse.Binding.RoutePolicy != model.EdgeRoutePolicyEnabled ||
 		rootResponse.Binding.TLSStatus != model.AppDomainTLSStatusReady), "unexpected root binding: %+v", rootResponse.Binding)
 
-	subdomainRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", platformAdminKey, map[string]any{
-		"app_id":        app.ID,
-		"route_policy":  model.EdgeRoutePolicyCanary,
-		"edge_group_id": "edge-group-country-us",
-	})
+	subdomainRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", platformAdminKey, map[string]any{"app_id": app.ID, "route_policy": model.EdgeRoutePolicyCanary, "edge_group_id": "edge-group-country-us"})
 	mustStatus(t, subdomainRecorder, http.StatusOK)
 	var subdomainResponse struct {
 		Binding model.PlatformDomainBinding `json:"binding"`
@@ -56,8 +48,6 @@ func TestPlatformDomainBindingAPIRejectsReservedSubzones(t *testing.T) {
 	t.Parallel()
 
 	_, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/d-test.dns.fugue.pro", platformAdminKey, map[string]any{
-		"app_id": app.ID,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/d-test.dns.fugue.pro", platformAdminKey, map[string]any{"app_id": app.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)
 }

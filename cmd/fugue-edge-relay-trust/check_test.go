@@ -16,21 +16,18 @@ func TestCheckPackagesRejectsMismatches(t *testing.T) {
 	testkit.NoErr(t, createTrust(pilot(), out, now, 3*time.Hour))
 	get := func(path ...string) string {
 		t.Helper()
-		raw, err := os.ReadFile(filepath.Join(append([]string{out}, path...)...))
-		testkit.NoErr(t, err)
+		raw := testkit.Must(os.ReadFile(filepath.Join(append([]string{out}, path...)...)))(t)
 		return string(raw)
 	}
 	var receipt trustReceipt
 	testkit.NoErr(t, json.Unmarshal([]byte(get("trust-receipt.json")), &receipt))
 	in := checkInput{CA: get("issuer", "ca.pem"), Root: receipt.Root, PolicyVerify: receipt.PolicyVerify}
 	for _, l := range receipt.Leaves {
-		in.Packages = append(in.Packages, leafPackage{peerIdentity: l.peerIdentity, Leaf: l.Leaf,
-			Cert: get(l.Directory, "leaf.pem"), Key: get(l.Directory, "key.pem")})
+		in.Packages = append(in.Packages, leafPackage{peerIdentity: l.peerIdentity, Leaf: l.Leaf, Cert: get(l.Directory, "leaf.pem"), Key: get(l.Directory, "key.pem")})
 	}
 	check := func(i checkInput, clock time.Time) error {
 		t.Helper()
-		raw, err := json.Marshal(i)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(json.Marshal(i))(t)
 		return checkPackages(bytes.NewReader(raw), clock)
 	}
 	testkit.NoErr(t, check(in, now))

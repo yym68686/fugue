@@ -18,11 +18,10 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 	for _, status := range []string{model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
 			stateStore, app, _, _ := newSafeRolloutTestState(t)
-			release, err := stateStore.CreateAppRelease(model.AppRelease{
+			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{
 				TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
 				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app),
-			})
-			mustNoErr(t, err)
+			}))(t)
 			// Canonical alignment changes the stored target. The original revision
 			// still belongs to this release and can have old traffic or connections.
 			options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)}
@@ -58,9 +57,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 			count := len(deleted)
 			mu.Unlock()
 			testkit.Require(t, count == 0, "canonical alignment released an unretired revision to pruning", deleted)
-			if _, err := retireFixtureRelease(t.Context(), stateStore, release); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), stateStore, release)))
 			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()
@@ -73,8 +70,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusCreating, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
 			stateStore, app, _, _ := newSafeRolloutTestState(t)
-			release, err := stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: status, DeploymentName: "candidate-revision", ServiceName: "candidate-revision"})
-			mustNoErr(t, err)
+			release := testkit.Must(stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: status, DeploymentName: "candidate-revision", ServiceName: "candidate-revision"}))(t)
 			var mu sync.Mutex
 			var deleted []string
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,9 +98,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 			testkit.Require(t, count == 0, "unretired release was deleted before traffic withdrawal", deleted)
 			// Only the existing explicit retirement lifecycle releases these
 			// identities to ordinary pruning; a failed health check is insufficient.
-			if _, err = retireFixtureRelease(t.Context(), stateStore, release); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), stateStore, release)))
 			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()

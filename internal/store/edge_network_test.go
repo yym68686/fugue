@@ -34,9 +34,7 @@ func TestNetworkSamplesImmutableDeduplicatedBoundedAndScoped(t *testing.T) {
 	if samples, err := state.ListEdgeNetworkSamples(ctx, "other.example.test", now.Add(-time.Minute), 10); err != nil || len(samples) != 0 {
 		t.Fatal("cross-host evidence", samples, err)
 	}
-	if _, err := state.ListEdgeNetworkSamples(ctx, "", now, 10); err == nil {
-		t.Fatal("unbounded query allowed")
-	}
+	testkit.WantErr(t, testkit.Err(state.ListEdgeNetworkSamples(ctx, "", now, 10)), "unbounded query allowed")
 	mustNoErr(t, state.RecordEdgeNetworkSamples(ctx, nil, now.Add(time.Second)))
 	if samples, err := state.ListEdgeNetworkSamples(ctx, sample.Hostname, now.Add(-time.Minute), 10); err != nil || len(samples) != 0 {
 		t.Fatal("retention failed", samples, err)
@@ -58,8 +56,7 @@ func TestNetworkWitnessCollectionDoesNotBreakPreviousReaders(t *testing.T) {
 	if samples, err := state.ListEdgeNetworkRouteWitnesses(ctx, witness.Hostname, now.Add(-time.Minute), 10); err != nil || len(samples) != 1 || samples[0].Hostname != witness.Hostname {
 		t.Fatal("witness identity lost", samples, err)
 	}
-	database, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-	mustNoErr(t, err)
+	database, mock := testkit.Must2(sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual)))(t)
 	defer database.Close()
 	state = &Store{databaseURL: "postgres://example", db: database, dbReady: true}
 	raw, _ := json.Marshal(witness)

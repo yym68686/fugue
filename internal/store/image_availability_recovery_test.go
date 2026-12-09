@@ -2,6 +2,7 @@ package store
 
 import (
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	"regexp"
 	"strings"
 	"testing"
@@ -10,8 +11,7 @@ import (
 )
 
 func TestRestoreLostImageAvailabilityPostgresOnlyUpdatesMatchingLostIdentity(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://fixture", dbReady: true}
 	digest := "sha256:" + strings.Repeat("a", 64)

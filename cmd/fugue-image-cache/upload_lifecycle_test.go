@@ -74,9 +74,7 @@ func TestUploadGCDoesNotRaceHTTPRequestOrTraverseSymlink(t *testing.T) {
 	}()
 	<-started
 	// Writing a byte guarantees the handler entered io.Copy under its read lock.
-	if _, err := writer.Write([]byte("x")); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Write([]byte("x"))))
 	result, err := c.cleanupStaleBlobUploads(time.Now().Add(48 * time.Hour))
 	testkit.Requiref(t, !(err != nil || len(result.Deleted) != 0), "removed in-flight upload: %+v %v", result, err)
 	writer.Close()

@@ -16,9 +16,7 @@ import (
 func TestPassiveASNProjectionDistinguishesReadyEmptyAndStale(t *testing.T) {
 	got, ready, err := decodePassiveASNInputs(PassiveASNAPIWriter, []byte("[]"), []byte("[]"))
 	testkit.Requiref(t, !(err != nil || !ready || got.Owner != PassiveASNAPIWriter || got.Nodes == nil || got.Mappings == nil), "a signed empty input was not distinguished from unavailable: ready=%v err=%v", ready, err)
-	for _, absent := range []struct{ nodes, policies []byte }{
-		{nil, []byte("[]")}, {[]byte("[{}]"), nil},
-	} {
+	for _, absent := range []struct{ nodes, policies []byte }{{nil, []byte("[]")}, {[]byte("[{}]"), nil}} {
 		got, ready, err := decodePassiveASNInputs(PassiveASNObservationWriter, absent.nodes, absent.policies)
 		testkit.Requiref(t, !(err != nil || ready || got.Owner != PassiveASNObservationWriter || got.Nodes != nil || got.Mappings != nil), "an incomplete projection leaked partial inputs: ready=%v err=%v", ready, err)
 	}
@@ -50,9 +48,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query)))
 	}
 	role := fmt.Sprintf("fugue_passive_input_fixture_%d", os.Getpid())
 	exec("CREATE ROLE " + role + " NOLOGIN")
@@ -99,9 +95,7 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		`SELECT * FROM fugue_passive_asn.samples_v1('{}',now()-interval '30 minutes',now(),1)`,
 		`SELECT fugue_passive_asn.save_checkpoint_v1('{}')`,
 	} {
-		if _, err := db.ExecContext(ctx, denied); err == nil {
-			t.Fatalf("read-only role was granted an unexpected capability: %s", denied)
-		}
+		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, denied)), "read-only role was granted an unexpected capability: %s", denied)
 	}
 	exec(`
 		INSERT INTO public.fugue_platform_artifacts
@@ -144,14 +138,12 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	// five-minute bucket; the public observation's cutoff must stay exact.
 	observed := now.Truncate(5 * time.Minute).Add(-time.Nanosecond)
 	witnessCutoff := observed.Truncate(5 * time.Minute)
-	if _, err := admin.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `
 		UPDATE fugue_passive_asn.legacy_route_inventory
 		SET nodes=jsonb_build_array(jsonb_build_object('id','edge-fixture','edge_group_id','group-a','public_ipv4','192.0.2.1',
 			'healthy',true,'draining',false,'route_bundle_version','fixture','last_heartbeat_at',$1::timestamptz)) WHERE singleton
-	`, now); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := admin.ExecContext(ctx, `
+	`, now)))
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `
 		INSERT INTO public.fugue_edge_network_samples(edge_id,id,hostname,observed_at,sample_json)
 		SELECT edge,id,'',at,jsonb_build_object('edge_id',edge,'id',id,'observed_at',at,'source',source)
 		FROM (VALUES
@@ -161,19 +153,15 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 			('edge-fixture','other-source',$1::timestamptz-interval '1 second','active_probe'),
 			('edge-other','outside',$1::timestamptz-interval '1 second','public_front_tcp_info_v1')
 		) AS t(edge,id,at,source)
-	`, witnessCutoff); err != nil {
-		t.Fatal(err)
-	}
+	`, witnessCutoff)))
 	snapshot, windows, ready, err := worker.ReadPassiveASNComparisonInputs(ctx, now)
 	testkit.Require(t, !(err != nil || !ready || snapshot.Witness != nil || len(windows.Current)+len(windows.Prior) != 0), "an old checkpoint without a witness must allow only transport checks", ready, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	if _, err := admin.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES(fugue_passive_asn.checkpoint_key_v1(),
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `INSERT INTO public.fugue_meta(key,value) VALUES(fugue_passive_asn.checkpoint_key_v1(),
 		jsonb_build_object('observed_at',$1::text,'private_checkpoint_field','must-not-leak',
 			'classification_witness',jsonb_build_object('version',1,'observed_at',$1::text,'mapping',$3::text,'policy',$2::text,
 			'ris_digest',$2::text,'input',$2::text,'output',$2::text,'meaningful',true,'hidden','must-not-leak'))::text)
-		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, observed.Format(time.RFC3339Nano), digest, evidence.RISMapping); err != nil {
-		t.Fatal(err)
-	}
+		ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value`, observed.Format(time.RFC3339Nano), digest, evidence.RISMapping)))
 	var witnessJSON string
 	if err := db.QueryRowContext(ctx, `SELECT fugue_passive_asn.classification_witness_v1()::text`).Scan(&witnessJSON); err != nil ||
 		strings.Contains(witnessJSON, "must-not-leak") {
@@ -192,12 +180,9 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 		{"arbitrary older window", true, []string{"edge-fixture"}, observed.Format(time.RFC3339Nano), witnessCutoff.Add(-35 * time.Minute)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: tc.readOnly})
-			testkit.NoErr(t, err)
+			tx := testkit.Must(db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: tc.readOnly}))(t)
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, "SELECT sample FROM fugue_passive_asn.classification_samples_v1($1,$2,$3)", tc.ids, tc.reference, tc.cutoff); err == nil {
-				t.Fatal("shadow sample access escaped the approved snapshot")
-			}
+			testkit.WantErr(t, testkit.Err(tx.ExecContext(ctx, "SELECT sample FROM fugue_passive_asn.classification_samples_v1($1,$2,$3)", tc.ids, tc.reference, tc.cutoff)), "shadow sample access escaped the approved snapshot")
 		})
 	}
 	// Compare the incumbent's declared cutoff even if the worker's clock is
@@ -212,12 +197,10 @@ func TestPassiveASNInputsPostgresReadScopeAndFreshness(t *testing.T) {
 	snapshot, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
 	testkit.Requiref(t, !(err != nil || ready || snapshot.Owner != PassiveASNObservationWriter || len(windows.Current) != 0 || len(windows.Prior) != 0), "shadow kept reading outside API custody: owner=%q ready=%v err=%v", snapshot.Owner, ready, err)
 	exec(`UPDATE public.fugue_meta SET value='api' WHERE key='edge-passive-asn-writer/v1'`)
-	if _, err := admin.ExecContext(ctx, `
+	testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, `
 		UPDATE public.fugue_edge_network_samples SET sample_json=sample_json || jsonb_build_object('oversized',repeat('x',65536))
 		WHERE edge_id='edge-fixture' AND id='current'
-	`); err != nil {
-		t.Fatal(err)
-	}
+	`)))
 	_, windows, ready, err = worker.ReadPassiveASNComparisonInputs(ctx, now)
 	testkit.Require(t, !(err == nil || ready || len(windows.Current) != 0 || len(windows.Prior) != 0), "oversized sample must fail the comparison without returning partial evidence")
 	exec(`UPDATE public.fugue_edge_activation SET generation=4 WHERE singleton`)

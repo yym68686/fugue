@@ -18,13 +18,11 @@ func TestCompilerInputBlockProfilesPreserveExactStream(t *testing.T) {
 				s := sharedSplitter{minimum: minimum, boundaryBits: bits}
 				var restored []byte
 				for offset := 0; offset < len(raw); offset += inputChunkBytes {
-					if err := s.blocks(raw[offset:min(offset+inputChunkBytes, len(raw))], func(block []byte) error {
+					testkit.NoErr(t, s.blocks(raw[offset:min(offset+inputChunkBytes, len(raw))], func(block []byte) error {
 						testkit.Require(t, !(len(block) < 1 || len(block) > sharedBlockMax), "unbounded block")
 						restored = append(restored, block...)
 						return nil
-					}); err != nil {
-						t.Fatal(err)
-					}
+					}))
 				}
 				testkit.Require(t, bytes.Equal(raw, restored), "profile changed bytes")
 			})
@@ -38,8 +36,7 @@ func TestCompilerInputAnchoredBlocksPostgresOldReader(t *testing.T) {
 		settings.Blocks = compilerInputBlockPolicy{Version: 1, MinimumBytes: 256, BoundaryBits: 4}
 	})
 	snapshot := separatedFixture(t)
-	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	mustNoErr(t, err)
+	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	reader := &Store{db: s.db, databaseURL: s.databaseURL, dbReady: true}
 	assertSeparatedEquivalent(t, reader, snapshot, digest)

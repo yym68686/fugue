@@ -29,21 +29,19 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 		_, _ = w.Write([]byte("app.js"))
 	}))
 	defer server.Close()
-	parsedServerURL, err := url.Parse(server.URL)
-	mustNoErr(t, err)
+	parsedServerURL := testkit.Must(url.Parse(server.URL))(t)
 	targetURL := "http://asset.example.com:" + parsedServerURL.Port() + "/_next/static/chunks/app.js"
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err = runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--json",
 		"admin", "edge", "cache-check",
 		targetURL,
 		"--edge-ip", "127.0.0.1",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	var report edgeCacheCheckReport
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &report))
@@ -55,7 +53,5 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 	if got := strings.ToLower(strings.TrimSpace(report.Attempts[1].CacheStatus)); got != "hit" {
 		t.Fatalf("expected second attempt hit, got %+v", report.Attempts[1])
 	}
-	if count.Load() != 2 {
-		t.Fatalf("expected two upstream requests, got %d", count.Load())
-	}
+	testkit.Requiref(t, count.Load() == 2, "expected two upstream requests, got %d", count.Load())
 }

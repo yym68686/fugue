@@ -55,8 +55,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{
@@ -70,9 +69,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 	rotated.Store(true)
 	budget.Store(10)
 	c.collectCursorTarget(t.Context(), target, &budget)
-	if got := p.kubernetesLogLines.Load(); got != 3 {
-		t.Fatalf("rotation lost unread retained record: got %d lines; want before, retained, after", got)
-	}
+	testkit.Equal(t, p.kubernetesLogLines.Load(), 3, "rotation lost unread retained record: got")
 	var messages []string
 	for len(p.queue) > 0 {
 		var event Event
@@ -120,9 +117,7 @@ func TestRotationInventoryChangeCannotReturnMixedFiles(t *testing.T) {
 		reader.Close()
 	}
 	testkit.Require(t, !(err == nil || reader != nil), "mixed rotation inventory accepted")
-	if got := logReadErrorClass(err); got != "rotation_inventory_changed" {
-		t.Fatalf("inventory change lost its fixed classification: %q", got)
-	}
+	testkit.Equal(t, logReadErrorClass(err), "rotation_inventory_changed", "inventory change lost its fixed classification")
 }
 
 func TestRotationInventoryFailureClasses(t *testing.T) {
@@ -161,9 +156,7 @@ func TestRotationCompressionKeepsTransportErrorsDistinct(t *testing.T) {
 			}
 			t.Cleanup(func() { r.Close() })
 			_, err := r.Read(make([]byte, 1))
-			if !errors.Is(err, tc.cause) || logReadErrorClass(err) != tc.class {
-				t.Fatalf("classification=%q error=%v; want %q and cause %v", logReadErrorClass(err), err, tc.class, tc.cause)
-			}
+			testkit.Requiref(t, !(!errors.Is(err, tc.cause) || logReadErrorClass(err) != tc.class), "classification=%q error=%v; want %q and cause %v", logReadErrorClass(err), err, tc.class, tc.cause)
 		})
 	}
 }
@@ -176,12 +169,8 @@ func TestRotationFailureClassesPreserveUnderlyingError(t *testing.T) {
 	root := errors.New("private cause")
 	err := rotationFailuref("rotation_inventory_changed", "rotation inventory failed: %w", root)
 	testkit.Require(t, errors.Is(err, root), "fixed classification discarded the underlying error")
-	if got := logReadErrorClass(err); got != "rotation_inventory_changed" {
-		t.Fatalf("unexpected fixed classification %q", got)
-	}
-	if got := logReadErrorClass(fmt.Errorf("wrapped: %w", err)); got != "rotation_inventory_changed" {
-		t.Fatalf("wrapping lost fixed classification: %q", got)
-	}
+	testkit.Equal(t, logReadErrorClass(err), "rotation_inventory_changed", "unexpected fixed classification")
+	testkit.Equal(t, logReadErrorClass(fmt.Errorf("wrapped: %w", err)), "rotation_inventory_changed", "wrapping lost fixed classification")
 }
 
 type rotationCloseProbe struct {
@@ -244,8 +233,7 @@ func rotationFixture(t *testing.T, tail int64, retained, current string) (*kuber
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 64, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: tail, KubernetesLogMaxLinesPerCycle: 64, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{
@@ -372,16 +360,12 @@ func TestRotationDirectoryIgnoresForeignPathsAndRestarts(t *testing.T) {
 	got, err := parseRotationLogFiles(strings.NewReader(body), "0.log")
 	want := []rotationLogFile{{"0.log.20260101-010101", "0.log.20260101-010101"}, {"0.log", "0.log"}}
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), got, err)
-	if _, err = parseRotationLogFiles(strings.NewReader(strings.Repeat("x", 65537)), "0.log"); err == nil {
-		t.Fatal("unbounded directory accepted")
-	}
+	testkit.WantErr(t, testkit.Err(parseRotationLogFiles(strings.NewReader(strings.Repeat("x", 65537)), "0.log")), "unbounded directory accepted")
 	many := "<a href=\"0.log\">current</a>"
 	for i := 0; i < 17; i++ {
 		many += fmt.Sprintf("<a href=\"0.log.20260101-0101%02d\">old</a>", i)
 	}
-	if _, err = parseRotationLogFiles(strings.NewReader(many), "0.log"); err == nil {
-		t.Fatal("unbounded inventory accepted")
-	}
+	testkit.WantErr(t, testkit.Err(parseRotationLogFiles(strings.NewReader(many), "0.log")), "unbounded inventory accepted")
 }
 func TestRotationDirectoryUsesExactPodAndPreviousContainer(t *testing.T) {
 	_, target, _, _ := rotationFixture(t, 10, "", "")

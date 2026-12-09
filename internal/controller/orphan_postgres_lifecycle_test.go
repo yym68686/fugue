@@ -33,8 +33,7 @@ func orphanLifecycleFixture(t *testing.T) (*Service, runtime.ManagedAppObject) {
 		}},
 		Bindings: []model.ServiceBinding{{ID: "binding_retained", TenantID: "tenant_retained", AppID: "app_retained", ServiceID: "service_retained"}},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.UID, managed.Metadata.ResourceVersion, managed.Metadata.Generation = "managed-uid", "10", 2
 	managed.Metadata.Annotations = map[string]string{"unrelated.example/annotation": "preserved"}
 	managed.Status = managedAppDisabledOrphanStatus(managed, app, "orphaned managed app: app not found in store; disabled workload and retained storage for audit", nil)
@@ -89,9 +88,7 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 				case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/retained-postgres"):
 					return okJSONResponse(orphanClusterJSON(managed, "retained-postgres", "off")), nil
 				case req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/clusters"):
-					if req.URL.Query().Get("labelSelector") != "fugue.pro/owner-app-id=app_retained,fugue.pro/backing-service-id=service_retained" {
-						t.Fatalf("unexpected identity selector: %s", req.URL)
-					}
+					testkit.Requiref(t, req.URL.Query().Get("labelSelector") == "fugue.pro/owner-app-id=app_retained,fugue.pro/backing-service-id=service_retained", "unexpected identity selector: %s", req.URL)
 					return okJSONResponse(`{"items":[{"metadata":{"name":"retained-postgres"}}]}`), nil
 				case req.Method == http.MethodPatch && req.URL.Path == managedAppAPIPath(managed.Metadata.Namespace, managed.Metadata.Name):
 					mustNoErr(t, json.NewDecoder(req.Body).Decode(&changes))
@@ -101,9 +98,7 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 					return nil, nil
 				}
 			})}}
-			if _, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))))
 			testkit.Requiref(t, !(len(changes) < 4 || changes[0]["path"] != "/metadata/uid" || changes[0]["value"] != "managed-uid" || changes[1]["path"] != "/metadata/resourceVersion" || changes[1]["value"] != "10"), "missing identity/CAS fence: %+v", changes)
 			annotations := changes[2]["value"].(map[string]any)
 			testkit.Requiref(t, !(annotations[runtime.FugueAnnotationOrphanPostgresLifecycle] != runtime.OrphanPostgresLifecycleAutomatic || annotations["unrelated.example/annotation"] != "preserved"), "wrong annotations: %+v", annotations)
@@ -111,9 +106,7 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 			for _, op := range changes[3:] {
 				switch op["path"] {
 				case "/spec/backingServices/0/spec/postgres/suspended":
-					if op["value"] != true {
-						t.Fatal(op)
-					}
+					testkit.Require(t, op["value"] == true, op)
 				case "/spec/backingServices/0/spec/postgres/service_name":
 					seenName = op["value"] == "retained-postgres"
 				default:
@@ -134,9 +127,7 @@ func TestOrphanPostgresWaitsForGraceWithoutAnyRuntimeWrites(t *testing.T) {
 		t.Fatalf("grace period must not touch runtime: %s %s", req.Method, req.URL)
 		return nil, nil
 	})}}
-	if _, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))))
 }
 
 func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
@@ -169,9 +160,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 				} `json:"metadata"`
 			}
 			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
-			if patch.Metadata.UID != "cluster-uid-retained-postgres" || patch.Metadata.ResourceVersion != "20" {
-				t.Fatal("missing CNPG identity fence")
-			}
+			testkit.Require(t, !(patch.Metadata.UID != "cluster-uid-retained-postgres" || patch.Metadata.ResourceVersion != "20"), "missing CNPG identity fence")
 			hibernation = patch.Metadata.Annotations[runtime.CloudNativePGHibernationAnno]
 			return okJSONResponse(`{}`), nil
 		default:
@@ -179,8 +168,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 			return nil, nil
 		}
 	})}}
-	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
-	mustNoErr(t, err)
+	statuses := testkit.Must(s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)))(t)
 	testkit.Requiref(t, !(hibernation != "off" || len(statuses) != 1 || statuses[0].ReadyInstances != 1), "explicit resume was not respected: %q %+v", hibernation, statuses)
 }
 
@@ -206,12 +194,9 @@ func TestOrphanPostgresAutomaticIntentReachesObservedHibernate(t *testing.T) {
 		writes++
 		return okJSONResponse(`{}`), nil
 	})}}
-	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
-	mustNoErr(t, err)
+	statuses := testkit.Must(s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)))(t)
 	testkit.Requiref(t, !(writes != 1 || state != "on" || len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0), "automatic intent did not converge: writes=%d state=%q status=%+v", writes, state, statuses)
-	if _, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))))
 	testkit.Require(t, writes == 1, "already hibernated cluster must not be rewritten")
 }
 
@@ -265,17 +250,13 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	deployments := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)
 	mustNoErr(t, s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments))
 	testkit.Require(t, (&Service{}).verifyOrphanPostgresHasNoStoreConsumers(app, deployments) != nil, "missing store must fail closed")
-	tenant, err := s.Store.CreateTenant("retained tenant")
-	mustNoErr(t, err)
-	project, err := s.Store.CreateProject(tenant.ID, "retained project", "")
-	mustNoErr(t, err)
-	live, err := s.Store.CreateApp(tenant.ID, project.ID, "restored", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	tenant := testkit.Must(s.Store.CreateTenant("retained tenant"))(t)
+	project := testkit.Must(s.Store.CreateProject(tenant.ID, "retained project", ""))(t)
+	live := testkit.Must(s.Store.CreateApp(tenant.ID, project.ID, "restored", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}}))(t)
 	if err := s.verifyOrphanPostgresHasNoStoreConsumers(live, deployments); err == nil || !strings.Contains(err.Error(), "restored") {
 		t.Fatalf("restored app must prevent hibernation: %v", err)
 	}
-	restored, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(live, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	restored := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(live, runtime.SchedulingConstraints{})))(t)
 	restored.Metadata.UID, restored.Metadata.ResourceVersion = "restored-uid", "30"
 	restored.Metadata.Annotations = map[string]string{runtime.FugueAnnotationOrphanPostgresLifecycle: runtime.OrphanPostgresLifecycleExplicit, "unrelated.example/annotation": "preserved"}
 	cleared := false
@@ -292,15 +273,12 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	})}}
 	mustNoErr(t, s.reconcileManagedAppObject(context.Background(), client, restored))
 	testkit.Require(t, cleared, "adoption must reset the orphan lifecycle episode")
-	service, err := s.Store.CreateBackingService(tenant.ID, project.ID, "shared", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}})
-	mustNoErr(t, err)
+	service := testkit.Must(s.Store.CreateBackingService(tenant.ID, project.ID, "shared", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}}))(t)
 	app.TenantID, deployments[0].ServiceID = tenant.ID, service.ID
 	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil || !strings.Contains(err.Error(), "exists in store") {
 		t.Fatalf("standalone service must prevent hibernation: %v", err)
 	}
-	if _, err := s.Store.BindBackingService(tenant.ID, live.ID, service.ID, "postgres", nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Store.BindBackingService(tenant.ID, live.ID, service.ID, "postgres", nil)))
 	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil || !strings.Contains(err.Error(), "consumer") {
 		t.Fatalf("bound consumer must prevent hibernation: %v", err)
 	}

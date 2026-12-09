@@ -12,10 +12,7 @@ import (
 
 func TestObservedSnapshotRecomputesSafetyAtTheFreshnessBoundary(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	in := model.LocalPVInventory{
-		ImagePath: "/storage/volume.img", LoopDevice: "/dev/loop-test",
-		ObservedAt: now.Add(-localpvsafety.DefaultInventoryTTL),
-	}
+	in := model.LocalPVInventory{ImagePath: "/storage/volume.img", LoopDevice: "/dev/loop-test", ObservedAt: now.Add(-localpvsafety.DefaultInventoryTTL)}
 	if got := AssessObservedSnapshot(in, now); !got.SafeToDecommission || len(got.UnsafeReasons) != 0 {
 		t.Fatalf("fresh evidence at TTL boundary: %+v", got)
 	}
@@ -54,13 +51,7 @@ func TestEvaluateLocalPVDecommissionSafetyGates(t *testing.T) {
 				ActiveLVCount:   1,
 			},
 		},
-		{
-			name: "missing loop refused",
-			in: model.LocalPVInventory{
-				ImagePath:      "/var/lib/fugue/lvm-localpv/fugue-vg.img",
-				ImageSizeBytes: 1024,
-			},
-		},
+		{name: "missing loop refused", in: model.LocalPVInventory{ImagePath: "/var/lib/fugue/lvm-localpv/fugue-vg.img", ImageSizeBytes: 1024}},
 		{
 			name: "path mismatch refused",
 			in: model.LocalPVInventory{

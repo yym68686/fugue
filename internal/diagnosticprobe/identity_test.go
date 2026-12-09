@@ -50,13 +50,9 @@ func TestExecutableIdentityReadsActualGoELFWithoutExecutingIt(t *testing.T) {
 	partial, ok := value.(partialValue)
 	testkit.Requiref(t, !(err != nil || !ok || !strings.Contains(strings.Join(partial.Gaps, " "), "requested Go dependency unavailable")), "missing embedded dependency was treated as complete: %v %v", value, err)
 	testkit.NoErr(t, os.WriteFile(output, []byte("not an ELF executable"), 0600))
-	if _, err := executableIdentity(output); err == nil {
-		t.Fatal("invalid executable was treated as symbol evidence")
-	}
+	testkit.WantErr(t, testkit.Err(executableIdentity(output)), "invalid executable was treated as symbol evidence")
 }
 
 func TestExecutableCollectorRequiresFrozenTarget(t *testing.T) {
-	if _, err := processIdentities(context.Background(), livediagnostics.ProbeRequest{}, t.TempDir()); err == nil {
-		t.Fatal("node-wide executable reads were accepted without a process target")
-	}
+	testkit.WantErr(t, testkit.Err(processIdentities(context.Background(), livediagnostics.ProbeRequest{}, t.TempDir())), "node-wide executable reads were accepted without a process target")
 }

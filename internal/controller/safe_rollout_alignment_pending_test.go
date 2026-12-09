@@ -22,9 +22,7 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 			candidate, err := s.Store.UpdateAppRelease(candidate)
 			mustNoErr(t, err)
 			policy := model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: candidate.ID, StableWeight: 100}
-			if _, err := s.Store.UpsertAppTrafficPolicy(policy); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.Store.UpsertAppTrafficPolicy(policy)))
 			name, serviceName := runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 			canonical := cloneKubeMap(f.deployment)
 			metadata := objectMapField(canonical, "metadata")

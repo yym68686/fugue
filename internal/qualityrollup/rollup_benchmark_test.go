@@ -128,8 +128,7 @@ func BenchmarkEdgeQualityRollupsPostgresLegacy(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for index := 0; index < b.N; index++ {
-		loaded, err := stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-		testkit.NoErr(b, err)
+		loaded := testkit.Must(stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour)))(b)
 		benchmarkEdgeQualityRollupSink = buildLegacyCurrentEdgeQualityRollups(loaded, now)
 	}
 }
@@ -138,8 +137,7 @@ func BenchmarkEdgeQualityRollupsPostgresChunked(b *testing.B) {
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	samples := rolluptest.Samples(8192, now, 1)
 	stateStore := rolluptest.PostgresStore(b, samples)
-	wantLoaded, err := stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-	testkit.NoErr(b, err)
+	wantLoaded := testkit.Must(stateStore.ListEdgePerformanceSamples("", now.Add(-24*time.Hour)))(b)
 	want := buildLegacyCurrentEdgeQualityRollups(wantLoaded, now)
 	got := buildChunkedEdgeQualityRollupsFromStore(b, stateStore, now)
 	testkit.Require(b, reflect.DeepEqual(got, want), "Postgres chunked rollups differ from legacy output")
@@ -154,8 +152,7 @@ var benchmarkEdgeQualityRollupSink []model.EdgeQualityRollup
 
 func buildChunkedEdgeQualityRollupsFromStore(b *testing.B, stateStore *store.Store, now time.Time) []model.EdgeQualityRollup {
 	b.Helper()
-	session, err := stateStore.BeginEdgeQualityRollupBuild(context.Background())
-	testkit.NoErr(b, err)
+	session := testkit.Must(stateStore.BeginEdgeQualityRollupBuild(context.Background()))(b)
 	defer session.Rollback()
 	plans, _, _, earliest, latest := planEdgeQualityRollupWindows(now, nil)
 	builder := newEdgeQualityRollupBuildState(plans)
@@ -164,8 +161,7 @@ func buildChunkedEdgeQualityRollupsFromStore(b *testing.B, stateStore *store.Sto
 		builder.addSamples(samples, nil)
 		return nil
 	}))
-	percentiles, err := session.Percentiles()
-	testkit.NoErr(b, err)
+	percentiles := testkit.Must(session.Percentiles())(b)
 	return builder.rollups(percentiles, now)
 }
 

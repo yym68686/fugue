@@ -37,14 +37,12 @@ func testCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T, transition bool
 	snapshot := dnsfacts.Snapshot{Schema: dnsfacts.Schema, NodeID: "dns-a", EdgeGroupID: "cell-dns", ParentDigest: c.ReleaseArtifact.ContentHash, PlanDigest: planDigest, ObservedAt: now, EvaluatedAt: now, CheckpointValidUntil: now.Add(time.Minute), Ready: true}
 	for _, p := range payload.CellRoutePublications {
 		d, _ := platformconfig.Digest(p.Reference)
-		b, err := platformconfig.CellRoutePublicationBinding(p)
-		mustNoErr(t, err)
+		b := testkit.Must(platformconfig.CellRoutePublicationBinding(p))(t)
 		source.cellBindings[d] = b
 	}
 	if transition {
 		p := payload.PreviousTrafficPublication
-		binding, err := platformconfig.PreviousTrafficPublicationBinding(*p, "edge-group-a")
-		mustNoErr(t, err)
+		binding := testkit.Must(platformconfig.PreviousTrafficPublicationBinding(*p, "edge-group-a"))(t)
 		digest, _ := platformconfig.Digest(p.Reference)
 		source.cellBindings[digest] = binding
 	}

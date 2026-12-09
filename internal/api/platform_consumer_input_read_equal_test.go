@@ -81,27 +81,15 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 				GenerationSequence: 7,
 				Status:             model.PlatformArtifactStatusValidated,
 				ContentHash:        "sha256:abc",
-				Content: map[string]any{
-					"routes": []any{
-						map[string]any{"host": "a.example", "weight": float64(10), "enabled": true, "extra": nil},
-					},
-				},
-				ValidationResults: []model.PlatformArtifactValidationResult{
-					{Name: "check", Pass: true, Severity: "info", Message: "ok", Evidence: map[string]string{"e": "1"}},
-				},
+				Content:            map[string]any{"routes": []any{map[string]any{"host": "a.example", "weight": float64(10), "enabled": true, "extra": nil}}},
+				ValidationResults:  []model.PlatformArtifactValidationResult{{Name: "check", Pass: true, Severity: "info", Message: "ok", Evidence: map[string]string{"e": "1"}}},
 				CompatibilityFloor: "v1",
 				Metadata:           map[string]string{"m": "1"},
 				CreatedByType:      "system",
 				CreatedByID:        "producer",
-				Provenance: model.PlatformArtifactProvenance{
-					Issuer:    "iss",
-					KeyID:     "kid",
-					Algorithm: "ed25519",
-					Signature: "sig",
-					SignedAt:  now,
-				},
-				CreatedAt: now,
-				UpdatedAt: now,
+				Provenance:         model.PlatformArtifactProvenance{Issuer: "iss", KeyID: "kid", Algorithm: "ed25519", Signature: "sig", SignedAt: now},
+				CreatedAt:          now,
+				UpdatedAt:          now,
 			},
 		}
 	}
@@ -110,18 +98,10 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 	testkit.Require(t, equalConsumerArtifactLookup(a, b), "identical lookups reported unequal")
 
 	// Ensure every struct field is covered so schema additions do not drift silently.
-	if got := reflect.TypeOf(consumerArtifactLookup{}).NumField(); got != 3 {
-		t.Fatalf("consumerArtifactLookup field count changed: %d", got)
-	}
-	if got := reflect.TypeOf(model.PlatformConsumerAssignment{}).NumField(); got != 17 {
-		t.Fatalf("PlatformConsumerAssignment field count changed: %d", got)
-	}
-	if got := reflect.TypeOf(model.PlatformArtifactRelease{}).NumField(); got != 30 {
-		t.Fatalf("PlatformArtifactRelease field count changed: %d", got)
-	}
-	if got := reflect.TypeOf(model.PlatformArtifact{}).NumField(); got != 18 {
-		t.Fatalf("PlatformArtifact field count changed: %d", got)
-	}
+	testkit.Equal(t, reflect.TypeOf(consumerArtifactLookup{}).NumField(), 3, "consumerArtifactLookup field count changed")
+	testkit.Equal(t, reflect.TypeOf(model.PlatformConsumerAssignment{}).NumField(), 17, "PlatformConsumerAssignment field count changed")
+	testkit.Equal(t, reflect.TypeOf(model.PlatformArtifactRelease{}).NumField(), 30, "PlatformArtifactRelease field count changed")
+	testkit.Equal(t, reflect.TypeOf(model.PlatformArtifact{}).NumField(), 18, "PlatformArtifact field count changed")
 
 	mutations := map[string]func(*consumerArtifactLookup){
 		"assignment-hash": func(v *consumerArtifactLookup) { v.Assignment.ContentHash = "sha256:diff" },

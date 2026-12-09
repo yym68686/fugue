@@ -266,10 +266,7 @@ func (builder *edgeDNSLatencyProfileBuilder) finishWithCooldown(decisions []mode
 		}
 	}
 
-	catalog := edgeDNSLatencyProfileCatalog{
-		Global: make(map[string]*edgeDNSLatencyProfile),
-		Scoped: make(map[string][]edgeDNSLatencyProfile),
-	}
+	catalog := edgeDNSLatencyProfileCatalog{Global: make(map[string]*edgeDNSLatencyProfile), Scoped: make(map[string][]edgeDNSLatencyProfile)}
 	updates := []model.EdgeDNSRoutingDecision{}
 	hostnames := make([]string, 0, len(byHostnameScope))
 	for hostname := range byHostnameScope {

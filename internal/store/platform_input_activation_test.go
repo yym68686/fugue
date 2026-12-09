@@ -28,9 +28,7 @@ func inputActivationFixturePhase(t *testing.T, inputs int, enforced bool) (*Stor
 	db, address, _ := hotInventoryTestDatabase(t)
 	// The same fixed SQL as declarative CI; never grant SET on a GUC to the
 	// application role or use its credentials to install privileged code.
-	if _, err := db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
-		t.Fatal("install disposable admin-owned zero-temp guard", err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(schemamigrate.CompilerInputZeroTempSQL)), "install disposable admin-owned zero-temp guard")
 	s := &Store{db: db, databaseURL: address}
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("neutral-test-key", "neutral", "", "", nil))
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
@@ -39,12 +37,8 @@ func inputActivationFixturePhase(t *testing.T, inputs int, enforced bool) (*Stor
 		raw := []byte(fmt.Sprintf(`{"neutral":%d}`, i))
 		sum := sha256.Sum256(raw)
 		digest := "sha256:" + hex.EncodeToString(sum[:])
-		if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,storage_location,created_at) VALUES($1,$2,$3,$4,1,'hot',now())`, digest, inputFormatV1, len(raw), inputChunkBytes); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,0,$1,$2)`, digest, raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,storage_location,created_at) VALUES($1,$2,$3,$4,1,'hot',now())`, digest, inputFormatV1, len(raw), inputChunkBytes)))
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_input_hot_chunks(content_hash,ordinal,chunk_hash,data) VALUES($1,0,$1,$2)`, digest, raw)))
 		pin, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: fmt.Sprintf("activation/neutral/%03d", i), Digest: digest, MaxRawBytes: 1024, Apply: true})
 		testkit.Require(t, !(err != nil || !pin.Verified), pin, err)
 		pins = append(pins, compilerInputPinBinding{Key: pin.Key, Token: pin.Token, Digest: digest})
@@ -67,21 +61,15 @@ func inputActivationFixturePhase(t *testing.T, inputs int, enforced bool) (*Stor
 // no production enabling transition in this binary.
 func enforceCompilerInputHistoryTestPhase(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_history_admission SET phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton AND phase='capability'`, strings.Repeat("a", 64)); err != nil {
-		t.Fatal("select enforced fixture phase", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_history_admission SET phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton AND phase='capability'`, strings.Repeat("a", 64))), "select enforced fixture phase")
 }
 
 func activationInsertSigned(t *testing.T, s *Store, id, kind string, content map[string]any, metadata map[string]string) {
 	t.Helper()
-	a, err := normalizePlatformArtifactForStore(model.PlatformArtifact{ID: id, ArtifactKind: kind, Generation: id, Content: content, Metadata: metadata})
-	mustNoErr(t, err)
+	a := testkit.Must(normalizePlatformArtifactForStore(model.PlatformArtifact{ID: id, ArtifactKind: kind, Generation: id, Content: content, Metadata: metadata}))(t)
 	mustNoErr(t, s.db.QueryRow(`SELECT count(*)+1 FROM fugue_platform_artifacts WHERE artifact_kind=$1 AND scope_key=$2`, a.ArtifactKind, a.ScopeKey).Scan(&a.GenerationSequence))
-	a, err = platformsafety.SignPlatformArtifact(a, s.platformArtifactSigningKeyring())
-	mustNoErr(t, err)
-	if _, err := pgInsertPlatformArtifact(t.Context(), s.db, a); err != nil {
-		t.Fatal(err)
-	}
+	a = testkit.Must(platformsafety.SignPlatformArtifact(a, s.platformArtifactSigningKeyring()))(t)
+	testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifact(t.Context(), s.db, a)))
 }
 
 func activationExpectedSet() model.PlatformExpectedConsumerSet {
@@ -102,12 +90,9 @@ func TestActivationPostgresZeroTempRejectsMissingOrChangedGuard(t *testing.T) {
 		"schema-create": `GRANT CREATE ON SCHEMA fugue_input_safety TO PUBLIC`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			tx, err := s.db.BeginTx(t.Context(), nil)
-			mustNoErr(t, err)
+			tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
-			if _, err := tx.Exec(query); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(tx.Exec(query)))
 			testkit.Require(t, schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx) != nil, "changed guard accepted")
 		})
 	}
@@ -144,8 +129,7 @@ func TestActivationPostgresCompleteSignedClosureAndDurableRoot(t *testing.T) {
 	// Release temporary preparation pins after atomic installation; a new
 	// connection and full inventory must retain every input via the real root.
 	for _, pin := range pins {
-		_, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, Apply: true, Release: true, ExpectedToken: pin.Token})
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, Apply: true, Release: true, ExpectedToken: pin.Token})))
 	}
 	other, err := openPostgresDatabase(s.databaseURL)
 	mustNoErr(t, err)
@@ -162,9 +146,7 @@ func TestActivationPostgresCompleteSignedClosureAndDurableRoot(t *testing.T) {
 				found = true
 			}
 		}
-		if !found {
-			t.Fatal("installed retention root lost descendant", pin.Digest)
-		}
+		testkit.Require(t, found, "installed retention root lost descendant", pin.Digest)
 	}
 }
 
@@ -172,8 +154,7 @@ func TestActivationPostgresRefusesChangedAuthorityAndGraph(t *testing.T) {
 	for _, change := range []string{"body-same-hash", "metadata-lineage", "provenance", "root-members", "same-value-update", "deleted-child", "pin-pending", "epoch", "manifest", "keyring", "keyring-aba", "expired", "horizon", "physical-rewrite"} {
 		t.Run(change, func(t *testing.T) {
 			s, roots, pins := inputActivationFixture(t, 1)
-			proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
-			mustNoErr(t, err)
+			proof := testkit.Must(s.prepareCompilerInputActivation(t.Context(), roots))(t)
 			query := map[string]string{
 				"body-same-hash":    `UPDATE fugue_platform_artifacts SET content_json='{"neutral":"tampered"}' WHERE id='activation-artifact-000'`,
 				"metadata-lineage":  `UPDATE fugue_platform_artifacts SET metadata_json='{}' WHERE id='activation-artifact-000'`,
@@ -187,9 +168,7 @@ func TestActivationPostgresRefusesChangedAuthorityAndGraph(t *testing.T) {
 				"physical-rewrite":  `VACUUM FULL fugue_platform_artifacts`,
 			}[change]
 			if query != "" {
-				if _, err := s.db.Exec(query); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			}
 			switch change {
 			case "keyring", "keyring-aba":
@@ -222,9 +201,7 @@ func TestActivationPostgresChecksActualBytesAndEverySignature(t *testing.T) {
 				"oversize":  `UPDATE fugue_platform_artifacts SET content_json=jsonb_build_object('neutral',repeat('x',8388609)) WHERE id='activation-artifact-000'`,
 			}[change]
 			if query != "" {
-				if _, err := s.db.Exec(query); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 			}
 			if change == "no-key" {
 				s.ConfigurePlatformArtifactSigning(bundleauth.Keyring{})
@@ -240,17 +217,13 @@ func TestActivationPostgresAtomicAllPagesAndCallbackRollback(t *testing.T) {
 	s, roots, pins := inputActivationFixture(t, 33)
 	proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
 	testkit.Require(t, !(err != nil || len(proof.inputs) != 33), proof, err)
-	if _, err := s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[32].Key); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_input_local_pins SET state='pending',verified_at=NULL WHERE pin_key=$1`, pins[32].Key)))
 	called := false
 	if err := s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { called = true; return nil }); err == nil || called {
 		t.Fatal("first page became partial activation", err)
 	}
 	// Restore through the real full readback protocol, not an asserted label.
-	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[32].Key, Digest: pins[32].Digest, MaxRawBytes: 1024, Apply: true}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pins[32].Key, Digest: pins[32].Digest, MaxRawBytes: 1024, Apply: true})))
 	sentinel := errors.New("neutral callback refusal")
 	err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(ctx context.Context, tx *sql.Tx) error {
 		if err := installActivationRoot(ctx, tx); err != nil {
@@ -279,13 +252,9 @@ func TestActivationPostgresShortLocksAndRevocationDuringApply(t *testing.T) {
 		if _, err = other.Exec(`SET LOCAL lock_timeout='40ms'`); err != nil {
 			return err
 		}
-		if _, err = other.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='activation-artifact-000'`); err == nil {
-			t.Fatal("dependency changed while activation transaction open")
-		}
+		testkit.WantErr(t, testkit.Err(other.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id='activation-artifact-000'`)), "dependency changed while activation transaction open")
 		_ = other.Rollback()
-		if _, err = RunCompilerInputLocalPin(ctx, s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, Release: true, Apply: true, ExpectedToken: pins[0].Token}); err == nil {
-			t.Fatal("preparation pin released before activation committed")
-		}
+		testkit.WantErr(t, testkit.Err(RunCompilerInputLocalPin(ctx, s.databaseURL, CompilerInputLocalPinOptions{Key: pins[0].Key, Digest: pins[0].Digest, Release: true, Apply: true, ExpectedToken: pins[0].Token})), "preparation pin released before activation committed")
 		if err := installActivationRoot(ctx, tx); err != nil {
 			return err
 		}
@@ -310,13 +279,9 @@ func TestActivationPostgresNoInputAndTypedGenerationBinding(t *testing.T) {
 	mustNoErr(t, s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }))
 	wrong := append([]inputarchive.HotRoot(nil), roots...)
 	wrong[0].Reference.ScopeKey = "different"
-	if _, err := s.prepareCompilerInputActivation(t.Context(), wrong); err == nil {
-		t.Fatal("generation guessed across scope")
-	}
+	testkit.WantErr(t, testkit.Err(s.prepareCompilerInputActivation(t.Context(), wrong)), "generation guessed across scope")
 	roots[0].Reference.ExpectedHash = "sha256:" + strings.Repeat("a", 64)
-	if _, err := s.prepareCompilerInputActivation(t.Context(), roots); err == nil {
-		t.Fatal("conflicting expected hash ignored")
-	}
+	testkit.WantErr(t, testkit.Err(s.prepareCompilerInputActivation(t.Context(), roots)), "conflicting expected hash ignored")
 }
 
 func TestActivationPostgresMixedBatchHasOneByteBudget(t *testing.T) {
@@ -333,20 +298,14 @@ func TestActivationPostgresMixedBatchHasOneByteBudget(t *testing.T) {
 		artifactBytes += size
 	}
 	testkit.Require(t, !(artifactBytes >= 32<<20 || artifactBytes+(64<<10)-256 <= 32<<20), "fixture does not straddle mixed batch limit", artifactBytes)
-	if _, err := s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('budget-updater','ready','neutral','neutral-test-hash',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,payload_json,status,created_at,updated_at) VALUES('budget-task','budget-updater','neutral',jsonb_build_object('neutral',repeat('x',65000)),'pending',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('budget-updater','ready','neutral','neutral-test-hash',now(),now())`)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,payload_json,status,created_at,updated_at) VALUES('budget-task','budget-updater','neutral',jsonb_build_object('neutral',repeat('x',65000)),'pending',now(),now())`)))
 	roots := []inputarchive.HotRoot{}
 	for i := 0; i < 4; i++ {
 		id := fmt.Sprintf("budget-artifact-%d", i)
 		roots = append(roots, inputarchive.HotRoot{Source: "activation", ID: id, Reference: inputarchive.HotReference{Kind: "artifact", ID: id}})
 	}
-	if _, err := s.prepareCompilerInputActivation(t.Context(), roots); err != nil {
-		t.Fatal("artifact-only fixture must fit", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.prepareCompilerInputActivation(t.Context(), roots)), "artifact-only fixture must fit")
 	roots = append(roots, inputarchive.HotRoot{Source: "activation", ID: "budget-task", Reference: inputarchive.HotReference{Kind: "task", ID: "budget-task"}})
 	if proof, err := s.prepareCompilerInputActivation(t.Context(), roots); err == nil || proof != nil {
 		t.Fatal("mixed metadata exceeded single byte budget without refusal")

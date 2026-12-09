@@ -34,9 +34,7 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 		}
 		a.Metadata = maps.Clone(a.Metadata)
 		a.Metadata[HostedDeclarationRestoreMetadata] += " "
-		if _, err := HostedDeclarationRestoreAuthority(a); err == nil {
-			t.Fatal("noncanonical signed restore claim")
-		}
+		testkit.WantErr(t, testkit.Err(HostedDeclarationRestoreAuthority(a)), "noncanonical signed restore claim")
 	}
 	testkit.Require(t, !(len(c.InputSnapshot.HostedAddressReservations) != 1 || c.InputSnapshot.HostedAddressReservations[0].Source != source.Publication), "restored custody mistakenly depends on historical serving authority")
 	// The fresh capture can change ranking even if the declared DNS, eligible
@@ -61,14 +59,10 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	changed := source
 	changed.PriorRuntime.DNSSelections = slices.Clone(source.PriorRuntime.DNSSelections)
 	changed.PriorRuntime.DNSSelections[0].Reason = "not the signed selector input"
-	if _, err = CompileHostedDeclarationRestore(edit, changed, plan, historical.Prior); err == nil {
-		t.Fatal("restore accepted a different selected compiler input")
-	}
+	testkit.WantErr(t, testkit.Err(CompileHostedDeclarationRestore(edit, changed, plan, historical.Prior)), "restore accepted a different selected compiler input")
 	changed = source
 	changed.EffectiveHolds = append(slices.Clone(source.EffectiveHolds), HostedAddressHold{"edge-extra", "edge-group-extra", "93.184.216.39"})
-	if _, err = CompileHostedDeclarationRestore(edit, changed, plan, historical.Prior); err == nil {
-		t.Fatal("restore accepted unrelated changes in current effective holds")
-	}
+	testkit.WantErr(t, testkit.Err(CompileHostedDeclarationRestore(edit, changed, plan, historical.Prior)), "restore accepted unrelated changes in current effective holds")
 }
 
 func historicalRestoreReference(ref PreviousTrafficPublicationReference) PreviousTrafficPublicationReference {
@@ -153,9 +147,7 @@ func TestRestoreExternalHeldDeclarationRejectsUnboundChanges(t *testing.T) {
 			historical.Records = slices.Clone(historical.Records)
 			prior, live := []HostedAddressHold{held}, []HostedAddressHold{held}
 			tc.edit(&base, &historical, &prior, &live)
-			if _, err := RestoreExternalHeldDeclaration(base, historical, name, "A", held, prior, live); err == nil {
-				t.Fatal("unbound declaration restore was accepted")
-			}
+			testkit.WantErr(t, testkit.Err(RestoreExternalHeldDeclaration(base, historical, name, "A", held, prior, live)), "unbound declaration restore was accepted")
 		})
 	}
 }
@@ -190,15 +182,12 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	priorDNS, nextDNS := refresh.DNSArtifact, compiled.DNSArtifact
 	priorDNS.ScopeKey, nextDNS.ScopeKey = GlobalScopeKey, GlobalScopeKey
 	testkit.NoErr(t, ValidateScopedHostedPublicationTransition(priorDNS, nextDNS), "serving admission rejected unaffected declaration")
-	fresh, err := DecodeDNSArtifact(nextDNS)
-	mustNoErr(t, err)
+	fresh := testkit.Must(DecodeDNSArtifact(nextDNS))(t)
 	for _, v := range fresh.QueryViews {
 		for _, r := range v.Records {
 			testkit.Require(t, !(r.Name == custody.Record.Hostname && slices.Contains(r.Values, held.Address)), "refresh made the held address eligible")
 		}
 	}
 	source.EffectiveHolds = nil
-	if _, err = CompileIndependentManagedBaseline(source, baselineReq); err == nil {
-		t.Fatal("a missing hold silently changed the retained declaration")
-	}
+	testkit.WantErr(t, testkit.Err(CompileIndependentManagedBaseline(source, baselineReq)), "a missing hold silently changed the retained declaration")
 }

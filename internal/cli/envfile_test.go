@@ -16,8 +16,7 @@ func TestLoadDeploymentEnvWithManifestDefaultUsesTopLevelEnvFile(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, ".env"), "APP_ENV=wrong\n")
 	writeTestFile(t, filepath.Join(dir, ".env.fugue"), "APP_ENV=fugue\nFUGUE_ONLY=true\n")
 
-	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "", false)
-	mustNoErr(t, err)
+	env, path := testkit.Must2(loadDeploymentEnvWithManifestDefault(dir, "", false))(t)
 	testkit.Requiref(t, path == filepath.Join(dir, ".env.fugue"), "expected .env.fugue path, got %q", path)
 	testkit.Requiref(t, !(env["APP_ENV"] != "fugue" || env["FUGUE_ONLY"] != "true"), "expected manifest env file values, got %#v", env)
 }
@@ -30,8 +29,7 @@ func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T
 	writeTestFile(t, filepath.Join(dir, ".env.fugue"), "APP_ENV=fugue\n")
 	writeTestFile(t, filepath.Join(dir, "custom.env"), "APP_ENV=custom\n")
 
-	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "custom.env", true)
-	mustNoErr(t, err)
+	env, path := testkit.Must2(loadDeploymentEnvWithManifestDefault(dir, "custom.env", true))(t)
 	testkit.Requiref(t, path == filepath.Join(dir, "custom.env"), "expected explicit env path, got %q", path)
 	testkit.Requiref(t, env["APP_ENV"] == "custom", "expected explicit env file to win, got %#v", env)
 }

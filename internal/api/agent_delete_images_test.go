@@ -20,11 +20,9 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 
 	tenant := mustCreateTenant(t, stateStore, "Agent Delete Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	token, secret, err := stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour)
-	mustNoErr(t, err)
+	token, secret := testkit.Must2(stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour))(t)
 	testkit.Require(t, !(token.ID == "" || secret == ""), "expected enrollment token secret")
-	externalRuntime, runtimeKey, err := stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", "")
-	mustNoErr(t, err)
+	externalRuntime, runtimeKey := testkit.Must2(stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", ""))(t)
 
 	const (
 		pushBase = "registry.push.example"
@@ -33,31 +31,10 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	imageRef := pushBase + "/fugue-apps/example-demo:git-current"
 	runtimeImageRef := pullBase + "/fugue-apps/example-demo:git-current"
 
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     runtimeImageRef,
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: externalRuntime.ID,
-	}, model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		ResolvedImageRef: imageRef,
-	}, model.AppRoute{
-		Hostname:    "demo.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://demo.apps.example.com",
-		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: runtimeImageRef, Ports: []int{80}, Replicas: 1, RuntimeID: externalRuntime.ID}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: imageRef}, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 
-	deleteOp, err := stateStore.CreateOperation(model.Operation{
-		TenantID: tenant.ID,
-		Type:     model.OperationTypeDelete,
-		AppID:    app.ID,
-	})
-	mustNoErr(t, err)
-	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	deleteOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
+	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected delete operation to be claimable")
 	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected claimed delete operation %s, got %s", deleteOp.ID, claimed.ID)
 	testkit.Requiref(t, !(claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent delete operation assigned to %s, got %+v", externalRuntime.ID, claimed)
@@ -71,13 +48,10 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	fakeRegistry := &fakeAppImageRegistry{
 		images: map[string]appImageRegistryInspectResult{
 			imageRef: {
-				ImageRef: imageRef,
-				Digest:   "sha256:manifest-current",
-				Exists:   true,
-				BlobSizes: map[string]int64{
-					"sha256:manifest-current": 10,
-					"sha256:config-current":   20,
-				},
+				ImageRef:  imageRef,
+				Digest:    "sha256:manifest-current",
+				Exists:    true,
+				BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20},
 			},
 		},
 	}

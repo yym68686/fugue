@@ -12,9 +12,7 @@ import (
 
 func TestUnavailableRoutePreservesIndependentInvariantOverReadyMessage(t *testing.T) {
 	for _, violations := range [][]string{{"current_image_mismatch"}, {"current_image_mismatch", "endpoint_unready"}, nil} {
-		app := model.App{Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime-a"}, ObservedStatus: &model.AppObservedStatus{
-			Phase: "unavailable", Message: "deployment ready (1/1 replicas)", InvariantViolations: violations,
-		}}
+		app := model.App{Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime-a"}, ObservedStatus: &model.AppObservedStatus{Phase: "unavailable", Message: "deployment ready (1/1 replicas)", InvariantViolations: violations}}
 		status, reason := edgeRouteStatus(app, app.Spec.RuntimeID, true)
 		want := app.ObservedStatus.Message
 		if len(violations) > 0 {

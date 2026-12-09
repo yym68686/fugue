@@ -60,9 +60,7 @@ func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, req)
 		testkit.Requiref(t, recorder.Code == http.StatusUnauthorized, "token %q: expected status %d, got %d", token, http.StatusUnauthorized, recorder.Code)
-		if contentType := recorder.Header().Get("Content-Type"); contentType != "application/json" {
-			t.Fatalf("token %q: expected JSON error response, got content type %q", token, contentType)
-		}
+		testkit.Equal(t, recorder.Header().Get("Content-Type"), "application/json", "token")
 		var response struct {
 			Error string `json:"error"`
 			Code  string `json:"code"`
@@ -93,11 +91,10 @@ func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *t
 	routeKeyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "route-key", Keys: map[string]string{"route-key": "route-secret"}}
 	generalKeyring := platformComponentAuthTestKeyring()
 	now := time.Now().UTC()
-	token, err := platformcontrol.IssuePlatformComponentIdentity(routeKeyring, platformcontrol.PlatformComponentIdentityClaims{
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(routeKeyring, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "edge-control-route-intent-reader", Component: model.PlatformConsumerComponentEdgeControl,
 		NodeID: "edge-group-test", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteIntent},
-	}, now, time.Minute)
-	testkit.NoErr(t, err)
+	}, now, time.Minute))(t)
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: generalKeyring, EdgeRouteIntentIdentityKeyring: routeKeyring}
 	request := func(handler http.Handler) int {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -107,19 +104,10 @@ func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *t
 		return recorder.Code
 	}
 	terminal := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	if got := request(authenticator.RequireEdgeRouteIntentComponent(terminal)); got != http.StatusNoContent {
-		t.Fatalf("route keyring rejected its endpoint: %d", got)
-	}
-	if got := request(authenticator.RequirePlatformComponent(terminal)); got != http.StatusUnauthorized {
-		t.Fatalf("route keyring escaped onto the general component surface: %d", got)
-	}
+	testkit.Equal(t, request(authenticator.RequireEdgeRouteIntentComponent(terminal)), http.StatusNoContent, "route keyring rejected its endpoint")
+	testkit.Equal(t, request(authenticator.RequirePlatformComponent(terminal)), http.StatusUnauthorized, "route keyring escaped onto the general component surface")
 }
 
 func platformComponentAuthTestKeyring() platformcontrol.PlatformComponentIdentityKeyring {
-	return platformcontrol.PlatformComponentIdentityKeyring{
-		ActiveKeyID: "component-key-1",
-		Keys: map[string]string{
-			"component-key-1": "component-signing-secret",
-		},
-	}
+	return platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
 }

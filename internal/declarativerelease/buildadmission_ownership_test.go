@@ -8,11 +8,9 @@ import (
 )
 
 func TestBuildAdmissionReleaseSourceOwnership(t *testing.T) {
-	f, err := os.Open("../../deploy/releases/components.json")
-	mustNoErr(t, err)
+	f := testkit.Must(os.Open("../../deploy/releases/components.json"))(t)
 	defer f.Close()
-	registry, err := DecodeRegistry(f)
-	mustNoErr(t, err)
+	registry := testkit.Must(DecodeRegistry(f))(t)
 	cases := []struct {
 		path string
 		want []string

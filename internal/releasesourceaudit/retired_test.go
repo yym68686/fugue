@@ -39,14 +39,12 @@ func TestRetiredReleaseModesHaveZeroRepositoryHits(t *testing.T) {
 	}
 	command := exec.Command("git", "ls-files", "-z")
 	command.Dir = "../.."
-	raw, err := command.Output()
-	testkit.NoErr(t, err)
+	raw := testkit.Must(command.Output())(t)
 	for _, name := range bytes.Split(raw, []byte{0}) {
 		if len(name) == 0 {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join("../..", string(name)))
-		testkit.NoErr(t, err)
+		content := testkit.Must(os.ReadFile(filepath.Join("../..", string(name))))(t)
 		for _, token := range banned {
 			testkit.Requiref(t, !bytes.Contains(content, []byte(token)), "retired release token %q remains in %s", token, name)
 		}

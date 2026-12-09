@@ -102,12 +102,9 @@ func TestControlPlaneBackupDoesNotRequireTemporaryDisk(t *testing.T) {
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "nonexistent"))
 	server := &Server{store: stateStore, controlPlaneDatabaseURL: "postgres://backup.invalid/database"}
-	run, err := stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID})
-	mustNoErr(t, err)
-	run, err = stateStore.ClaimBackupRun(run.ID, "stream-test", time.Now().UTC(), backupRunLeaseTTL)
-	mustNoErr(t, err)
-	artifacts, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run)
-	mustNoErr(t, err)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID}))(t)
+	run = testkit.Must(stateStore.ClaimBackupRun(run.ID, "stream-test", time.Now().UTC(), backupRunLeaseTTL))(t)
+	artifacts := testkit.Must(server.backupDatabaseEngines().RunControlPlane(context.Background(), run))(t)
 	testkit.Require(t, len(artifacts) != 0, "missing backup artifacts")
 }
 
@@ -142,9 +139,7 @@ func TestBackupRunTimeoutIsConfigurable(t *testing.T) {
 	for _, tt := range []struct {
 		input string
 		want  time.Duration
-	}{
-		{"", 30 * time.Minute}, {"2h", 2 * time.Hour}, {"0s", 30 * time.Minute}, {"invalid", 30 * time.Minute},
-	} {
+	}{{"", 30 * time.Minute}, {"2h", 2 * time.Hour}, {"0s", 30 * time.Minute}, {"invalid", 30 * time.Minute}} {
 		t.Setenv("FUGUE_BACKUP_RUN_TIMEOUT", tt.input)
 		if got := configuredBackupRunTimeout(); got != tt.want {
 			t.Fatalf("%q: got %s, want %s", tt.input, got, tt.want)

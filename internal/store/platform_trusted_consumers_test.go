@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -10,38 +11,28 @@ import (
 
 func trustedHeartbeatExpectedSet(t *testing.T, now time.Time) model.PlatformExpectedConsumerSet {
 	t.Helper()
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: "release-set-1",
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
 		ScopeKey:     "global",
 		Generation:   "generation-42",
 		PreparedAt:   now,
-		Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{
-			ID: "edge-node-1", EdgeGroupID: "edge-group-1", Country: "US",
-		}}},
-	})
-	mustNoErr(t, err)
+		Topology:     platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-node-1", EdgeGroupID: "edge-group-1", Country: "US"}}},
+	}))(t)
 	return set
 }
 
 func trustedHeartbeatClaims(t *testing.T, now time.Time) platformcontrol.PlatformComponentIdentityClaims {
 	t.Helper()
-	keyring := platformcontrol.PlatformComponentIdentityKeyring{
-		ActiveKeyID: "component-key-1",
-		Keys: map[string]string{
-			"component-key-1": "component-signing-secret",
-		},
-	}
-	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
+	keyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID:  "credential-1",
 		Component:     model.PlatformConsumerComponentEdgeWorker,
 		NodeID:        "edge-node-1",
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}, now.Add(-time.Minute), 5*time.Minute)
-	mustNoErr(t, err)
-	claims, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now)
-	mustNoErr(t, err)
+	}, now.Add(-time.Minute), 5*time.Minute))(t)
+	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
 	return claims
 }
 

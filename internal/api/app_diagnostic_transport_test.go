@@ -27,20 +27,14 @@ func TestAppDiagnosticRequestsFollowServiceHandoff(t *testing.T) {
 	configureDiagnosticTestDial(t, server.appRequestHTTPClient, &target)
 	request := func() string {
 		t.Helper()
-		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://service.internal/healthz", nil)
-		mustNoErr(t, err)
-		result, err := doObservedHTTPRequest(server.appRequestHTTPClient, req, 1024)
-		mustNoErr(t, err)
+		req := testkit.Must(http.NewRequestWithContext(context.Background(), http.MethodGet, "http://service.internal/healthz", nil))(t)
+		result := testkit.Must(doObservedHTTPRequest(server.appRequestHTTPClient, req, 1024))(t)
 		return result.Body
 	}
-	if body := request(); body != "previous" {
-		t.Fatalf("first request = %q", body)
-	}
+	testkit.Equal(t, request(), "previous", "first request")
 	// The Service name is unchanged; new TCP connections resolve to its promoted target.
 	target.Store(next.Listener.Addr().String())
-	if body := request(); body != "promoted" {
-		t.Fatalf("diagnostic stayed on withdrawn workload: %q", body)
-	}
+	testkit.Equal(t, request(), "promoted", "diagnostic stayed on withdrawn workload")
 }
 
 func TestAppDiagnosticHandoffPreservesActiveStream(t *testing.T) {
@@ -88,9 +82,7 @@ func configureDiagnosticTestDial(t *testing.T, client *http.Client, target *atom
 	if client.Transport != nil {
 		var ok bool
 		base, ok = client.Transport.(*http.Transport)
-		if !ok {
-			t.Fatalf("unexpected diagnostic transport %T", client.Transport)
-		}
+		testkit.Requiref(t, ok, "unexpected diagnostic transport %T", client.Transport)
 	}
 	transport := base.Clone()
 	transport.Proxy = nil

@@ -24,20 +24,13 @@ func TestParseMode(t *testing.T) {
 			t.Fatalf("parse %q: %v", value, err)
 		}
 	}
-	if _, err := ParseMode("sometimes"); err == nil {
-		t.Fatal("expected invalid mode to fail")
-	}
+	testkit.WantErr(t, testkit.Err(ParseMode("sometimes")), "expected invalid mode to fail")
 }
 
 func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 	t.Parallel()
 
-	lookup := mapLookup(map[string]string{
-		"COLUMNS":   "100",
-		"LINES":     "32",
-		"COLORTERM": "truecolor",
-		"TERM":      "xterm-256color",
-	})
+	lookup := mapLookup(map[string]string{"COLUMNS": "100", "LINES": "32", "COLORTERM": "truecolor", "TERM": "xterm-256color"})
 	detector := Detector{
 		Stdout:    os.Stdout,
 		Stderr:    os.Stderr,
@@ -59,12 +52,7 @@ func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
 	t.Parallel()
 
-	lookup := mapLookup(map[string]string{
-		"NO_COLOR": "1",
-		"COLUMNS":  "88",
-		"LINES":    "24",
-		"TERM":     "xterm-256color",
-	})
+	lookup := mapLookup(map[string]string{"NO_COLOR": "1", "COLUMNS": "88", "LINES": "24", "TERM": "xterm-256color"})
 	detector := Detector{
 		Stdout:    os.Stdout,
 		Stderr:    os.Stderr,
@@ -89,18 +77,12 @@ func TestPaletteAndGuardedWriter(t *testing.T) {
 	palette := Palette{Level: ColorBasic16}
 	colored := palette.Style(RoleSuccess, "ready")
 	testkit.Requiref(t, strings.Contains(colored, "\x1b[32mready\x1b[0m"), "expected green success styling, got %q", colored)
-	if got := (Palette{Level: ColorNone}).Style(RoleSuccess, "ready"); got != "ready" {
-		t.Fatalf("expected no-color palette to return plain text, got %q", got)
-	}
+	testkit.Equal(t, (Palette{Level: ColorNone}).Style(RoleSuccess, "ready"), "ready", "expected no-color palette to return plain text, got")
 
 	var out bytes.Buffer
 	writer := GuardedWriter{Writer: &out, AllowANSI: false}
-	if _, err := writer.Write([]byte("a\x1b[31mred\x1b[0m z")); err != nil {
-		t.Fatalf("write guarded ansi: %v", err)
-	}
-	if got := out.String(); got != "ared z" {
-		t.Fatalf("expected ANSI to be stripped, got %q", got)
-	}
+	testkit.NoErr(t, testkit.Err(writer.Write([]byte("a\x1b[31mred\x1b[0m z"))), "write guarded ansi")
+	testkit.Equal(t, out.String(), "ared z", "expected ANSI to be stripped, got")
 }
 
 func TestRunBoundedProbeTimesOut(t *testing.T) {
@@ -149,12 +131,7 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 
 	controller = &fakeRawModeController{}
 	out.Reset()
-	err = RunWithSession(SessionOptions{
-		Writer:            &out,
-		AltScreen:         true,
-		RawMode:           true,
-		RawModeController: controller,
-	}, func(*Session) error {
+	err = RunWithSession(SessionOptions{Writer: &out, AltScreen: true, RawMode: true, RawModeController: controller}, func(*Session) error {
 		panic("boom")
 	})
 	var panicErr PanicError
@@ -168,10 +145,7 @@ func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		err  error
-	}{
-		{name: "ctrl-c context cancellation", err: context.Canceled},
-		{name: "fatal command error", err: errors.New("fatal render error")},
-	} {
+	}{{name: "ctrl-c context cancellation", err: context.Canceled}, {name: "fatal command error", err: errors.New("fatal render error")}} {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -192,9 +166,7 @@ func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 			for _, want := range []string{escapeBracketedPasteOff, escapeCursorShow, escapeAltScreenExit} {
 				testkit.Requiref(t, strings.Contains(out.String(), want), "expected restore output to contain %q, got %q", want, out.String())
 			}
-			if !controller.restored {
-				t.Fatalf("expected raw mode restore for %s", tc.name)
-			}
+			testkit.Requiref(t, controller.restored, "expected raw mode restore for %s", tc.name)
 		})
 	}
 }

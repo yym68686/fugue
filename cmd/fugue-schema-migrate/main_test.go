@@ -32,11 +32,7 @@ func TestRunIsFixedZeroArgumentAndUsesExactDatabaseURL(t *testing.T) {
 	}
 	testkit.NoErr(t, run(context.Background(), []string{"fugue-schema-migrate"}, getenv, migrate, serve), "run")
 	testkit.Requiref(t, !(called != 1 || served != 1), "migration calls = %d, health calls = %d", called, served)
-	for _, args := range [][]string{
-		{},
-		{"fugue-schema-migrate", "up"},
-		{"fugue-schema-migrate", "--database-url=caller"},
-	} {
+	for _, args := range [][]string{{}, {"fugue-schema-migrate", "up"}, {"fugue-schema-migrate", "--database-url=caller"}} {
 		testkit.Requiref(t, run(context.Background(), args, getenv, migrate, serve) != nil, "arguments %q were accepted", args)
 	}
 	testkit.Requiref(t, !(called != 1 || served != 1), "rejected arguments invoked dependencies; migration=%d health=%d", called, served)
@@ -87,9 +83,7 @@ func TestSchemaHealthEndpointIsExactAndBounded(t *testing.T) {
 		request := httptest.NewRequest(tc.method, tc.path, nil)
 		response := httptest.NewRecorder()
 		schemaHealthHandler().ServeHTTP(response, request)
-		if response.Code != tc.status || response.Body.String() != tc.body {
-			t.Fatalf("%s %s = status %d body %q", tc.method, tc.path, response.Code, response.Body.String())
-		}
+		testkit.Requiref(t, !(response.Code != tc.status || response.Body.String() != tc.body), "%s %s = status %d body %q", tc.method, tc.path, response.Code, response.Body.String())
 	}
 	server := newHealthServer(healthListenAddress)
 	testkit.Requiref(t, !(server.ReadHeaderTimeout != 2*time.Second || server.ReadTimeout != 3*time.Second ||
@@ -120,9 +114,7 @@ func TestSchemaHealthServerRunsUntilBoundedShutdown(t *testing.T) {
 	cancel()
 	select {
 	case err := <-result:
-		if err != nil {
-			t.Fatalf("schema health shutdown: %v", err)
-		}
+		testkit.Requiref(t, err == nil, "schema health shutdown: %v", err)
 	case <-time.After(healthShutdownTimeout + time.Second):
 		t.Fatal("schema health shutdown exceeded its bound")
 	}

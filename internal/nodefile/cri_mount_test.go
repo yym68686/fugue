@@ -52,12 +52,8 @@ func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			status := &cri.ContainerStatus{Id: id, State: cri.ContainerState_CONTAINER_RUNNING,
 				Metadata: &cri.ContainerMetadata{Name: "app"},
-				Labels: map[string]string{"io.kubernetes.pod.uid": "pod-uid",
-					"io.kubernetes.pod.namespace": "ns", "io.kubernetes.pod.name": "pod"},
-				Mounts: []*cri.Mount{
-					{ContainerPath: "/data", HostPath: "/volumes/data"},
-					{ContainerPath: "/data-sibling", HostPath: "/volumes/sibling"},
-				},
+				Labels:   map[string]string{"io.kubernetes.pod.uid": "pod-uid", "io.kubernetes.pod.namespace": "ns", "io.kubernetes.pod.name": "pod"},
+				Mounts:   []*cri.Mount{{ContainerPath: "/data", HostPath: "/volumes/data"}, {ContainerPath: "/data-sibling", HostPath: "/volumes/sibling"}},
 			}
 			if tc.change != nil {
 				tc.change(status)

@@ -26,10 +26,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 		ComposeDependsOn: []string{"redis"},
 	})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
-		"branch":     "release",
-		"source_dir": "dist",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"branch": "release", "source_dir": "dist"})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -50,8 +47,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected sanitized desired source in response")
 	testkit.Requiref(t, len(response.Operation.DesiredSource.ComposeDependsOn) == 0, "expected response desired source to hide internal compose dependencies, got %v", response.Operation.DesiredSource.ComposeDependsOn)
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeGitHubPublic, "expected queued source type %q, got %q", model.AppSourceTypeGitHubPublic, op.DesiredSource.Type)
@@ -66,23 +62,14 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 	t.Parallel()
 
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo-files", "", model.AppSpec{
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-files", "", model.AppSpec{
 		Image:     "registry.example.com/demo-files:current",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Files: []model.AppFile{
-			{
-				Path:    "/app/old.js",
-				Content: "console.log('old')",
-				Mode:    0o644,
-			},
-			{
-				Path:    "/app/config.yaml",
-				Content: "debug: true\n",
-				Secret:  true,
-				Mode:    0o600,
-			},
+			{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644},
+			{Path: "/app/config.yaml", Content: "debug: true\n", Secret: true, Mode: 0o600},
 		},
 	}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
@@ -94,12 +81,9 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 		BaseDomain:  "apps.example.com",
 		PublicURL:   "https://demo-files.apps.example.com",
 		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
-		"clear_files": true,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"clear_files": true})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -111,8 +95,7 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Build.ClearFiles, "expected rebuild response to report clear_files=true")
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, len(op.DesiredSpec.Files) == 0, "expected clear_files to remove configured files from rebuild spec, got %+v", op.DesiredSpec.Files)
 }
@@ -121,18 +104,12 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 	t.Parallel()
 
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	archiveBytes := mustTarGz(t, map[string]string{
-		"index.html": "<h1>demo</h1>\n",
-	})
-	upload, err := s.CreateSourceUpload(tenant.ID, "demo-upload.tgz", "application/gzip", archiveBytes)
-	mustNoErr(t, err)
-	source, err := buildQueuedUploadSource(upload, "public", "", "", model.AppBuildStrategyStaticSite, "site", "")
-	mustNoErr(t, err)
+	archiveBytes := mustTarGz(t, map[string]string{"index.html": "<h1>demo</h1>\n"})
+	upload := testkit.Must(s.CreateSourceUpload(tenant.ID, "demo-upload.tgz", "application/gzip", archiveBytes))(t)
+	source := testkit.Must(buildQueuedUploadSource(upload, "public", "", "", model.AppBuildStrategyStaticSite, "site", ""))(t)
 	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-upload", source)
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
-		"source_dir": "dist",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"source_dir": "dist"})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -150,8 +127,7 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 	testkit.Requiref(t, response.Build.UploadID == upload.ID, "expected build upload_id %q, got %q", upload.ID, response.Build.UploadID)
 	testkit.Requiref(t, response.Build.SourceDir == "dist", "expected build source_dir dist, got %q", response.Build.SourceDir)
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeUpload, "expected queued source type %q, got %q", model.AppSourceTypeUpload, op.DesiredSource.Type)
@@ -172,9 +148,7 @@ func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
 	} {
 		t.Run(source.Type, func(t *testing.T) {
 			app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-"+source.Type, source)
-			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{
-				"image_ref": "ghcr.io/example/demo:new",
-			})
+			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": "ghcr.io/example/demo:new"})
 			testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest ||
 				!strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin")), "expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
 			ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
@@ -210,8 +184,7 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	testkit.Requiref(t, response.Build.ImageRef == replacement, "expected build image_ref to match requested override, got %q", response.Build.ImageRef)
 	testkit.Requiref(t, response.Build.ResolvedImageRef == "", "expected queued rebuild resolved image ref to be empty, got %q", response.Build.ResolvedImageRef)
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected queued source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
@@ -230,23 +203,19 @@ func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
 		DetectedProvider: "docker-image",
 	})
 	spec := app.Spec
-	activeOp, err := s.CreateOperation(model.Operation{
+	activeOp := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeSystem,
 		RequestedByID:   model.OperationRequestedByImageTracking,
 		AppID:           app.ID,
 		DesiredSpec:     &spec,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
-		"image_ref": "ghcr.io/acme/api:main",
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{"image_ref": "ghcr.io/acme/api:main"})
 	mustStatus(t, recorder, http.StatusConflict)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "active automatic image update"), "expected automatic image update error body, got %s", recorder.Body.String())
-	ops, err := s.ListOperations("", true)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, !(len(ops) != 1 || ops[0].ID != activeOp.ID), "expected only active operation %s, got %+v", activeOp.ID, ops)
 }
 
@@ -266,8 +235,7 @@ func TestRebuildAppReturnsNotFoundWhenUploadArchiveMetadataIsMissing(t *testing.
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusNotFound)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "resource not found"), "expected not found error body, got %s", recorder.Body.String())
 
-	ops, err := s.ListOperations("", true)
-	mustNoErr(t, err)
+	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no queued operations, got %d", len(ops))
 }
 
@@ -275,17 +243,14 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 	t.Parallel()
 
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
-	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-	mustNoErr(t, err)
+	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil))(t)
 
-	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo-workspace", "", model.AppSpec{
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo-workspace", "", model.AppSpec{
 		Image:     "registry.example.com/demo-workspace:current",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: runtimeObj.ID,
-		Workspace: &model.AppWorkspaceSpec{
-			ResetToken: "workspace-reset-old",
-		},
+		Workspace: &model.AppWorkspaceSpec{ResetToken: "workspace-reset-old"},
 	}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
@@ -296,8 +261,7 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 		BaseDomain:  "apps.example.com",
 		PublicURL:   "https://demo-workspace.apps.example.com",
 		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusAccepted)
 
@@ -315,11 +279,7 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 
 	s, server, apiKey, app, recoveredImage, _ := setupFailedImportedAppRecoveryServer(t)
 
-	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{
-		"set": map[string]string{
-			"FIXED": "1",
-		},
-	})
+	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{"set": map[string]string{"FIXED": "1"}})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusAccepted)
@@ -336,8 +296,7 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 
 	testkit.Requiref(t, response.Build.SourceType == model.AppSourceTypeDockerImage, "expected rebuild source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
 
-	op, err := s.GetOperation(response.Operation.ID)
-	mustNoErr(t, err)
+	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeImport, "expected import operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on rebuild operation")
 	if got := op.DesiredSpec.Image; got != recoveredImage {
@@ -367,17 +326,11 @@ func setupRebuildAppTestServer(t *testing.T) (*store.Store, *Server, string, mod
 func createImportedAppForRebuildTest(t *testing.T, s *store.Store, tenantID, projectID, name string, source model.AppSource) model.App {
 	t.Helper()
 
-	app, err := s.CreateImportedApp(tenantID, projectID, name, "", model.AppSpec{
-		Image:     "registry.example.com/" + name + ":current",
-		Ports:     []int{80},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, source, model.AppRoute{
+	app := testkit.Must(s.CreateImportedApp(tenantID, projectID, name, "", model.AppSpec{Image: "registry.example.com/" + name + ":current", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source, model.AppRoute{
 		Hostname:    name + ".apps.example.com",
 		BaseDomain:  "apps.example.com",
 		PublicURL:   "https://" + name + ".apps.example.com",
 		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return app
 }

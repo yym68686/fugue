@@ -37,8 +37,7 @@ func TestDNSMigrationComparisonPreservesSelectionSemantics(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			changed := clone()
 			tc.change(&changed)
-			result, err := comparePlatformDNSRecords([]model.EdgeDNSRecord{base}, []model.EdgeDNSRecord{changed}, now)
-			mustNoErr(t, err)
+			result := testkit.Must(comparePlatformDNSRecords([]model.EdgeDNSRecord{base}, []model.EdgeDNSRecord{changed}, now))(t)
 			testkit.Requiref(t, !(result.Equivalent || len(result.Differences) != 1 || !slices.Contains(result.Differences[0].Fields, tc.field)), "lost DNS semantics: %+v", result)
 		})
 	}
@@ -67,11 +66,7 @@ func TestDNSMigrationComparisonLeasesNamesAndTXTBytes(t *testing.T) {
 	changed.Values = []string{"value"}
 	result, err = comparePlatformDNSRecords([]model.EdgeDNSRecord{txt}, []model.EdgeDNSRecord{changed}, now)
 	testkit.Require(t, !(err != nil || result.Equivalent), "TXT bytes were trimmed", err)
-	if _, err = comparePlatformDNSRecords([]model.EdgeDNSRecord{txt, txt}, []model.EdgeDNSRecord{txt}, now); err == nil {
-		t.Fatal("duplicate RRsets accepted")
-	}
+	testkit.WantErr(t, testkit.Err(comparePlatformDNSRecords([]model.EdgeDNSRecord{txt, txt}, []model.EdgeDNSRecord{txt}, now)), "duplicate RRsets accepted")
 	leased.Candidates = []model.EdgeDNSAnswerCandidate{{IP: "192.0.2.1"}}
-	if _, err = comparePlatformDNSRecords([]model.EdgeDNSRecord{leased}, nil, now); err == nil {
-		t.Fatal("unsupported leased dynamic candidate accepted")
-	}
+	testkit.WantErr(t, testkit.Err(comparePlatformDNSRecords([]model.EdgeDNSRecord{leased}, nil, now)), "unsupported leased dynamic candidate accepted")
 }

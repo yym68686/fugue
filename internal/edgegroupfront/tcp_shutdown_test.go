@@ -26,24 +26,20 @@ func TestFrontTCPShutdownStopsAcceptButCompletesTheSameStream(t *testing.T) {
 			name = "deadline_is_not_a_drain_receipt"
 		}
 		t.Run(name, func(t *testing.T) {
-			ln, err := net.Listen("tcp4", "127.0.0.1:0")
-			testkit.NoErr(t, err)
+			ln := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 			defer ln.Close()
-			up, err := net.Listen("tcp4", "127.0.0.1:0")
-			testkit.NoErr(t, err)
+			up := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 			defer up.Close()
 			proxy := closeWitnessListener{ln, make(chan struct{})}
 			cfg := Config{DefaultSlot: "a", Slots: map[string]SlotTargets{"a": {HTTPSAddress: up.Addr().String()}}, DialTimeout: time.Second}
 			s := NewService(cfg, log.New(io.Discard, "", 0))
 			var wg sync.WaitGroup
 			stop := s.serveTCPProxy(cfg, ProtocolHTTPS, proxy, &wg)
-			client, err := net.DialTimeout("tcp4", ln.Addr().String(), time.Second)
-			testkit.NoErr(t, err)
+			client := testkit.Must(net.DialTimeout("tcp4", ln.Addr().String(), time.Second))(t)
 			defer client.Close()
 			client.SetDeadline(time.Now().Add(5 * time.Second))
 			up.(*net.TCPListener).SetDeadline(time.Now().Add(time.Second))
-			worker, err := up.Accept()
-			testkit.NoErr(t, err)
+			worker := testkit.Must(up.Accept())(t)
 			defer worker.Close()
 			worker.SetDeadline(time.Now().Add(5 * time.Second))
 			check := func(w io.Writer, r io.Reader, letter string) {
@@ -95,9 +91,7 @@ func TestFrontTCPShutdownStopsAcceptButCompletesTheSameStream(t *testing.T) {
 			if !timeout {
 				select {
 				case e := <-done:
-					if e != nil {
-						t.Fatal(e)
-					}
+					testkit.Require(t, e == nil, e)
 				case <-ctx.Done():
 					t.Fatal("natural drain was not observed")
 				}

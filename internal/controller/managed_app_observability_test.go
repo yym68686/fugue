@@ -44,19 +44,15 @@ func TestManagedAppOnlineRolloutSnapshotIgnoresBindingAndBackingServiceObservedD
 			UpdatedAt: oldRuntimeAt,
 		}},
 		BackingServices: []model.BackingService{{
-			ID:          "service_demo",
-			TenantID:    "tenant_demo",
-			ProjectID:   "project_demo",
-			OwnerAppID:  "app_demo",
-			Name:        "database",
-			Type:        model.BackingServiceTypePostgres,
-			Provisioner: model.BackingServiceProvisionerManaged,
-			Status:      model.BackingServiceStatusActive,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-				Database:    "app",
-				User:        "app",
-				ServiceName: "database",
-			}},
+			ID:                      "service_demo",
+			TenantID:                "tenant_demo",
+			ProjectID:               "project_demo",
+			OwnerAppID:              "app_demo",
+			Name:                    "database",
+			Type:                    model.BackingServiceTypePostgres,
+			Provisioner:             model.BackingServiceProvisionerManaged,
+			Status:                  model.BackingServiceStatusActive,
+			Spec:                    model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "app", User: "app", ServiceName: "database"}},
 			CurrentRuntimeStartedAt: &oldRuntimeAt,
 			CurrentRuntimeReadyAt:   &oldRuntimeAt,
 			CreatedAt:               createdAt,
@@ -107,10 +103,7 @@ func TestManagedAppRolloutDecisionParsesStringMapAnnotations(t *testing.T) {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Ports:    []int{8080},
-			Replicas: 1,
-		},
+		Spec:      model.AppSpec{Ports: []int{8080}, Replicas: 1},
 	}
 	managed := runtime.ManagedAppObject{}
 	managed.Metadata.Name = "app-demo"
@@ -126,11 +119,7 @@ func TestManagedAppRolloutDecisionParsesStringMapAnnotations(t *testing.T) {
 					runtime.FugueAnnotationReleaseKey: "release_123",
 				},
 			},
-			"spec": map[string]any{
-				"strategy": map[string]any{
-					"type": "Recreate",
-				},
-			},
+			"spec": map[string]any{"strategy": map[string]any{"type": "Recreate"}},
 		},
 	}
 

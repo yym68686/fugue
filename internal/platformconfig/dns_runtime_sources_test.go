@@ -32,9 +32,7 @@ func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t
 	routes = append(routes, child)
 	shared := old
 	shared.Type, shared.Values, shared.Application = "FUGUE_ROUTE", nil, nil
-	shared.Route = &platformconfig.DNSRouteIntent{DNSApplicationIntent: *old.Application, Hostnames: []string{old.Hostname}, ManagedHost: true, Bindings: []platformconfig.DNSRouteBinding{
-		{Hostname: old.Hostname, PathPrefix: "/", AppID: "app-frontend"}, {Hostname: old.Hostname, PathPrefix: "/v1", AppID: old.AppID},
-	}}
+	shared.Route = &platformconfig.DNSRouteIntent{DNSApplicationIntent: *old.Application, Hostnames: []string{old.Hostname}, ManagedHost: true, Bindings: []platformconfig.DNSRouteBinding{{Hostname: old.Hostname, PathPrefix: "/", AppID: "app-frontend"}, {Hostname: old.Hostname, PathPrefix: "/v1", AppID: old.AppID}}}
 	sharedSource := oldSource
 	sharedSource.Intent.DNS = []platformconfig.DNSIntent{shared}
 	current := original

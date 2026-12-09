@@ -28,8 +28,7 @@ func TestDNSRouteSourceCheckReusesOnlyUnchangedContent(t *testing.T) {
 	a := dnsSourceVerificationFixture(t)
 	original := celldns.Keys()
 	keys := bundleauth.NewKeyring("synthetic-replacement-key", "rotated", original.PrimaryKey, original.PrimaryKeyID, nil)
-	a, err := platformsafety.SignPlatformArtifact(a, keys)
-	testkit.NoErr(t, err)
+	a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 	var cache dnsSourceVerificationCache
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, cache.check(a, keys))
@@ -69,9 +68,7 @@ func BenchmarkDNSRouteSourceArtifactCheck(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			testkit.Require(b, platformsafety.EvaluateArtifactIntegrity(a, keys).Pass, "outer artifact rejected")
-			if _, err := VerifyDNSArtifact(a, keys); err != nil {
-				b.Fatal(err)
-			}
+			testkit.NoErr(b, testkit.Err(VerifyDNSArtifact(a, keys)))
 		}
 	})
 	b.Run("same-content-and-envelope", func(b *testing.B) {

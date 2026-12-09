@@ -19,8 +19,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	issue := func(component, node, scope, kind string) string {
 		t.Helper()
-		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "assignment-reader", Component: component, NodeID: node, ScopeKey: scope, ArtifactKinds: []string{kind}}, time.Now().UTC(), time.Minute)
-		mustNoErr(t, err)
+		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "assignment-reader", Component: component, NodeID: node, ScopeKey: scope, ArtifactKinds: []string{kind}}, time.Now().UTC(), time.Minute))(t)
 		return token
 	}
 	token := issue(model.PlatformConsumerComponentEdgeWorker, "assignment-node", "global", model.PlatformArtifactKindEdgeRouteBundle)
@@ -44,15 +43,12 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	}
 	buildSet := func(compiled platformConfigCompileResponse, released model.PlatformArtifactRelease, revision int64, node string) model.PlatformExpectedConsumerSet {
 		t.Helper()
-		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: compiled.RouteArtifact.ArtifactKind, Scope: compiled.RouteArtifact.Scope, ScopeKey: compiled.RouteArtifact.ScopeKey, Generation: compiled.RouteArtifact.Generation, Revision: revision, PreparedAt: time.Now().UTC(), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: node, EdgeGroupID: "assignment-group", Country: "US"}}}})
-		mustNoErr(t, err)
+		set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: compiled.RouteArtifact.ArtifactKind, Scope: compiled.RouteArtifact.Scope, ScopeKey: compiled.RouteArtifact.ScopeKey, Generation: compiled.RouteArtifact.Generation, Revision: revision, PreparedAt: time.Now().UTC(), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: node, EdgeGroupID: "assignment-group", Country: "US"}}}}))(t)
 		return set
 	}
 	persist := func(set model.PlatformExpectedConsumerSet) {
 		t.Helper()
-		if _, err := state.CreatePlatformExpectedConsumerSet(set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 	}
 	get := func(credential string, code int) model.PlatformConsumerAssignmentResponse {
 		t.Helper()
@@ -138,9 +134,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 			mustDecodeJSON(t, response, &body)
 			stored, err := state.GetPlatformArtifact(artifactID)
 			testkit.Requiref(t, !(err != nil || !equalJSONProjection(t, stored, body.Artifact) || body.Assignment.ExpectedConsumerSetID != setID || body.Assignment.ArtifactReleaseID != body.Release.ID || body.Assignment.FencingToken != body.Release.FencingToken), "download must preserve signed content and release binding: %+v %v", body, err)
-			if response.Header().Get("ETag") != strconv.Quote(stored.ContentHash) || response.Header().Get("Cache-Control") != "private, no-store" {
-				t.Fatalf("unexpected download headers: %+v", response.Header())
-			}
+			testkit.Requiref(t, !(response.Header().Get("ETag") != strconv.Quote(stored.ContentHash) || response.Header().Get("Cache-Control") != "private, no-store"), "unexpected download headers: %+v", response.Header())
 		}
 	}
 	pull(token, assignment.ArtifactID, set.ID, http.StatusOK)
@@ -188,12 +182,10 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": next.ReleaseArtifact.ID, "artifact_release_id": released.ID}, http.StatusConflict)
 	// One physical node may stage two explicit authorities. Each scoped
 	// credential resolves only its member; neither inherits the legacy member.
-	cellSet, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: next.ReleaseArtifact.ID, ArtifactReleaseID: nextRelease.ID, ArtifactKind: next.RouteArtifact.ArtifactKind, Scope: next.RouteArtifact.Scope, ScopeKey: "global", Generation: next.RouteArtifact.Generation, Revision: 4, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "assignment-node", EdgeGroupID: "cell-a"}, {ID: "assignment-node", EdgeGroupID: "cell-b"}}}})
-	mustNoErr(t, err)
+	cellSet := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: next.ReleaseArtifact.ID, ArtifactReleaseID: nextRelease.ID, ArtifactKind: next.RouteArtifact.ArtifactKind, Scope: next.RouteArtifact.Scope, ScopeKey: "global", Generation: next.RouteArtifact.Generation, Revision: 4, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "assignment-node", EdgeGroupID: "cell-a"}, {ID: "assignment-node", EdgeGroupID: "cell-b"}}}}))(t)
 	persist(cellSet)
 	cellToken := func(authority string) string {
-		value, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-reader", Component: "edge-worker", NodeID: "assignment-node", AuthorityID: authority, ScopeKey: "global", ArtifactKinds: []string{next.RouteArtifact.ArtifactKind}}, time.Now().UTC(), time.Minute)
-		mustNoErr(t, err)
+		value := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-reader", Component: "edge-worker", NodeID: "assignment-node", AuthorityID: authority, ScopeKey: "global", ArtifactKinds: []string{next.RouteArtifact.ArtifactKind}}, time.Now().UTC(), time.Minute))(t)
 		return value
 	}
 	for _, cell := range []string{"cell-a", "cell-b"} {

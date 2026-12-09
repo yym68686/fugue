@@ -18,8 +18,7 @@ func TestObserveManagedPostgresResizeUsesActualContainerResources(t *testing.T) 
 		"status":{"observedGeneration":7,"phase":"Running","conditions":[{"type":"Ready","status":"True"},{"type":"PodResizePending","status":"True","reason":"Deferred","message":"waiting for node capacity"}],"containerStatuses":[{"name":"postgres","ready":true,"restartCount":0,"state":{"running":{"startedAt":"2026-07-28T00:00:00Z"}},"resources":{"requests":{"cpu":"150m","memory":"512Mi"},"limits":{"cpu":"500m","memory":"1Gi"}}}]}
 	}`), &pod), "decode pod")
 
-	got, err := observeManagedPostgresResize(pod, managedPostgresMainContainerName)
-	mustNoErr(t, err)
+	got := testkit.Must(observeManagedPostgresResize(pod, managedPostgresMainContainerName))(t)
 	testkit.Requiref(t, !(got.PodUID != "pod-uid" || got.ResourceVersion != "42" || got.Generation != 7 || got.ObservedGeneration != 7), "unexpected pod identity observation: %+v", got)
 	testkit.Requiref(t, !(!got.PodReady || !got.ContainerReady || got.RestartCount != 0), "unexpected readiness observation: %+v", got)
 	testkit.Requiref(t, !(got.ContainerStartedAt != "2026-07-28T00:00:00Z" || got.Labels[cloudNativePGClusterLabel] != "database" ||
@@ -40,9 +39,7 @@ func TestObserveManagedPostgresResizeRejectsMissingContainerStatus(t *testing.T)
 	pod := kubeResizePod{}
 	pod.Metadata.Name = "database-1"
 	pod.Spec.Containers = []kubeResizeContainerSpec{{Name: managedPostgresMainContainerName}}
-	if _, err := observeManagedPostgresResize(pod, managedPostgresMainContainerName); err == nil {
-		t.Fatal("expected missing container status to fail closed")
-	}
+	testkit.WantErr(t, testkit.Err(observeManagedPostgresResize(pod, managedPostgresMainContainerName)), "expected missing container status to fail closed")
 }
 
 func TestGetPodResizeStateReadsTheOrdinaryPodResource(t *testing.T) {
@@ -53,14 +50,8 @@ func TestGetPodResizeStateReadsTheOrdinaryPodResource(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	client := &kubeClient{
-		client:      server.Client(),
-		baseURL:     server.URL,
-		bearerToken: "test",
-		namespace:   "tenant-a",
-	}
-	pod, found, err := client.getPodResizeState(context.Background(), "tenant-a", "database-1")
-	mustNoErr(t, err)
+	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
+	pod, found := testkit.Must2(client.getPodResizeState(context.Background(), "tenant-a", "database-1"))(t)
 	testkit.Requiref(t, !(!found || pod.Metadata.Name != "database-1"), "unexpected pod response found=%t pod=%+v", found, pod)
 }
 
@@ -81,13 +72,8 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	client := &kubeClient{
-		client:      server.Client(),
-		baseURL:     server.URL,
-		bearerToken: "test",
-		namespace:   "tenant-a",
-	}
-	pod, err := client.patchPodContainerResources(
+	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
+	pod := testkit.Must(client.patchPodContainerResources(
 		context.Background(),
 		"tenant-a",
 		"database-1",
@@ -98,11 +84,8 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 			Requests: map[string]string{"cpu": "100m", "memory": "512Mi", "ephemeral-storage": "2Gi"},
 			Limits:   map[string]string{"cpu": "500m", "memory": "1Gi"},
 		},
-		kubeResourceRequirements{
-			Requests: map[string]string{"cpu": "150m", "memory": "512Mi"},
-		},
-	)
-	mustNoErr(t, err)
+		kubeResourceRequirements{Requests: map[string]string{"cpu": "150m", "memory": "512Mi"}},
+	))(t)
 	testkit.Requiref(t, !(pod.Metadata.ResourceVersion != "43" || pod.Metadata.Generation != 8), "unexpected resized pod response: %+v", pod.Metadata)
 }
 

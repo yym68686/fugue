@@ -31,9 +31,7 @@ func TestACMEArtifactsCannotEnterTrafficBeforeConsumerSupport(t *testing.T) {
 	for _, id := range []string{compiled.DNSArtifact.ID, compiled.ReleaseArtifact.ID} {
 		for _, channel := range []string{"gray", "full"} {
 			r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+id+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: channel})
-			if r.Code != http.StatusConflict || id == compiled.DNSArtifact.ID && !strings.Contains(r.Body.String(), "DNS value expiration requires consumer support") {
-				t.Fatalf("leased DNS release accepted: %d %s", r.Code, r.Body.String())
-			}
+			testkit.Requiref(t, !(r.Code != http.StatusConflict || id == compiled.DNSArtifact.ID && !strings.Contains(r.Body.String(), "DNS value expiration requires consumer support")), "leased DNS release accepted: %d %s", r.Code, r.Body.String())
 		}
 	}
 	response = mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "later-empty"}, Policy: platformconfig.PolicySnapshot{Generation: "later-policy"}}, http.StatusCreated)
@@ -41,8 +39,6 @@ func TestACMEArtifactsCannotEnterTrafficBeforeConsumerSupport(t *testing.T) {
 	mustDecodeJSON(t, response, &later)
 	for _, pair := range []struct{ id, generation string }{{later.DNSArtifact.ID, compiled.DNSArtifact.Generation}, {later.ReleaseArtifact.ID, compiled.ReleaseArtifact.Generation}} {
 		r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+pair.id+"/rollback", admin, model.PlatformArtifactRollbackRequest{ReleaseChannel: "full", ToGeneration: pair.generation, Reason: "compatibility test"})
-		if r.Code != http.StatusConflict || pair.id == later.DNSArtifact.ID && !strings.Contains(r.Body.String(), "DNS value expiration requires consumer support") {
-			t.Fatalf("leased rollback accepted: %d %s", r.Code, r.Body.String())
-		}
+		testkit.Requiref(t, !(r.Code != http.StatusConflict || pair.id == later.DNSArtifact.ID && !strings.Contains(r.Body.String(), "DNS value expiration requires consumer support")), "leased rollback accepted: %d %s", r.Code, r.Body.String())
 	}
 }

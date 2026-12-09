@@ -106,8 +106,7 @@ func TestBusinessRouteDraftIgnoresUnreferencedTrafficReleaseFacts(t *testing.T) 
 	traffic := model.AppTrafficPolicy{ID: "unrelated-traffic", AppID: "app-b", TenantID: "tenant-a", Mode: model.AppTrafficModeSingle, StableReleaseID: "release-b", StableWeight: 100}
 	release := model.AppRelease{ID: "release-b", AppID: "app-b", TenantID: "tenant-a", Status: model.AppReleaseStatusCreating}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime-a", Ports: []int{80}}}}
-	result, err := projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, nil, nil, nil)
-	mustNoErr(t, err)
+	result := testkit.Must(projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, nil, nil, nil))(t)
 	testkit.Requiref(t, !(len(result.RuntimeSnapshot.Releases) != 0 || len(result.Policy.TrafficConstraints) != 0), "unreferenced release facts entered route graph: releases=%+v policy=%+v", result.RuntimeSnapshot.Releases, result.Policy.TrafficConstraints)
 }
 
@@ -123,8 +122,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 		Upstreams: []model.EdgeRouteUpstream{{Weight: 100, UpstreamURL: "http://observed-target:8080"}},
 	}
 	snapshot := model.EdgeRouteIntentSnapshot{GeneratedAt: captured, Routes: []model.EdgeRouteIntent{route}}
-	first, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	mustNoErr(t, err)
+	first := testkit.Must(projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil))(t)
 	testkit.Require(t, !(first.MigrationReady || !first.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) || !first.Intent.Routes[0].Enabled), "draft renewed stale evidence or changed intent")
 	testkit.Require(t, first.Policy.Generation != "", "policy generation missing")
 	snapshot.GeneratedAt = captured.Add(time.Minute)
@@ -132,8 +130,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	snapshot.Routes[0].UpstreamURL = ""
 	snapshot.Routes[0].Upstreams = nil
 	snapshot.Routes[0].RuntimeID = "runtime-observed-other"
-	second, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	mustNoErr(t, err)
+	second := testkit.Must(projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil))(t)
 	testkit.Require(t, !(!reflect.DeepEqual(first.Intent, second.Intent) || !second.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt)), "observed availability changed desired configuration or evidence time")
 	testkit.Requiref(t, first.Policy.Generation == second.Policy.Generation, "runtime observation changed policy generation: %q != %q", first.Policy.Generation, second.Policy.Generation)
 	testkit.Require(t, second.RuntimeSnapshot.Origins[0].RuntimeID == "runtime-observed-other", "runtime mismatch was hidden")
@@ -141,8 +138,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	extra := route
 	extra.Hostname = "earlier.example"
 	snapshot.Routes = append([]model.EdgeRouteIntent{extra}, snapshot.Routes...)
-	third, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	mustNoErr(t, err)
+	third := testkit.Must(projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil))(t)
 	for _, r := range third.Intent.Routes {
 		testkit.Require(t, !(r.Hostname == route.Hostname && r.OriginRef != ref), "origin identity depends on route order")
 	}
@@ -154,8 +150,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 func TestBusinessRouteDraftPreservesConfiguredPlatformMaintenance(t *testing.T) {
 	route := model.EdgeRouteIntent{Hostname: "platform.example", PathPrefix: "/", TargetGroupMode: model.EdgeRouteIntentGroupModePinnedGroup, PinnedEdgeGroupID: "edge-group-test", OriginStatus: model.EdgeRouteStatusUnavailable}
 	configured := model.PlatformRoute{Hostname: route.Hostname, UpstreamURL: "http://configured:8080", EdgeGroupMode: model.PlatformRouteEdgeGroupModePinned, EdgeGroupID: "edge-group-test", TTL: 180, Status: model.EdgeRouteStatusUnavailable, StatusReason: "planned maintenance"}
-	result, err := projectBusinessRouteDraft(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{route}}, nil, nil, []model.PlatformRoute{configured}, nil, nil, nil, nil, nil, nil)
-	mustNoErr(t, err)
+	result := testkit.Must(projectBusinessRouteDraft(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{route}}, nil, nil, []model.PlatformRoute{configured}, nil, nil, nil, nil, nil, nil))(t)
 	got := result.Intent.Routes[0]
 	testkit.Requiref(t, !(got.EdgeGroupMode != model.PlatformRouteEdgeGroupModePinned || got.EdgeGroupID != "edge-group-test" || got.TTL != configured.TTL || got.Status != configured.Status || got.StatusReason != configured.StatusReason || got.UpstreamURL != configured.UpstreamURL), "platform configuration changed: %+v", got)
 }

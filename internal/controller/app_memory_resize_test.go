@@ -80,8 +80,7 @@ func TestAppMemoryResizeReadinessUsesVerifiedRequestAndImmutableTemplate(t *test
 			case "missing-marker":
 				app.Spec.MemoryRequestTemplateMebibytes = nil
 			}
-			raw, err := json.Marshal(resizePod)
-			mustNoErr(t, err)
+			raw := testkit.Must(json.Marshal(resizePod))(t)
 			var pod kubePod
 			mustNoErr(t, json.Unmarshal(raw, &pod))
 			testkit.Require(t, podMatchesManagedAppDeploymentTemplate(pod, deployment, app) == (scenario == "converged" || scenario == "both-markers"), "readiness mismatched verified memory/template")

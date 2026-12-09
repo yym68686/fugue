@@ -39,32 +39,24 @@ func TestDataPresignTTLClamp(t *testing.T) {
 }
 
 func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
-	backend, err := newDataObjectBackend(model.DataBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-		Region:   "auto",
-		Prefix:   "tenant-a/workspace-a",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
+		Name:         "r2",
+		Provider:     model.DataBackendProviderCloudflareR2,
+		Bucket:       "bucket",
+		Endpoint:     "https://example.r2.cloudflarestorage.com",
+		Region:       "auto",
+		Prefix:       "tenant-a/workspace-a",
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
-	})
-	mustNoErr(t, err)
+	}))(t)
 	objectKey := "blobs/sha256/aa/bb/" + strings.Repeat("a", 64)
-	putURL, _, err := backend.PresignPut(context.Background(), objectKey, 15*time.Minute)
-	mustNoErr(t, err)
-	parsed, err := url.Parse(putURL)
-	mustNoErr(t, err)
+	putURL, _ := testkit.Must2(backend.PresignPut(context.Background(), objectKey, 15*time.Minute))(t)
+	parsed := testkit.Must(url.Parse(putURL))(t)
 	if !strings.Contains(parsed.Path, "/bucket/tenant-a/workspace-a/"+objectKey) {
 		t.Fatalf("presigned put path is not object scoped: %s", parsed.String())
 	}
-	partURL, _, err := backend.PresignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute)
-	mustNoErr(t, err)
-	parsed, err = url.Parse(partURL)
-	mustNoErr(t, err)
+	partURL, _ := testkit.Must2(backend.PresignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute))(t)
+	parsed = testkit.Must(url.Parse(partURL))(t)
 	if parsed.Query().Get("uploadId") != "upload-1" || parsed.Query().Get("partNumber") != "7" {
 		t.Fatalf("presigned part URL is not scoped to upload and part: %s", parsed.String())
 	}
@@ -83,9 +75,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	testkit.Requiref(t, fake.createCalls == 1, "expected one create multipart call, got %d", fake.createCalls)
 	testkit.Requiref(t, fake.abortCalls == 0, "expected no abort call, got %d", fake.abortCalls)
 	testkit.Requiref(t, fake.completeCalls == 1, "expected one complete call, got %d", fake.completeCalls)
-	if got := len(fake.parts); got != 3 {
-		t.Fatalf("expected 3 uploaded parts, got %d", got)
-	}
+	testkit.Equal(t, len(fake.parts), 3, "expected 3 uploaded parts, got")
 	if int64(len(fake.parts[1])) != objectstorage.MultipartMinPartSize || int64(len(fake.parts[2])) != objectstorage.MultipartMinPartSize || len(fake.parts[3]) != 17 {
 		t.Fatalf("unexpected part sizes: part1=%d part2=%d part3=%d", len(fake.parts[1]), len(fake.parts[2]), len(fake.parts[3]))
 	}
@@ -113,8 +103,7 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 
 func TestDataMultipartPartSizeForObjectKeepsPartCountWithinS3Limit(t *testing.T) {
 	size := objectstorage.MultipartPartSize*objectstorage.MultipartMaxParts + 1
-	partSize, err := objectstorage.MultipartPartSizeForObject(size)
-	mustNoErr(t, err)
+	partSize := testkit.Must(objectstorage.MultipartPartSizeForObject(size))(t)
 	testkit.Requiref(t, partSize > objectstorage.MultipartPartSize, "expected dynamic part size above default, got %d", partSize)
 	testkit.Requiref(t, partSize%objectstorage.MultipartMinPartSize == 0, "expected part size rounded to S3 minimum multiple, got %d", partSize)
 	parts := ((size - 1) / partSize) + 1
@@ -261,19 +250,15 @@ func newTestDataObjectBackend(t *testing.T, endpoint string, prefixes ...string)
 	if len(prefixes) > 0 {
 		prefix = prefixes[0]
 	}
-	backend, err := newDataObjectBackend(model.DataBackend{
-		Name:     "fake-s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: endpoint,
-		Region:   "us-east-1",
-		Prefix:   prefix,
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
+	backend := testkit.Must(newDataObjectBackend(model.DataBackend{
+		Name:         "fake-s3",
+		Provider:     model.DataBackendProviderS3,
+		Bucket:       "bucket",
+		Endpoint:     endpoint,
+		Region:       "us-east-1",
+		Prefix:       prefix,
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return backend
 }

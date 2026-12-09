@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"testing"
 
 	"fugue/internal/model"
@@ -19,9 +20,7 @@ func prepareCompilerInputTestSchema(t *testing.T, s *Store) {
 		mustNoErr(t, migrate(t.Context(), s.databaseURL))
 	}
 	// The disposable test administrator installs the same fixed guard as CI.
-	if _, err := s.db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
-		t.Fatal("install compiler input zero-temp guard", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(schemamigrate.CompilerInputZeroTempSQL)), "install compiler input zero-temp guard")
 	enforceCompilerInputHistoryTestPhase(t, s)
 }
 
@@ -33,14 +32,10 @@ func prepareAuthorizedCellDNSPublication(t *testing.T, s *Store, transition bool
 	req, policies, releases, inputs, sources := celldns.CompletePublication(t, transition, true)
 	for _, input := range inputs {
 		prepareCompiledInputPin(t, s, input)
-		if _, _, err := s.EnsurePlatformArtifact(input.PolicyArtifact); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(input.PolicyArtifact)))
 	}
 	for _, source := range sources {
-		if _, _, err := s.EnsurePlatformArtifact(source); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(s.EnsurePlatformArtifact(source)))
 	}
 	return req, policies, releases
 }
@@ -58,9 +53,7 @@ func prepareCompiledInputPin(t *testing.T, s *Store, compiled platformconfig.Com
 	})
 	digest := compiled.Lineage.InputSnapshotDigest
 	mustNoErr(t, s.EnsurePlatformCompilerInput(compiled.InputSnapshot, digest))
-	if pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{
-		Key: "fixture/compiled/" + digest[7:], Digest: digest, MaxRawBytes: 8 << 20, Apply: true,
-	}); err != nil || !pin.Verified {
+	if pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "fixture/compiled/" + digest[7:], Digest: digest, MaxRawBytes: 8 << 20, Apply: true}); err != nil || !pin.Verified {
 		t.Fatal("complete independent compiler input readback", pin, err)
 	}
 }

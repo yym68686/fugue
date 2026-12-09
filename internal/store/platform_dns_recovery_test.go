@@ -21,9 +21,7 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 	guard := &platformProducerReleaseGuard{Phase: "rollback", BaselineArtifactID: parent.ID}
 	var state *storeProjection
 
-	if _, err := s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformconfig.GlobalScopeKey); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformconfig.GlobalScopeKey)))
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()

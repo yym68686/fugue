@@ -95,18 +95,9 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	t.Cleanup(kubeAPI.Close)
 
 	server := &Server{
-		backupCoordination: BackupCoordinationConfig{
-			LeaseName:      leaseName,
-			LeaseNamespace: namespace,
-			LeaseDuration:  120 * time.Second,
-			RenewPeriod:    30 * time.Second,
-		},
+		backupCoordination: BackupCoordinationConfig{LeaseName: leaseName, LeaseNamespace: namespace, LeaseDuration: 120 * time.Second, RenewPeriod: 30 * time.Second},
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return &clusterNodeClient{
-				client:      kubeAPI.Client(),
-				baseURL:     kubeAPI.URL,
-				bearerToken: "test-service-account-token",
-			}, nil
+			return &clusterNodeClient{client: kubeAPI.Client(), baseURL: kubeAPI.URL, bearerToken: "test-service-account-token"}, nil
 		},
 	}
 	coordinationLease, err := server.newKubernetesControlPlaneBackupCoordinationLease(runID)
@@ -194,38 +185,31 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 func newBackupCoordinationProofStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:     "coordination-proof-r2",
 		Provider: model.DataBackendProviderCloudflareR2,
 		Bucket:   "coordination-proof-bucket",
 		Endpoint: "https://example.r2.cloudflarestorage.com",
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return stateStore, backend.ID
 }
 
 func createBackupCoordinationProofRun(t *testing.T, stateStore *store.Store, backendID, status string) model.BackupRun {
 	t.Helper()
-	run, err := stateStore.CreateBackupRun(model.BackupRun{
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 		BackendID: backendID,
 		Trigger:   model.BackupRunTriggerManual,
 		Status:    model.BackupRunStatusPending,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	if status == model.BackupRunStatusPending {
 		return run
 	}
 	now := time.Now().UTC()
-	claimed, err := stateStore.ClaimBackupRun(run.ID, "test-worker", now, 2*time.Minute)
-	mustNoErr(t, err)
+	claimed := testkit.Must(stateStore.ClaimBackupRun(run.ID, "test-worker", now, 2*time.Minute))(t)
 	if status == model.BackupRunStatusRunning {
 		return claimed
 	}
-	finished, err := stateStore.FinishBackupRun(run.ID, "test-worker", store.BackupRunFinish{
-		Status:     status,
-		FinishedAt: now.Add(time.Second),
-	})
-	mustNoErr(t, err)
+	finished := testkit.Must(stateStore.FinishBackupRun(run.ID, "test-worker", store.BackupRunFinish{Status: status, FinishedAt: now.Add(time.Second)}))(t)
 	return finished
 }

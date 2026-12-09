@@ -23,10 +23,8 @@ func githubTopologyFixture() sourceimport.NormalizedTopology {
 			{
 				Name: "site", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile,
 				DockerfilePath: "Dockerfile", BuildContextDir: ".", InternalPort: 80,
-				DependsOn: []string{"upstream"},
-				DependencyRules: map[string]sourceimport.ComposeDependency{"upstream": {
-					Condition: sourceimport.ComposeDependencyHealthy, Required: true,
-				}},
+				DependsOn:       []string{"upstream"},
+				DependencyRules: map[string]sourceimport.ComposeDependency{"upstream": {Condition: sourceimport.ComposeDependencyHealthy, Required: true}},
 			},
 			{
 				Name: "upstream", Kind: sourceimport.ComposeServiceKindApp, BuildStrategy: model.AppBuildStrategyDockerfile,
@@ -49,8 +47,7 @@ func githubTopologyApp(id, dockerfile, directory string, port int) model.App {
 
 func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) {
 	topology := githubTopologyFixture()
-	plan, err := sourceimport.AnalyzeNormalizedTopology(topology, "")
-	mustNoErr(t, err)
+	plan := testkit.Must(sourceimport.AnalyzeNormalizedTopology(topology, ""))(t)
 	web := githubTopologyApp("site-id", "./Dockerfile", "", 80)
 	api := githubTopologyApp("upstream-id", "server/Dockerfile", "./server", 8081)
 	existing := []model.App{web, api}
@@ -87,8 +84,7 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 		Name: "database", ServiceType: model.BackingServiceTypePostgres, BackingService: true,
 		Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}},
 	})
-	plan, err := sourceimport.AnalyzeNormalizedTopology(topology, "")
-	mustNoErr(t, err)
+	plan := testkit.Must(sourceimport.AnalyzeNormalizedTopology(topology, ""))(t)
 	site := githubTopologyApp("site-id", "Dockerfile", ".", 80)
 	api := githubTopologyApp("api-id", "server/Dockerfile", "server", 8080)
 	results := planExistingGitHubTopology(plan, []model.App{site}, "target")
@@ -100,9 +96,7 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 	if got := results[api.ID]; got.preview == nil || got.checks != nil || !strings.Contains(got.preview.Message, "database") {
 		t.Fatalf("accepted unbound database: %+v", got)
 	}
-	api.BackingServices = []model.BackingService{{Type: model.BackingServiceTypePostgres, Spec: model.BackingServiceSpec{
-		Postgres: &model.AppPostgresSpec{ServiceName: "existing-postgres"},
-	}}}
+	api.BackingServices = []model.BackingService{{Type: model.BackingServiceTypePostgres, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "existing-postgres"}}}}
 	existing[1] = api
 	results = planExistingGitHubTopology(plan, existing, "target")
 	want := []model.AppStartupTCPDependency{{Host: "existing-postgres", Port: 5432}}

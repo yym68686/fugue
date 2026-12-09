@@ -44,14 +44,11 @@ func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *
 	pool.AddCert(root)
 	return root, pool, func(name string, serial int64) tls.Certificate {
 		t.Helper()
-		pub, key, err := ed25519.GenerateKey(rand.Reader)
-		mustNoErr(t, err)
+		pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
-		leafDER, err := x509.CreateCertificate(rand.Reader, tmpl, root, pub, priv)
-		mustNoErr(t, err)
-		leaf, err := x509.ParseCertificate(leafDER)
-		mustNoErr(t, err)
+		leafDER := testkit.Must(x509.CreateCertificate(rand.Reader, tmpl, root, pub, priv))(t)
+		leaf := testkit.Must(x509.ParseCertificate(leafDER))(t)
 		return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: key, Leaf: leaf}
 	}
 }
@@ -76,9 +73,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	var originListener net.Listener
 	if direct {
 		originIP = originDispatchTestIPv4(t)
-		var err error
-		originListener, err = net.Listen("tcp", "0.0.0.0:0")
-		mustNoErr(t, err)
+		originListener = testkit.Must(net.Listen("tcp", "0.0.0.0:0"))(t)
 		defer originListener.Close()
 		port = originListener.Addr().(*net.TCPAddr).Port
 	}
@@ -197,8 +192,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		failed := r == a
 		for i := 1; i <= 2; i++ {
 			rtt := 50.0
-			sample := model.EdgeNetworkSample{BundleVersion: "live", RouteDigest: digest, ObservedAt: now.Add(-time.Second),
-				ServiceConnectFailed: &failed}
+			sample := model.EdgeNetworkSample{BundleVersion: "live", RouteDigest: digest, ObservedAt: now.Add(-time.Second), ServiceConnectFailed: &failed}
 			if !failed {
 				sample.ServiceRTTMS = &rtt
 			}
@@ -249,11 +243,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 
 	wrong := makeEdge("edge-wrong", "wrong.example.test", 4)
 	defer wrong.client(bp).CloseIdleConnections()
-	if _, err := wrong.control(t.Context(), bp, "state", relayRequest{
-		Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]),
-	}); err == nil {
-		t.Fatal("trusted CA certificate without exact authorized SAN was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(wrong.control(t.Context(), bp, "state", relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:])})), "trusted CA certificate without exact authorized SAN was accepted")
 
 	if chose, w, o := call(); !chose || !o.RelayDispatched || w.Code != http.StatusOK || count.Load() != 1 ||
 		w.Body.String() != "data: observed\n\ndata: done\n\n" || !w.Flushed {
@@ -274,9 +264,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	}
 	prepared, err := a.control(t.Context(), bp, "prepare", cmd)
 	mustNoErr(t, err)
-	if _, err := a.control(t.Context(), bp, "prepare", cmd); err == nil {
-		t.Fatal("issued a duplicate dispatch permit")
-	}
+	testkit.WantErr(t, testkit.Err(a.control(t.Context(), bp, "prepare", cmd)), "issued a duplicate dispatch permit")
 	request := func(permit string) int {
 		r, _ := http.NewRequestWithContext(t.Context(), "POST", "https://"+bp.Address+relayPrefix+"forward?z=1&a=x%20y", strings.NewReader("payload"))
 		r.Header.Set("Authorization", "Bearer test")
@@ -284,8 +272,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		r.Header.Set(relayDispatchHeader, cmd.Dispatch)
 		r.Header.Set(relayPermitHeader, permit)
 		r.GetBody = nil
-		resp, err := a.client(bp).Do(r)
-		mustNoErr(t, err)
+		resp := testkit.Must(a.client(bp).Do(r))(t)
 		defer resp.Body.Close()
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return resp.StatusCode
@@ -373,10 +360,6 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatal("client cancellation did not reach origin")
 	}
 	public.Close()
-	if used := a.s.edgeRequestBodyBufferManager().usedBytes(); used != 0 {
-		t.Fatalf("source failed to release its request buffer: %d", used)
-	}
-	if direct && (vipCalls.Load() != count.Load() || dnsCalls.Load() != 0) {
-		t.Fatalf("VIP relay calls=%d, origin executions=%d, DNS calls=%d", vipCalls.Load(), count.Load(), dnsCalls.Load())
-	}
+	testkit.Equal(t, a.s.edgeRequestBodyBufferManager().usedBytes(), 0, "source failed to release its request buffer")
+	testkit.Requiref(t, !(direct && (vipCalls.Load() != count.Load() || dnsCalls.Load() != 0)), "VIP relay calls=%d, origin executions=%d, DNS calls=%d", vipCalls.Load(), count.Load(), dnsCalls.Load())
 }

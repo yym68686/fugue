@@ -134,17 +134,13 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 					if scenario == "foreign-owner" || scenario == "policy-blocked" || scenario == "actual-missing" || scenario == "unstable" {
 						wantPods = 1
 					}
-					if err != nil || !recorded || len(journal.Pods) != wantPods {
-						t.Errorf("mutation preceded complete serving/revision journal: %+v %v", journal, err)
-					}
+					testkit.Checkf(t, !(err != nil || !recorded || len(journal.Pods) != wantPods), "mutation preceded complete serving/revision journal: %+v %v", journal, err)
 					resources := patch.Spec.Containers[0].Resources
 					otherDimension, otherValue := "memory", "128Mi"
 					if dimension == "memory" {
 						otherDimension, otherValue = "cpu", "100m"
 					}
-					if patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion || resources.Requests[otherDimension] != otherValue || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != "256Mi" {
-						t.Error("resize changed the resource envelope or omitted CAS")
-					}
+					testkit.Check(t, !(patch.Metadata.ResourceVersion != pod.Metadata.ResourceVersion || resources.Requests[otherDimension] != otherValue || resources.Requests["ephemeral-storage"] != "1Gi" || resources.Limits["memory"] != "256Mi"), "resize changed the resource envelope or omitted CAS")
 					patches[name]++
 					pod.Spec.Containers[0].Resources = resources
 					pod.Metadata.ResourceVersion += "1"

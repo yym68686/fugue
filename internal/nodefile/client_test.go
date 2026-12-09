@@ -30,8 +30,7 @@ func TestFileClientConstrainsPrivateTransport(t *testing.T) {
 		tr.TLSClientConfig.MinVersion != tls.VersionTLS13 || !errors.Is(c.client.CheckRedirect(nil, nil), http.ErrUseLastResponse)), "unexpected transport boundary")
 	for _, san := range []string{node, "*.fixture.invalid", "other.fixture.invalid"} {
 		cert := &x509.Certificate{DNSNames: []string{san}}
-		err := tr.TLSClientConfig.VerifyConnection(tls.ConnectionState{Version: tls.VersionTLS13,
-			PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}})
+		err := tr.TLSClientConfig.VerifyConnection(tls.ConnectionState{Version: tls.VersionTLS13, PeerCertificates: []*x509.Certificate{cert}, VerifiedChains: [][]*x509.Certificate{{cert}}})
 		testkit.Requiref(t, (err == nil) == (san == node), "unexpected identity result for %s: %v", san, err)
 	}
 }
@@ -68,8 +67,7 @@ func TestFileClientRequiresCompleteReceiptWithoutReplayingMutation(t *testing.T)
 					if tc.status == 307 {
 						header.Set("Location", "https://other.fixture.invalid"+FileRoute)
 					}
-					return &http.Response{StatusCode: tc.status, Header: header, ContentLength: tc.length,
-						Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+					return &http.Response{StatusCode: tc.status, Header: header, ContentLength: tc.length, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
 				}),
 			}}
 			out, err := c.Execute(t.Context(), FileEnvelope{Grant: []byte("fixture"), Request: request})

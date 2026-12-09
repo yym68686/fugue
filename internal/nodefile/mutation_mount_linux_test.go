@@ -66,9 +66,7 @@ func TestMutationMountAtomicWriteAndTypedReceipt(t *testing.T) {
 	defer old.Close()
 	newPayload := []byte{}
 	b.Request.Options.Write, _ = DescribeWrite(newPayload, 0600, false)
-	if _, err := e.ExecuteFile(t.Context(), b, newPayload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(e.ExecuteFile(t.Context(), b, newPayload)))
 	before, err := old.Stat()
 	testkit.NoErr(t, err)
 	after, err := os.Stat(file)
@@ -116,29 +114,19 @@ func TestMutationMountRefusesTraversalAliasedWritesAndStaleTargets(t *testing.T)
 func TestMutationMountMkdirAndNonrecursiveRemove(t *testing.T) {
 	e, b, root, stage := mutationMountFixture(t)
 	b.Request = Request{Operation: Mkdir, Path: "one/two", Options: Options{Mode: 0750, Parents: true}}
-	if _, err := e.ExecuteFile(t.Context(), b, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(e.ExecuteFile(t.Context(), b, nil)))
 	b.Request.Options.Mode = 0777
-	if _, err := e.ExecuteFile(t.Context(), b, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(e.ExecuteFile(t.Context(), b, nil)))
 	info, err := os.Stat(filepath.Join(root, "one/two"))
 	testkit.Require(t, !(err != nil || info.Mode().Perm() != 0750), "existing directory was modified", info, err)
 	testkit.NoErr(t, os.Symlink(stage, filepath.Join(root, "one/two/final-link")))
 	for _, recursive := range []bool{false, true} {
 		b.Request = Request{Operation: Remove, Path: "one/two", Options: Options{Recursive: recursive}}
-		if _, err := e.ExecuteFile(t.Context(), b, nil); err == nil {
-			t.Fatal("nonempty directory removed", recursive)
-		}
+		testkit.WantErr(t, testkit.Err(e.ExecuteFile(t.Context(), b, nil)), "nonempty directory removed", recursive)
 	}
 	for _, name := range []string{"one/two/final-link", "one/two", "one"} {
 		b.Request = Request{Operation: Remove, Path: name}
-		if _, err := e.ExecuteFile(t.Context(), b, nil); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(e.ExecuteFile(t.Context(), b, nil)))
 	}
-	if _, err := os.Stat(stage); err != nil {
-		t.Fatal("symlink target was removed", err)
-	}
+	testkit.NoErr(t, testkit.Err(os.Stat(stage)), "symlink target was removed")
 }

@@ -123,9 +123,7 @@ func TestUsageSnapshotsStaleResponseAndBackgroundFailure(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(value, stale)), "stale value = %+v, %v", value, err)
 	select {
 	case err := <-background:
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("background error = %v", err)
-		}
+		testkit.Requiref(t, errors.Is(err, wantErr), "background error = %v", err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("background error was lost")
 	}

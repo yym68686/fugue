@@ -16,8 +16,7 @@ func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, _, err := runConsoleCommand(server.URL, "console", "--plain", "--admin", "--project", "demo", "--mouse", "--log-lines", "20")
-	mustNoErr(t, err)
+	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "console", "--plain", "--admin", "--project", "demo", "--mouse", "--log-lines", "20"))(t)
 	for _, want := range []string{
 		"┌ Fugue console",
 		"preview=true",
@@ -43,8 +42,7 @@ func TestConsoleJSONIsMachineReadable(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, _, err := runConsoleCommand(server.URL, "--json", "console", "--project", "demo")
-	mustNoErr(t, err)
+	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "--json", "console", "--project", "demo"))(t)
 	var view struct {
 		Preview bool `json:"preview"`
 		Tables  []struct {
@@ -61,8 +59,7 @@ func TestConsoleDefaultProjectUsesStableID(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, _, err := runConsoleCommand(server.URL, "console", "--plain")
-	mustNoErr(t, err)
+	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "console", "--plain"))(t)
 	testkit.Requiref(t, !strings.Contains(stdout, "state=error"), "expected default console project to load by id, got %q", stdout)
 	testkit.Requiref(t, !(!strings.Contains(stdout, "Project Pretty Name") || !strings.Contains(stdout, "web")), "expected console to render default project detail, got %q", stdout)
 }

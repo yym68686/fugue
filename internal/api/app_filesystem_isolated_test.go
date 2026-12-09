@@ -45,11 +45,7 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	pod.Metadata.UID = "pod-uid-1"
 	pod.Metadata.CreationTimestamp = time.Now().UTC()
 	pod.Status.Phase = "Running"
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  runtime.AppWorkspaceContainerName,
-		Ready: true,
-		State: kubeRuntimeState{Running: &struct{}{}},
-	}}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
@@ -75,17 +71,11 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 				if op.Request.RelativePath == "escape" {
 					return workspacefs.HelperResponse{OK: false, ErrorCode: workspacefs.ErrorCodeProtected, Error: "protected filesystem path"}, nil, nil
 				}
-				return workspacefs.HelperResponse{
-					OK: true, Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC(), ContentLen: 5,
-				}, []byte("hello"), nil
+				return workspacefs.HelperResponse{OK: true, Size: 5, Mode: 0o644, ModifiedAt: time.Unix(1700000001, 0).UTC(), ContentLen: 5}, []byte("hello"), nil
 			case workspacefs.OpWrite:
-				return workspacefs.HelperResponse{
-					OK: true, Size: int64(len(op.Data)), Mode: 0o640, ModifiedAt: time.Unix(1700000003, 0).UTC(),
-				}, nil, nil
+				return workspacefs.HelperResponse{OK: true, Size: int64(len(op.Data)), Mode: 0o640, ModifiedAt: time.Unix(1700000003, 0).UTC()}, nil, nil
 			case workspacefs.OpMkdir:
-				return workspacefs.HelperResponse{
-					OK: true, Size: 0, Mode: 0o755, ModifiedAt: time.Unix(1700000004, 0).UTC(),
-				}, nil, nil
+				return workspacefs.HelperResponse{OK: true, Size: 0, Mode: 0o755, ModifiedAt: time.Unix(1700000004, 0).UTC()}, nil, nil
 			case workspacefs.OpDelete:
 				return workspacefs.HelperResponse{OK: true, Deleted: true}, nil, nil
 			default:
@@ -135,9 +125,7 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	events, err := st.ListAuditEventsByRequest(app.TenantID, false, 10, app.ProjectID, reqID)
 	testkit.Requiref(t, !(err != nil || len(events) != 2), "expected 2 audit events (started+succeeded), got %+v err=%v", events, err)
 
-	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{
-		"path": "/workspace/sub", "parents": true, "mode": 0o755,
-	})
+	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{"path": "/workspace/sub", "parents": true, "mode": 0o755})
 	mustStatus(t, res, http.StatusCreated)
 
 	res = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/sub&recursive=true", apiKey, nil, http.StatusOK)
@@ -146,9 +134,7 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	execFake.fn = func(_ context.Context, _ isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
 		return workspacefs.HelperResponse{}, nil, filesystemOutcomeUnknown{cause: errors.New("stream reset")}
 	}
-	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
-		"path": "/workspace/notes/new.txt", "content": "x",
-	})
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{"path": "/workspace/notes/new.txt", "content": "x"})
 	var unknown httpx.ErrorResponse
 	mustDecodeJSON(t, res, &unknown)
 	testkit.Requiref(t, !(res.Code != http.StatusConflict || unknown.Code != "filesystem_outcome_unknown" || unknown.Retryable), "expected non-retryable 409 filesystem_outcome_unknown, got %d %+v", res.Code, unknown)
@@ -165,10 +151,8 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode: model.AppPersistentStorageModeDedicatedPVC,
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-			},
+			Mode:   model.AppPersistentStorageModeDedicatedPVC,
+			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 		},
 	})
 	mustNoErr(t, err)
@@ -177,28 +161,19 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode: model.AppPersistentStorageModeDedicatedPVC,
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-			},
+			Mode:   model.AppPersistentStorageModeDedicatedPVC,
+			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 		},
 	})
 	mustNoErr(t, err)
 
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
-	server := NewServer(s, authenticator, nil, ServerConfig{
-		AppBaseDomain:    "apps.example.com",
-		RegistryPushBase: "registry.internal.example",
-	})
+	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	pod := kubePodInfo{}
 	pod.Metadata.Name = "work-pod"
 	pod.Status.Phase = "Running"
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  runtime.AppWorkspaceContainerName,
-		Ready: true,
-		State: kubeRuntimeState{Running: &struct{}{}},
-	}}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
@@ -219,14 +194,11 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 
 	// Create a directly managed child app.
 	importRes := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", managerToken, map[string]any{
-		"image_ref":    "ghcr.io/example/session:1.0",
-		"name":         "child-session",
-		"service_port": 8080,
-		"network_mode": model.AppNetworkModeInternal,
-		"persistent_storage": map[string]any{
-			"mode":   model.AppPersistentStorageModeDedicatedPVC,
-			"mounts": []map[string]any{{"kind": "directory", "path": "/workspace"}},
-		},
+		"image_ref":          "ghcr.io/example/session:1.0",
+		"name":               "child-session",
+		"service_port":       8080,
+		"network_mode":       model.AppNetworkModeInternal,
+		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/workspace"}}},
 	})
 	mustStatus(t, importRes, http.StatusAccepted)
 	var imported struct {
@@ -266,10 +238,7 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	}
 
 	// Workload token on a stateless app fails closed with 503 (never falls back to container rootfs).
-	stateless, err := s.CreateApp(tenant.ID, project.ID, "stateless", "", model.AppSpec{
-		Image: "ghcr.io/example/stateless:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	stateless := testkit.Must(s.CreateApp(tenant.ID, project.ID, "stateless", "", model.AppSpec{Image: "ghcr.io/example/stateless:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	statelessToken := setAndIssueWorkloadToken(t, server, stateless, workloadidentity.ModeSelf)
 	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+stateless.ID+"/filesystem/tree", statelessToken, nil); res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "container rootfs access is disabled") {
 		t.Fatalf("expected 503 for workload stateless app rootfs access, got %d %s", res.Code, res.Body.String())
@@ -281,9 +250,7 @@ func TestParseIsolatedFilesystemOutput(t *testing.T) {
 	raw := []byte(filesystemHelperReadyMarker + `{"ok":true,"size":5,"mode":420,"content_len":5}` + "\nhello")
 	resp, body, err := parseIsolatedFilesystemOutput(raw)
 	testkit.Requiref(t, !(err != nil || !resp.OK || resp.Size != 5 || string(body) != "hello"), "unexpected parse result: resp=%+v body=%q err=%v", resp, body, err)
-	if _, _, err := parseIsolatedFilesystemOutput([]byte("missing marker\n")); err == nil {
-		t.Fatal("expected error for missing ready marker")
-	}
+	testkit.WantErr(t, testkit.Err2(parseIsolatedFilesystemOutput([]byte("missing marker\n"))), "expected error for missing ready marker")
 }
 
 func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
@@ -333,16 +300,13 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	st, server, apiKey, wsApp := setupAppFilesystemTestServer(t, true)
 	server.auth = auth.New(st, "signing-secret")
 	server.auth.WorkloadIdentitySigningKey = "signing-secret"
-	statelessApp, err := st.CreateApp(wsApp.TenantID, wsApp.ProjectID, "stateless-service", "", model.AppSpec{
+	statelessApp := testkit.Must(st.CreateApp(wsApp.TenantID, wsApp.ProjectID, "stateless-service", "", model.AppSpec{
 		Image:     "example.com/service:v1",
 		RuntimeID: wsApp.Spec.RuntimeID,
 		Replicas:  1,
 		Ports:     []int{8080},
-		Files: []model.AppFile{
-			{Path: "/app/secret.key", Content: "top-secret", Secret: true},
-		},
-	})
-	mustNoErr(t, err)
+		Files:     []model.AppFile{{Path: "/app/secret.key", Content: "top-secret", Secret: true}},
+	}))(t)
 
 	pod := kubePodInfo{}
 	pod.Metadata.Name = "service-pod-1"
@@ -362,15 +326,11 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
 			if op.Request.Operation == workspacefs.OpTree {
 				return workspacefs.HelperResponse{
-					OK: true,
-					Entries: []workspacefs.TreeEntry{
-						{Name: "data.txt", Relative: "data.txt", Kind: "file", Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC()},
-					},
+					OK:      true,
+					Entries: []workspacefs.TreeEntry{{Name: "data.txt", Relative: "data.txt", Kind: "file", Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC()}},
 				}, nil, nil
 			}
-			return workspacefs.HelperResponse{
-				OK: true, Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC(), ContentLen: 4,
-			}, []byte("data"), nil
+			return workspacefs.HelperResponse{OK: true, Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC(), ContentLen: 4}, []byte("data"), nil
 		},
 	}
 	server.isolatedFilesystem = isolatedFake
@@ -394,16 +354,10 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	testkit.Requiref(t, !(len(mainExec.calls) != 1 || mainExec.calls[0].container != statelessApp.Name), "expected main container exec for stateless tree, got %+v", mainExec.calls)
 
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path=/app/config.json", apiKey, nil)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "service-body") {
-		t.Fatalf("stateless read status=%d body=%s", res.Code, res.Body.String())
-	}
-	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+statelessApp.ID+"/filesystem/file", apiKey, map[string]any{
-		"path": "/tmp/note.txt", "content": "hello",
-	})
+	testkit.Requiref(t, !(res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "service-body")), "stateless read status=%d body=%s", res.Code, res.Body.String())
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+statelessApp.ID+"/filesystem/file", apiKey, map[string]any{"path": "/tmp/note.txt", "content": "hello"})
 	mustStatus(t, res, http.StatusOK)
-	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+statelessApp.ID+"/filesystem/directory", apiKey, map[string]any{
-		"path": "/tmp/sub", "parents": true,
-	})
+	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+statelessApp.ID+"/filesystem/directory", apiKey, map[string]any{"path": "/tmp/sub", "parents": true})
 	mustStatus(t, res, http.StatusCreated)
 	res = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+statelessApp.ID+"/filesystem?path=/tmp/sub&recursive=true", apiKey, nil, http.StatusOK)
 
@@ -421,9 +375,7 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 		t.Fatalf("expected workspace tree via isolated helper: status=%d calls=%d body=%s", res.Code, len(isolatedFake.calls), res.Body.String())
 	}
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/app/live.txt", apiKey, nil)
-	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file") {
-		t.Fatalf("expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
-	}
+	testkit.Requiref(t, !(res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file")), "expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
 	testkit.Requiref(t, len(isolatedFake.calls) == 1, "explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))
 
 	// 4. Workload credential NEVER falls back to main container exec:

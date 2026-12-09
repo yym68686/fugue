@@ -48,23 +48,15 @@ func TestEdgeInstanceFencingIncidentSequence(t *testing.T) {
 	currentB := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b", "release-b")
 	currentB.Node.Healthy = false
 	currentB.Node.Status = model.EdgeHealthUnhealthy
-	if _, err := s.UpdateEdgeInstanceHeartbeat(currentB); err != nil {
-		t.Fatalf("first transient B failure: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(currentB)), "first transient B failure")
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-b", true)
-	if _, err := s.UpdateEdgeInstanceHeartbeat(currentB); err != nil {
-		t.Fatalf("second B failure: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(currentB)), "second B failure")
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-b", false)
 }
 
 func TestEdgeInstanceHardFailuresBypassHysteresis(t *testing.T) {
 	t.Parallel()
-	for _, failureClass := range []string{
-		model.EdgeInstanceFailureSignatureInvalid,
-		model.EdgeInstanceFailureMaxStaleExceeded,
-		model.EdgeInstanceFailureIdentityDrift,
-	} {
+	for _, failureClass := range []string{model.EdgeInstanceFailureSignatureInvalid, model.EdgeInstanceFailureMaxStaleExceeded, model.EdgeInstanceFailureIdentityDrift} {
 		failureClass := failureClass
 		t.Run(failureClass, func(t *testing.T) {
 			t.Parallel()
@@ -74,9 +66,7 @@ func TestEdgeInstanceHardFailuresBypassHysteresis(t *testing.T) {
 			instance := healthyEdgeTestInstance("edge-us-1", "edge-group-country-us", model.EdgeSlotB, "pod-b", "release-b")
 			heartbeatEdgeInstanceTwice(t, s, instance)
 			instance.FailureClass = failureClass
-			if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-				t.Fatalf("hard-failure heartbeat: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(instance)), "hard-failure heartbeat")
 			assertOnlyActiveEdge(t, s, "edge-group-country-us", "release-b", false)
 		})
 	}
@@ -119,8 +109,7 @@ func TestEdgeInstanceConcurrentReplicasCannotOverwriteActiveEpoch(t *testing.T) 
 	close(start)
 	wg.Wait()
 	assertOnlyActiveEdge(t, s, "edge-group-country-us", "release-b", true)
-	instances, _, err := s.ListEdgeNodeInstances("edge-group-country-us")
-	mustNoErr(t, err)
+	instances, _ := testkit.Must2(s.ListEdgeNodeInstances("edge-group-country-us"))(t)
 	for _, instance := range instances {
 		testkit.Requiref(t, !(instance.Slot == model.EdgeSlotB && instance.InstanceUID == "pod-b" && instance.ConsecutiveHealthy != 64), "concurrent replica writes lost observations: %+v", instance)
 	}
@@ -136,15 +125,11 @@ func TestEdgeInstanceCrashReopenAndFenceRollover(t *testing.T) {
 	heartbeatEdgeInstanceTwice(t, s, a)
 	a.Node.Healthy = false
 	a.Node.Status = model.EdgeHealthUnhealthy
-	if _, err := s.UpdateEdgeInstanceHeartbeat(a); err != nil {
-		t.Fatalf("first transient failure before restart: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(a)), "first transient failure before restart")
 
 	reopened := newStoreTestDatabase(t, path)
 	assertOnlyActiveEdge(t, reopened, "edge-group-country-us", "release-a", true)
-	if _, err := reopened.UpdateEdgeInstanceHeartbeat(a); err != nil {
-		t.Fatalf("second transient failure after restart: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(reopened.UpdateEdgeInstanceHeartbeat(a)), "second transient failure after restart")
 	assertOnlyActiveEdge(t, reopened, "edge-group-country-us", "release-a", false)
 	a.Node.Healthy = true
 	a.Node.Status = model.EdgeHealthHealthy
@@ -171,16 +156,14 @@ func TestEdgeInstanceMinimumHealthyIsExactActiveEpochNOfM(t *testing.T) {
 	two.Node.Healthy = false
 	two.Node.Status = model.EdgeHealthUnhealthy
 	heartbeatEdgeInstanceTwice(t, s, two)
-	nodes, _, err := s.ListActiveEdgeNodes("edge-group-country-us")
-	mustNoErr(t, err)
+	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes("edge-group-country-us"))(t)
 	for _, node := range nodes {
 		testkit.Requiref(t, !node.Healthy, "1-of-2 must fail closed for every route candidate: %+v", nodes)
 	}
 	two.Node.Healthy = true
 	two.Node.Status = model.EdgeHealthHealthy
 	heartbeatEdgeInstanceTwice(t, s, two)
-	nodes, _, err = s.ListActiveEdgeNodes("edge-group-country-us")
-	mustNoErr(t, err)
+	nodes, _ = testkit.Must2(s.ListActiveEdgeNodes("edge-group-country-us"))(t)
 	testkit.Requiref(t, !(len(nodes) != 2 || !nodes[0].Healthy || !nodes[1].Healthy), "2-of-2 stable active instances must recover: %+v", nodes)
 }
 
@@ -191,10 +174,7 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 	for _, legacy := range []struct {
 		edgeID  string
 		groupID string
-	}{
-		{edgeID: "edge-hk-legacy", groupID: "edge-group-country-hk"},
-		{edgeID: "edge-jp-legacy", groupID: "edge-group-country-jp"},
-	} {
+	}{{edgeID: "edge-hk-legacy", groupID: "edge-group-country-hk"}, {edgeID: "edge-jp-legacy", groupID: "edge-group-country-jp"}} {
 		if _, _, err := s.CreateEdgeNodeToken(model.EdgeNode{ID: legacy.edgeID, EdgeGroupID: legacy.groupID, Status: model.EdgeHealthUnknown}); err != nil {
 			t.Fatalf("create legacy control %s: %v", legacy.edgeID, err)
 		}
@@ -204,8 +184,7 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 	}
 	mustNoErr(t, s.Init())
 
-	state, err := s.GetEdgeActivationState()
-	mustNoErr(t, err)
+	state := testkit.Must(s.GetEdgeActivationState())(t)
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	activeInstances := []model.EdgeNodeInstance{
 		healthyEdgeTestInstance("edge-us-active", "edge-group-country-us", model.EdgeSlotA, "pod-us", "release-current"),
@@ -222,8 +201,7 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-mixed-inventory")
 
-	nodes, _, err := s.ListActiveEdgeNodes("")
-	mustNoErr(t, err)
+	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes(""))(t)
 	testkit.Requiref(t, len(nodes) == len(activeInstances), "expected only active epoch nodes, got %+v", nodes)
 	for _, node := range nodes {
 		testkit.Requiref(t, !(!node.Healthy || node.ID == "edge-hk-legacy" || node.ID == "edge-jp-legacy"), "legacy migration row entered active route inventory: %+v", nodes)
@@ -238,9 +216,7 @@ func newEdgeInstanceTestStore(t *testing.T) *Store {
 
 func createEdgeInstanceControl(t *testing.T, s *Store, edgeID, groupID string) {
 	t.Helper()
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatalf("create edge control identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create edge control identity")
 }
 
 func healthyEdgeTestInstance(edgeID, groupID, slot, uid, epoch string) model.EdgeNodeInstance {
@@ -265,11 +241,9 @@ func heartbeatEdgeInstanceTwice(t *testing.T, s *Store, instance model.EdgeNodeI
 
 func assertOnlyActiveEdge(t *testing.T, s *Store, groupID, expectedEpoch string, healthy bool) {
 	t.Helper()
-	nodes, _, err := s.ListActiveEdgeNodes(groupID)
-	mustNoErr(t, err)
+	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes(groupID))(t)
 	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].Healthy != healthy), "expected one active edge healthy=%v, got %+v", healthy, nodes)
-	instances, epochs, err := s.ListEdgeNodeInstances(groupID)
-	mustNoErr(t, err)
+	instances, epochs := testkit.Must2(s.ListEdgeNodeInstances(groupID))(t)
 	testkit.Requiref(t, !(len(epochs) != 1 || epochs[0].ReleaseEpoch != expectedEpoch), "active epoch drifted: epochs=%+v instances=%+v", epochs, instances)
 }
 
@@ -280,8 +254,7 @@ func TestEdgeInstanceServerTimeIgnoresCallerClock(t *testing.T) {
 	instance := healthyEdgeTestInstance("edge-us-1", "edge-group-country-us", model.EdgeSlotB, "pod-b", "release-b")
 	callerTime := time.Date(2001, 8, 1, 0, 0, 0, 0, time.UTC)
 	before := time.Now().Add(-time.Second)
-	stored, err := s.updateEdgeInstanceHeartbeatAt(instance, callerTime)
-	mustNoErr(t, err)
+	stored := testkit.Must(s.updateEdgeInstanceHeartbeatAt(instance, callerTime))(t)
 	testkit.Requiref(t, !(stored.LastHeartbeatAt.Before(before) || stored.LastHeartbeatAt.After(time.Now().Add(time.Second)) ||
 		stored.Node.LastHeartbeatAt == nil || !stored.Node.LastHeartbeatAt.Equal(stored.LastHeartbeatAt)), "heartbeat must bind the store clock: %+v", stored)
 }
@@ -293,48 +266,30 @@ func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 	base := time.Date(2026, 8, 1, 8, 0, 0, 0, time.UTC)
 	old := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-old", "release-b")
 	old.Node.RouteBundleVersion = "route-old"
-	if _, err := s.updateEdgeInstanceHeartbeatAt(old, base); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.updateEdgeInstanceHeartbeatAt(old, base.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base)))
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base.Add(time.Second))))
 	putEdgeTestEpoch(t, s, old.EdgeGroupID, old.Slot, old.ReleaseEpoch, 1, 1)
 
 	replacement := healthyEdgeTestInstance(old.EdgeID, old.EdgeGroupID, old.Slot, "pod-new", old.ReleaseEpoch)
 	replacement.Node.RouteBundleVersion = "route-new"
-	if _, err := s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(2*time.Second))))
 	nodes, _, err := s.ListActiveEdgeNodes(old.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-old" || !nodes[0].Healthy), "one replacement observation must preserve the mature old UID: nodes=%+v err=%v", nodes, err)
-	if _, err := s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(3*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(3*time.Second))))
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || !nodes[0].Healthy), "stable same-epoch replacement did not take authority: nodes=%+v err=%v", nodes, err)
-	if _, err := s.updateEdgeInstanceHeartbeatAt(old, base.Add(4*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base.Add(4*time.Second))))
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new"), "late old UID retook authority: nodes=%+v err=%v", nodes, err)
 
 	replacement.Node.Healthy = false
 	replacement.Node.Status = model.EdgeHealthUnhealthy
-	if _, err := s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(5*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(6*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(5*time.Second))))
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(6*time.Second))))
 	wrong := healthyEdgeTestInstance(old.EdgeID, old.EdgeGroupID, model.EdgeSlotA, "pod-wrong", "release-wrong")
 	wrong.Node.RouteBundleVersion = "route-wrong"
-	if _, err := s.updateEdgeInstanceHeartbeatAt(wrong, base.Add(7*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.updateEdgeInstanceHeartbeatAt(wrong, base.Add(8*time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(wrong, base.Add(7*time.Second))))
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(wrong, base.Add(8*time.Second))))
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new" || nodes[0].Healthy), "wrong slot/release replacement bypassed active epoch or old UID was revived: nodes=%+v err=%v", nodes, err)
 }

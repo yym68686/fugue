@@ -24,15 +24,13 @@ func TestPprofTopReadsRuntimeHeapProfile(t *testing.T) {
 	}
 	t.Setenv("FUGUE_DIAGNOSTIC_PPROF_BINARY", pprofPath)
 	profilePath := filepath.Join(directory, "heap.pb.gz")
-	file, err := os.Create(profilePath)
-	testkit.NoErr(t, err)
+	file := testkit.Must(os.Create(profilePath))(t)
 	if err := pprof.Lookup("heap").WriteTo(file, 0); err != nil {
 		_ = file.Close()
 		t.Fatal(err)
 	}
 	testkit.NoErr(t, file.Close())
-	top, err := pprofTop("inuse_space", "", profilePath)
-	testkit.NoErr(t, err)
+	top := testkit.Must(pprofTop("inuse_space", "", profilePath))(t)
 	testkit.Requiref(t, strings.Contains(top, "Showing nodes accounting for"), "unexpected pprof output: %s", top)
 }
 
@@ -61,22 +59,17 @@ func TestReadCgroupSnapshotIncludesMemoryBoundaries(t *testing.T) {
 	for name, contents := range files {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(root, name), []byte(contents), 0o600))
 	}
-	snapshot, err := readCgroupSnapshot(root)
-	testkit.NoErr(t, err)
+	snapshot := testkit.Must(readCgroupSnapshot(root))(t)
 	testkit.Requiref(t, !(snapshot.MemoryBytes != 100 || snapshot.MemoryPeak != 150 || snapshot.MemoryLimit != "1610612736" || snapshot.MemoryHigh != "max" || snapshot.SwapBytes != 20 || snapshot.SwapLimit != "0"), "unexpected memory boundaries: %+v", snapshot)
 }
 
 func TestCgroupV2Path(t *testing.T) {
 	value := []byte("0::/kubepods.slice/pod123/container456\n")
-	if got := cgroupV2Path(value); got != "/kubepods.slice/pod123/container456" {
-		t.Fatalf("unexpected cgroup path %q", got)
-	}
+	testkit.Equal(t, cgroupV2Path(value), "/kubepods.slice/pod123/container456", "unexpected cgroup path")
 }
 
 func TestParseLostSamples(t *testing.T) {
-	if got := parseLostSamples([]byte("# Samples: 12\n# Total Lost Samples: 3\n")); got != 3 {
-		t.Fatalf("expected 3 lost samples, got %d", got)
-	}
+	testkit.Equal(t, parseLostSamples([]byte("# Samples: 12\n# Total Lost Samples: 3\n")), 3, "expected 3 lost samples, got")
 }
 
 func TestParsePerfMachineReportPreservesEverySample(t *testing.T) {
@@ -85,8 +78,7 @@ func TestParsePerfMachineReportPreservesEverySample(t *testing.T) {
 		"75.00%" + perfFieldSeparator + "3" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "75.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "service" + perfFieldSeparator + "[.] runtime.execute" + perfFieldSeparator + "- -",
 		"25.00%" + perfFieldSeparator + "1" + perfFieldSeparator + "25.00%" + perfFieldSeparator + "0.00%" + perfFieldSeparator + "123" + perfFieldSeparator + "service" + perfFieldSeparator + "[unknown]" + perfFieldSeparator + "[k] 0xffffffff12345678" + perfFieldSeparator + "- -",
 	}, "\n"))
-	entries, expected, err := parsePerfMachineReport(raw)
-	testkit.NoErr(t, err)
+	entries, expected := testkit.Must2(parsePerfMachineReport(raw))(t)
 	testkit.Requiref(t, !(expected != 4 || len(entries) != 2), "unexpected parsed report expected=%d entries=%+v", expected, entries)
 	functions, samples, users, kernel, other, resolvedUsers, resolvedKernel := summarizePerfEntries(entries, nil)
 	testkit.Requiref(t, !(samples != 4 || users != 3 || kernel != 1 || other != 0 || resolvedUsers != 3 || resolvedKernel != 0), "unexpected summary samples=%d users=%d kernel=%d other=%d resolved_users=%d resolved_kernel=%d", samples, users, kernel, other, resolvedUsers, resolvedKernel)
@@ -97,9 +89,7 @@ func TestParsePerfMachineReportRejectsMissingRows(t *testing.T) {
 	_, _, err := parsePerfMachineReport([]byte("# Samples: 2  of event 'cpu-clock'\n"))
 	testkit.Require(t, err != nil, "expected a non-empty report without histogram rows to fail")
 	for _, invalid := range []string{"", "Error: unknown sort key", "Usage: perf report"} {
-		if _, _, err := parsePerfMachineReport([]byte(invalid)); err == nil {
-			t.Fatalf("tool failure became zero samples: %q", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err2(parsePerfMachineReport([]byte(invalid))), "tool failure became zero samples: %q", invalid)
 	}
 }
 
@@ -142,9 +132,7 @@ func TestGoSymbolizerResolvesStrippedExecutableOffset(t *testing.T) {
 	testkit.NoErr(t, err)
 	reference, err := section.Data()
 	testkit.Require(t, !(err != nil || !bytes.Equal(bounded, reference)), "bounded symbol read changed section data")
-	if _, err := readSymbolSection(section, section.Size-1); err == nil {
-		t.Fatal("symbol section exceeded memory budget")
-	}
+	testkit.WantErr(t, testkit.Err(readSymbolSection(section, section.Size-1)), "symbol section exceeded memory budget")
 	var entry uint64
 	wantedName := ""
 	for _, function := range resolver.table.Funcs {
@@ -188,12 +176,8 @@ func TestGoTextStartValidatesExplicitOrigin(t *testing.T) {
 			if got, err := goTextStart(header, section); err != nil || got != 0x1200 {
 				t.Fatalf("explicit text origin: got=%#x err=%v", got, err)
 			}
-			if _, err := goTextStart(header[:len(header)-1], section); err == nil {
-				t.Fatal("accepted truncated header")
-			}
-			if _, err := goTextStart(header, &elf.Section{SectionHeader: elf.SectionHeader{Addr: 0x2000, Size: 0x10000}}); err == nil {
-				t.Fatal("accepted unrelocated or invalid origin")
-			}
+			testkit.WantErr(t, testkit.Err(goTextStart(header[:len(header)-1], section)), "accepted truncated header")
+			testkit.WantErr(t, testkit.Err(goTextStart(header, &elf.Section{SectionHeader: elf.SectionHeader{Addr: 0x2000, Size: 0x10000}})), "accepted unrelocated or invalid origin")
 		}
 	}
 }
@@ -212,13 +196,10 @@ func TestGoSymbolizerMatchesExternalLinkerSymbol(t *testing.T) {
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("external fixture: %v: %s", err, output)
 	}
-	metadata, err := elf.Open(executable)
-	testkit.NoErr(t, err)
+	metadata := testkit.Must(elf.Open(executable))(t)
 	defer metadata.Close()
-	symbols, err := metadata.Symbols()
-	testkit.NoErr(t, err)
-	resolver, err := newGoSymbolizer(executable)
-	testkit.NoErr(t, err)
+	symbols := testkit.Must(metadata.Symbols())(t)
+	resolver := testkit.Must(newGoSymbolizer(executable))(t)
 	for _, symbol := range symbols {
 		if symbol.Name != "main.diagnosticFixture" {
 			continue
@@ -231,12 +212,7 @@ func TestGoSymbolizerMatchesExternalLinkerSymbol(t *testing.T) {
 }
 
 func TestKernelSymbolizerResolvesNearestVisibleSymbol(t *testing.T) {
-	resolver, err := parseKernelSymbols(strings.NewReader(strings.Join([]string{
-		"0000000000000000 A hidden",
-		"ffffffff81000100 T start_kernel",
-		"ffffffff81000140 t worker [sample_module]",
-	}, "\n")))
-	testkit.NoErr(t, err)
+	resolver := testkit.Must(parseKernelSymbols(strings.NewReader(strings.Join([]string{"0000000000000000 A hidden", "ffffffff81000100 T start_kernel", "ffffffff81000140 t worker [sample_module]"}, "\n"))))(t)
 	name, dso, ok := resolver.Resolve(0xffffffff81000118)
 	testkit.Requiref(t, !(!ok || name != "start_kernel+0x18" || dso != "[kernel.kallsyms]"), "unexpected core kernel resolution ok=%t name=%q dso=%q", ok, name, dso)
 	name, dso, ok = resolver.Resolve(0xffffffff81000145)
@@ -249,8 +225,7 @@ func TestResolveCgroupRootFallsBackToContainerID(t *testing.T) {
 	resolved := filepath.Join(root, "kubepods.slice", "cri-containerd-"+containerID+".scope")
 	testkit.NoErr(t, os.MkdirAll(resolved, 0o755))
 	testkit.NoErr(t, os.WriteFile(filepath.Join(resolved, "cpu.stat"), []byte("usage_usec 1\n"), 0o600))
-	gotRoot, gotPath, err := resolveCgroupRootAt(root, "/missing/"+containerID, containerID)
-	testkit.NoErr(t, err)
+	gotRoot, gotPath := testkit.Must2(resolveCgroupRootAt(root, "/missing/"+containerID, containerID))(t)
 	testkit.Requiref(t, !(gotRoot != resolved || gotPath != "/kubepods.slice/cri-containerd-"+containerID+".scope"), "unexpected cgroup resolution root=%q path=%q", gotRoot, gotPath)
 }
 
@@ -258,15 +233,10 @@ func TestResolveHostProcessCgroupUsesPIDMembershipWhenReportedPathIsNamespaceRel
 	root := t.TempDir()
 	cgroup := filepath.Join(root, "kubepods.slice", "pod.slice", "cri-containerd-test.scope")
 	testkit.NoErr(t, os.MkdirAll(cgroup, 0o755))
-	for name, contents := range map[string]string{
-		"cpu.stat":       "usage_usec 1\n",
-		"memory.current": "2\n",
-		"cgroup.procs":   "123\n456\n",
-	} {
+	for name, contents := range map[string]string{"cpu.stat": "usage_usec 1\n", "memory.current": "2\n", "cgroup.procs": "123\n456\n"} {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(cgroup, name), []byte(contents), 0o600))
 	}
-	gotRoot, gotPath, err := resolveHostProcessCgroupRootAt(root, "/", []int{123, 456})
-	testkit.NoErr(t, err)
+	gotRoot, gotPath := testkit.Must2(resolveHostProcessCgroupRootAt(root, "/", []int{123, 456}))(t)
 	testkit.Requiref(t, !(gotRoot != cgroup || gotPath != "/kubepods.slice/pod.slice/cri-containerd-test.scope"), "unexpected host process cgroup root=%q path=%q", gotRoot, gotPath)
 }
 
@@ -274,16 +244,10 @@ func TestResolveHostProcessCgroupRejectsPartialPIDMembership(t *testing.T) {
 	root := t.TempDir()
 	cgroup := filepath.Join(root, "service.scope")
 	testkit.NoErr(t, os.MkdirAll(cgroup, 0o755))
-	for name, contents := range map[string]string{
-		"cpu.stat":       "usage_usec 1\n",
-		"memory.current": "2\n",
-		"cgroup.procs":   "123\n",
-	} {
+	for name, contents := range map[string]string{"cpu.stat": "usage_usec 1\n", "memory.current": "2\n", "cgroup.procs": "123\n"} {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(cgroup, name), []byte(contents), 0o600))
 	}
-	if _, _, err := resolveHostProcessCgroupRootAt(root, "/", []int{123, 456}); err == nil {
-		t.Fatal("partial cgroup membership was accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(resolveHostProcessCgroupRootAt(root, "/", []int{123, 456})), "partial cgroup membership was accepted")
 }
 
 func TestHexAddressValidation(t *testing.T) {

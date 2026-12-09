@@ -11,8 +11,7 @@ import (
 
 func TestDigestPreservesBehaviorAndIgnoresPublicationDiagnostics(t *testing.T) {
 	route := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://private-origin:8080", Status: "active", ExcludedEdgeIDs: []string{"b", "a"}, Upstreams: []model.EdgeRouteUpstream{{ReleaseID: "stable", Weight: 80, UpstreamURL: "http://stable"}, {ReleaseID: "candidate", Weight: 20, UpstreamURL: "http://candidate"}}}
-	digest, err := Digest(route)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(Digest(route))(t)
 	changed := route
 	changed.Hostname = "APP.EXAMPLE.TEST."
 	changed.RouteGeneration, changed.DecisionID, changed.StatusReason = "new", "decision", "diagnostic"

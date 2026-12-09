@@ -23,8 +23,7 @@ func TestTLSReadinessPolicyIsBoundedVersionedAndImmutable(t *testing.T) {
 	testkit.Require(t, req.Policy.TLSReadiness.MaxConcurrency == 8, "normalized TLS policy aliases caller")
 	req.Policy.TLSReadiness.FactFreshnessSeconds = 90
 	rebindPlacement(&req)
-	changed, err := Compile(req)
-	mustNoErr(t, err)
+	changed := testkit.Must(Compile(req))(t)
 	testkit.Require(t, !(changed.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || changed.TLSArtifact.Generation == compiled.TLSArtifact.Generation || changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest), "TLS observation policy is not independently versioned")
 	for name, mutate := range map[string]func(*ReadinessProbePolicy){
 		"zero concurrency":      func(p *ReadinessProbePolicy) { p.MaxConcurrency = 0 },
@@ -40,9 +39,7 @@ func TestTLSReadinessPolicyIsBoundedVersionedAndImmutable(t *testing.T) {
 			invalid := req
 			invalid.Policy.TLSReadiness = &p
 			rebindPlacement(&invalid)
-			if _, err := Compile(invalid); err == nil {
-				t.Fatal("unbounded TLS policy accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(invalid)), "unbounded TLS policy accepted")
 		})
 	}
 }

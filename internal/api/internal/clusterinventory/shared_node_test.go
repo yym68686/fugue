@@ -27,9 +27,7 @@ func TestTenantSharedNodeMergesWorkloadsWithoutChangingSnapshots(t *testing.T) {
 	testkit.Requiref(t, !(!ok || view.Name != SharedNodeName || view.RuntimeID != SharedRuntimeID || view.Status != "ready" ||
 		view.Region != SharedNodeRegion || view.CreatedAt == nil || !view.CreatedAt.Equal(earliest)), "unexpected shared node %#v", view)
 	testkit.Requiref(t, !(len(view.Workloads) != 1 || view.Workloads[0].PodCount != 3 || len(view.Workloads[0].Pods) != 3 || view.Workloads[0].Pods[0].Name != "pod-a"), "unexpected merged workloads %#v", view.Workloads)
-	if pods[0].Name != "pod-c" || pods[1].Name != "pod-b" || pods[:3][2].Name != "" {
-		t.Fatalf("projection changed the source Pod summaries %#v", pods[:3])
-	}
+	testkit.Requiref(t, !(pods[0].Name != "pod-c" || pods[1].Name != "pod-b" || pods[:3][2].Name != ""), "projection changed the source Pod summaries %#v", pods[:3])
 	merged := view.Workloads[0]
 	testkit.Requiref(t, !(merged.RequestedCPUMilliCores == nil || *merged.RequestedCPUMilliCores != 300 ||
 		merged.UsedMemoryBytes != nil || *workload.RequestedCPUMilliCores != 200), "unexpected merged resource metrics %#v", merged)

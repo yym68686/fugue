@@ -134,18 +134,16 @@ func TestDirectObservationChart(t *testing.T) {
 	testkit.Require(t, !(err == nil || !bytes.Contains(withoutUID, []byte("exact relay node UID"))), "a kubelet canary can be enabled without a node incarnation")
 	withoutCredentials, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true")...)
 	testkit.Require(t, !(err == nil || !bytes.Contains(withoutCredentials, []byte("requires enabled kubelet metrics"))), "a kubelet-only relay can be enabled without its scoped credential")
-	worker, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
-		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...)
-	mustNoErr(t, err)
+	worker := testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
+		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...))(t)
 	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", "body_size_limit: 16MB", "sample_limit: 36000", `kubernetes.io/hostname: "test-worker"`} {
 		testkit.Checkf(t, bytes.Contains(worker, []byte(want)), "kubelet-only release not restricted to the worker: missing %s", want)
 	}
 	for _, forbidden := range []string{"node-role.kubernetes.io/etcd", "fugue-etcd-direct-canary", "fugue-control-node-pressure-direct-canary"} {
 		testkit.Checkf(t, !bytes.Contains(worker, []byte(forbidden)), "kubelet-only release rendered %s", forbidden)
 	}
-	out, err = render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
-		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...)
-	mustNoErr(t, err)
+	out = testkit.Must(render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
+		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...))(t)
 	docs := yaml.NewDecoder(bytes.NewReader(out))
 	seen := make(map[string]int)
 	for {
@@ -159,8 +157,7 @@ func TestDirectObservationChart(t *testing.T) {
 		seen[kind]++
 		switch kind {
 		case "ClusterRole":
-			expected := []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes/metrics"},
-				"resourceNames": []any{"test-etcd"}, "verbs": []any{"get"}}}
+			expected := []any{map[string]any{"apiGroups": []any{""}, "resources": []any{"nodes/metrics"}, "resourceNames": []any{"test-etcd"}, "verbs": []any{"get"}}}
 			if !reflect.DeepEqual(expected, item["rules"]) {
 				t.Fatal("kubelet relay gets more than its own node's read-only metrics permission")
 			}
@@ -187,9 +184,8 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 		t.Skip("helm is not installed")
 	}
 	const release = "../../deploy/releases/direct-observation/"
-	out, err := exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation",
-		"--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput()
-	mustNoErr(t, err)
+	out := testkit.Must(exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation",
+		"--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput())(t)
 	var rendered []map[string]any
 	d := yaml.NewDecoder(bytes.NewReader(out))
 	for {
@@ -211,15 +207,11 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 		testkit.Requiref(t, !(errA != nil || errB != nil), "invalid rendered identities: %v %v", errA, errB)
 		return a.key() < b.key()
 	})
-	manifest, err := os.Open(release + "resources.json")
-	mustNoErr(t, err)
+	manifest := testkit.Must(os.Open(release + "resources.json"))(t)
 	defer manifest.Close()
-	set, err := DecodeResourceSet(manifest)
-	mustNoErr(t, err)
-	want, err := json.Marshal(rendered)
-	mustNoErr(t, err)
-	got, err := json.Marshal(set.Items)
-	mustNoErr(t, err)
+	set := testkit.Must(DecodeResourceSet(manifest))(t)
+	want := testkit.Must(json.Marshal(rendered))(t)
+	got := testkit.Must(json.Marshal(set.Items))(t)
 	var a, b []any
 	mustNoErr(t, json.Unmarshal(want, &a))
 	mustNoErr(t, json.Unmarshal(got, &b))

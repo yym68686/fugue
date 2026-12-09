@@ -115,9 +115,7 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 			_, selected := selectWeightedEdgeRouteUpstream(r, actual, actual.Hostname, "", "")
 			response := httptest.NewRecorder()
 			service.ProxyHandler().ServeHTTP(response, r)
-			if response.Code != http.StatusOK || response.Body.String() != selected.ReleaseID {
-				t.Fatalf("compiled %d%% route proxied to unexpected release: %d %q want %s", weight, response.Code, response.Body.String(), selected.ReleaseID)
-			}
+			testkit.Requiref(t, !(response.Code != http.StatusOK || response.Body.String() != selected.ReleaseID), "compiled %d%% route proxied to unexpected release: %d %q want %s", weight, response.Code, response.Body.String(), selected.ReleaseID)
 		}
 	}
 }

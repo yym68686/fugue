@@ -18,29 +18,20 @@ func TestPostgresAppPageQueryPlanUsesBoundedSortIndex(t *testing.T) {
 	mustNoErr(t, stateStore.Init())
 	defer stateStore.db.Close()
 
-	page, err := stateStore.ListAppsPage(AppListPageOptions{
-		Limit:         50,
-		PlatformAdmin: true,
-		Sort:          AppListSortCreatedAtDesc,
-	})
-	mustNoErr(t, err)
+	page := testkit.Must(stateStore.ListAppsPage(AppListPageOptions{Limit: 50, PlatformAdmin: true, Sort: AppListSortCreatedAtDesc}))(t)
 	testkit.Requiref(t, len(page.Apps) <= 50, "page exceeded limit: %d", len(page.Apps))
 
-	tx, err := stateStore.db.BeginTx(context.Background(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(stateStore.db.BeginTx(context.Background(), nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.Exec("SET LOCAL enable_seqscan = off"); err != nil {
-		t.Fatalf("disable sequential scan for index viability check: %v", err)
-	}
-	rows, err := tx.Query(`
+	testkit.NoErr(t, testkit.Err(tx.Exec("SET LOCAL enable_seqscan = off")), "disable sequential scan for index viability check")
+	rows := testkit.Must(tx.Query(`
 EXPLAIN (COSTS OFF)
 SELECT id
 FROM fugue_apps
 WHERE lower(trim(COALESCE(status_json->>'phase', ''))) NOT IN ('deleted', 'deleting')
 ORDER BY created_at DESC, id DESC
 LIMIT 51
-`)
-	mustNoErr(t, err)
+`))(t)
 	defer rows.Close()
 	planLines := make([]string, 0)
 	for rows.Next() {

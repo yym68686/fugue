@@ -30,9 +30,7 @@ func TestAbortOnErrorUnblocksSiblingCopy(t *testing.T) {
 	}()
 	select {
 	case message := <-done:
-		if message != "" {
-			t.Fatal(message)
-		}
+		testkit.Require(t, message == "", message)
 	case <-time.After(time.Second):
 		t.Fatal("one direction remained stuck after a hard transport failure")
 	}
@@ -69,25 +67,19 @@ func TestAbortOnErrorRetainsCleanHalfClose(t *testing.T) {
 		ab, ba, first := CopyBidirectionalAbortOnError(a, b, "ab", "ba")
 		done <- completion{ab, ba, first}
 	}()
-	if _, err := client.Write([]byte("request")); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.Write([]byte("request"))))
 	testkit.NoErr(t, client.CloseWrite())
 	if body, err := io.ReadAll(server); err != nil || string(body) != "request" {
 		t.Fatalf("request did not reach EOF: %q %v", body, err)
 	}
-	if _, err := server.Write([]byte("response")); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(server.Write([]byte("response"))))
 	testkit.NoErr(t, server.CloseWrite())
 	if body, err := io.ReadAll(client); err != nil || string(body) != "response" {
 		t.Fatalf("response did not survive half-close: %q %v", body, err)
 	}
 	select {
 	case result := <-done:
-		if result.ab.Err != nil || result.ba.Err != nil || result.ab.Bytes != 7 || result.ba.Bytes != 8 || result.first != "ab" {
-			t.Fatalf("unexpected copy result: %+v", result)
-		}
+		testkit.Requiref(t, !(result.ab.Err != nil || result.ba.Err != nil || result.ab.Bytes != 7 || result.ba.Bytes != 8 || result.first != "ab"), "unexpected copy result: %+v", result)
 	case <-time.After(time.Second):
 		t.Fatal("clean tunnel did not complete")
 	}

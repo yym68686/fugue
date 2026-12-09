@@ -43,11 +43,8 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		topology := platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: group}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test"}}}
 		for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			revision++
-			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology})
-			mustNoErr(t, err)
-			if _, err := state.CreatePlatformExpectedConsumerSet(set); err != nil {
-				t.Fatal(err)
-			}
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology}))(t)
+			testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 		}
 	}
 	compiled := compile("first")

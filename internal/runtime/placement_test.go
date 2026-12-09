@@ -11,21 +11,12 @@ import (
 func TestSchedulingForRuntimeManagedOwnedKeepsRuntimeSpecificConstraints(t *testing.T) {
 	t.Parallel()
 
-	got := SchedulingForRuntime(model.Runtime{
-		ID:       "runtime_owned",
-		TenantID: "tenant_demo",
-		Type:     model.RuntimeTypeManagedOwned,
-	})
+	got := SchedulingForRuntime(model.Runtime{ID: "runtime_owned", TenantID: "tenant_demo", Type: model.RuntimeTypeManagedOwned})
 
-	wantSelector := map[string]string{
-		RuntimeIDLabelKey: "runtime_owned",
-		TenantIDLabelKey:  "tenant_demo",
-	}
+	wantSelector := map[string]string{RuntimeIDLabelKey: "runtime_owned", TenantIDLabelKey: "tenant_demo"}
 	testkit.Requiref(t, reflect.DeepEqual(got.NodeSelector, wantSelector), "expected node selector %v, got %v", wantSelector, got.NodeSelector)
 	testkit.Requiref(t, len(got.Tolerations) == 1, "expected one toleration, got %d", len(got.Tolerations))
-	if got.Tolerations[0].Key != TenantTaintKey || got.Tolerations[0].Value != "tenant_demo" {
-		t.Fatalf("unexpected managed-owned toleration: %#v", got.Tolerations[0])
-	}
+	testkit.Requiref(t, !(got.Tolerations[0].Key != TenantTaintKey || got.Tolerations[0].Value != "tenant_demo"), "unexpected managed-owned toleration: %#v", got.Tolerations[0])
 }
 
 func TestSchedulingForRuntimeManagedOwnedSharedPoolDropsTenantTaint(t *testing.T) {
@@ -46,43 +37,21 @@ func TestSchedulingForRuntimeManagedOwnedSharedPoolDropsTenantTaint(t *testing.T
 func TestPlacementNodeSelectorForLabelsNormalizesLocationAliases(t *testing.T) {
 	t.Parallel()
 
-	got := PlacementNodeSelectorForLabels(map[string]string{
-		"region":       "ap-northeast-1",
-		"zone":         "ap-northeast-1a",
-		"country_code": "JP",
-	})
+	got := PlacementNodeSelectorForLabels(map[string]string{"region": "ap-northeast-1", "zone": "ap-northeast-1a", "country_code": "JP"})
 
-	want := map[string]string{
-		RegionLabelKey:              "ap-northeast-1",
-		ZoneLabelKey:                "ap-northeast-1a",
-		LocationCountryCodeLabelKey: "jp",
-	}
+	want := map[string]string{RegionLabelKey: "ap-northeast-1", ZoneLabelKey: "ap-northeast-1a", LocationCountryCodeLabelKey: "jp"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "expected placement selector %v, got %v", want, got)
 }
 
 func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *testing.T) {
 	t.Parallel()
 
-	withoutPlacement := SchedulingForRuntime(model.Runtime{
-		ID:   "runtime_shared_default",
-		Type: model.RuntimeTypeManagedShared,
-	})
-	wantDefaultSelector := map[string]string{
-		SharedPoolLabelKey: SharedPoolLabelValue,
-	}
+	withoutPlacement := SchedulingForRuntime(model.Runtime{ID: "runtime_shared_default", Type: model.RuntimeTypeManagedShared})
+	wantDefaultSelector := map[string]string{SharedPoolLabelKey: SharedPoolLabelValue}
 	testkit.Requiref(t, !(!reflect.DeepEqual(withoutPlacement.NodeSelector, wantDefaultSelector) || len(withoutPlacement.Tolerations) != 0), "expected unlabeled managed-shared runtime to require shared-pool selector, got %#v", withoutPlacement)
 
-	withPlacement := SchedulingForRuntime(model.Runtime{
-		ID:   "runtime_shared_tokyo",
-		Type: model.RuntimeTypeManagedShared,
-		Labels: map[string]string{
-			RegionLabelKey: "ap-northeast-1",
-		},
-	})
-	wantSelector := map[string]string{
-		SharedPoolLabelKey: SharedPoolLabelValue,
-		RegionLabelKey:     "ap-northeast-1",
-	}
+	withPlacement := SchedulingForRuntime(model.Runtime{ID: "runtime_shared_tokyo", Type: model.RuntimeTypeManagedShared, Labels: map[string]string{RegionLabelKey: "ap-northeast-1"}})
+	wantSelector := map[string]string{SharedPoolLabelKey: SharedPoolLabelValue, RegionLabelKey: "ap-northeast-1"}
 	testkit.Requiref(t, reflect.DeepEqual(withPlacement.NodeSelector, wantSelector), "expected shared runtime placement selector %v, got %v", wantSelector, withPlacement.NodeSelector)
 	testkit.Requiref(t, len(withPlacement.Tolerations) == 0, "expected no tolerations for managed-shared placement, got %#v", withPlacement.Tolerations)
 }
@@ -90,21 +59,11 @@ func TestSchedulingForRuntimeManagedSharedUsesPlacementLabelsOnlyWhenPresent(t *
 func TestJoinNodeLabelsAndTaintsReflectSharedPoolMembership(t *testing.T) {
 	t.Parallel()
 
-	dedicated := model.Runtime{
-		ID:       "runtime_owned",
-		TenantID: "tenant_demo",
-		Type:     model.RuntimeTypeManagedOwned,
-	}
-	if got := JoinNodeLabels(dedicated); !reflect.DeepEqual(got, []string{
-		RuntimeIDLabelKey + "=runtime_owned",
-		TenantIDLabelKey + "=tenant_demo",
-		NodeModeLabelKey + "=" + model.RuntimeTypeManagedOwned,
-	}) {
+	dedicated := model.Runtime{ID: "runtime_owned", TenantID: "tenant_demo", Type: model.RuntimeTypeManagedOwned}
+	if got := JoinNodeLabels(dedicated); !reflect.DeepEqual(got, []string{RuntimeIDLabelKey + "=runtime_owned", TenantIDLabelKey + "=tenant_demo", NodeModeLabelKey + "=" + model.RuntimeTypeManagedOwned}) {
 		t.Fatalf("unexpected dedicated join labels: %#v", got)
 	}
-	if got := JoinNodeTaints(dedicated); !reflect.DeepEqual(got, []string{
-		TenantTaintKey + "=tenant_demo:NoSchedule",
-	}) {
+	if got := JoinNodeTaints(dedicated); !reflect.DeepEqual(got, []string{TenantTaintKey + "=tenant_demo:NoSchedule"}) {
 		t.Fatalf("unexpected dedicated join taints: %#v", got)
 	}
 

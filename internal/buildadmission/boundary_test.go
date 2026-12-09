@@ -29,7 +29,7 @@ func TestOnlyControllerAdapterAcquiresBuilderAdmissionCheckpoints(t *testing.T) 
 	const allowed = "internal/controller/build_admission.go"
 	root := filepath.Join("..", "..")
 	for _, dir := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -62,7 +62,6 @@ func TestOnlyControllerAdapterAcquiresBuilderAdmissionCheckpoints(t *testing.T) 
 				return true
 			})
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

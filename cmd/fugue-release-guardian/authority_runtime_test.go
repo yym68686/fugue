@@ -11,22 +11,19 @@ import (
 )
 
 func TestNewAuthorityRuntimeIsExplicitAndGroupScoped(t *testing.T) {
-	store, err := releaseguardian.NewAuthorityStore(fake.NewSimpleClientset(), "fugue-system")
-	testkit.NoErr(t, err)
+	store := testkit.Must(releaseguardian.NewAuthorityStore(fake.NewSimpleClientset(), "fugue-system"))(t)
 	if runtime, err := newAuthorityRuntime(store, ""); err != nil || runtime != nil {
 		t.Fatalf("empty authority configuration was not dormant: runtime=%v err=%v", runtime, err)
 	}
 	directory := t.TempDir()
 	keyPath := filepath.Join(directory, "candidate-canary.key")
 	testkit.NoErr(t, os.WriteFile(keyPath, []byte("0123456789abcdef0123456789abcdef"), 0o600))
-	runtime, err := newAuthorityRuntime(store, "edge-pool-a,candidate-canary-v1,"+keyPath)
-	testkit.NoErr(t, err)
+	runtime := testkit.Must(newAuthorityRuntime(store, "edge-pool-a,candidate-canary-v1,"+keyPath))(t)
 	testkit.Requiref(t, !(runtime == nil || len(runtime.groups) != 1 || runtime.groups[0] != "edge-pool-a" || len(runtime.queues) != 1), "authority runtime is not exact-group scoped: %+v", runtime)
 }
 
 func TestNewAuthorityRuntimeRejectsAmbiguousOrMissingKeys(t *testing.T) {
-	store, err := releaseguardian.NewAuthorityStore(fake.NewSimpleClientset(), "fugue-system")
-	testkit.NoErr(t, err)
+	store := testkit.Must(releaseguardian.NewAuthorityStore(fake.NewSimpleClientset(), "fugue-system"))(t)
 	missing := filepath.Join(t.TempDir(), "missing.key")
 	for _, value := range []string{
 		"edge-pool-a,candidate-canary-v1," + missing,
@@ -43,12 +40,7 @@ func TestAuthorityRuntimeCohortLimitLeavesPaginationHeadroom(t *testing.T) {
 	for _, test := range []struct {
 		nodes int
 		want  int64
-	}{
-		{nodes: 1, want: 8},
-		{nodes: 3, want: 16},
-		{nodes: 100, want: 404},
-		{nodes: 0, want: 8},
-	} {
+	}{{nodes: 1, want: 8}, {nodes: 3, want: 16}, {nodes: 100, want: 404}, {nodes: 0, want: 8}} {
 		if got := authorityRuntimeCohortLimit(test.nodes); got != test.want {
 			t.Fatalf("authorityRuntimeCohortLimit(%d)=%d, want %d", test.nodes, got, test.want)
 		}

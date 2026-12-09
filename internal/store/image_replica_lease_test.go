@@ -13,18 +13,17 @@ func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
 
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-replica-lease")
-	image, err := s.UpsertImage(model.Image{
+	image := testkit.Must(s.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_lease",
 		ImageRef:        "registry.example/fugue-apps/lease:current",
 		CanonicalDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		LifecycleState:  model.ImageLifecycleAvailable,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	now := time.Now().UTC()
 	verifiedAt := now.Add(-time.Hour)
 	leaseExpiresAt := now.Add(time.Hour)
-	if _, err := s.UpsertImageReplica(model.ImageReplica{
+	testkit.NoErr(t, testkit.Err(s.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
 		AppID:           image.AppID,
@@ -33,14 +32,10 @@ func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  &verifiedAt,
 		LeaseExpiresAt:  &leaseExpiresAt,
-	}); err != nil {
-		t.Fatalf("upsert leased replica: %v", err)
-	}
+	})), "upsert leased replica")
 
-	stale, err := s.MarkStaleImageReplicas(now, now.Add(-10*time.Minute))
-	mustNoErr(t, err)
+	stale := testkit.Must(s.MarkStaleImageReplicas(now, now.Add(-10*time.Minute)))(t)
 	testkit.Requiref(t, stale == 0, "valid lease must prevent staleness, got %d", stale)
-	stale, err = s.MarkStaleImageReplicas(now.Add(2*time.Hour), now.Add(2*time.Hour-10*time.Minute))
-	mustNoErr(t, err)
+	stale = testkit.Must(s.MarkStaleImageReplicas(now.Add(2*time.Hour), now.Add(2*time.Hour-10*time.Minute)))(t)
 	testkit.Requiref(t, stale == 1, "expired lease should become stale, got %d", stale)
 }

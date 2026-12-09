@@ -72,21 +72,11 @@ func TestRendererTableFitsPanelWidth(t *testing.T) {
 	renderer := NewRenderer(100, terminal.Palette{Level: terminal.ColorNone})
 	table := renderer.Table(
 		[]string{"NODE", "STATUS", "REGION", "RUNTIME", "CPU", "MEM", "POLICY"},
-		[][]string{{
-			"v2202605354515455529",
-			"ready",
-			"United States",
-			"runtime_1778408670_9adbdffeed1f",
-			"12%",
-			"55%",
-			"app,build,shared",
-		}},
+		[][]string{{"v2202605354515455529", "ready", "United States", "runtime_1778408670_9adbdffeed1f", "12%", "55%", "app,build,shared"}},
 	)
 	got := renderer.Panel("Admin cluster top", strings.Join([]string{"cluster nodes", table}, "\n"))
 	for _, line := range strings.Split(strings.TrimRight(got, "\n"), "\n") {
-		if displayWidth(line) > 100 {
-			t.Fatalf("expected table panel line <= 100 cells, got %d %q in\n%s", displayWidth(line), line, got)
-		}
+		testkit.Requiref(t, displayWidth(line) <= 100, "expected table panel line <= 100 cells, got %d %q in\n%s", displayWidth(line), line, got)
 	}
 	testkit.Requiref(t, !(!strings.Contains(got, "┌") || !strings.Contains(got, "┼") || !strings.Contains(got, "┘")), "expected Unicode grid lines, got\n%s", got)
 	testkit.Requiref(t, !strings.Contains(got, "\n│ app,build,shared"), "expected policy label to stay in the table row, got\n%s", got)

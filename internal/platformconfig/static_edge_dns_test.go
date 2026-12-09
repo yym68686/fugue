@@ -29,8 +29,7 @@ func staticDNSCompileFixture() CompileRequest {
 func TestStaticDNSCompileAddsIndependentAuthorityWithoutReadiness(t *testing.T) {
 	r := staticDNSCompileFixture()
 	before, _ := json.Marshal(r)
-	compiled, err := Compile(r)
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(r))(t)
 	raw, _ := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
 	var plan DNSReadinessPlan
 	mustNoErr(t, json.Unmarshal(raw, &plan))
@@ -75,9 +74,7 @@ func TestStaticDNSRejectsSharedHostsAndAuthorityConfusion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := staticDNSCompileFixture()
 			mutate(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("unsafe static DNS authority accepted")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "unsafe static DNS authority accepted")
 		})
 	}
 }

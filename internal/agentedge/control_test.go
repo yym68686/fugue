@@ -44,8 +44,7 @@ func controlFixture(t *testing.T) (*Control, Grant, ed25519.PrivateKey, TrustKey
 	dir := t.TempDir()
 	trustPath := filepath.Join(dir, "trust.json")
 	writeControlTrust(t, trustPath, ring)
-	m, err := NewControl(ControlOptions{Audience: g.Audience, Origin: g.Origin, RuntimeKey: "synthetic-runtime-token", TrustFile: trustPath, CheckpointFile: filepath.Join(dir, "checkpoint.json")})
-	testkit.NoErr(t, err)
+	m := testkit.Must(NewControl(ControlOptions{Audience: g.Audience, Origin: g.Origin, RuntimeKey: "synthetic-runtime-token", TrustFile: trustPath, CheckpointFile: filepath.Join(dir, "checkpoint.json")}))(t)
 	m.now = func() time.Time { return now }
 	m.fetch = func(context.Context, string) ([]byte, error) { return encodeGrant(t, g, private), nil }
 	m.probe = func(_ context.Context, _ Grant, c Candidate) Measurement {
@@ -57,8 +56,7 @@ func controlFixture(t *testing.T) (*Control, Grant, ed25519.PrivateKey, TrustKey
 
 func writeControlTrust(t *testing.T, path string, ring TrustKeyring) {
 	t.Helper()
-	raw, err := json.Marshal(ring)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(ring))(t)
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
 }
 
@@ -142,8 +140,7 @@ func TestControlPersistsAbsentCellWatermarksAndRejectsCorruptCheckpoint(t *testi
 	g.IssuedAt = *now
 	g.Candidates = g.Candidates[1:]
 	testkit.NoErr(t, m.acceptGrant(encodeGrant(t, g, private)))
-	restarted, err := NewControl(m.options)
-	testkit.NoErr(t, err)
+	restarted := testkit.Must(NewControl(m.options))(t)
 	defer restarted.Close()
 	restarted.now = func() time.Time { return *now }
 	*now = now.Add(time.Second)
@@ -154,9 +151,7 @@ func TestControlPersistsAbsentCellWatermarksAndRejectsCorruptCheckpoint(t *testi
 	g.Candidates = append([]Candidate{previousCell}, g.Candidates...)
 	testkit.Require(t, restarted.acceptGrant(encodeGrant(t, g, private)) != nil, "absent cell replay became valid after restart")
 	testkit.NoErr(t, os.WriteFile(m.options.CheckpointFile, []byte(`{"activated":false}`), 0600))
-	if _, err = NewControl(m.options); err == nil {
-		t.Fatal("corrupt checkpoint silently reset to native requests")
-	}
+	testkit.WantErr(t, testkit.Err(NewControl(m.options)), "corrupt checkpoint silently reset to native requests")
 }
 
 func TestControlDoesNotActivateBeforeDurableCheckpoint(t *testing.T) {
@@ -176,9 +171,7 @@ func TestControlDoesNotActivateBeforeDurableCheckpoint(t *testing.T) {
 
 func TestAuthenticatedLocalDisqualificationSkipsTransientFailureThreshold(t *testing.T) {
 	s, g, _, keys, now, digest := selectorFixture(t, false)
-	if _, err := s.Observe(measurementRound(g, digest, now, time.Millisecond, 2*time.Millisecond), keys, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.Observe(measurementRound(g, digest, now, time.Millisecond, 2*time.Millisecond), keys, now)))
 	at := now.Add(10 * time.Second)
 	round := measurementRound(g, digest, at, 0, 2*time.Millisecond)
 	round.Measurements[0].Disqualified = true
@@ -189,8 +182,7 @@ func TestAuthenticatedLocalDisqualificationSkipsTransientFailureThreshold(t *tes
 func TestControlCheckpointNeverStoresRuntimeCredentials(t *testing.T) {
 	m, _, _, _, _ := controlFixture(t)
 	testkit.NoErr(t, m.Step(context.Background()))
-	raw, err := os.ReadFile(m.options.CheckpointFile)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile(m.options.CheckpointFile))(t)
 	testkit.Require(t, !(strings.Contains(string(raw), m.options.RuntimeKey) || strings.Contains(string(raw), "private_key")), "selection checkpoint persisted secret authority")
 }
 
@@ -199,9 +191,7 @@ func TestControlMissingInitializedCheckpointFailsClosed(t *testing.T) {
 	testkit.NoErr(t, m.Step(context.Background()))
 	activateControl(t, m, g, private, now)
 	testkit.NoErr(t, os.Remove(m.options.CheckpointFile))
-	if _, err := NewControl(m.options); err == nil {
-		t.Fatal("removed checkpoint reset an activated Agent to native requests")
-	}
+	testkit.WantErr(t, testkit.Err(NewControl(m.options)), "removed checkpoint reset an activated Agent to native requests")
 }
 
 func TestControlStagesRenewalWithoutExposingAnUnmeasuredPermission(t *testing.T) {
@@ -267,9 +257,7 @@ func TestFailedReplacementKeepsPositiveGrantOnlyToOriginalExpiry(t *testing.T) {
 	current, err := m.selector.Current(m.currentKeys(), *now)
 	testkit.Require(t, !(err != nil || current.GrantDigest != old.GrantDigest || current.ValidUntil != old.ValidUntil), "failed new probes revoked or renewed positive LKG", current, err)
 	*now = old.ValidUntil
-	if _, err = m.selector.Current(m.currentKeys(), *now); err == nil {
-		t.Fatal("failed replacement renewed old grant expiration")
-	}
+	testkit.WantErr(t, testkit.Err(m.selector.Current(m.currentKeys(), *now)), "failed replacement renewed old grant expiration")
 }
 
 func TestControlAcquisitionPreservesOriginAuthAndDoesNotFollowRedirects(t *testing.T) {
@@ -296,9 +284,7 @@ func TestControlAcquisitionPreservesOriginAuthAndDoesNotFollowRedirects(t *testi
 	got, err := m.fetchGrant(context.Background(), "edge-a")
 	testkit.Require(t, !(err != nil || string(got) != string(raw)), "acquisition failed", err)
 	redirect.Store(true)
-	if _, err = m.fetchGrant(context.Background(), "edge-a"); err == nil {
-		t.Fatal("acquisition followed a redirect")
-	}
+	testkit.WantErr(t, testkit.Err(m.fetchGrant(context.Background(), "edge-a")), "acquisition followed a redirect")
 }
 
 func TestControlRecoversMissingStandbyOnProbeCadenceWithoutRenewingOldLease(t *testing.T) {
@@ -494,7 +480,5 @@ func TestControlNegativeProofAfterFailedAcquisitionKeepsBackoff(t *testing.T) {
 	}
 	*now = now.Add(10 * time.Millisecond)
 	_ = m.Step(context.Background())
-	if fetches != 1 || m.Status().ValidUntil != original.ValidUntil || m.Status().Primary != "" {
-		t.Fatal("backoff reacquired or renewed failed permission", fetches, m.Status())
-	}
+	testkit.Require(t, !(fetches != 1 || m.Status().ValidUntil != original.ValidUntil || m.Status().Primary != ""), "backoff reacquired or renewed failed permission", fetches, m.Status())
 }

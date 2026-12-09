@@ -24,8 +24,7 @@ func newSourceSyncFixture(t *testing.T) (*store.Store, model.App) {
 	st := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, st, "Source fixture")
 	project := mustCreateProject(t, st, tenant.ID, "source-fixture", "")
-	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "source-fixture", "", model.AppSpec{Image: "registry.example.test/fixture:stable", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: "stable", BuildStrategy: model.AppBuildStrategyDockerfile})
-	mustNoErr(t, err)
+	app := testkit.Must(st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "source-fixture", "", model.AppSpec{Image: "registry.example.test/fixture:stable", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: "stable", BuildStrategy: model.AppBuildStrategyDockerfile}))(t)
 	return st, app
 }
 
@@ -35,25 +34,20 @@ func TestGitHubChecksAdvanceHealthyFactsAndRejectLateRebind(t *testing.T) {
 	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{GitHubSyncTimeout: time.Second}, now: func() time.Time { return now }, latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "stable", "main", nil }}
 	for i := 0; i < 2; i++ {
 		mustNoErr(t, svc.syncGitHubApps(context.Background()))
-		got, err := st.GetApp(app.ID)
-		mustNoErr(t, err)
+		got := testkit.Must(st.GetApp(app.ID))(t)
 		testkit.Require(t, !(got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now) || !got.Status.SourceSync.LastSuccessAt.Equal(now)), "successful healthy check did not advance fact")
 		now = now.Add(time.Minute)
 	}
 	svc.latestGitHubCommit = func(context.Context, string, string, string) (string, string, error) {
 		source := *model.AppOriginSource(app)
 		source.RepoBranch = "replacement"
-		if _, err := st.UpdateAppOriginSource(app.ID, source); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(st.UpdateAppOriginSource(app.ID, source)))
 		return "new-commit", "main", nil
 	}
 	mustNoErr(t, svc.syncGitHubApps(context.Background()))
-	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
-	mustNoErr(t, err)
+	ops := testkit.Must(st.ListOperationsByApp(app.TenantID, true, app.ID))(t)
 	testkit.Require(t, len(ops) == 0, "late source check queued a build after rebind")
-	got, err := st.GetApp(app.ID)
-	mustNoErr(t, err)
+	got := testkit.Must(st.GetApp(app.ID))(t)
 	testkit.Require(t, !(got.Status.SourceSync != nil || model.AppOriginSource(got).RepoBranch != "replacement"), "late check changed rebound state")
 }
 
@@ -122,8 +116,7 @@ func TestGitHubCheckWorkerDoesNotOverlapOrRecordCancellationAsFailure(t *testing
 	time.Sleep(20 * time.Millisecond)
 	stop()
 	testkit.Require(t, calls.Load() == 1, "overlapping checks")
-	got, err := st.GetApp(app.ID)
-	mustNoErr(t, err)
+	got := testkit.Must(st.GetApp(app.ID))(t)
 	testkit.Require(t, got.Status.SourceSync == nil, "leadership cancellation became a repository failure")
 }
 
@@ -154,19 +147,14 @@ func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {
 	live.Image = "registry.example.test/fixture:live"
 	matched, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &live})
 	mustNoErr(t, err)
-	if _, err := st.CompleteManagedOperation(matched.ID, "", "done"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(matched.ID, "", "done")))
 	current, err := st.GetApp(app.ID)
 	mustNoErr(t, err)
 	for i := 0; i < store.CompletedDeployCandidatePageSize+2; i++ {
 		other := live
 		other.Image = "registry.example.test/fixture:other"
-		op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &other})
-		mustNoErr(t, err)
-		if _, err := st.CompleteManagedOperation(op.ID, "", "done"); err != nil {
-			t.Fatal(err)
-		}
+		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &other}))(t)
+		testkit.NoErr(t, testkit.Err(st.CompleteManagedOperation(op.ID, "", "done")))
 	}
 	svc := &Service{Store: st}
 	got, found, err := svc.completedDeployAfterOperationMatchingCurrentApp(context.Background(), stale, current)

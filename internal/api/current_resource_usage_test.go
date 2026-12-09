@@ -24,20 +24,14 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  2,
 		RuntimeID: tenantSharedRuntimeID,
-		Postgres: &model.AppPostgresSpec{
-			Database: "demo",
-			User:     "demo",
-			Password: "secret",
-		},
-	})
-	mustNoErr(t, err)
-	app, err = s.GetApp(app.ID)
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
+	}))(t)
+	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
@@ -50,24 +44,12 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name": "node-a",
-						},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-							},
-						},
+						"metadata": map[string]any{"name": "node-a"},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 					{
-						"metadata": map[string]any{
-							"name": "node-b",
-						},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-							},
-						},
+						"metadata": map[string]any{"name": "node-b"},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})
@@ -86,35 +68,19 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 						"metadata": map[string]any{
 							"name":      "demo-6c8f4f5d4f-a1",
 							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:      "demo",
-								runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelAppID:     app.ID,
-							},
+							"labels":    map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-a",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-a"},
+						"status": map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
 							"name":      "demo-6c8f4f5d4f-b2",
 							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:      "demo",
-								runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelAppID:     app.ID,
-							},
+							"labels":    map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-b",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-b"},
+						"status": map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
@@ -127,115 +93,65 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 								runtime.FugueLabelBackingServiceID: service.ID,
 							},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-b",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-b"},
+						"status": map[string]any{"phase": "Running"},
 					},
 				},
 			})
 		case "/api/v1/nodes/node-a/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "node-a",
-				},
+				"node": map[string]any{"nodeName": "node-a"},
 				"pods": []map[string]any{
 					{
-						"podRef": map[string]any{
-							"name":      "demo-6c8f4f5d4f-a1",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 300_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 256 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 1 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "demo-6c8f4f5d4f-a1", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 300_000_000},
+						"memory":            map[string]any{"workingSetBytes": 256 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 1 * 1024 * 1024 * 1024},
 						"volume": []map[string]any{
 							{
-								"name": "shared-data",
-								"pvcRef": map[string]any{
-									"name":      "demo-shared-data",
-									"namespace": namespace,
-								},
+								"name":          "shared-data",
+								"pvcRef":        map[string]any{"name": "demo-shared-data", "namespace": namespace},
 								"usedBytes":     3 * 1024 * 1024 * 1024,
 								"capacityBytes": 10 * 1024 * 1024 * 1024,
 							},
 							{
-								"name": "extra-data",
-								"pvcRef": map[string]any{
-									"name": "demo-extra-data",
-								},
+								"name":          "extra-data",
+								"pvcRef":        map[string]any{"name": "demo-extra-data"},
 								"usedBytes":     1 * 1024 * 1024 * 1024,
 								"capacityBytes": 2 * 1024 * 1024 * 1024,
 							},
-							{
-								"name":          "cache",
-								"usedBytes":     8 * 1024 * 1024 * 1024,
-								"capacityBytes": 10 * 1024 * 1024 * 1024,
-							},
+							{"name": "cache", "usedBytes": 8 * 1024 * 1024 * 1024, "capacityBytes": 10 * 1024 * 1024 * 1024},
 						},
 					},
 				},
 			})
 		case "/api/v1/nodes/node-b/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "node-b",
-				},
+				"node": map[string]any{"nodeName": "node-b"},
 				"pods": []map[string]any{
 					{
-						"podRef": map[string]any{
-							"name":      "demo-6c8f4f5d4f-b2",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 450_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 384 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 2 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "demo-6c8f4f5d4f-b2", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 450_000_000},
+						"memory":            map[string]any{"workingSetBytes": 384 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024},
 						"volume": []map[string]any{
 							{
-								"name": "shared-data",
-								"pvcRef": map[string]any{
-									"name":      "demo-shared-data",
-									"namespace": namespace,
-								},
+								"name":          "shared-data",
+								"pvcRef":        map[string]any{"name": "demo-shared-data", "namespace": namespace},
 								"usedBytes":     4 * 1024 * 1024 * 1024,
 								"capacityBytes": 10 * 1024 * 1024 * 1024,
 							},
 						},
 					},
 					{
-						"podRef": map[string]any{
-							"name":      "demo-postgres-7f9d8c6d5d-p1",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 200_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 128 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 4 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "demo-postgres-7f9d8c6d5d-p1", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 200_000_000},
+						"memory":            map[string]any{"workingSetBytes": 128 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 4 * 1024 * 1024 * 1024},
 						"volume": []map[string]any{
 							{
-								"name": "database",
-								"pvcRef": map[string]any{
-									"name":      "demo-postgres-data",
-									"namespace": namespace,
-								},
+								"name":           "database",
+								"pvcRef":         map[string]any{"name": "demo-postgres-data", "namespace": namespace},
 								"availableBytes": 7 * 1024 * 1024 * 1024,
 								"capacityBytes":  20 * 1024 * 1024 * 1024,
 							},
@@ -251,11 +167,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil, http.StatusOK)
@@ -306,19 +218,9 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 
 func persistentVolumeFixture(namespace, claimName, provisioner string) map[string]any {
 	return map[string]any{
-		"metadata": map[string]any{
-			"name": "pv-" + claimName,
-			"annotations": map[string]string{
-				"pv.kubernetes.io/provisioned-by": provisioner,
-			},
-		},
-		"spec": map[string]any{
-			"claimRef": map[string]string{
-				"namespace": namespace,
-				"name":      claimName,
-			},
-		},
-		"status": map[string]string{"phase": "Bound"},
+		"metadata": map[string]any{"name": "pv-" + claimName, "annotations": map[string]string{"pv.kubernetes.io/provisioned-by": provisioner}},
+		"spec":     map[string]any{"claimRef": map[string]string{"namespace": namespace, "name": claimName}},
+		"status":   map[string]string{"phase": "Bound"},
 	}
 }
 
@@ -347,13 +249,7 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Overlay Skip Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:    "ghcr.io/example/demo:latest",
-		Ports:    []int{8080},
-		Replicas: 1,
-	}); err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1})), "create app")
 
 	managedStatusCalls := 0
 	clusterInventoryCalls := 0
@@ -368,14 +264,7 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 		return nil, errors.New("unexpected cluster inventory lookup")
 	}
 
-	recorder := performJSONRequest(
-		t,
-		server,
-		http.MethodGet,
-		"/v1/apps?include_live_status=false&include_resource_usage=false",
-		apiKey,
-		nil,
-	)
+	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_live_status=false&include_resource_usage=false", apiKey, nil)
 	mustStatus(t, recorder, http.StatusOK)
 
 	testkit.Requiref(t, managedStatusCalls == 0, "expected managed status overlay to be skipped, got %d calls", managedStatusCalls)
@@ -404,13 +293,7 @@ func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "Default Overlay Skip Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:    "ghcr.io/example/demo:latest",
-		Ports:    []int{8080},
-		Replicas: 1,
-	}); err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1})), "create app")
 
 	managedStatusCalls := 0
 
@@ -420,14 +303,7 @@ func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
 		return nil, errors.New("unexpected managed status lookup")
 	}
 
-	recorder := performJSONRequest(
-		t,
-		server,
-		http.MethodGet,
-		"/v1/apps?include_resource_usage=false",
-		apiKey,
-		nil,
-	)
+	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false", apiKey, nil)
 	mustStatus(t, recorder, http.StatusOK)
 
 	testkit.Requiref(t, managedStatusCalls == 0, "expected managed status overlay to be skipped by default, got %d calls", managedStatusCalls)

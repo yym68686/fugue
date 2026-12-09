@@ -32,8 +32,7 @@ func TestPrivateObservationProvidersRejectMutationAndCleanUp(t *testing.T) {
 		want         int
 	}{{"GET", "/v1/status", 200}, {"GET", "/v1/snapshots/queue", 200}, {"POST", "/v1/snapshots/queue", 405}, {"GET", "/v1/snapshots/unknown", 404}, {"GET", "/v1/snapshots/queue?mutate=1", 400}} {
 		req, _ := http.NewRequest(row.method, "http://runtime"+row.path, nil)
-		resp, err := client.Do(req)
-		testkit.NoErr(t, err)
+		resp := testkit.Must(client.Do(req))(t)
 		resp.Body.Close()
 		testkit.Requiref(t, resp.StatusCode == row.want, "%s: %d", row.path, resp.StatusCode)
 	}

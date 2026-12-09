@@ -65,7 +65,7 @@ func TestPGUnclaimedBackupExecutionDiscoveryDoesNotMutateOrReplay(t *testing.T) 
 	db.SetMaxOpenConns(1)
 	// A connection-local shadow table traps writes and does not require (or
 	// modify) any persistent backup run in the test database.
-	if _, err := db.Exec(`
+	testkit.NoErr(t, testkit.Err(db.Exec(`
 CREATE TEMP TABLE fugue_backup_runs (
     id text, status text, trigger text, lease_owner text DEFAULT '', locked_until timestamptz,
     started_at timestamptz, target_type text, target_json jsonb DEFAULT '{}',
@@ -88,9 +88,7 @@ BEGIN RAISE EXCEPTION 'discovery attempted to mutate a backup'; END;
 $$;
 CREATE TRIGGER backup_queue_read_only BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE
 ON fugue_backup_runs FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.refuse_backup_queue_write();
-SET default_transaction_read_only = on;`); err != nil {
-		t.Fatal(err)
-	}
+SET default_transaction_read_only = on;`)))
 	ctx := context.Background()
 	now := time.Date(2026, 11, 27, 20, 0, 0, 0, time.UTC)
 	s := &Store{db: db}

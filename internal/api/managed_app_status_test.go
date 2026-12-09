@@ -26,15 +26,8 @@ func TestOverlayManagedAppStatusesUsesKubernetesObservedState(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_demo",
-			Replicas:  2,
-		},
-		Status: model.AppStatus{
-			Phase:            "deployed",
-			CurrentRuntimeID: "runtime_demo",
-			CurrentReplicas:  2,
-		},
+		Spec:     model.AppSpec{RuntimeID: "runtime_demo", Replicas: 2},
+		Status:   model.AppStatus{Phase: "deployed", CurrentRuntimeID: "runtime_demo", CurrentReplicas: 2},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
@@ -46,33 +39,21 @@ func TestOverlayManagedAppStatusesUsesKubernetesObservedState(t *testing.T) {
 		"message":            "rollout in progress",
 	}
 
-	server := newManagedAppTestServer(t, map[string]any{
-		"items": []map[string]any{managed},
-	})
+	server := newManagedAppTestServer(t, map[string]any{"items": []map[string]any{managed}})
 	defer server.Close()
 
 	apiServer := &Server{
 		log: log.New(io.Discard, "", 0),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
 	apps := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})
 	testkit.Requiref(t, len(apps) == 1, "expected one app, got %d", len(apps))
-	if apps[0].Status.Phase != "deploying" {
-		t.Fatalf("expected phase deploying, got %q", apps[0].Status.Phase)
-	}
-	if apps[0].Status.CurrentReplicas != 1 {
-		t.Fatalf("expected current replicas 1, got %d", apps[0].Status.CurrentReplicas)
-	}
-	if apps[0].Status.LastMessage != "rollout in progress" {
-		t.Fatalf("unexpected last message: %q", apps[0].Status.LastMessage)
-	}
+	testkit.Requiref(t, apps[0].Status.Phase == "deploying", "expected phase deploying, got %q", apps[0].Status.Phase)
+	testkit.Requiref(t, apps[0].Status.CurrentReplicas == 1, "expected current replicas 1, got %d", apps[0].Status.CurrentReplicas)
+	testkit.Requiref(t, apps[0].Status.LastMessage == "rollout in progress", "unexpected last message: %q", apps[0].Status.LastMessage)
 }
 
 func TestOverlayManagedAppStatusesPublishesCompleteRuntimeEvidence(t *testing.T) {
@@ -81,13 +62,7 @@ func TestOverlayManagedAppStatusesPublishesCompleteRuntimeEvidence(t *testing.T)
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "runtime evidence")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "nginx:1.27",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	metadata := managed["metadata"].(map[string]any)
 	metadata["generation"] = float64(3)
@@ -174,12 +149,7 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "serving release observation")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "nginx:1.28",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
+	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.28", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
 	mustNoErr(t, err)
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["metadata"].(map[string]any)["generation"] = float64(8)
@@ -222,15 +192,13 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 		release, err = stateStore.UpdateAppRelease(release)
 		mustNoErr(t, err)
 	}
-	if _, err := stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
 		Mode:            model.AppTrafficModeSingle,
 		StableReleaseID: release.ID,
 		StableWeight:    100,
-	}); err != nil {
-		t.Fatalf("create stable traffic policy: %v", err)
-	}
+	})), "create stable traffic policy")
 
 	var endpointMissing atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -315,8 +283,7 @@ func TestFetchManagedAppInventorySequenceOmitsUnperformedStages(t *testing.T) {
 			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
-	entry, err := apiServer.fetchManagedAppInventory(context.Background())
-	mustNoErr(t, err)
+	entry := testkit.Must(apiServer.fetchManagedAppInventory(context.Background()))(t)
 	sequence := entry.Sequence
 	testkit.Requiref(t, sequence.RefreshStarted > 0 && sequence.RefreshStarted < sequence.ManagedAppsRead && sequence.ManagedAppsRead < sequence.RefreshCompleted, "inventory sequence is not ordered: %+v", sequence)
 	testkit.Requiref(t, !(sequence.KubeSnapshotRead != 0 || sequence.DurableAppsRead != 0), "inventory refresh fabricated unperformed stages: %+v", sequence)
@@ -358,9 +325,7 @@ func TestOverlayManagedAppStatusesUsesEndpointSlicesWhenLegacyEndpointsAreUnavai
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	app := model.App{ID: "app_endpoint_slice", TenantID: "tenant_slice", Name: "slice", Spec: model.AppSpec{
-		Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-	}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
+	app := model.App{ID: "app_endpoint_slice", TenantID: "tenant_slice", Name: "slice", Spec: model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["metadata"].(map[string]any)["generation"] = float64(2)
 	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "readyReplicas": 1, "desiredReplicas": 1, "observedGeneration": 2}
@@ -415,23 +380,19 @@ func TestManagedAppEvidenceDoesNotORStaleLegacyEndpointsWithEmptyEndpointSlices(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	app := model.App{ID: "app_slice_empty", TenantID: "tenant_slice_empty", Spec: model.AppSpec{
-		Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-	}}
+	app := model.App{ID: "app_slice_empty", TenantID: "tenant_slice_empty", Spec: model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}}
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managedObject, err := runtime.ManagedAppObjectFromMap(managed)
-	mustNoErr(t, err)
+	managedObject := testkit.Must(runtime.ManagedAppObjectFromMap(managed))(t)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	serviceKey := kubeNamespacedKey(namespace, runtime.RuntimeAppServiceName(app))
 	ready := kubeEndpointRuntimeEvidence{Present: true, ReadyAddresses: 1}
-	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managedObject, true, managedAppKubeSnapshot{
+	evidence := testkit.Must((&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managedObject, true, managedAppKubeSnapshot{
 		namespaces:              map[string]struct{}{namespace: {}},
 		services:                map[string]struct{}{serviceKey: {}},
 		endpoints:               map[string]kubeEndpointRuntimeEvidence{serviceKey: ready},
 		endpointSlices:          map[string]kubeEndpointRuntimeEvidence{},
 		endpointSlicesAvailable: true,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(evidence.EndpointReady == nil || *evidence.EndpointReady), "empty current EndpointSlice inventory must override stale legacy readiness: %+v", evidence)
 }
 
@@ -449,30 +410,18 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 		Spec:   model.AppSpec{Image: pullBase + imagePath, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Source: &model.AppSource{ResolvedImageRef: pushBase + imagePath},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	var deployment kubeDeploymentRuntimeEvidence
 	testkit.NoErr(t, decodeKubeObject(map[string]any{
-		"metadata": map[string]any{
-			"namespace": runtime.NamespaceForTenant(app.TenantID),
-			"name":      runtime.RuntimeAppResourceName(app), "generation": 1,
-		},
-		"spec": map[string]any{
-			"replicas": 1,
-			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": pushBase + imagePath}}}},
-		},
-		"status": map[string]any{"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1},
+		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 1},
+		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": pushBase + imagePath}}}}},
+		"status":   map[string]any{"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1},
 	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	evidence, err := (&Server{
-		store: stateStore, registryPushBase: pushBase, registryPullBase: pullBase,
-	}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
-		namespaces: map[string]struct{}{namespace: {}},
-		deployments: map[string]kubeDeploymentRuntimeEvidence{
-			kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
-		},
-	})
-	mustNoErr(t, err)
+	evidence := testkit.Must((&Server{store: stateStore, registryPushBase: pushBase, registryPullBase: pullBase}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+		namespaces:  map[string]struct{}{namespace: {}},
+		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
+	}))(t)
 	testkit.Requiref(t, !(evidence.ImagePresent == nil || !*evidence.ImagePresent || slices.Contains(evidence.InvariantViolations, "current_image_mismatch")), "configured registry aliases must identify the same image: %+v", evidence)
 }
 
@@ -484,39 +433,24 @@ func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *test
 		Spec:   model.AppSpec{Image: "registry.example/demo:v2", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 2
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
 	var deployment kubeDeploymentRuntimeEvidence
 	if err := decodeKubeObject(map[string]any{
-		"metadata": map[string]any{
-			"namespace":  runtime.NamespaceForTenant(app.TenantID),
-			"name":       runtime.RuntimeAppResourceName(app),
-			"generation": 2,
-		},
-		"spec": map[string]any{
-			"replicas": 1,
-			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}},
-		},
+		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 2},
+		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}},
 		// Kubernetes can retain ready/available replicas from the old
 		// ReplicaSet while updatedReplicas is still zero.
-		"status": map[string]any{
-			"updatedReplicas": 0, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2,
-		},
+		"status": map[string]any{"updatedReplicas": 0, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
 	}, &deployment); err != nil {
 		t.Fatalf("decode deployment: %v", err)
 	}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
-		namespaces: map[string]struct{}{namespace: {}},
-		deployments: map[string]kubeDeploymentRuntimeEvidence{
-			kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
-		},
-	})
-	mustNoErr(t, err)
+	evidence := testkit.Must((&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+		namespaces:  map[string]struct{}{namespace: {}},
+		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
+	}))(t)
 	testkit.Requiref(t, !(evidence.PhysicalReplicas == nil || *evidence.PhysicalReplicas != 0), "old-revision ready replicas must not count as current physical evidence: %+v", evidence)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
@@ -533,43 +467,26 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 
 	app := model.App{
 		ID: "app_runtime_handoff", TenantID: "tenant_runtime_handoff", Name: "demo",
-		Spec: model.AppSpec{Image: "registry.example/demo:v1", Replicas: 1, RuntimeID: "runtime-source"},
-		Status: model.AppStatus{
-			Phase: "deployed", CurrentRuntimeID: "runtime-source", CurrentReplicas: 1,
-		},
+		Spec:   model.AppSpec{Image: "registry.example/demo:v1", Replicas: 1, RuntimeID: "runtime-source"},
+		Status: model.AppStatus{Phase: "deployed", CurrentRuntimeID: "runtime-source", CurrentReplicas: 1},
 	}
 	managedApp := app
 	managedApp.Spec.RuntimeID = "runtime-target"
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(managedApp, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(managedApp, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 2
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseError, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
 	var deployment kubeDeploymentRuntimeEvidence
 	testkit.NoErr(t, decodeKubeObject(map[string]any{
-		"metadata": map[string]any{
-			"namespace": runtime.NamespaceForTenant(app.TenantID),
-			"name":      runtime.RuntimeAppResourceName(app), "generation": 2,
-		},
-		"spec": map[string]any{
-			"replicas": 1,
-			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}},
-		},
-		"status": map[string]any{
-			"replicas": 2, "updatedReplicas": 1, "readyReplicas": 1,
-			"availableReplicas": 1, "observedGeneration": 2,
-		},
+		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 2},
+		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}},
+		"status":   map[string]any{"replicas": 2, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
 	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	snapshot := managedAppKubeSnapshot{
-		namespaces: map[string]struct{}{namespace: {}},
-		deployments: map[string]kubeDeploymentRuntimeEvidence{
-			kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
-		},
+		namespaces:  map[string]struct{}{namespace: {}},
+		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
 	}
-	evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
-	mustNoErr(t, err)
+	evidence := testkit.Must((&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot))(t)
 	testkit.Requiref(t, evidence.CurrentRuntimeID == "runtime-source", "incomplete target cohort must retain source runtime, got %q", evidence.CurrentRuntimeID)
 
 	deployment.Status.Replicas = 1
@@ -577,8 +494,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
 	snapshot.deployments[kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app))] = deployment
-	evidence, err = (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
-	mustNoErr(t, err)
+	evidence = testkit.Must((&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot))(t)
 	testkit.Requiref(t, evidence.CurrentRuntimeID == "runtime-target", "complete target cohort must publish target runtime, got %q", evidence.CurrentRuntimeID)
 }
 
@@ -595,47 +511,24 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 			ID:       "app_image_rollout",
 			TenantID: "tenant_image_rollout",
 			Name:     "image-rollout",
-			Spec: model.AppSpec{
-				Image:     oldImage,
-				Replicas:  3,
-				RuntimeID: model.DefaultManagedRuntimeID,
-			},
-			Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 3},
+			Spec:     model.AppSpec{Image: oldImage, Replicas: 3, RuntimeID: model.DefaultManagedRuntimeID},
+			Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 3},
 		}
-		managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-		mustNoErr(t, err)
+		managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 		managed.Spec.AppSpec.Image = newImage
 		managed.Metadata.Generation = 2
-		managed.Status = runtime.ManagedAppStatus{
-			Phase:              managedPhase,
-			DesiredReplicas:    3,
-			ReadyReplicas:      ready,
-			ObservedGeneration: 2,
-		}
+		managed.Status = runtime.ManagedAppStatus{Phase: managedPhase, DesiredReplicas: 3, ReadyReplicas: ready, ObservedGeneration: 2}
 		var deployment kubeDeploymentRuntimeEvidence
 		testkit.NoErr(t, decodeKubeObject(map[string]any{
-			"metadata": map[string]any{
-				"namespace":  runtime.NamespaceForTenant(app.TenantID),
-				"name":       runtime.RuntimeAppResourceName(app),
-				"generation": 2,
-			},
-			"spec": map[string]any{
-				"replicas": 3,
-				"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": deploymentImage}}}},
-			},
-			"status": map[string]any{
-				"replicas": 3, "updatedReplicas": updated, "readyReplicas": ready,
-				"availableReplicas": available, "observedGeneration": 2,
-			},
+			"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 2},
+			"spec":     map[string]any{"replicas": 3, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": deploymentImage}}}}},
+			"status":   map[string]any{"replicas": 3, "updatedReplicas": updated, "readyReplicas": ready, "availableReplicas": available, "observedGeneration": 2},
 		}, &deployment), "decode deployment")
 		namespace := runtime.NamespaceForTenant(app.TenantID)
-		evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
-			namespaces: map[string]struct{}{namespace: {}},
-			deployments: map[string]kubeDeploymentRuntimeEvidence{
-				kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
-			},
-		})
-		mustNoErr(t, err)
+		evidence := testkit.Must((&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+			namespaces:  map[string]struct{}{namespace: {}},
+			deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
+		}))(t)
 		return app, managed, evidence
 	}
 
@@ -689,16 +582,13 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 		Spec:   model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 1}
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
 		RuntimeID: model.DefaultManagedRuntimeID, Status: model.ImageLocationStatusFailed,
-	}); err != nil {
-		t.Fatalf("record failed image location: %v", err)
-	}
+	})), "record failed image location")
 	var deployment kubeDeploymentRuntimeEvidence
 	testkit.NoErr(t, decodeKubeObject(map[string]any{
 		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 1},
@@ -706,11 +596,10 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 		"status":   map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1},
 	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+	evidence := testkit.Must((&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 		namespaces:  map[string]struct{}{namespace: {}},
 		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(evidence.ImagePresent == nil || *evidence.ImagePresent || evidence.ImageLocationStatus != model.ImageLocationStatusFailed), "matching deployment overwrote fresh negative image-location evidence: %+v", evidence)
 	testkit.Requiref(t, !slices.Contains(evidence.InvariantViolations, "current_image_mismatch"), "matching deployment must not add mismatch: %+v", evidence.InvariantViolations)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
@@ -756,10 +645,7 @@ func TestOverlayManagedAppStatusesTreatsChildQueryFailureAsUnknown(t *testing.T)
 }
 
 func TestAppMayUseManagedRuntimeChecksDesiredAndCurrentRuntimeDuringMigration(t *testing.T) {
-	app := model.App{
-		Spec:   model.AppSpec{RuntimeID: "runtime_target_managed"},
-		Status: model.AppStatus{CurrentRuntimeID: "runtime_source_external"},
-	}
+	app := model.App{Spec: model.AppSpec{RuntimeID: "runtime_target_managed"}, Status: model.AppStatus{CurrentRuntimeID: "runtime_source_external"}}
 	runtimes := map[string]model.Runtime{
 		"runtime_source_external": {ID: "runtime_source_external", Type: model.RuntimeTypeExternalOwned},
 		"runtime_target_managed":  {ID: "runtime_target_managed", Type: model.RuntimeTypeManagedOwned},
@@ -777,36 +663,29 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 	apiServer := &Server{store: stateStore}
 
 	app.Spec.RuntimeID = "runtime-target"
-	present, err := apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	mustNoErr(t, err)
+	present := testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
 	if present != nil {
 		t.Fatalf("absence of a report must remain unknown, got %v", *present)
 	}
 
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:  app.TenantID,
 		AppID:     app.ID,
 		ImageRef:  imageRef,
 		RuntimeID: "runtime-target",
 		Status:    model.ImageLocationStatusMissing,
-	}); err != nil {
-		t.Fatalf("record missing image: %v", err)
-	}
-	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	mustNoErr(t, err)
+	})), "record missing image")
+	present = testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
 	testkit.Requiref(t, !(present == nil || *present), "fresh explicit missing report must be false, got %v", present)
 
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:  app.TenantID,
 		AppID:     app.ID,
 		ImageRef:  imageRef,
 		RuntimeID: "runtime-target",
 		Status:    model.ImageLocationStatusPresent,
-	}); err != nil {
-		t.Fatalf("record present image: %v", err)
-	}
-	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	mustNoErr(t, err)
+	})), "record present image")
+	present = testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
 	testkit.Requiref(t, !(present == nil || !*present), "fresh present report must be true, got %v", present)
 }
 
@@ -817,15 +696,9 @@ func TestCurrentManagedImagePresenceDoesNotUseSourceRuntimeEvidence(t *testing.T
 	tenant := mustCreateTenant(t, stateStore, "Image Migration")
 	app := model.App{ID: "app_image_migration", TenantID: tenant.ID, Spec: model.AppSpec{RuntimeID: "runtime-target"}}
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo@sha256:" + strings.Repeat("b", 64)
-	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
-		RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent,
-	}); err != nil {
-		t.Fatalf("record source image evidence: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef, RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent})), "record source image evidence")
 	apiServer := &Server{store: stateStore}
-	present, err := apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	mustNoErr(t, err)
+	present := testkit.Must(apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID))(t)
 	if present != nil {
 		t.Fatalf("source-runtime evidence must not prove target image presence, got %v", *present)
 	}
@@ -839,29 +712,15 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		ID:       "app_generation_guard",
 		TenantID: "tenant_demo",
 		Name:     "generation-guard",
-		Spec: model.AppSpec{
-			Image:     "registry.fugue.internal:5000/fugue-apps/generation-guard:latest",
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+		Spec:     model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/generation-guard:latest", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 3
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseReady,
-		DesiredReplicas:    1,
-		ReadyReplicas:      1,
-		ObservedGeneration: 3,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 3}
 	var deployment kubeDeploymentRuntimeEvidence
 	testkit.NoErr(t, decodeKubeObject(map[string]any{
-		"metadata": map[string]any{
-			"namespace":  runtime.NamespaceForTenant(app.TenantID),
-			"name":       runtime.RuntimeAppResourceName(app),
-			"generation": 9,
-		},
+		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(app.TenantID), "name": runtime.RuntimeAppResourceName(app), "generation": 9},
 		"spec": map[string]any{
 			"replicas": 1,
 			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": app.Name, "image": app.Spec.Image}}}},
@@ -869,13 +728,12 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		"status": map[string]any{"readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 8},
 	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+	evidence := testkit.Must((&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 		namespaces:  map[string]struct{}{namespace: {}},
 		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
 		services:    map[string]struct{}{},
 		endpoints:   map[string]kubeEndpointRuntimeEvidence{},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, slices.Contains(evidence.InvariantViolations, "deployment_generation_unobserved"), "missing deployment generation invariant: %+v", evidence.InvariantViolations)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp:              managed,
@@ -901,19 +759,17 @@ func TestManagedAppRuntimeEvidenceRejectsForeignManagedAppIdentity(t *testing.T)
 		ID: "app_identity_guard", TenantID: "tenant_identity", Name: "identity-guard",
 		Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Spec.AppID = "app-foreign"
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 1}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-	evidence, err := (&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
+	evidence := testkit.Must((&Server{store: stateStore}).buildManagedAppRuntimeEvidence(app, managed, true, managedAppKubeSnapshot{
 		namespaces:  map[string]struct{}{namespace: {}},
 		deployments: map[string]kubeDeploymentRuntimeEvidence{},
 		services:    map[string]struct{}{},
 		endpoints:   map[string]kubeEndpointRuntimeEvidence{},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-identity",
@@ -999,9 +855,7 @@ func TestManagedAppInventoryRejectsIncompleteIdentity(t *testing.T) {
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": []map[string]any{{"metadata": map[string]any{"name": "orphan"}}},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "orphan"}}}})
 	}))
 	defer server.Close()
 	client := &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
@@ -1095,12 +949,7 @@ func TestOverlayManagedAppStatusesFollowsCompleteKubernetesPagination(t *testing
 	for _, raw := range []map[string]any{firstMap, secondMap} {
 		metadata, _ := raw["metadata"].(map[string]any)
 		metadata["generation"] = float64(1)
-		raw["status"] = map[string]any{
-			"phase":              runtime.ManagedAppPhaseReady,
-			"desiredReplicas":    1,
-			"readyReplicas":      1,
-			"observedGeneration": 1,
-		}
+		raw["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "desiredReplicas": 1, "readyReplicas": 1, "observedGeneration": 1}
 	}
 	var listCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1117,10 +966,7 @@ func TestOverlayManagedAppStatusesFollowsCompleteKubernetesPagination(t *testing
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{secondMap}})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items":    []map[string]any{firstMap},
-			"metadata": map[string]any{"continue": "page-two"},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{firstMap}, "metadata": map[string]any{"continue": "page-two"}})
 	}))
 	defer server.Close()
 	apiServer := &Server{
@@ -1132,9 +978,7 @@ func TestOverlayManagedAppStatusesFollowsCompleteKubernetesPagination(t *testing
 
 	updated := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})[0]
 	testkit.Requiref(t, !(updated.ObservedStatus == nil || !updated.ObservedStatus.Fresh || updated.Status.Phase != "deployed"), "object on final list page was not observed as deployed: %+v", updated)
-	if got := listCalls.Load(); got != 2 {
-		t.Fatalf("expected complete pagination before absence decision, got %d list calls", got)
-	}
+	testkit.Equal(t, listCalls.Load(), 2, "expected complete pagination before absence decision, got")
 }
 
 func TestOverlayManagedAppStatusesReportsUnknownWhenClusterChangesDuringObservation(t *testing.T) {
@@ -1182,15 +1026,8 @@ func TestOverlayManagedAppStatusUsesSingleObjectLookup(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			RuntimeID: "runtime_demo",
-			Replicas:  1,
-		},
-		Status: model.AppStatus{
-			Phase:            "deployed",
-			CurrentRuntimeID: "runtime_demo",
-			CurrentReplicas:  1,
-		},
+		Spec:     model.AppSpec{RuntimeID: "runtime_demo", Replicas: 1},
+		Status:   model.AppStatus{Phase: "deployed", CurrentRuntimeID: "runtime_demo", CurrentReplicas: 1},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
@@ -1208,11 +1045,7 @@ func TestOverlayManagedAppStatusUsesSingleObjectLookup(t *testing.T) {
 	apiServer := &Server{
 		log: log.New(io.Discard, "", 0),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -1229,50 +1062,27 @@ func TestLoadConsoleAppsUsesManagedAppOverlay(t *testing.T) {
 
 	tenant := mustCreateTenant(t, stateStore, "Console Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: tenantSharedRuntimeID,
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID}))(t)
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":         runtime.ManagedAppPhaseError,
-		"message":       "startup failed",
-		"readyReplicas": 0,
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "startup failed", "readyReplicas": 0}
 	setManagedAppTestObservedGeneration(managed, 1)
 
-	server := newManagedAppTestServer(t, map[string]any{
-		"items": []map[string]any{managed},
-	})
+	server := newManagedAppTestServer(t, map[string]any{"items": []map[string]any{managed}})
 	defer server.Close()
 
 	apiServer := &Server{
 		store: stateStore,
 		log:   log.New(io.Discard, "", 0),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
-	apps, err := apiServer.loadConsoleApps(context.Background(), model.Principal{
-		TenantID: tenant.ID,
-	}, true, false)
-	mustNoErr(t, err)
+	apps := testkit.Must(apiServer.loadConsoleApps(context.Background(), model.Principal{TenantID: tenant.ID}, true, false))(t)
 	testkit.Requiref(t, len(apps) == 1, "expected one console app, got %d", len(apps))
-	if apps[0].Status.Phase != "failed" {
-		t.Fatalf("expected failed phase from managed app overlay, got %q", apps[0].Status.Phase)
-	}
-	if apps[0].Status.LastMessage != "startup failed" {
-		t.Fatalf("expected managed app message, got %q", apps[0].Status.LastMessage)
-	}
+	testkit.Requiref(t, apps[0].Status.Phase == "failed", "expected failed phase from managed app overlay, got %q", apps[0].Status.Phase)
+	testkit.Requiref(t, apps[0].Status.LastMessage == "startup failed", "expected managed app message, got %q", apps[0].Status.LastMessage)
 }
 
 func TestOverlayManagedAppStatusesUsesTTLCache(t *testing.T) {
@@ -1283,17 +1093,11 @@ func TestOverlayManagedAppStatusesUsesTTLCache(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-		Status: model.AppStatus{
-			Phase: "deployed",
-		},
+		Status:   model.AppStatus{Phase: "deployed"},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":         runtime.ManagedAppPhaseError,
-		"message":       "cached failure",
-		"readyReplicas": 0,
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "cached failure", "readyReplicas": 0}
 	setManagedAppTestObservedGeneration(managed, 1)
 
 	var calls atomic.Int32
@@ -1303,9 +1107,7 @@ func TestOverlayManagedAppStatusesUsesTTLCache(t *testing.T) {
 		}
 		calls.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": []map[string]any{managed},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{managed}})
 	}))
 	defer server.Close()
 
@@ -1313,23 +1115,15 @@ func TestOverlayManagedAppStatusesUsesTTLCache(t *testing.T) {
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
 	first := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})
 	second := apiServer.overlayManagedAppStatuses(context.Background(), []model.App{app})
 
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected one list lookup within TTL, got %d", got)
-	}
-	if first[0].Status.Phase != "failed" || second[0].Status.Phase != "failed" {
-		t.Fatalf("expected cached managed status overlay, got %q and %q", first[0].Status.Phase, second[0].Status.Phase)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected one list lookup within TTL, got")
+	testkit.Requiref(t, !(first[0].Status.Phase != "failed" || second[0].Status.Phase != "failed"), "expected cached managed status overlay, got %q and %q", first[0].Status.Phase, second[0].Status.Phase)
 }
 
 func TestFetchManagedAppStatusesClosesIdleKubeConnections(t *testing.T) {
@@ -1340,15 +1134,11 @@ func TestFetchManagedAppStatusesClosesIdleKubeConnections(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-		Status: model.AppStatus{
-			Phase: "deployed",
-		},
+		Status:   model.AppStatus{Phase: "deployed"},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	server := newManagedAppTestServer(t, map[string]any{
-		"items": []map[string]any{managed},
-	})
+	server := newManagedAppTestServer(t, map[string]any{"items": []map[string]any{managed}})
 	defer server.Close()
 
 	kubeClient := server.Client()
@@ -1359,16 +1149,11 @@ func TestFetchManagedAppStatusesClosesIdleKubeConnections(t *testing.T) {
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      kubeClient,
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: kubeClient, baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
-	entry, err := apiServer.fetchManagedAppStatuses(context.Background())
-	mustNoErr(t, err)
+	entry := testkit.Must(apiServer.fetchManagedAppStatuses(context.Background()))(t)
 	testkit.Requiref(t, !(!entry.OK || entry.ManagedCount() != 1), "expected fetched managed app status entry, got %#v", entry)
 	testkit.Require(t, tracker.closeCount.Load() != 0, "expected managed app status refresh to close idle kubernetes connections")
 }
@@ -1381,17 +1166,11 @@ func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-		Status: model.AppStatus{
-			Phase: "deployed",
-		},
+		Status:   model.AppStatus{Phase: "deployed"},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":         runtime.ManagedAppPhaseError,
-		"message":       "startup failed",
-		"readyReplicas": 0,
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "startup failed", "readyReplicas": 0}
 	setManagedAppTestObservedGeneration(managed, 1)
 
 	server := newManagedAppTestServer(t, managed)
@@ -1401,11 +1180,7 @@ func TestOverlayManagedAppStatusFallsBackToStaleCacheOnRefreshError(t *testing.T
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -1435,17 +1210,11 @@ func TestOverlayManagedAppStatusUsesSingleflight(t *testing.T) {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-		Status: model.AppStatus{
-			Phase: "deployed",
-		},
+		Status:   model.AppStatus{Phase: "deployed"},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":         runtime.ManagedAppPhaseReady,
-		"message":       "deployment ready",
-		"readyReplicas": 1,
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "message": "deployment ready", "readyReplicas": 1}
 	setManagedAppTestObservedGeneration(managed, 1)
 
 	var calls atomic.Int32
@@ -1464,11 +1233,7 @@ func TestOverlayManagedAppStatusUsesSingleflight(t *testing.T) {
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -1485,9 +1250,7 @@ func TestOverlayManagedAppStatusUsesSingleflight(t *testing.T) {
 	wg.Wait()
 	close(results)
 
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected singleflight to collapse requests to one kube GET, got %d", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected singleflight to collapse requests to one kube GET, got")
 	for result := range results {
 		testkit.Requiref(t, result.Status.LastMessage == "deployment ready", "expected overlaid status for every waiter, got %q", result.Status.LastMessage)
 	}
@@ -1501,19 +1264,11 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
-		Status: model.AppStatus{
-			Phase:            "deployed",
-			CurrentReplicas:  1,
-			CurrentRuntimeID: "runtime_demo",
-		},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"},
 	}
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed["status"] = map[string]any{
-		"phase":         runtime.ManagedAppPhaseError,
-		"message":       "background refresh",
-		"readyReplicas": 0,
-	}
+	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "background refresh", "readyReplicas": 0}
 	setManagedAppTestObservedGeneration(managed, 1)
 
 	var calls atomic.Int32
@@ -1527,9 +1282,7 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 		}
 		time.Sleep(150 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"items": []map[string]any{managed},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{managed}})
 	}))
 	defer server.Close()
 
@@ -1537,11 +1290,7 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -1559,9 +1308,7 @@ func TestOverlayManagedAppStatusCachedReturnsImmediatelyAndRefreshesInBackground
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected one background refresh, got %d", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected one background refresh, got")
 
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1588,11 +1335,7 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 	var managedItems []map[string]any
 	for i, app := range apps {
 		managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-		managed["status"] = map[string]any{
-			"phase":         runtime.ManagedAppPhaseReady,
-			"message":       "ready " + app.ID,
-			"readyReplicas": i + 1,
-		}
+		managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "message": "ready " + app.ID, "readyReplicas": i + 1}
 		setManagedAppTestObservedGeneration(managed, 1)
 		managedItems = append(managedItems, managed)
 	}
@@ -1621,11 +1364,7 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -1641,12 +1380,8 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := listCalls.Load(); got != 1 {
-		t.Fatalf("expected one coalesced list refresh, got %d", got)
-	}
-	if got := getCalls.Load(); got != 0 {
-		t.Fatalf("expected no per-app managed app GETs, got %d", got)
-	}
+	testkit.Equal(t, listCalls.Load(), 1, "expected one coalesced list refresh, got")
+	testkit.Equal(t, getCalls.Load(), 0, "expected no per-app managed app GETs, got")
 
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1663,9 +1398,7 @@ func TestOverlayManagedAppStatusCachedCoalescesBackgroundListRefresh(t *testing.
 		testkit.Requiref(t, app.Status.Phase == "deployed", "expected app %d phase deployed from managed status, got %q", i, app.Status.Phase)
 		testkit.Requiref(t, app.Status.LastMessage == "ready "+apps[i].ID, "expected app %d cached message, got %q", i, app.Status.LastMessage)
 	}
-	if got := listCalls.Load(); got != 1 {
-		t.Fatalf("expected cached list to be reused, got %d list refreshes", got)
-	}
+	testkit.Equal(t, listCalls.Load(), 1, "expected cached list to be reused, got")
 }
 
 func TestOverlayManagedAppStatusesForEdgeRoutesKeepsVerifiedErrorServingAndMarksMissingUnavailable(t *testing.T) {
@@ -1675,18 +1408,14 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsVerifiedErrorServingAndMarks
 		ID:       "app_present",
 		TenantID: "tenant_demo",
 		Name:     "present",
-		Spec: model.AppSpec{
-			RuntimeID: model.DefaultManagedRuntimeID,
-			Replicas:  1,
-		},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	missing := present
 	missing.ID = "app_missing"
 	missing.Name = "missing"
 
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(present, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(present, runtime.SchedulingConstraints{})))(t)
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseError,
 		Message:            "deploy image preflight failed",
@@ -1704,23 +1433,14 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsVerifiedErrorServingAndMarks
 		RefreshedAt: now,
 		ExpiresAt:   now.Add(time.Minute),
 	})
-	runtimes := map[string]model.Runtime{
-		model.DefaultManagedRuntimeID: {
-			ID:   model.DefaultManagedRuntimeID,
-			Type: model.RuntimeTypeManagedShared,
-		},
-	}
+	runtimes := map[string]model.Runtime{model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared}}
 
 	updated := apiServer.overlayManagedAppStatusesForEdgeRoutesCached([]model.App{present, missing}, runtimes)
-	if updated[0].Status.CurrentReplicas != 1 || updated[0].Status.Phase != "failed" {
-		t.Fatalf("expected verified serving replicas and the operator-visible error to coexist, got %+v", updated[0].Status)
-	}
+	testkit.Requiref(t, !(updated[0].Status.CurrentReplicas != 1 || updated[0].Status.Phase != "failed"), "expected verified serving replicas and the operator-visible error to coexist, got %+v", updated[0].Status)
 	if routeStatus, reason := edgeRouteStatus(updated[0], model.DefaultManagedRuntimeID, true); routeStatus != model.EdgeRouteStatusActive || reason != "" {
 		t.Fatalf("expected verified serving error status to retain an active edge route, got status=%q reason=%q", routeStatus, reason)
 	}
-	if updated[1].Status.CurrentReplicas != 0 || updated[1].Status.Phase != "unavailable" || !strings.Contains(updated[1].Status.LastMessage, "not found") {
-		t.Fatalf("expected missing managed app to become unavailable for edge publication, got %+v", updated[1].Status)
-	}
+	testkit.Requiref(t, !(updated[1].Status.CurrentReplicas != 0 || updated[1].Status.Phase != "unavailable" || !strings.Contains(updated[1].Status.LastMessage, "not found")), "expected missing managed app to become unavailable for edge publication, got %+v", updated[1].Status)
 }
 
 func TestOverlayManagedAppStatusesForEdgeRoutesKeepsRecentExpiredObservationActive(t *testing.T) {
@@ -1732,34 +1452,16 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsRecentExpiredObservationActi
 		TenantID: "tenant_demo",
 		Name:     "recent-observation",
 		Route:    &model.AppRoute{Hostname: "recent-observation.example", PathPrefix: "/", ServicePort: 8000},
-		Spec: model.AppSpec{
-			Image:     "registry.example/recent-observation:v1",
-			Ports:     []int{8000},
-			RuntimeID: model.DefaultManagedRuntimeID,
-			Replicas:  1,
-		},
-		Status: model.AppStatus{
-			Phase:               "unknown",
-			CurrentReplicas:     1,
-			LastOperationID:     failedOperation.ID,
-			LastFailedOperation: failedOperation,
-		},
+		Spec:     model.AppSpec{Image: "registry.example/recent-observation:v1", Ports: []int{8000}, RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
+		Status:   model.AppStatus{Phase: "unknown", CurrentReplicas: 1, LastOperationID: failedOperation.ID, LastFailedOperation: failedOperation},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 1
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseReady,
-		ReadyReplicas:      1,
-		ObservedGeneration: 1,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 1}
 	present := true
 	replicas := 1
 	now := time.Now().UTC()
-	apiServer := &Server{
-		log:                   log.New(io.Discard, "", 0),
-		managedAppStatusCache: newManagedAppStatusCache(time.Second, time.Second),
-	}
+	apiServer := &Server{log: log.New(io.Discard, "", 0), managedAppStatusCache: newManagedAppStatusCache(time.Second, time.Second)}
 	apiServer.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items:     map[string]runtime.ManagedAppObject{app.ID: managed},
 		OK:        true,
@@ -1779,9 +1481,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsRecentExpiredObservationActi
 		RefreshedAt: now.Add(-2 * time.Second),
 		ExpiresAt:   now.Add(-time.Second),
 	})
-	runtimes := map[string]model.Runtime{
-		model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared},
-	}
+	runtimes := map[string]model.Runtime{model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared}}
 
 	updated := apiServer.overlayManagedAppStatusesForEdgeRoutesCached([]model.App{app}, runtimes)[0]
 	if updated.ObservedStatus == nil || !updated.ObservedStatus.Fresh || updated.ObservedStatus.Phase != "deployed" {
@@ -1800,45 +1500,21 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		TenantID: "tenant_revision_guard",
 		Name:     "revision-guard",
 		Route:    &model.AppRoute{Hostname: "revision-guard.example", PathPrefix: "/", ServicePort: 8080},
-		Spec: model.AppSpec{
-			Image:     "registry.example/revision-guard:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: model.DefaultManagedRuntimeID,
-		},
-		Status: model.AppStatus{
-			Phase:            "deploying",
-			CurrentRuntimeID: model.DefaultManagedRuntimeID,
-			CurrentReplicas:  1,
-		},
+		Spec:     model.AppSpec{Image: "registry.example/revision-guard:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
+		Status:   model.AppStatus{Phase: "deploying", CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1},
 	}
 	current := previous
 	current.Spec.Image = "registry.example/revision-guard:v2"
 	current.Status.Phase = "deployed"
 
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(current, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(current, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 2
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseReady,
-		DesiredReplicas:    1,
-		ReadyReplicas:      1,
-		ObservedGeneration: 2,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
 	var deployment kubeDeploymentRuntimeEvidence
 	testkit.NoErr(t, decodeKubeObject(map[string]any{
-		"metadata": map[string]any{
-			"namespace":  runtime.NamespaceForTenant(current.TenantID),
-			"name":       runtime.RuntimeAppResourceName(current),
-			"generation": 2,
-		},
-		"spec": map[string]any{
-			"replicas": 1,
-			"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": current.Spec.Image}}}},
-		},
-		"status": map[string]any{
-			"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2,
-		},
+		"metadata": map[string]any{"namespace": runtime.NamespaceForTenant(current.TenantID), "name": runtime.RuntimeAppResourceName(current), "generation": 2},
+		"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": current.Spec.Image}}}}},
+		"status":   map[string]any{"updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
 	}, &deployment), "decode deployment")
 	namespace := runtime.NamespaceForTenant(current.TenantID)
 	serviceKey := kubeNamespacedKey(namespace, runtime.RuntimeAppServiceName(current))
@@ -1846,16 +1522,10 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		namespaces:  map[string]struct{}{namespace: {}},
 		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(current)): deployment},
 		services:    map[string]struct{}{serviceKey: {}},
-		endpoints: map[string]kubeEndpointRuntimeEvidence{
-			serviceKey: {Present: true, ReadyAddresses: 1},
-		},
+		endpoints:   map[string]kubeEndpointRuntimeEvidence{serviceKey: {Present: true, ReadyAddresses: 1}},
 	}
-	apiServer := &Server{
-		log:                   log.New(io.Discard, "", 0),
-		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
-	}
-	previousEvidence, err := apiServer.buildManagedAppRuntimeEvidence(previous, managed, true, snapshot)
-	mustNoErr(t, err)
+	apiServer := &Server{log: log.New(io.Discard, "", 0), managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second)}
+	previousEvidence := testkit.Must(apiServer.buildManagedAppRuntimeEvidence(previous, managed, true, snapshot))(t)
 	testkit.Requiref(t, !(slices.Contains(previousEvidence.InvariantViolations, "current_image_mismatch") || previousEvidence.ImagePresent == nil || !*previousEvidence.ImagePresent), "managed target and complete deployment must stay clean while the durable image lags: %+v", previousEvidence)
 	testkit.Require(t, previousEvidence.AppObservationKey != managedAppRuntimeEvidenceObservationKey(current), "previous and current app revisions unexpectedly share an observation key")
 	now := time.Now().UTC()
@@ -1872,9 +1542,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	_, _ = apiServer.managedAppStatusCache.RefreshList(func() (managedAppStatusListCacheEntry, error) {
 		return managedAppStatusListCacheEntry{}, errors.New("fixture backoff")
 	})
-	runtimes := map[string]model.Runtime{
-		model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared},
-	}
+	runtimes := map[string]model.Runtime{model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared}}
 
 	updated := apiServer.overlayManagedAppStatusesForEdgeRoutesCached([]model.App{current}, runtimes)[0]
 	if updated.ObservedStatus == nil || updated.ObservedStatus.Phase != "unknown" || updated.ObservedStatus.Fresh {
@@ -1885,8 +1553,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		t.Fatalf("revision refresh must preserve the serving route, got status=%q reason=%q", status, reason)
 	}
 
-	currentEvidence, err := apiServer.buildManagedAppRuntimeEvidence(current, managed, true, snapshot)
-	mustNoErr(t, err)
+	currentEvidence := testkit.Must(apiServer.buildManagedAppRuntimeEvidence(current, managed, true, snapshot))(t)
 	apiServer.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items:       map[string]runtime.ManagedAppObject{current.ID: managed},
 		Evidence:    map[string]managedAppRuntimeEvidence{current.ID: currentEvidence},
@@ -1913,30 +1580,14 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsAgedExpiredObservation(t *
 		ID:       "app_aged_observation",
 		TenantID: "tenant_demo",
 		Name:     "aged-observation",
-		Spec: model.AppSpec{
-			RuntimeID: model.DefaultManagedRuntimeID,
-			Replicas:  1,
-		},
-		Status: model.AppStatus{
-			Phase:               "unknown",
-			CurrentReplicas:     1,
-			LastOperationID:     failedOperation.ID,
-			LastFailedOperation: failedOperation,
-		},
+		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
+		Status:   model.AppStatus{Phase: "unknown", CurrentReplicas: 1, LastOperationID: failedOperation.ID, LastFailedOperation: failedOperation},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 1
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseReady,
-		ReadyReplicas:      1,
-		ObservedGeneration: 1,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 1}
 	now := time.Now().UTC()
-	apiServer := &Server{
-		log:                   log.New(io.Discard, "", 0),
-		managedAppStatusCache: newManagedAppStatusCache(time.Second, time.Second),
-	}
+	apiServer := &Server{log: log.New(io.Discard, "", 0), managedAppStatusCache: newManagedAppStatusCache(time.Second, time.Second)}
 	apiServer.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items:       map[string]runtime.ManagedAppObject{app.ID: managed},
 		OK:          true,
@@ -1944,9 +1595,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsAgedExpiredObservation(t *
 		RefreshedAt: now.Add(-time.Minute - time.Second),
 		ExpiresAt:   now.Add(-time.Minute),
 	})
-	runtimes := map[string]model.Runtime{
-		model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared},
-	}
+	runtimes := map[string]model.Runtime{model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared}}
 
 	updated := apiServer.overlayManagedAppStatusesForEdgeRoutesCached([]model.App{app}, runtimes)[0]
 	if updated.ObservedStatus == nil || updated.ObservedStatus.Fresh || updated.ObservedStatus.Reason != runtime.AppObservationReasonObservationStale {
@@ -1964,14 +1613,10 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRetainsStoreStateUntilGenerationO
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			RuntimeID: model.DefaultManagedRuntimeID,
-			Replicas:  1,
-		},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
-	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseError,
@@ -1988,9 +1633,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRetainsStoreStateUntilGenerationO
 		ClusterID:      "cluster-test-uid",
 		EvidenceSource: runtime.AppObservationSourceKubernetesAPI,
 	}))}
-	if updated[0].Status.CurrentReplicas != 0 || updated[0].Status.Phase != "unknown" {
-		t.Fatalf("unobserved generation must be unknown, got %+v", updated[0].Status)
-	}
+	testkit.Requiref(t, !(updated[0].Status.CurrentReplicas != 0 || updated[0].Status.Phase != "unknown"), "unobserved generation must be unknown, got %+v", updated[0].Status)
 
 	managed.Status.ObservedGeneration = managed.Metadata.Generation
 	updated = []model.App{runtime.ApplyAppObservedStatus(app, runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
@@ -2002,9 +1645,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRetainsStoreStateUntilGenerationO
 		ClusterID:      "cluster-test-uid",
 		EvidenceSource: runtime.AppObservationSourceKubernetesAPI,
 	}))}
-	if updated[0].Status.CurrentReplicas != 0 || updated[0].Status.Phase != "failed" {
-		t.Fatalf("observed generation must publish authoritative managed status, got %+v", updated[0].Status)
-	}
+	testkit.Requiref(t, !(updated[0].Status.CurrentReplicas != 0 || updated[0].Status.Phase != "failed"), "observed generation must publish authoritative managed status, got %+v", updated[0].Status)
 }
 
 func TestEdgeRouteDoesNotServeHistoricalReplicasAfterFailedOperation(t *testing.T) {
@@ -2015,12 +1656,9 @@ func TestEdgeRouteDoesNotServeHistoricalReplicasAfterFailedOperation(t *testing.
 		Name: "failed-history",
 		Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{
-			Phase:           "unknown",
-			CurrentReplicas: 1,
-			LastFailedOperation: &model.AppOperationFailure{
-				ID:   "op_failed_history",
-				Type: "deploy",
-			},
+			Phase:               "unknown",
+			CurrentReplicas:     1,
+			LastFailedOperation: &model.AppOperationFailure{ID: "op_failed_history", Type: "deploy"},
 		},
 	}
 	status, reason := edgeRouteStatus(app, model.DefaultManagedRuntimeID, true)
@@ -2067,14 +1705,7 @@ func TestEdgeRoutePreservesAuthoritativeAbsenceWhenDesiredReplicasZero(t *testin
 func TestOverlayManagedAppStatusCachedBacksOffAfterBackgroundListError(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Status: model.AppStatus{
-			Phase: "deployed",
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Status: model.AppStatus{Phase: "deployed"}}
 
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2087,11 +1718,7 @@ func TestOverlayManagedAppStatusCachedBacksOffAfterBackgroundListError(t *testin
 		log:                   log.New(io.Discard, "", 0),
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 		newManagedAppStatusClient: func() (*managedAppStatusClient, error) {
-			return &managedAppStatusClient{
-				client:      server.Client(),
-				baseURL:     server.URL,
-				bearerToken: "test",
-			}, nil
+			return &managedAppStatusClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}, nil
 		},
 	}
 
@@ -2104,15 +1731,11 @@ func TestOverlayManagedAppStatusCachedBacksOffAfterBackgroundListError(t *testin
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected one failed background refresh, got %d", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected one failed background refresh, got")
 
 	_ = apiServer.overlayManagedAppStatusCached(app)
 	time.Sleep(50 * time.Millisecond)
-	if got := calls.Load(); got != 1 {
-		t.Fatalf("expected refresh backoff to suppress immediate retry, got %d calls", got)
-	}
+	testkit.Equal(t, calls.Load(), 1, "expected refresh backoff to suppress immediate retry, got")
 }
 
 func newManagedAppTestServer(t *testing.T, payload any) *httptest.Server {
@@ -2132,9 +1755,7 @@ func writeManagedAppClusterIdentity(w http.ResponseWriter, r *http.Request) bool
 		return false
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"metadata": map[string]any{"uid": "cluster-test-uid"},
-	})
+	_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "cluster-test-uid"}})
 	return true
 }
 

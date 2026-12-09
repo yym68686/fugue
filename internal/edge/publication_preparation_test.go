@@ -104,9 +104,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		testkit.Requiref(t, !(err != nil || !sel.privatePrewarm || !sel.reporterInactive || sel.expectedPublicationSequence != 6 || sel.expectedRecoveryEpoch != 4), "unbound prewarm: %+v, %v", sel, err)
 		for _, invalid := range []string{"", "another-node@" + strings.SplitN(pin, "@", 2)[1], s.Config.EdgeID + "@sha256:" + strings.Repeat("0", 64)} {
 			s.RouteBundleSource.PrewarmPredecessor = &invalid
-			if _, err := s.selectRouteBundleSource(); err == nil {
-				t.Fatal("accepted a foreign or invalid predecessor")
-			}
+			testkit.WantErr(t, testkit.Err(s.selectRouteBundleSource()), "accepted a foreign or invalid predecessor")
 		}
 		s.RouteBundleSource.PrewarmPredecessor = &pin
 	}
@@ -143,9 +141,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 	}
 	before, _ := os.ReadFile(activation)
 	request := edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: 1, ExpectedSlot: "a", TargetSlot: "b", BundleGeneration: current.Version, WorkerSourceCommit: source, WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), Operation: edgegroupfront.ActivationOperationPromote, Reason: "prepare exact signed publication for traffic", RequirePublicationPreparation: true}
-	if _, err := edgegroupfront.PreparePublication(activation, request, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.PreparePublication(activation, request, now)))
 	if physical {
 		ref := s.RouteBundleSource.ReporterImageRef
 		wrong := "registry.example.test/edge@sha256:" + strings.Repeat("e", 64)
@@ -170,9 +166,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 	mustNoErr(t, s.SyncOnce(context.Background()))
 	after, _ := os.ReadFile(activation)
 	testkit.Require(t, !(string(before) != string(after) || s.Status().CandidateBundleLoaded || s.Status().CaddyAppliedVersion != current.Version || proof() != 204), "formal publication not ready while previous traffic remained unchanged")
-	if _, err := edgegroupfront.ApplyActivationCAS(activation, request, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activation, request, now.Add(time.Second))))
 	testkit.Require(t, proof() == 204, "activation introduced DNS proof gap")
 	testkit.Require(t, s.validateRouteBundleSourceSelection(selection) != nil, "preparation load accepted after predecessor changed")
 	if active, known := s.servingActiveForHeartbeat(); !known || !active {
@@ -187,9 +181,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		rollback.ExpectedSlot, rollback.TargetSlot = "b", "a"
 		rollback.BundleGeneration, rollback.WorkerSourceCommit = "config-next.p6.r4", strings.Repeat("1", 40)
 		rollback.WorkerImageDigest, rollback.RequirePublicationPreparation = "sha256:"+strings.Repeat("b", 64), false
-		if _, err := edgegroupfront.ApplyActivationCAS(activation, rollback, now.Add(2*time.Second)); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activation, rollback, now.Add(2*time.Second))))
 		if _, err := s.applyCaddyConfigOnly(t.Context(), current); !errors.Is(err, errWorkerListenerParked) {
 			t.Fatalf("demoted Worker could reopen its listener: %v", err)
 		}
@@ -202,15 +194,11 @@ func TestPublicationPreparationCannotSelectForeignOrExpiredWorker(t *testing.T) 
 	source := strings.Repeat("2", 40)
 	activation := writeInventoryActivationFixture(t, now.Add(-3*time.Minute), group, "a", strings.Repeat("1", 40))
 	request := edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: 1, ExpectedSlot: "a", TargetSlot: "b", BundleGeneration: "next.p7.r4", WorkerSourceCommit: source, WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), Operation: edgegroupfront.ActivationOperationPromote, Reason: "test exact code publication preparation"}
-	if _, err := edgegroupfront.PreparePublication(activation, request, now.Add(-2*time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.PreparePublication(activation, request, now.Add(-2*time.Minute))))
 	s := NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: group, EdgeSlot: "b", EdgeReleaseEpoch: source}, RouteBundleSourceConfig{URL: "http://control.test" + edgeControlBundlePath, CandidateURL: "http://control.test" + edgeControlCandidateBundlePath, TokenFile: filepath.Join(t.TempDir(), "token"), VerifierKeyringFile: filepath.Join(t.TempDir(), "key"), ActivationStateFile: activation}, nil)
 	sel, err := s.selectRouteBundleSource()
 	testkit.Require(t, !(err != nil || !sel.candidate || sel.preparation != nil), "expired preparation selected current", err)
-	if _, err := edgegroupfront.PreparePublication(activation, request, now); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(edgegroupfront.PreparePublication(activation, request, now)))
 	s.Config.EdgeReleaseEpoch = strings.Repeat("3", 40)
 	sel, err = s.selectRouteBundleSource()
 	testkit.Require(t, !(err != nil || !sel.candidate || sel.preparation != nil), "foreign code selected current", err)

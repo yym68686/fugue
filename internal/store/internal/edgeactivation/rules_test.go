@@ -21,10 +21,7 @@ func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {
 		EdgeID: control.ID, EdgeGroupID: control.EdgeGroupID, Slot: model.EdgeSlotA,
 		InstanceUID: "one", ReleaseEpoch: "epoch-one", Node: control,
 	}
-	epoch := model.EdgeActiveEpoch{
-		EdgeGroupID: row.EdgeGroupID, Slot: row.Slot, ReleaseEpoch: row.ReleaseEpoch,
-		FenceSequence: 1, MinHealthyInstances: 1,
-	}
+	epoch := model.EdgeActiveEpoch{EdgeGroupID: row.EdgeGroupID, Slot: row.Slot, ReleaseEpoch: row.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}
 	testkit.NoErr(t, VerifyReadiness([]model.EdgeNodeInstance{row}, []model.EdgeActiveEpoch{epoch}, []model.EdgeNode{control}, state))
 	moved := control
 	moved.EdgeGroupID = "group-two"

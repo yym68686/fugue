@@ -22,7 +22,5 @@ func TestProbeReportCannotSubstituteIdentityOrHidePartialEvidence(t *testing.T) 
 	report.Quality.Status = "degraded"
 	report.Quality.Gaps = []string{"source unavailable"}
 	report.Evidence = []Evidence{{Name: "sample", Status: "unavailable"}}
-	if err := ValidateProbeReport(report, job); err != nil {
-		t.Fatal("truthful partial report was rejected", err)
-	}
+	testkit.NoErr(t, ValidateProbeReport(report, job), "truthful partial report was rejected")
 }

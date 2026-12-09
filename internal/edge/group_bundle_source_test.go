@@ -84,11 +84,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 		CaddyListenAddr:      "127.0.0.1:18080",
 		CaddyProxyListenAddr: "127.0.0.1:18081",
 		CaddyTLSMode:         caddyTLSModeOff,
-	}, RouteBundleSourceConfig{
-		URL:                 routeServer.URL + edgeControlBundlePath,
-		TokenFile:           tokenFile,
-		VerifierKeyringFile: keyringFile,
-	}, log.New(io.Discard, "", 0))
+	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile}, log.New(io.Discard, "", 0))
 	defer service.cancelCurrentCaddyWarmup()
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
@@ -133,9 +129,7 @@ func TestEdgeControlRouteSourceRejectsMismatchedGroupVerifier(t *testing.T) {
 	root := t.TempDir()
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, "edge-group-country-de", "edge-de-key-v1", []byte("0123456789abcdef0123456789abcdef"))
-	if _, err := loadEdgeRouteVerifierKeyring(keyringFile, "edge-group-country-us"); err == nil {
-		t.Fatal("cross-group verifier keyring unexpectedly accepted")
-	}
+	testkit.WantErr(t, testkit.Err(loadEdgeRouteVerifierKeyring(keyringFile, "edge-group-country-us")), "cross-group verifier keyring unexpectedly accepted")
 }
 
 func TestEdgeControlRouteHTTPClientIgnoresEnvironmentProxyAndRedirects(t *testing.T) {
@@ -152,14 +146,11 @@ func TestEdgeControlReaderCredentialNeverEntersRequestURLOrURLError(t *testing.T
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "token")
 	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken), 0o600))
-	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
-		APIURL: "http://core.invalid", EdgeToken: "heartbeat-token", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us",
-	}, RouteBundleSourceConfig{
+	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://core.invalid", EdgeToken: "heartbeat-token", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us"}, RouteBundleSourceConfig{
 		URL: "http://edge-control-us.fugue-system.svc:8092/v1/edge/routes", TokenFile: tokenFile,
 		VerifierKeyringFile: filepath.Join(root, "verifier.json"),
 	}, log.New(io.Discard, "", 0))
-	request, _, err := service.newRoutesRequestWithSelection(context.Background())
-	mustNoErr(t, err)
+	request, _ := testkit.Must2(service.newRoutesRequestWithSelection(context.Background()))(t)
 	urlError := fmt.Errorf("request failed: %s", request.URL.String())
 	if request.URL.Query().Get("token") != "" || strings.Contains(request.URL.String(), readerToken) || strings.Contains(urlError.Error(), readerToken) ||
 		request.Header.Get("Authorization") != "Bearer "+readerToken {
@@ -181,11 +172,7 @@ func TestRouteBundleSourceFromEnvIsIndependentFromHeartbeatAPI(t *testing.T) {
 }
 
 func TestProductionEdgeServiceRequiresEdgeControlRouteSource(t *testing.T) {
-	service := NewServiceWithEdgeSources(config.EdgeConfig{
-		APIURL:      "http://api.example.test",
-		EdgeToken:   "edge-heartbeat-token",
-		EdgeGroupID: "edge-group-country-us",
-	}, RouteBundleSourceConfig{}, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
+	service := NewServiceWithEdgeSources(config.EdgeConfig{APIURL: "http://api.example.test", EdgeToken: "edge-heartbeat-token", EdgeGroupID: "edge-group-country-us"}, RouteBundleSourceConfig{}, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
 	if err := service.validateConfig(); err == nil || !strings.Contains(err.Error(), "requires the Edge Control route bundle source") {
 		t.Fatalf("missing production Edge Control source was accepted: %v", err)
 	}
@@ -400,13 +387,12 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 	now := time.Now().UTC()
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, strings.Repeat("1", 40))
 	routeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, err := edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
+		testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
 			GroupID: groupID, ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB,
 			BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40),
 			WorkerImageDigest: "sha256:" + strings.Repeat("3", 64), Operation: edgegroupfront.ActivationOperationPromote,
 			Reason: "activate worker while candidate request is running",
-		}, now.Add(time.Second))
-		mustNoErr(t, err)
+		}, now.Add(time.Second))))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
@@ -441,23 +427,19 @@ func TestCandidateRouteSourceRejectsActivationChangeAndCrossSlotRecord(t *testin
 	mustNoErr(t, validateEdgeControlRouteSourceConfig(service.edgeRouteSourceConfig()))
 	selection, err := service.selectRouteBundleSource()
 	testkit.Requiref(t, !(err != nil || !selection.candidate), "inactive candidate selection failed: selection=%+v err=%v", selection, err)
-	if _, err := edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
+	testkit.NoErr(t, testkit.Err(edgegroupfront.ApplyActivationCAS(activationFile, edgegroupfront.ActivationCASRequest{
 		GroupID: "edge-group-country-us", ExpectedGeneration: 1, ExpectedSlot: model.EdgeSlotA, TargetSlot: model.EdgeSlotB,
 		BundleGeneration: "bundle-generation-2", WorkerSourceCommit: strings.Repeat("2", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), Operation: edgegroupfront.ActivationOperationPromote,
 		Reason: "candidate source selection race test",
-	}, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	}, now.Add(time.Second))))
 	testkit.Require(t, service.validateRouteBundleSourceSelection(selection) != nil, "candidate bundle selection survived an authority CAS change")
 	publication := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-us", Generation: "generation", PublicationSequence: 1}
 	headers := http.Header{}
 	headers.Set(edgeControlCandidateRecordHeader, "sha256:"+strings.Repeat("a", 64))
 	headers.Set(edgeControlReleaseRecordHeader, "sha256:"+strings.Repeat("b", 64))
 	headers.Set(edgeControlCandidateSlotHeader, model.EdgeSlotA)
-	if _, err := bindCandidatePublication(headers, publication, model.EdgeSlotB); err == nil {
-		t.Fatal("candidate record for another worker slot was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(bindCandidatePublication(headers, publication, model.EdgeSlotB)), "candidate record for another worker slot was accepted")
 }
 
 func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
@@ -465,10 +447,7 @@ func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
 	activationFile := writeInventoryActivationFixture(t, now, "edge-group-country-us", model.EdgeSlotB, strings.Repeat("1", 40))
 	newWorker := func(slot string) *Service {
 		root := t.TempDir()
-		return NewServiceWithRouteBundleSource(config.EdgeConfig{
-			EdgeGroupID: "edge-group-country-us",
-			EdgeSlot:    slot,
-		}, RouteBundleSourceConfig{
+		return NewServiceWithRouteBundleSource(config.EdgeConfig{EdgeGroupID: "edge-group-country-us", EdgeSlot: slot}, RouteBundleSourceConfig{
 			URL:                 "http://edge-control-us.fugue-system.svc:8092" + edgeControlBundlePath,
 			CandidateURL:        "http://edge-control-us.fugue-system.svc:8092" + edgeControlCandidateBundlePath,
 			TokenFile:           filepath.Join(root, "token"),
@@ -632,7 +611,6 @@ func writeEdgeVerifierKeyring(t *testing.T, path, groupID, keyID string, key []b
 		Schema: edgeControlSigningKeyringSchemaV1, Generation: 1,
 		Group: edgeRouteVerifierKeyring{GroupID: groupID, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)},
 	}
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }

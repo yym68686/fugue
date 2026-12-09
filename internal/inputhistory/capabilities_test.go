@@ -44,9 +44,7 @@ func TestCapabilityDiagnosticOwnsArgumentsAndDoesNotFallThrough(t *testing.T) {
 		}
 		testkit.Require(t, reflect.DeepEqual(got, want), "diagnostic exposed configuration or input state", got)
 	}
-	if _, err := BinaryCapabilities("operator-says-ready"); err == nil {
-		t.Fatal("unknown role accepted")
-	}
+	testkit.WantErr(t, testkit.Err(BinaryCapabilities("operator-says-ready")), "unknown role accepted")
 	if handled, err := WriteCapabilities([]string{CapabilityArgument}, "store", failedWriter{}); !handled || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal("failed output disguised as a complete report", handled, err)
 	}

@@ -265,13 +265,7 @@ func semanticRouteBundleFixture() model.EdgeRouteBundle {
 		EdgeID:        "edge-a",
 		EdgeGroupID:   "edge-group-a",
 		Routes:        []model.EdgeRouteBinding{route},
-		TLSAllowlist: []model.EdgeTLSAllowlistEntry{{
-			Hostname:  "api.example.test",
-			AppID:     "app-1",
-			TenantID:  "tenant-1",
-			Status:    "ready",
-			TLSStatus: model.EdgeTLSStatusReady,
-		}},
+		TLSAllowlist:  []model.EdgeTLSAllowlistEntry{{Hostname: "api.example.test", AppID: "app-1", TenantID: "tenant-1", Status: "ready", TLSStatus: model.EdgeTLSStatusReady}},
 		CachePolicies: []model.CachePolicy{{
 			ID:                          "cache-1",
 			Kind:                        "static",
@@ -391,10 +385,7 @@ func semanticDNSBundleFixture() model.EdgeDNSBundle {
 		Zone:          "example.test",
 		Records:       []model.EdgeDNSRecord{record},
 	}
-	bundle.Version = generationForMaterial("dnsgen_", edgeDNSBundleGenerationMaterial{
-		Zone:    bundle.Zone,
-		Records: []edgeDNSRecordVersionMaterial{edgeDNSRecordVersionMaterialFromRecord(record)},
-	})
+	bundle.Version = generationForMaterial("dnsgen_", edgeDNSBundleGenerationMaterial{Zone: bundle.Zone, Records: []edgeDNSRecordVersionMaterial{edgeDNSRecordVersionMaterialFromRecord(record)}})
 	bundle.Generation = bundle.Version
 	return bundle
 }

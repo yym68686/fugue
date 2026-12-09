@@ -82,9 +82,7 @@ func TestMergeEdgeDNSAnswerCandidatesPreservesRicherQualityMetadata(t *testing.T
 	t.Parallel()
 
 	candidates := mergeEdgeDNSAnswerCandidates(
-		[]model.EdgeDNSAnswerCandidate{
-			{IP: "95.169.10.156", EdgeGroupID: "edge-group-country-us", Weight: 100, Healthy: true, RouteReady: true, TLSReady: true},
-		},
+		[]model.EdgeDNSAnswerCandidate{{IP: "95.169.10.156", EdgeGroupID: "edge-group-country-us", Weight: 100, Healthy: true, RouteReady: true, TLSReady: true}},
 		[]model.EdgeDNSAnswerCandidate{
 			{
 				IP:             "95.169.10.156",
@@ -174,10 +172,7 @@ func TestSharedCustomDomainTargetKeepsCoherentLatencySensitiveRoutingProfile(t *
 		},
 	}
 
-	for _, input := range [][]model.EdgeDNSRecord{
-		{apiProfile, staticProfile},
-		{staticProfile, apiProfile},
-	} {
+	for _, input := range [][]model.EdgeDNSRecord{{apiProfile, staticProfile}, {staticProfile, apiProfile}} {
 		records := dedupeAndSortEdgeDNSRecords(input)
 		testkit.Requiref(t, len(records) == 1, "expected one shared target record, got %+v", records)
 		record := records[0]
@@ -377,10 +372,7 @@ func TestEdgeDNSBundleRejectsInvalidImmutableFullRelease(t *testing.T) {
 
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
-	options := edgeDNSBundleOptions{
-		DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro",
-		AnswerIPs: []string{"203.0.113.10"}, TTL: 60,
-	}
+	options := edgeDNSBundleOptions{DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", AnswerIPs: []string{"203.0.113.10"}, TTL: 60}
 	bundle := signEdgeDNSBundle(model.EdgeDNSBundle{
 		Version: "dnsgen_valid_full", Generation: "dnsenv_valid_full", GeneratedAt: now,
 		DNSNodeID: options.DNSNodeID, EdgeGroupID: options.EdgeGroupID, Zone: options.Zone,
@@ -390,11 +382,7 @@ func TestEdgeDNSBundleRejectsInvalidImmutableFullRelease(t *testing.T) {
 		}},
 	}, server.bundleKeyring(), 10*time.Minute)
 	publishFullEdgeDNSArtifactForTest(t, storeState, server, newEdgeDNSBundleArtifact(options, bundle, now))
-	artifact, release, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		edgeDNSBundleArtifactScopeKey(options),
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	artifact, release, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, edgeDNSBundleArtifactScopeKey(options), model.PlatformArtifactReleaseChannelFull)
 	testkit.Requiref(t, !(err != nil || !found), "load immutable full fixture: found=%t err=%v", found, err)
 	mustNoErr(t, server.validateEdgeDNSFullRelease(artifact, release))
 
@@ -432,16 +420,12 @@ func publishFullEdgeDNSArtifactForTest(t *testing.T, storeState *store.Store, se
 	mustNoErr(t, err)
 	artifact, _, err := storeState.EnsurePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-		Scope: model.PlatformArtifactScope{
-			ScopeType: "dns-node", Key: projection.ScopeKey, NodeID: projection.DNSNodeID, EdgeGroupID: projection.EdgeGroupID,
-		},
-		Generation: generation, Content: content, CompatibilityFloor: model.PlatformArtifactSchemaVersionV1,
+		Scope:        model.PlatformArtifactScope{ScopeType: "dns-node", Key: projection.ScopeKey, NodeID: projection.DNSNodeID, EdgeGroupID: projection.EdgeGroupID},
+		Generation:   generation, Content: content, CompatibilityFloor: model.PlatformArtifactSchemaVersionV1,
 		CreatedByType: model.ActorTypeSystem, CreatedByID: "edge-dns-handler-test", CreatedAt: projection.GeneratedAt,
 	})
 	mustNoErr(t, err)
-	artifact, err = storeState.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
-		Name: "edge_dns_bundle_integrity", Pass: true, Severity: model.RobustnessSeverityInfo,
-	}})
+	artifact, err = storeState.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "edge_dns_bundle_integrity", Pass: true, Severity: model.RobustnessSeverityInfo}})
 	mustNoErr(t, err)
 	lkg, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, projection.ScopeKey)
 	mustNoErr(t, err)
@@ -507,17 +491,12 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 		{DNSNodeID: "dns-us-1", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", AnswerIPs: []string{"203.0.113.10"}, TTL: defaultEdgeDNSTTL},
 		{DNSNodeID: "dns-de-1", EdgeGroupID: "edge-group-country-de", Zone: "fugue.pro", AnswerIPs: []string{"203.0.113.20"}, TTL: defaultEdgeDNSTTL},
 	} {
-		platformArtifact, release, found, err := storeState.GetActivePlatformArtifact(
-			model.PlatformArtifactKindDNSAnswerBundle,
-			edgeDNSBundleArtifactScopeKey(options),
-			model.PlatformArtifactReleaseChannelShadow,
-		)
+		platformArtifact, release, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, edgeDNSBundleArtifactScopeKey(options), model.PlatformArtifactReleaseChannelShadow)
 		mustNoErr(t, err)
 		if !found || platformArtifact.Status != model.PlatformArtifactStatusValidated || release.Status != model.PlatformArtifactReleaseStatusActive {
 			t.Fatalf("expected active validated immutable shadow for %s, found=%t artifact=%+v release=%+v", options.DNSNodeID, found, platformArtifact, release)
 		}
-		projected, err := edgeDNSBundleArtifactFromPlatformArtifact(platformArtifact)
-		mustNoErr(t, err)
+		projected := testkit.Must(edgeDNSBundleArtifactFromPlatformArtifact(platformArtifact))(t)
 		artifacts = append(artifacts, projected)
 	}
 	canonicalNow := canonicalEdgeDNSArtifactTime(now)
@@ -568,11 +547,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	testkit.Require(t, ok, "expected DNS node publication options")
 	scopeKey := edgeDNSBundleArtifactScopeKey(options)
-	platformBefore, releaseBefore, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	platformBefore, releaseBefore, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load immutable current before invalid publication: found=%t err=%v", found, err)
 	before, err := edgeDNSBundleArtifactFromPlatformArtifact(platformBefore)
 	mustNoErr(t, err)
@@ -581,11 +556,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 	if _, err := server.publishEdgeDNSBundleArtifact(before, options, now); err != nil {
 		t.Fatalf("retry identical generation: %v", err)
 	}
-	_, retryRelease, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	_, retryRelease, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found || retryRelease.ID != releaseBefore.ID || retryRelease.FencingToken != releaseBefore.FencingToken), "identical generation was not idempotent: found=%t err=%v before=%+v after=%+v", found, err, releaseBefore, retryRelease)
 
 	invalid := before
@@ -596,11 +567,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 	if _, err := server.publishEdgeDNSBundleArtifact(invalid, options, now.Add(time.Second)); err == nil {
 		t.Fatal("expected tampered signed bundle publication to fail")
 	}
-	platformAfter, releaseAfter, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	platformAfter, releaseAfter, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load immutable current after invalid publication: found=%t err=%v", found, err)
 	testkit.Requiref(t, !(platformAfter.ID != platformBefore.ID || releaseAfter.ID != releaseBefore.ID), "invalid bundle replaced immutable current: before=%s/%s after=%s/%s", platformBefore.ID, releaseBefore.ID, platformAfter.ID, releaseAfter.ID)
 }
@@ -622,11 +589,7 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 	scopeKey := edgeDNSBundleArtifactScopeKey(options)
 	now := time.Now().UTC()
 	publisher.runEdgeDNSArtifactController(context.Background(), now)
-	before, beforeRelease, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	before, beforeRelease, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load first immutable envelope: found=%t err=%v", found, err)
 	beforeContent, err := edgeDNSBundleArtifactFromPlatformArtifact(before)
 	mustNoErr(t, err)
@@ -636,14 +599,9 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 	lastError := publisher.edgeDNSArtifactLastError
 	publisher.edgeDNSArtifactMu.Unlock()
 	testkit.Requiref(t, lastError == "", "refresh stable semantic generation: %s", lastError)
-	after, afterRelease, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	after, afterRelease, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load refreshed immutable envelope: found=%t err=%v", found, err)
-	afterContent, err := edgeDNSBundleArtifactFromPlatformArtifact(after)
-	mustNoErr(t, err)
+	afterContent := testkit.Must(edgeDNSBundleArtifactFromPlatformArtifact(after))(t)
 	testkit.Requiref(t, beforeContent.Version == afterContent.Version, "expected stable semantic bundle version, before=%s after=%s", beforeContent.Version, afterContent.Version)
 	testkit.Requiref(t, beforeContent.Bundle.Generation != afterContent.Bundle.Generation, "expected refreshed signed envelopes to have distinct exact generations, got %s", beforeContent.Bundle.Generation)
 	testkit.Requiref(t, !(before.Generation == after.Generation || beforeRelease.ID == afterRelease.ID || !afterContent.GeneratedAt.After(beforeContent.GeneratedAt)), "expected refreshed envelope to get a new content generation and current pointer: before=%s/%s after=%s/%s", before.Generation, beforeRelease.ID, after.Generation, afterRelease.ID)
@@ -667,18 +625,12 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	testkit.Require(t, ok, "expected DNS node publication options")
 	scopeKey := edgeDNSBundleArtifactScopeKey(options)
-	firstArtifact, _, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow,
-	)
+	firstArtifact, _, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load first immutable current: found=%t err=%v", found, err)
 	firstProjection, err := edgeDNSBundleArtifactFromPlatformArtifact(firstArtifact)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(firstProjection.Bundle.Generation == firstProjection.Bundle.Version || !strings.HasPrefix(firstProjection.Bundle.Generation, "dnsenv_")), "expected exact envelope generation distinct from semantic version, got version=%s generation=%s", firstProjection.Bundle.Version, firstProjection.Bundle.Generation)
-	if _, _, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	); err != nil || found {
+	if _, _, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelFull); err != nil || found {
 		t.Fatalf("full current must not exist before consumer convergence: found=%t err=%v", found, err)
 	}
 
@@ -700,18 +652,10 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	testkit.Requiref(t, !(verifiedLKGCount != 1 || fullActiveCount != 1 || verificationDeferredCount != 0), "expected one verified LKG and full current with no deferred verification; lkg=%d full=%d deferred=%d", verifiedLKGCount, fullActiveCount, verificationDeferredCount)
 	verifiedLKG, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
 	testkit.Requiref(t, !(err != nil || verifiedLKG == nil), "load verified immutable LKG: lkg=%+v err=%v", verifiedLKG, err)
-	firstShadow, firstShadowRelease, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelShadow,
-	)
+	firstShadow, firstShadowRelease, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load refreshed shadow current: found=%t err=%v", found, err)
 	testkit.Requiref(t, !(verifiedLKG.Generation == firstShadow.Generation || firstShadowRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified), "new shadow must remain unverified while the prior observed envelope is LKG: lkg=%+v shadow=%+v release=%+v", verifiedLKG, firstShadow, firstShadowRelease)
-	full, fullRelease, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle,
-		scopeKey,
-		model.PlatformArtifactReleaseChannelFull,
-	)
+	full, fullRelease, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelFull)
 	testkit.Requiref(t, !(err != nil || !found), "load immutable full current: found=%t err=%v", found, err)
 	testkit.Requiref(t, !(full.ID != firstShadow.ID || fullRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified || fullRelease.PinnedRollbackGeneration != verifiedLKG.Generation), "full current did not pin the verified predecessor: full=%+v release=%+v lkg=%+v", full, fullRelease, verifiedLKG)
 
@@ -783,12 +727,9 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	testkit.Require(t, ok, "expected DNS node publication options")
 	scopeKey := edgeDNSBundleArtifactScopeKey(options)
-	shadow, _, found, err := storeState.GetActivePlatformArtifact(
-		model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow,
-	)
+	shadow, _, found, err := storeState.GetActivePlatformArtifact(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, model.PlatformArtifactReleaseChannelShadow)
 	testkit.Requiref(t, !(err != nil || !found), "load exact immutable current: found=%t err=%v", found, err)
-	legacy, err := edgeDNSBundleArtifactFromPlatformArtifact(shadow)
-	mustNoErr(t, err)
+	legacy := testkit.Must(edgeDNSBundleArtifactFromPlatformArtifact(shadow))(t)
 	legacy.ActivatedAt = time.Now().UTC()
 	legacy.UpdatedAt = legacy.ActivatedAt
 	legacy.Bundle.Generation = legacy.Bundle.Version
@@ -804,8 +745,7 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 	if _, err := storeState.UpdateDNSHeartbeat(node); err != nil {
 		t.Fatalf("record ambiguous legacy-generation heartbeat: %v", err)
 	}
-	reconciliation, err := server.reconcileEdgeDNSArtifactRelease(node, options, time.Now().UTC())
-	mustNoErr(t, err)
+	reconciliation := testkit.Must(server.reconcileEdgeDNSArtifactRelease(node, options, time.Now().UTC()))(t)
 	testkit.Requiref(t, !(reconciliation.VerifiedLKG || reconciliation.ReadyForFull || !reconciliation.VerificationDeferred), "ambiguous legacy generation must remain shadow-only: %+v", reconciliation)
 	if lkg, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey); err != nil || lkg != nil {
 		t.Fatalf("ambiguous legacy generation seeded an LKG: lkg=%+v err=%v", lkg, err)
@@ -844,19 +784,13 @@ func TestEdgeDNSStaticAnswerIPsDoNotBecomeBusinessCandidatesWithoutEvidence(t *t
 	t.Parallel()
 
 	server := &Server{}
-	options := edgeDNSBundleOptions{
-		EdgeGroupID: "edge-group-country-us",
-		Zone:        "fugue.pro",
-		AnswerIPs:   []string{"203.0.113.10"},
-	}
+	options := edgeDNSBundleOptions{EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", AnswerIPs: []string{"203.0.113.10"}}
 	now := time.Now().UTC()
 
-	byGroup, err := server.edgeDNSAnswerIPsByGroup(context.Background())
-	mustNoErr(t, err)
+	byGroup := testkit.Must(server.edgeDNSAnswerIPsByGroup(context.Background()))(t)
 	testkit.Requiref(t, len(byGroup) == 0, "expected no business answer IPs without inventory and route evidence, got %+v", byGroup)
 
-	candidates, err := server.edgeDNSAnswerCandidateByIP(context.Background(), options, now)
-	mustNoErr(t, err)
+	candidates := testkit.Must(server.edgeDNSAnswerCandidateByIP(context.Background(), options, now))(t)
 	testkit.Requiref(t, len(candidates) == 0, "expected no business candidates without inventory and route evidence, got %+v", candidates)
 }
 
@@ -1064,8 +998,7 @@ func TestEdgeDNSBundleSkipsPreVerificationTargetsForExternalAppRoutes(t *testing
 	externalRoute.Hostname = "music.chikai.de"
 	externalRoute.BaseDomain = "chikai.de"
 	externalRoute.PublicURL = "https://music.chikai.de"
-	app, err := storeState.UpdateAppRoute(app.ID, externalRoute)
-	mustNoErr(t, err)
+	app = testkit.Must(storeState.UpdateAppRoute(app.ID, externalRoute))(t)
 	app = deployAppForEdgeRouteTest(t, storeState, app)
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-default-1", defaultEdgeGroupID, "203.0.113.20")
 
@@ -1086,9 +1019,7 @@ func TestEdgeDNSBundleSupportsGroupFilterAndConditionalFetch(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "HK",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1150,9 +1081,7 @@ func TestEdgeDNSBundleUsesDefaultEdgeCustomTargets(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "HK",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1225,9 +1154,7 @@ func TestEdgeDNSBundleUsesHealthyPolicyEdgeGroupIPsForOptInTargets(t *testing.T)
 	t.Parallel()
 
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "HK",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1252,10 +1179,7 @@ func TestEdgeDNSBundleUsesHealthyPolicyEdgeGroupIPsForOptInTargets(t *testing.T)
 		Status:      model.EdgeHealthHealthy,
 		Healthy:     true,
 	}), "record healthy HK edge node")
-	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/www.example.com", platformAdminKey, map[string]any{
-		"edge_group_id": "edge-group-country-hk",
-		"route_policy":  model.EdgeRoutePolicyCanary,
-	})
+	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/www.example.com", platformAdminKey, map[string]any{"edge_group_id": "edge-group-country-hk", "route_policy": model.EdgeRoutePolicyCanary})
 	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
@@ -1292,13 +1216,9 @@ func TestEdgeDNSBundleDoesNotTreatDNSHeartbeatAsEdgeInventory(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("record DNS node heartbeat: %v", err)
 	}
-	byGroup, err := server.edgeDNSAnswerIPsByGroup(context.Background())
-	mustNoErr(t, err)
+	byGroup := testkit.Must(server.edgeDNSAnswerIPsByGroup(context.Background()))(t)
 	testkit.Requiref(t, len(byGroup) == 0, "DNS heartbeat must not create Edge group answer inventory: %+v", byGroup)
-	candidateByIP, err := server.edgeDNSAnswerCandidateByIP(context.Background(), edgeDNSBundleOptions{
-		Zone: "fugue.pro", EdgeGroupID: "edge-group-country-us",
-	}, now)
-	mustNoErr(t, err)
+	candidateByIP := testkit.Must(server.edgeDNSAnswerCandidateByIP(context.Background(), edgeDNSBundleOptions{Zone: "fugue.pro", EdgeGroupID: "edge-group-country-us"}, now))(t)
 	testkit.Requiref(t, len(candidateByIP) == 0, "DNS heartbeat must not create Edge answer candidates: %+v", candidateByIP)
 
 	recorder := httptest.NewRecorder()
@@ -1334,10 +1254,7 @@ func TestEdgeDNSBundleVerifiedCustomDomainOwnsStableTarget(t *testing.T) {
 	}
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-us-1", "edge-group-country-us", "15.204.94.71")
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-de-1", "edge-group-country-de", "51.38.126.103")
-	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/music.chikai.de", platformAdminKey, map[string]any{
-		"edge_group_id": "edge-group-country-de",
-		"route_policy":  model.EdgeRoutePolicyEnabled,
-	})
+	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/music.chikai.de", platformAdminKey, map[string]any{"edge_group_id": "edge-group-country-de", "route_policy": model.EdgeRoutePolicyEnabled})
 	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
@@ -1357,9 +1274,7 @@ func TestEdgeDNSBundleDerivesFullZonePlatformAppRecords(t *testing.T) {
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "US",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1406,9 +1321,7 @@ func TestEdgeDNSBundleUsesAllRouteReadyEdgesForDefaultPlatformDomain(t *testing.
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "HK",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1512,12 +1425,8 @@ func TestEdgeDNSBundleKeepsObserveOnlyDeepHealthFailuresInAnswers(t *testing.T) 
 	recordRouteReadyEdgeForDNSAnswerTest(t, storeState, "edge-de-1", "edge-group-country-de", "51.38.126.103", false)
 	if _, err := storeState.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID: "edge-de-1",
-		Checks: []model.NodeDeepHealthCheck{{
-			Name:     model.NodeDeepHealthCheckPodDNSToKubeDNSService,
-			Status:   model.NodeDeepHealthStatusFail,
-			HardFail: true,
-		}},
-		ReportedAt: time.Now().UTC(),
+		Checks:        []model.NodeDeepHealthCheck{{Name: model.NodeDeepHealthCheckPodDNSToKubeDNSService, Status: model.NodeDeepHealthStatusFail, HardFail: true}},
+		ReportedAt:    time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("record quarantined edge node health: %v", err)
 	}
@@ -1650,9 +1559,7 @@ func TestEdgeDNSBundleUsesDegradedServingLKGEdgeIPsForPlatformAppRecords(t *test
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "US",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1687,10 +1594,7 @@ func TestEdgeDNSBundleDoesNotFallbackToRouteAForUnavailableEdgeTraffic(t *testin
 
 	_, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 
-	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/demo.fugue.pro", platformAdminKey, map[string]any{
-		"edge_group_id": "edge-group-country-hk",
-		"route_policy":  model.EdgeRoutePolicyCanary,
-	})
+	put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/demo.fugue.pro", platformAdminKey, map[string]any{"edge_group_id": "edge-group-country-hk", "route_policy": model.EdgeRoutePolicyCanary})
 	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
@@ -1715,7 +1619,7 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 			storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 			disabledSpec := app.Spec
 			disabledSpec.Replicas = 0
-			disableOp, err := storeState.CreateOperation(model.Operation{
+			disableOp := testkit.Must(storeState.CreateOperation(model.Operation{
 				TenantID:        app.TenantID,
 				Type:            model.OperationTypeDeploy,
 				RequestedByType: model.ActorTypeAPIKey,
@@ -1723,13 +1627,11 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 				AppID:           app.ID,
 				DesiredSpec:     &disabledSpec,
 				ExecutionMode:   model.ExecutionModeManaged,
-			})
-			mustNoErr(t, err)
+			}))(t)
 			if _, err := storeState.CompleteManagedOperationWithResult(disableOp.ID, "", "disabled", &disabledSpec, nil); err != nil {
 				t.Fatalf("complete disable operation: %v", err)
 			}
-			reloaded, err := storeState.GetApp(app.ID)
-			mustNoErr(t, err)
+			reloaded := testkit.Must(storeState.GetApp(app.ID))(t)
 			app = reloaded
 			target := server.primaryCustomDomainTarget(app)
 			now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
@@ -1747,10 +1649,7 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 				t.Fatalf("put verified app domain: %v", err)
 			}
 			recordHealthyEdgeForRouteTest(t, storeState, "edge-us-1", "edge-group-country-us", "15.204.94.71")
-			put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/demo.fugue.pro", platformAdminKey, map[string]any{
-				"edge_group_id": "edge-group-country-us",
-				"route_policy":  model.EdgeRoutePolicyEnabled,
-			})
+			put := performJSONRequest(t, server, http.MethodPut, "/v1/edge/route-policies/demo.fugue.pro", platformAdminKey, map[string]any{"edge_group_id": "edge-group-country-us", "route_policy": model.EdgeRoutePolicyEnabled})
 			mustStatus(t, put, http.StatusOK)
 
 			recorder := httptest.NewRecorder()
@@ -1772,9 +1671,7 @@ func TestEdgeDNSBundleKeepsStaticProtectedZoneRecordsAndWildcardFallback(t *test
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "US",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -1818,9 +1715,7 @@ func TestEdgeDNSBundleLetsPlatformDomainBindingOverrideStaticAddressRecords(t *t
 	t.Parallel()
 
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{
-		runtimepkg.LocationCountryCodeLabelKey: "US",
-	}); err != nil {
+	if _, _, err := storeState.EnsureManagedSharedLocationLabels(map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US"}); err != nil {
 		t.Fatalf("set managed shared location labels: %v", err)
 	}
 	app = deployAppForEdgeRouteTest(t, storeState, app)
@@ -2124,16 +2019,14 @@ func TestEdgeDNSBundleAppliesLatencyAwareWeights(t *testing.T) {
 		apiA.AnswerPolicy.SwitchCooldownSec != int(edgeDNSDecisionCooldown.Seconds()) ||
 		apiA.AnswerPolicy.RankingVersion != edgeDNSQualityRankingVersion ||
 		apiA.AnswerPolicy.RankingScope != "global"), "expected latency-aware policy with safety gates, got %+v", apiA.AnswerPolicy)
-	decisions, err := storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	mustNoErr(t, err)
+	decisions := testkit.Must(storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro"))(t)
 	testkit.Requiref(t, len(decisions) == 0, "GET /v1/edge/dns must not persist routing decisions, got %+v", decisions)
 	if written, err := server.reconcileEdgeDNSRoutingDecisions(now); err != nil {
 		t.Fatalf("reconcile routing decisions: %v", err)
 	} else if written == 0 {
 		t.Fatal("expected background reconciler to persist routing decisions")
 	}
-	decisions, err = storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	mustNoErr(t, err)
+	decisions = testkit.Must(storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro"))(t)
 	testkit.Require(t, len(decisions) != 0, "expected background reconciler decisions")
 	var usCandidate, deCandidate *model.EdgeDNSAnswerCandidate
 	for index := range apiA.Candidates {
@@ -2568,8 +2461,7 @@ func TestEdgeDNSBundleHoldsLatencyAwareDecisionDuringCooldown(t *testing.T) {
 	if first.EdgeGroupID != "edge-group-country-de" || !strings.Contains(first.Reason, "latency_cooldown_hold") {
 		t.Fatalf("expected DE candidate promoted during cooldown, got %+v", countryScoped.Candidates)
 	}
-	decisions, err := storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	mustNoErr(t, err)
+	decisions := testkit.Must(storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro"))(t)
 	var held *model.EdgeDNSRoutingDecision
 	for index := range decisions {
 		if decisions[index].ScopeKey == "country:de" {
@@ -2663,7 +2555,7 @@ func TestDNSACMEChallengeAPIDrivesEdgeDNSBundleTXTRecords(t *testing.T) {
 func putHostedDNSZoneForEdgeDNSTest(t *testing.T, storeState *store.Store, tenantID, zoneName string) model.HostedZone {
 	t.Helper()
 	now := time.Now().UTC()
-	zone, err := storeState.PutHostedZone(model.HostedZone{
+	zone := testkit.Must(storeState.PutHostedZone(model.HostedZone{
 		TenantID:            tenantID,
 		ZoneName:            zoneName,
 		Status:              model.HostedZoneStatusActive,
@@ -2671,15 +2563,13 @@ func putHostedDNSZoneForEdgeDNSTest(t *testing.T, storeState *store.Store, tenan
 		ExpectedNameservers: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"},
 		CreatedAt:           now,
 		UpdatedAt:           now,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	return zone
 }
 
 func putHostedDNSRecordForEdgeDNSTest(t *testing.T, storeState *store.Store, zone model.HostedZone, record model.DNSRecord) model.DNSRecord {
 	t.Helper()
-	out, err := storeState.PutDNSRecord(zone, record, false)
-	mustNoErr(t, err)
+	out := testkit.Must(storeState.PutDNSRecord(zone, record, false))(t)
 	return out
 }
 

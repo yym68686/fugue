@@ -40,7 +40,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 	inputs := &passiveASNWriterInputs{projected: observationstorage.PassiveASNInputs{Owner: observationstorage.PassiveASNAPIWriter}}
 	connected, commits := 0, 0
 	var mayCommit bool
-	w, err := NewScheduler(inputs, func() Backends {
+	w := testkit.Must(NewScheduler(inputs, func() Backends {
 		connected++
 		return passTestBackends{}
 	}, writerCommit(func(ctx context.Context, at time.Time) (bool, error) {
@@ -49,8 +49,7 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 			t.Fatal("writer pass lost its deadline or reference time")
 		}
 		return mayCommit, nil
-	}))
-	testkit.NoErr(t, err)
+	})))(t)
 	check := func(want PassStatus, refresh bool) {
 		t.Helper()
 		if got := w.runPass(t.Context(), now); got != refresh || *w.status.Load() != want {
@@ -75,17 +74,14 @@ func TestPassiveASNWriterDefersTransportAndEnforcesPersistedCustody(t *testing.T
 func TestPassiveASNWriterSchedulerStopsDuringPass(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	w, err := NewScheduler(&passiveASNWriterInputs{projected: observationstorage.PassiveASNInputs{
-		Owner: observationstorage.PassiveASNObservationWriter,
-		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "test", Rules: []platformconfig.DNSClientRule{
-			{CIDR: "198.51.100.0/24", ASN: "64496"},
-		}}},
+	w := testkit.Must(NewScheduler(&passiveASNWriterInputs{projected: observationstorage.PassiveASNInputs{
+		Owner:    observationstorage.PassiveASNObservationWriter,
+		Mappings: []platformconfig.DNSClientPolicy{{NodeID: "test", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}},
 	}}, func() Backends { return passTestBackends{} }, writerCommit(func(ctx context.Context, _ time.Time) (bool, error) {
 		cancel()
 		<-ctx.Done()
 		return false, ctx.Err()
-	}))
-	testkit.NoErr(t, err)
+	})))(t)
 	done := make(chan struct{})
 	go func() { defer close(done); w.Run(ctx) }()
 	select {

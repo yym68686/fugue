@@ -27,9 +27,7 @@ func TestUnselectedDNSCandidateKeepsVerifiedServingWithoutInventoryCredential(t 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/platform-state/consumers/identity":
-			if r.Header.Get("Authorization") != "Bearer candidate-pod-token" {
-				t.Error("identity did not use the bound candidate credential")
-			}
+			testkit.Check(t, r.Header.Get("Authorization") == "Bearer candidate-pod-token", "identity did not use the bound candidate credential")
 			json.NewEncoder(w).Encode(map[string]any{"token": "candidate-token", "expires_at": time.Now().Add(time.Minute), "component": "dns-server", "node_id": "dns-a", "scope_key": "global", "artifact_kinds": []string{candidate.Artifact.ArtifactKind}})
 		case "/v1/platform-state/consumers/assignment":
 			json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{candidate.Assignment}})
@@ -87,9 +85,7 @@ func TestUnselectedDNSCandidateKeepsVerifiedServingWithoutInventoryCredential(t 
 		if err := s.syncPlatformDNSServingOnce(ctx, probe, s.probeDNSServingListener); !errors.Is(err, platformconsumer.ErrDNSBackendNotSelected) {
 			t.Fatal("unselected candidate hid rejected trusted heartbeat", err)
 		}
-		if !s.Status().Healthy || !s.Status().PlatformServing.ReportedAt.IsZero() || reports.Load() != int32(attempt+1) {
-			t.Fatal("rejected heartbeat destroyed serving or claimed an accepted receipt", s.Status())
-		}
+		testkit.Require(t, !(!s.Status().Healthy || !s.Status().PlatformServing.ReportedAt.IsZero() || reports.Load() != int32(attempt+1)), "rejected heartbeat destroyed serving or claimed an accepted receipt", s.Status())
 		if err := s.HeartbeatOnce(ctx); err != nil || unexpected.Load() != 0 {
 			t.Fatal("candidate tried to overwrite legacy inventory", err)
 		}

@@ -24,8 +24,7 @@ func isolatedTestBundle() model.EdgeRouteBundle {
 }
 
 func TestCandidateHTTPConfigIsIsolated(t *testing.T) {
-	raw, err := candidateHTTPConfig(isolatedTestBundle(), "127.0.0.1:12345", "127.0.0.1:23456")
-	mustNoErr(t, err)
+	raw := testkit.Must(candidateHTTPConfig(isolatedTestBundle(), "127.0.0.1:12345", "127.0.0.1:23456"))(t)
 	var document map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &document))
 	admin := document["admin"].(map[string]any)
@@ -51,9 +50,7 @@ func TestCandidateHandlerHasNoServingProofOrOriginPath(t *testing.T) {
 		req.Header.Set(candidateExecutionHeader, tc.nonce)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, req)
-		if w.Code != tc.status || w.Header().Get("X-Fugue-Route-Proof") != "" {
-			t.Fatalf("unexpected candidate response: %d %+v", w.Code, w.Header())
-		}
+		testkit.Requiref(t, !(w.Code != tc.status || w.Header().Get("X-Fugue-Route-Proof") != ""), "unexpected candidate response: %d %+v", w.Code, w.Header())
 	}
 }
 
@@ -75,10 +72,7 @@ func TestCandidateExecutionFailuresAreBoundedAndCleaned(t *testing.T) {
 	for _, tc := range []struct {
 		name, script string
 		cancel       bool
-	}{
-		{"missing", "", false}, {"early exit", "#!/bin/sh\nexit 1\n", false},
-		{"cancel", "#!/bin/sh\nexec sleep 60\n", true},
-	} {
+	}{{"missing", "", false}, {"early exit", "#!/bin/sh\nexit 1\n", false}, {"cancel", "#!/bin/sh\nexec sleep 60\n", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			binary := filepath.Join(t.TempDir(), "caddy-test")

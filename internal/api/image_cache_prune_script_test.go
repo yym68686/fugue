@@ -29,12 +29,9 @@ image_cache_api_json() {
 prune_image_cache() {
 ` + body + "\n}\nprune_image_cache\nprintf '%s' \"$FUGUE_NODE_UPDATE_TASK_RESULT_MESSAGE\"\n"
 	cmd := exec.Command("bash", "-c", harness)
-	cmd.Env = append(os.Environ(), "REQUEST_FILE="+requestFile,
-		`FUGUE_NODE_UPDATE_TASK_UNREFERENCED_BLOB_DIGESTS=["sha256:admitted"]`)
-	out, err := cmd.CombinedOutput()
-	mustNoErr(t, err)
-	raw, err := os.ReadFile(requestFile)
-	mustNoErr(t, err)
+	cmd.Env = append(os.Environ(), "REQUEST_FILE="+requestFile, `FUGUE_NODE_UPDATE_TASK_UNREFERENCED_BLOB_DIGESTS=["sha256:admitted"]`)
+	out := testkit.Must(cmd.CombinedOutput())(t)
+	raw := testkit.Must(os.ReadFile(requestFile))(t)
 	var request struct {
 		Digests []string `json:"unreferenced_blob_digests"`
 	}

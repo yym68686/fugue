@@ -14,7 +14,7 @@ func TestManagedSSHControlWritesStayInRepository(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	write := regexp.MustCompile(`(?i)\b(insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?(?:"?public"?\s*\.\s*)?"?fugue_managed_ssh_(control|artifacts)\b`)
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -31,7 +31,6 @@ func TestManagedSSHControlWritesStayInRepository(t *testing.T) {
 			body, err := os.ReadFile(path)
 			testkit.Checkf(t, !(err == nil && write.Match(body)), "%s writes managed SSH control state outside its repository", name)
 			return err
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

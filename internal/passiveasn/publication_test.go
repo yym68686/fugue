@@ -30,25 +30,17 @@ func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {
 	assignment := model.PlatformConsumerAssignment{ArtifactID: p.DNSArtifactID, ContentHash: p.DNSDigest,
 		ReleaseSetID: p.ReleaseSetID, ExpectedConsumerSetID: p.ConsumerSetID, FencingToken: p.FencingToken}
 	keys := bundleauth.NewKeyring("observation-key", "key-id", "", "", nil)
-	artifact, err := Sign(p, keys)
-	testkit.NoErr(t, err)
-	view, err := Verify(artifact, assignment, p.NodeID, keys, now)
-	testkit.NoErr(t, err)
+	artifact := testkit.Must(Sign(p, keys))(t)
+	view := testkit.Must(Verify(artifact, assignment, p.NodeID, keys, now))(t)
 	order := []edgequality.PassiveEndpoint{a, b, c, d}
 	if choice := view.Choose(64496, 4, order, 0); choice.Edge != a || !choice.EvidenceAt.Equal(p.Pairs[0].ObservedAt) {
 		t.Fatal("lost original comparison", choice)
 	}
 	testkit.Require(t, !(view.Choose(64496, 4, order, 1).Edge != c || view.Choose(64496, 4, order, 2).Edge != d), "exploration retried the proven loser or failed to rotate")
-	if _, err := Verify(artifact, assignment, p.NodeID, keys, p.ExpiresAt); err == nil {
-		t.Fatal("expired observation accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Verify(artifact, assignment, p.NodeID, keys, p.ExpiresAt)), "expired observation accepted")
 	assignment.FencingToken++
-	if _, err := Verify(artifact, assignment, p.NodeID, keys, now); err == nil {
-		t.Fatal("another fence accepted the observation")
-	}
+	testkit.WantErr(t, testkit.Err(Verify(artifact, assignment, p.NodeID, keys, now)), "another fence accepted the observation")
 	assignment.FencingToken--
 	artifact.Content["mode"] = "shadow"
-	if _, err := Verify(artifact, assignment, p.NodeID, keys, now); err == nil {
-		t.Fatal("accepted unsigned observation modification")
-	}
+	testkit.WantErr(t, testkit.Err(Verify(artifact, assignment, p.NodeID, keys, now)), "accepted unsigned observation modification")
 }

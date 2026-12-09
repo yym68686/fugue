@@ -28,8 +28,7 @@ func TestColdDirectTransportEndToEnd(t *testing.T) {
 	for name, data := range files {
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
-	_, err = exec.CommandContext(t.Context(), python, "-B", "-c", coldDirectTestProgram, dir).CombinedOutput()
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(exec.CommandContext(t.Context(), python, "-B", "-c", coldDirectTestProgram, dir).CombinedOutput()))
 }
 
 func TestColdDirectGrantIsUniqueAndBounded(t *testing.T) {
@@ -83,8 +82,7 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		var result coldFileEvidence
 		cmd := exec.CommandContext(t.Context(), python, "-B", "-c", coldProbeProgram, mode, path)
 		cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(initdb)+string(os.PathListSeparator)+os.Getenv("PATH"))
-		out, err := cmd.Output()
-		mustNoErr(t, err)
+		out := testkit.Must(cmd.Output())(t)
 		mustNoErr(t, json.Unmarshal(out, &result))
 		return result
 	}

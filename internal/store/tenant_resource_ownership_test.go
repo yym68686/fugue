@@ -52,9 +52,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	request.TenantID = a.ID
 	retry, err := s.PutHostedZone(request)
 	testkit.Requiref(t, !(err != nil || retry.ID != zone.ID || retry.Status != zone.Status || !retry.UpdatedAt.Equal(zone.UpdatedAt)), "registration retry: %+v %v", retry, err)
-	if _, err = s.DeleteHostedZone(zone, actor); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.DeleteHostedZone(zone, actor)))
 	fresh, err := s.PutHostedZone(request)
 	testkit.Requiref(t, !(err != nil || fresh.ID == zone.ID), "new instance: %v", err)
 	if _, err = s.UpdateHostedZoneStatus(zone); !errors.Is(err, ErrConflict) {
@@ -79,27 +77,18 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	}
 	owned, err := s.CreateDataBackend(model.DataBackend{Name: model.NewID("owned"), TenantID: a.ID, Provider: model.DataBackendProviderFugueManaged})
 	mustNoErr(t, err)
-	if _, err = s.RotateDataBackendCredentials(owned.ID, a.ID, false, creds, actor); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.UpdateDataWorkspace(ws.ID, a.ID, false, DataWorkspaceUpdate{StorageBackendID: &owned.ID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.DeleteDataBackend(shared.ID, "", true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.RotateDataBackendCredentials(owned.ID, a.ID, false, creds, actor)))
+	testkit.NoErr(t, testkit.Err(s.UpdateDataWorkspace(ws.ID, a.ID, false, DataWorkspaceUpdate{StorageBackendID: &owned.ID})))
+	testkit.NoErr(t, testkit.Err(s.DeleteDataBackend(shared.ID, "", true)))
 	now := time.Now().UTC()
 	c, err := s.UpsertDNSACMEChallenge(model.DNSACMEChallenge{Name: "_acme-challenge." + name, Zone: name, Value: "sample", CreatedBy: actor.ActorType + ":" + actor.ActorID, ExpiresAt: now.Add(time.Hour)}, actor)
 	mustNoErr(t, err)
 	if _, err = s.DeleteAuthorizedDNSACMEChallenge(c.ID, []string{"other.example.test"}, actor); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other certificate name: %v", err)
 	}
-	if _, err = s.DeleteAuthorizedDNSACMEChallenge(c.ID, []string{name}, actor); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.DeleteAuthorizedDNSACMEChallenge(c.ID, []string{name}, actor)))
 	// The delete and attach paths must serialize on the same backend row.
-	racing, err := s.CreateDataBackend(model.DataBackend{Name: model.NewID("racing"), TenantID: a.ID, Provider: model.DataBackendProviderFugueManaged})
-	mustNoErr(t, err)
+	racing := testkit.Must(s.CreateDataBackend(model.DataBackend{Name: model.NewID("racing"), TenantID: a.ID, Provider: model.DataBackendProviderFugueManaged}))(t)
 	start := make(chan struct{})
 	attached, deleted := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -111,9 +100,6 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	close(start)
 	aerr, derr := <-attached, <-deleted
 	testkit.Requiref(t, aerr == nil && errors.Is(derr, ErrConflict) || errors.Is(aerr, ErrNotFound) && derr == nil, "attach: %v, delete: %v", aerr, derr)
-	current, err := s.GetDataWorkspace(ws.ID, a.ID, false)
-	mustNoErr(t, err)
-	if _, err = s.GetDataBackend(current.StorageBackendID, a.ID, false); err != nil {
-		t.Fatalf("dangling workspace backend: %v", err)
-	}
+	current := testkit.Must(s.GetDataWorkspace(ws.ID, a.ID, false))(t)
+	testkit.NoErr(t, testkit.Err(s.GetDataBackend(current.StorageBackendID, a.ID, false)), "dangling workspace backend")
 }

@@ -22,11 +22,9 @@ func TestHybridIncumbentDrainsWithoutReadingOrAdvancingItsCheckpoint(t *testing.
 	const maxBytes = 8 << 20
 	// Drain mode must reopen the existing journal; it cannot invent a replacement.
 	mustNoErr(t, os.Mkdir(journal, 0700))
-	prior, err := openLogSpool(journal, maxBytes)
-	mustNoErr(t, err)
+	prior := testkit.Must(openLogSpool(journal, maxBytes))(t)
 	mustNoErr(t, errors.Join(prior.append([]byte("[]")), prior.close()))
-	store, err := newLogCheckpoint(api, "system", predecessor.name)
-	mustNoErr(t, err)
+	store := testkit.Must(newLogCheckpoint(api, "system", predecessor.name))(t)
 	store.directory = predecessor.directory
 	p := NewPipeline(Config{
 		KubernetesLogOtherNodesViaAPI: true, KubernetesLogSpoolDrainOnly: true,
@@ -93,9 +91,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	drainer, err := newLogCheckpoint(api, "system", receiver.name)
 	mustNoErr(t, err)
 	drainer.directory, drainer.nodeName, drainer.nodes, drainer.requireReceiver = receiver.directory, b.NodeName, nodes, true
-	p := NewPipeline(Config{
-		KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: budget,
-	}, nil)
+	p := NewPipeline(Config{KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: budget}, nil)
 	t.Cleanup(func() { _ = p.releaseLogSpool() })
 	// No Pod client or filesystem reader is configured on this collector.
 	// Any discovery/read instead of drain-only would fail this test.
@@ -156,10 +152,7 @@ func TestLogHandbackMergePreservesCompactedRecoveryFloor(t *testing.T) {
 		compacted: {Time: 40, Visited: 3, Complete: true},
 		identical: {Time: 20, Visited: 3, Complete: true},
 	}}
-	final := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{
-		contested: {Time: 30, Visited: 4, Complete: true},
-		identical: {Time: 20, Visited: 4, Complete: true},
-	}, ReplayFloor: 10, ReplayFilter: make([]byte, logCheckpointFilterBytes)}
+	final := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{contested: {Time: 30, Visited: 4, Complete: true}, identical: {Time: 20, Visited: 4, Complete: true}}, ReplayFloor: 10, ReplayFilter: make([]byte, logCheckpointFilterBytes)}
 	logCheckpointMembership(final.ReplayFilter, compacted, true)
 	got, err := mergeHandbackCheckpoint(parent, final)
 	testkit.Requiref(t, !(err != nil || got.ReplayFloor != 10 || got.Sources[contested].Time != 30 || got.Sources[contested].Complete ||

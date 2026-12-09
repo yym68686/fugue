@@ -37,11 +37,7 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	ns := fmt.Sprintf("audit-test-%d", time.Now().UnixNano())
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
-	if _, err := c.doJSON(ctx, "POST", "/api/v1/namespaces", map[string]any{
-		"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns},
-	}, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(c.doJSON(ctx, "POST", "/api/v1/namespaces", map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns}}, nil)))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -61,9 +57,7 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	ctx = withManagedAppWriteObservation(ctx, stats)
 	mustNoErr(t, c.applyObjects(ctx, []map[string]any{deploy, service}))
 	mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
-	if got := stats.summary(); got != "apply_skipped_noop[apps/v1/Deployment]=1 apply_skipped_noop[v1/Service]=1 replace_spec_skipped_noop[apps/v1/Deployment]=1" {
-		t.Fatalf("unexpected Kubernetes writes: %s", got)
-	}
+	testkit.Equal(t, stats.summary(), "apply_skipped_noop[apps/v1/Deployment]=1 apply_skipped_noop[v1/Service]=1 replace_spec_skipped_noop[apps/v1/Deployment]=1", "unexpected Kubernetes writes")
 	deploymentPath, err := runtime.ObjectAPIPath(ns, deploy)
 	mustNoErr(t, err)
 	servicePath, err := runtime.ObjectAPIPath(ns, service)
@@ -76,9 +70,7 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 		{deploymentPath, `{"spec":{"template":{"spec":{"containers":[{"name":"sample","image":"registry.example/test:changed"}]}}}}`},
 		{servicePath, `{"spec":{"selector":{"app":"changed"}}}`},
 	} {
-		if _, err := c.doRequest(ctx, "PATCH", drift.path+"?fieldManager=drift-test", "application/strategic-merge-patch+json", json.RawMessage(drift.body), nil); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(c.doRequest(ctx, "PATCH", drift.path+"?fieldManager=drift-test", "application/strategic-merge-patch+json", json.RawMessage(drift.body), nil)))
 	}
 	stats.reset()
 	ctx = withManagedAppWriteObservation(ctx, stats)

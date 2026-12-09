@@ -16,13 +16,11 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Cell Tenant")
-	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	mustNoErr(t, err)
-	runtimeObj, runtimeKey, err := func() (model.Runtime, string, error) {
+	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
+	runtimeObj, runtimeKey := testkit.Must2(func() (model.Runtime, string, error) {
 		_, runtimeObj, runtimeKey, err := stateStore.BootstrapNode(nodeSecret, "worker-1", "https://old.example.com", map[string]string{"user": "kept"}, "worker-1", "fingerprint-1")
 		return runtimeObj, runtimeKey, err
-	}()
-	mustNoErr(t, err)
+	}())(t)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/agent/heartbeat", runtimeKey, map[string]any{
@@ -34,19 +32,13 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 			ObservedPeerCount: 1,
 			OutboxPending:     2,
 			ObservedAt:        time.Date(2026, 4, 28, 1, 2, 3, 0, time.UTC),
-			Mesh: runtime.CellMesh{
-				Provider:        "tailscale",
-				IP:              "100.64.0.10",
-				Hostname:        "fugue-worker-1",
-				DiscoverySource: "tailscale",
-			},
-			Peers: []runtime.CellPeer{{Hostname: "fugue-worker-2", IP: "100.64.0.11", Online: true}},
+			Mesh:              runtime.CellMesh{Provider: "tailscale", IP: "100.64.0.10", Hostname: "fugue-worker-1", DiscoverySource: "tailscale"},
+			Peers:             []runtime.CellPeer{{Hostname: "fugue-worker-2", IP: "100.64.0.11", Online: true}},
 		},
 	})
 	mustStatus(t, recorder, http.StatusOK)
 
-	updated, err := stateStore.GetRuntime(runtimeObj.ID)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.GetRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, updated.Endpoint == "100.64.0.10", "expected endpoint to follow cell snapshot, got %q", updated.Endpoint)
 	testkit.Requiref(t, updated.Labels["user"] == "kept", "expected user label to be preserved, got %+v", updated.Labels)
 	testkit.Requiref(t, updated.Labels[runtime.CellRuntimeLabelMeshIP] == "100.64.0.10", "expected mesh ip label, got %+v", updated.Labels)

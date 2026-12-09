@@ -48,19 +48,13 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	if _, err := stateStore.UpdateAutomationPolicy(updated, tenant.ID, false, 1); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale update error=%v, want conflict", err)
 	}
-	if _, err := stateStore.DeleteAutomationPolicy(updated.ID, tenant.ID, false, 2); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.DeleteAutomationPolicy(updated.ID, tenant.ID, false, 2)))
 	if _, err := stateStore.GetAutomationPolicy(updated.ID, tenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted policy get error=%v, want not found", err)
 	}
 
 	targetProject := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-target-"+suffix, "")
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "automation-pg-app-"+suffix, "", model.AppSpec{
-		Image:     "ghcr.io/example/automation-pg:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	app, err := stateStore.CreateApp(tenant.ID, project.ID, "automation-pg-app-"+suffix, "", model.AppSpec{Image: "ghcr.io/example/automation-pg:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	appPolicy := testAutomationPolicy(tenant.ID, project.ID, "Postgres App Move")
 	appPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
@@ -72,10 +66,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2), "Postgres policy did not follow app move: %+v", movedPolicy)
 
-	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
+	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/automation-pg-pending",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
@@ -85,9 +76,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	purgePolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: pendingApp.ID}
 	purgePolicy, err = stateStore.CreateAutomationPolicy(purgePolicy)
 	mustNoErr(t, err)
-	if _, err := stateStore.PurgeApp(pendingApp.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.PurgeApp(pendingApp.ID)))
 	if _, err := stateStore.GetAutomationPolicy(purgePolicy.ID, tenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("purged Postgres app policy error=%v, want not found", err)
 	}

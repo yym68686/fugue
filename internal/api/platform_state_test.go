@@ -17,7 +17,7 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 	t.Parallel()
 
 	storeState, server, tenantKey, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
+	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
 		ReleaseSetID:      "release-set-api-test",
 		ArtifactReleaseID: "artifact-release-api-test",
 		ArtifactKind:      model.PlatformArtifactKindCaddyRouteConfig,
@@ -26,14 +26,9 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 		Generation:        "generation-api-test",
 		Revision:          1,
 		PreparedAt:        time.Date(2026, 7, 10, 10, 0, 0, 0, time.UTC),
-		Topology: platformcontrol.ExpectedConsumerTopology{
-			EdgeNodes: []model.EdgeNode{{ID: "edge-api-test", EdgeGroupID: "edge-group-api-test", Country: "US"}},
-		},
-	})
-	mustNoErr(t, err)
-	if _, err := storeState.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatalf("persist expected consumer set: %v", err)
-	}
+		Topology:          platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-api-test", EdgeGroupID: "edge-group-api-test", Country: "US"}}},
+	}))(t)
+	testkit.NoErr(t, testkit.Err(storeState.CreatePlatformExpectedConsumerSet(set)), "persist expected consumer set")
 
 	response := performJSONRequest(t, server, http.MethodGet,
 		"/v1/admin/expected-consumer-sets?release_set_id=release-set-api-test&artifact_kind=caddy_route_config&scope_key=GLOBAL&limit=1",
@@ -43,13 +38,9 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 	mustDecodeJSON(t, response, &listed)
 	testkit.Requiref(t, !(len(listed.ExpectedConsumerSets) != 1 || listed.ExpectedConsumerSets[0].ID != set.ID || listed.GeneratedAt.IsZero()), "unexpected expected consumer set response: %+v", listed)
 	convergence := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/convergence?release_set_id=release-set-api-test&limit=1", platformAdminKey, nil)
-	if convergence.Code != http.StatusOK || !strings.Contains(convergence.Body.String(), `"convergence"`) || !strings.Contains(convergence.Body.String(), set.ID) {
-		t.Fatalf("unexpected convergence response: %d %s", convergence.Code, convergence.Body.String())
-	}
+	testkit.Requiref(t, !(convergence.Code != http.StatusOK || !strings.Contains(convergence.Body.String(), `"convergence"`) || !strings.Contains(convergence.Body.String(), set.ID)), "unexpected convergence response: %d %s", convergence.Code, convergence.Body.String())
 	facts := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/runtime-facts?artifact_kind=caddy_route_config", platformAdminKey, nil)
-	if facts.Code != http.StatusOK || !strings.Contains(facts.Body.String(), `"runtime_facts"`) {
-		t.Fatalf("unexpected runtime facts response: %d %s", facts.Code, facts.Body.String())
-	}
+	testkit.Requiref(t, !(facts.Code != http.StatusOK || !strings.Contains(facts.Body.String(), `"runtime_facts"`)), "unexpected runtime facts response: %d %s", facts.Code, facts.Body.String())
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets?limit=0", platformAdminKey, nil, http.StatusBadRequest)
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets", tenantKey, nil, http.StatusForbidden)
@@ -58,9 +49,7 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 func TestReleaseSetFullPromotionRequiresExpectedConsumerSets(t *testing.T) {
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	artifact := model.PlatformArtifact{ID: "release-without-consumers", ArtifactKind: model.PlatformArtifactKindReleaseSet, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, ScopeKey: "global", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{}}
-	if _, err := state.CreatePlatformArtifact(artifact); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.CreatePlatformArtifact(artifact)))
 	result := server.validateReleaseSetConvergence(context.Background(), artifact)
 	testkit.Requiref(t, !(result.Pass || !strings.Contains(result.Message, "expected consumer sets are missing")), "missing expected consumers must block full promotion: %+v", result)
 }
@@ -78,9 +67,7 @@ func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 	prepared := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": result.ReleaseArtifact.ID, "artifact_release_id": released.Release.ID})
-	if prepared.Code != http.StatusCreated || !strings.Contains(prepared.Body.String(), "expected_consumer_sets") {
-		t.Fatalf("prepare: %d %s", prepared.Code, prepared.Body.String())
-	}
+	testkit.Requiref(t, !(prepared.Code != http.StatusCreated || !strings.Contains(prepared.Body.String(), "expected_consumer_sets")), "prepare: %d %s", prepared.Code, prepared.Body.String())
 	var body struct {
 		Expected []model.PlatformExpectedConsumerSet `json:"expected_consumer_sets"`
 	}
@@ -135,9 +122,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		"include_current_rollback_message=false&include_current_rollback_message=true": http.StatusBadRequest,
 	} {
 		got := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/artifacts/edge_ranking_policy?"+suffix, platformAdminKey, nil)
-		if got.Code != want || strings.Contains(got.Body.String(), `"current_rollback_message":`) {
-			t.Fatalf("normal forward selection %s: %d %s", suffix, got.Code, got.Body.String())
-		}
+		testkit.Requiref(t, !(got.Code != want || strings.Contains(got.Body.String(), `"current_rollback_message":`)), "normal forward selection %s: %d %s", suffix, got.Code, got.Body.String())
 	}
 	heartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", platformAdminKey, model.PlatformConsumerHeartbeatRequest{
 		ConsumerID:                "edge-worker-api-test",
@@ -161,9 +146,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		ProbeStatus:               "passed",
 	})
 	mustStatus(t, heartbeat, http.StatusOK)
-	if !strings.Contains(heartbeat.Body.String(), `"identity_verified":false`) {
-		t.Fatalf("legacy admin heartbeat must be explicitly marked unverified, body=%s", heartbeat.Body.String())
-	}
+	testkit.Requiref(t, strings.Contains(heartbeat.Body.String(), `"identity_verified":false`), "legacy admin heartbeat must be explicitly marked unverified, body=%s", heartbeat.Body.String())
 	consumers := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+created.Artifact.ID+"/consumers", platformAdminKey, nil, http.StatusOK)
 	var consumerResponse model.PlatformArtifactConsumersResponse
 	mustDecodeJSON(t, consumers, &consumerResponse)
@@ -179,11 +162,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		consumer.GenerationSequence != created.Artifact.GenerationSequence ||
 		consumer.EvidenceHash == "" ||
 		consumer.IdentityVerified), "expected unverified shadow heartbeat envelope, got %+v", consumer)
-	rejectedHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", tenantKey, model.PlatformConsumerHeartbeatRequest{
-		ConsumerID:   "forged-edge-worker",
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-	})
+	rejectedHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/heartbeat", tenantKey, model.PlatformConsumerHeartbeatRequest{ConsumerID: "forged-edge-worker", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global"})
 	mustStatus(t, rejectedHeartbeat, http.StatusForbidden)
 
 	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/failure-contracts", platformAdminKey, nil, http.StatusOK)
@@ -215,36 +194,14 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		},
 		Reason: "test API emergency release",
 	}
-	forbidden := performJSONRequest(
-		t,
-		server,
-		http.MethodPost,
-		"/v1/admin/artifacts/"+created.Artifact.ID+"/release",
-		platformAdminKey,
-		validRequest,
-	)
+	forbidden := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, validRequest)
 	mustStatus(t, forbidden, http.StatusForbidden)
 
-	_, breakGlassKey, err := s.CreateAPIKey(app.TenantID, "kernel-break-glass", []string{
-		"platform.admin",
-		"artifact.kernel_break_glass",
-	})
-	mustNoErr(t, err)
+	_, breakGlassKey := testkit.Must2(s.CreateAPIKey(app.TenantID, "kernel-break-glass", []string{"platform.admin", "artifact.kernel_break_glass"}))(t)
 
 	badConfirmation := validRequest
-	badConfirmation.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{
-		ExpiresAt:          time.Now().UTC().Add(5 * time.Minute),
-		Confirmation:       "BYPASS",
-		TargetConfirmation: created.Artifact.ID,
-	}
-	rejected := performJSONRequest(
-		t,
-		server,
-		http.MethodPost,
-		"/v1/admin/artifacts/"+created.Artifact.ID+"/release",
-		breakGlassKey,
-		badConfirmation,
-	)
+	badConfirmation.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(5 * time.Minute), Confirmation: "BYPASS", TargetConfirmation: created.Artifact.ID}
+	rejected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", breakGlassKey, badConfirmation)
 	mustStatus(t, rejected, http.StatusBadRequest)
 
 	tooLong := validRequest
@@ -253,24 +210,10 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		Confirmation:       platformsafety.KernelBreakGlassConfirmation,
 		TargetConfirmation: created.Artifact.ID,
 	}
-	rejected = performJSONRequest(
-		t,
-		server,
-		http.MethodPost,
-		"/v1/admin/artifacts/"+created.Artifact.ID+"/release",
-		breakGlassKey,
-		tooLong,
-	)
+	rejected = performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", breakGlassKey, tooLong)
 	mustStatus(t, rejected, http.StatusBadRequest)
 
-	accepted := performJSONRequest(
-		t,
-		server,
-		http.MethodPost,
-		"/v1/admin/artifacts/"+created.Artifact.ID+"/release",
-		breakGlassKey,
-		validRequest,
-	)
+	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", breakGlassKey, validRequest)
 	mustStatus(t, accepted, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, accepted, &released)
@@ -297,11 +240,7 @@ func seedVerifiedPlatformArtifactAPI(t *testing.T, server *Server, platformAdmin
 
 func releaseAndVerifyFullPlatformArtifactAPI(t *testing.T, server *Server, platformAdminKey, artifactID string) model.PlatformArtifactReleaseResponse {
 	t.Helper()
-	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifactID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		IdempotencyKey: "full-" + artifactID,
-		Reason:         "test full release",
-	})
+	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifactID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "full-" + artifactID, Reason: "test full release"})
 	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)

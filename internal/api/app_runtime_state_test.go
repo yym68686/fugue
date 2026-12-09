@@ -53,10 +53,8 @@ func TestImagePinsAreTenantScoped(t *testing.T) {
 	other, _ := st.CreateTenant("Other")
 	_, ownerKey := mustCreateAPIKey(t, st, owner.ID, "read", []string{"app.read"})
 	_, otherKey := mustCreateAPIKey(t, st, other.ID, "read", []string{"app.read"})
-	image, err := st.UpsertImage(model.Image{TenantID: owner.ID, AppID: "app_test", ImageRef: "registry.example.com/demo:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable})
-	mustNoErr(t, err)
-	_, err = st.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: owner.ID, Reason: "user_pin", ExpiresAt: timePtrTest(time.Now().Add(time.Hour))})
-	mustNoErr(t, err)
+	image := testkit.Must(st.UpsertImage(model.Image{TenantID: owner.ID, AppID: "app_test", ImageRef: "registry.example.com/demo:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable}))(t)
+	testkit.NoErr(t, testkit.Err(st.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: owner.ID, Reason: "user_pin", ExpiresAt: timePtrTest(time.Now().Add(time.Hour))})))
 	server := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
 	for _, tc := range []struct {
 		key  string

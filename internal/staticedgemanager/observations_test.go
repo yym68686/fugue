@@ -15,12 +15,10 @@ import (
 
 func blockedObservationCollector(t *testing.T, f *fixture) (<-chan struct{}, func()) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "fso-blocked-")
-	testkit.NoErr(t, err)
+	dir := testkit.Must(os.MkdirTemp("/tmp", "fso-blocked-"))(t)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "query.sock")
-	ln, err := net.Listen("unix", socket)
-	testkit.NoErr(t, err)
+	ln := testkit.Must(net.Listen("unix", socket))(t)
 	entered, release := make(chan struct{}, 4), make(chan struct{})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entered <- struct{}{}
@@ -48,9 +46,7 @@ func TestObservationQueryDoesNotHoldServingTransactionLock(t *testing.T) {
 		release()
 		select {
 		case result := <-done:
-			if !result.OK {
-				t.Errorf("released collector query failed: %+v", result)
-			}
+			testkit.Checkf(t, result.OK, "released collector query failed: %+v", result)
 		case <-time.After(2 * time.Second):
 			t.Error("collector query did not finish")
 		}
@@ -81,9 +77,7 @@ func TestObservationQueriesHaveIndependentBoundedCapacity(t *testing.T) {
 		for range 2 {
 			select {
 			case result := <-done:
-				if !result.OK {
-					t.Errorf("released collector query failed: %+v", result)
-				}
+				testkit.Checkf(t, result.OK, "released collector query failed: %+v", result)
 			case <-time.After(2 * time.Second):
 				t.Error("collector query did not finish")
 			}

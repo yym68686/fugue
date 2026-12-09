@@ -10,11 +10,8 @@ import (
 
 func TestHostnameLineageDefaultsToBoundedMetadata(t *testing.T) {
 	st, server, tenantKey, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	artifact, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "lineage-fixture", Content: map[string]any{"rows": []any{map[string]any{"origin_HOSTNAME": " .Target.example. "}}, "payload": strings.Repeat("x", 1<<20)}})
-	mustNoErr(t, err)
-	if _, err = st.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}); err != nil {
-		t.Fatal(err)
-	}
+	artifact := testkit.Must(st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "lineage-fixture", Content: map[string]any{"rows": []any{map[string]any{"origin_HOSTNAME": " .Target.example. "}}, "payload": strings.Repeat("x", 1<<20)}}))(t)
+	testkit.NoErr(t, testkit.Err(st.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}})))
 	path := "/v1/admin/platform-config/hostname-lineage?hostname=target.example"
 	for _, test := range []struct {
 		query  string

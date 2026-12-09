@@ -46,8 +46,7 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 			testkit.Require(t, !(fact.PhysicalSelection != nil || len(fact.PhysicalEvidence) != 0 || len(fact.RetainedPhysicalEvidence) == 0), "fallback conflated serving selection and comparison history")
 			input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{fact}}
 			s, _, _ := qualityRestoreInputFixture(t, input)
-			ctx, err := s.prepareHistoricalQualityContext(t.Context(), "global")
-			mustNoErr(t, err)
+			ctx := testkit.Must(s.prepareHistoricalQualityContext(t.Context(), "global"))(t)
 			fresh := fact
 			fresh.RetainedPhysicalEvidence = nil
 			nextProjection := platformIntentProjectionResponse{RuntimeSnapshot: platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{fresh}}}
@@ -84,8 +83,7 @@ func TestRetainedComparisonNeverPromotesLearningOrReplacesNewerEvidence(t *testi
 	testkit.Require(t, len(retainedPhysicalHistory(fact, nil)) == 0, "audit retention laundered a mismatched declared selection")
 	newerSnapshot := measured.Snapshot
 	newerSnapshot.CapturedAt = newerSnapshot.CapturedAt.Add(time.Second)
-	newer, err := edgequality.Capture(newerSnapshot)
-	mustNoErr(t, err)
+	newer := testkit.Must(edgequality.Capture(newerSnapshot))(t)
 	newerRaw, _ := json.Marshal(newer)
 	fact.PhysicalEvidence, fact.PhysicalSelection = nil, nil
 	fact.RetainedPhysicalEvidence = good
@@ -116,23 +114,17 @@ func TestPreparedHistoricalFactsAreSharedWithoutStorageReads(t *testing.T) {
 	}
 	workers.Wait()
 	p.inputErr = store.ErrConflict
-	if _, err := s.historicalQualityFacts(ctx, source, "dns-a", "app.example.test"); err == nil {
-		t.Fatal("failed preparation was silently accepted or retried in live window")
-	}
+	testkit.WantErr(t, testkit.Err(s.historicalQualityFacts(ctx, source, "dns-a", "app.example.test")), "failed preparation was silently accepted or retried in live window")
 }
 
 func BenchmarkPreparedHistoricalFactLookup(b *testing.B) {
 	source := qualityInputSource{parent: model.PlatformArtifact{ID: "signed-parent"}}
-	p := &historicalQualityPreparation{source: source, original: true, expires: time.Now().Add(time.Hour), facts: map[string][]historicalQualityFact{
-		"dns-a\x00app.example.test": {{artifactID: "signed-parent"}},
-	}}
+	p := &historicalQualityPreparation{source: source, original: true, expires: time.Now().Add(time.Hour), facts: map[string][]historicalQualityFact{"dns-a\x00app.example.test": {{artifactID: "signed-parent"}}}}
 	ctx := context.WithValue(b.Context(), historicalQualityPreparationKey{}, p)
 	var s Server
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := s.historicalQualityFacts(ctx, source, "dns-a", "app.example.test"); err != nil {
-			b.Fatal(err)
-		}
+		testkit.NoErr(b, testkit.Err(s.historicalQualityFacts(ctx, source, "dns-a", "app.example.test")))
 	}
 }
 

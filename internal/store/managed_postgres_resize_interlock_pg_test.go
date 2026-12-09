@@ -17,8 +17,7 @@ import (
 
 func TestPGActiveManagedPostgresResizeBlocksLaterAppOperation(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
@@ -36,9 +35,7 @@ func TestPGActiveManagedPostgresResizeBlocksLaterAppOperation(t *testing.T) {
 	mock.ExpectRollback()
 
 	zero := 0
-	if _, err := s.CreateOperation(model.Operation{
-		TenantID: tenantID, Type: model.OperationTypeScale, AppID: appID, DesiredReplicas: &zero,
-	}); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeScale, AppID: appID, DesiredReplicas: &zero}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("later app operation during resize error = %v, want conflict", err)
 	}
 	assertResizeInterlockPGExpectations(t, mock)
@@ -74,8 +71,7 @@ func TestPGActiveManagedPostgresResizeBlocksObservedSpecSynchronization(t *testi
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			serviceRow := pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false)
@@ -84,9 +80,7 @@ func TestPGActiveManagedPostgresResizeBlocksObservedSpecSynchronization(t *testi
 			expectPGManagedPostgresExclusiveMutation(mock, appID, "", true)
 			mock.ExpectRollback()
 
-			if err := test.call(s, model.AppSpec{
-				Image: "ghcr.io/example/original:1", Replicas: 1, RuntimeID: "runtime_us",
-			}); !errors.Is(err, ErrConflict) {
+			if err := test.call(s, model.AppSpec{Image: "ghcr.io/example/original:1", Replicas: 1, RuntimeID: "runtime_us"}); !errors.Is(err, ErrConflict) {
 				t.Fatalf("observed spec synchronization during resize error = %v, want conflict", err)
 			}
 			assertResizeInterlockPGExpectations(t, mock)
@@ -103,9 +97,7 @@ func TestPGManagedPostgresResizeReportsExactActiveDependency(t *testing.T) {
 		serviceID = "service_resize_dependency"
 	)
 	now := time.Date(2026, time.July, 28, 12, 10, 0, 0, time.UTC)
-	bootstrap := model.ResourceSpec{
-		CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768,
-	}
+	bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
 	target := managedPostgresResizeTarget()
 	tests := []struct {
 		name   string
@@ -141,8 +133,7 @@ func TestPGManagedPostgresResizeReportsExactActiveDependency(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
@@ -249,17 +240,14 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 	now := time.Date(2026, time.July, 28, 12, 30, 0, 0, time.UTC)
 	plan := model.NormalizeBackupRestorePlan(model.BackupRestorePlan{
 		ID: planID, TenantID: tenantID, ProjectID: projectID, AppID: appID, ArtifactID: "artifact_restore_resize",
-		Target: model.BackupTarget{
-			Type: model.BackupTargetAppDatabase, TenantID: tenantID, ProjectID: projectID, AppID: appID, ServiceName: "postgres-app",
-		},
-		Mode: model.BackupRestoreModeReplace, Status: model.BackupRestoreStatusPlanned,
+		Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenantID, ProjectID: projectID, AppID: appID, ServiceName: "postgres-app"},
+		Mode:   model.BackupRestoreModeReplace, Status: model.BackupRestoreStatusPlanned,
 		Phases:    []model.BackupRestorePhase{{Name: "restore-target", Status: model.BackupRestoreStatusPlanned}},
 		CreatedAt: now, UpdatedAt: now,
 	})
 
 	t.Run("active resize rejects run under app lock", func(t *testing.T) {
-		db, mock, err := sqlmock.New()
-		mustNoErr(t, err)
+		db, mock := testkit.Must2(sqlmock.New())(t)
 		defer db.Close()
 		s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 		mock.ExpectBegin()
@@ -275,15 +263,11 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 	})
 
 	t.Run("successful run and plan transition commit together", func(t *testing.T) {
-		db, mock, err := sqlmock.New()
-		mustNoErr(t, err)
+		db, mock := testkit.Must2(sqlmock.New())(t)
 		defer db.Close()
 		s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 		createdAt := now.Add(time.Minute)
-		input := model.BackupRestoreRun{
-			ID: "restore_run_created", PlanID: plan.ID, RequestedByType: model.ActorTypeAPIKey,
-			RequestedByID: "restore-user", CreatedAt: createdAt,
-		}
+		input := model.BackupRestoreRun{ID: "restore_run_created", PlanID: plan.ID, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "restore-user", CreatedAt: createdAt}
 		returned := model.NormalizeBackupRestoreRun(model.BackupRestoreRun{
 			ID: input.ID, PlanID: plan.ID, TenantID: tenantID, ProjectID: projectID, AppID: appID,
 			ArtifactID: plan.ArtifactID, Mode: plan.Mode, Status: model.BackupRestoreStatusPlanned,
@@ -306,8 +290,7 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 			WillReturnResult(sqlmock.NewResult(0, 1))
 		mock.ExpectCommit()
 
-		created, err := s.CreateBackupRestoreRun(input)
-		mustNoErr(t, err)
+		created := testkit.Must(s.CreateBackupRestoreRun(input))(t)
 		testkit.Requiref(t, !(created.ID != input.ID || created.AppID != appID || created.TenantID != tenantID ||
 			created.ArtifactID != plan.ArtifactID || created.Mode != plan.Mode ||
 			created.Status != model.BackupRestoreStatusPlanned), "restore run did not inherit exact plan identity: %+v", created)
@@ -336,10 +319,7 @@ func expectPGManagedPostgresExclusiveMutation(mock sqlmock.Sqlmock, appID, servi
 
 func expectPGActiveAppDatabaseBackupForResize(mock sqlmock.Sqlmock, appID string, active bool) {
 	mock.ExpectQuery(`(?s)SELECT EXISTS \(.*FROM fugue_backup_runs.*status IN \(\$1, \$2\).*target_type = \$3.*COALESCE\(app_id, ''\) = \$4`).
-		WithArgs(
-			model.BackupRunStatusPending, model.BackupRunStatusRunning, model.BackupTargetAppDatabase,
-			appID, "demo-postgres", "demo-postgres",
-		).
+		WithArgs(model.BackupRunStatusPending, model.BackupRunStatusRunning, model.BackupTargetAppDatabase, appID, "demo-postgres", "demo-postgres").
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(active))
 }
 

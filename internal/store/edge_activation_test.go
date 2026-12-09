@@ -29,9 +29,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	s := newStoreTestDatabase(t, path)
 	createEdgeInstanceControl(t, s, "edge-de-1", "edge-group-country-de")
 	legacy := model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Healthy: true, Status: model.EdgeHealthHealthy, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "legacy", CaddyRouteCount: 1}
-	if _, _, err := s.UpdateEdgeHeartbeat(legacy); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(legacy)))
 	state, err := s.GetEdgeActivationState()
 	testkit.Requiref(t, !(err != nil || state.Phase != model.EdgeActivationPhaseLegacyAuthoritative || state.RouteAuthority != model.EdgeRouteAuthorityLegacy), "default activation drifted: state=%+v err=%v", state, err)
 
@@ -51,9 +49,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		defer tx.Rollback()
 		return edgeactivationpg.ListObservedRouteNodes(t.Context(), tx)
 	}
-	if _, err := s.db.ExecContext(t.Context(), schemamigrate.PassiveASNWorkerSQL); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), schemamigrate.PassiveASNWorkerSQL)))
 	readProjected := func(s *Store) []byte {
 		t.Helper()
 		var raw []byte
@@ -79,10 +75,8 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	if raw := readProjected(s); raw != nil {
 		t.Fatal("previously selected legacy inventory was still visible after changing authority")
 	}
-	if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.legacy_route_inventory
-		SET activation_generation = $1, observed_at = now()`, state.Generation); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.legacy_route_inventory
+		SET activation_generation = $1, observed_at = now()`, state.Generation)))
 	if raw := readProjected(s); raw != nil {
 		t.Fatal("fresh legacy inventory in the current generation was still visible under the active epoch")
 	}
@@ -101,9 +95,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		projected[0].RouteBundleVersion != "routegen-current" || !projected[0].Healthy || strings.Contains(string(raw), "token_") {
 		t.Fatalf("wrong projected inventory: %s, err=%v", raw, err)
 	}
-	if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.route_inventory SET observed_at = now()-interval '1 minute'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_passive_asn.route_inventory SET observed_at = now()-interval '1 minute'`)))
 	if raw := readProjected(s); raw != nil {
 		t.Fatal("expired inventory was still visible")
 	}
@@ -140,9 +132,7 @@ func TestEdgeActivationRejectsSkippedOrUnhealthyFence(t *testing.T) {
 	}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	instance := healthyEdgeTestInstance("edge-us-1", "edge-group-country-us", model.EdgeSlotB, "pod-b", "release-b")
-	if _, err := s.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(instance)))
 	expected := []model.EdgeExpectedInstance{{EdgeID: instance.EdgeID, EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, InstanceUID: instance.InstanceUID, ReleaseEpoch: instance.ReleaseEpoch}}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, ReleaseEpoch: instance.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}}
 	advance = edgeActivationTestAdvance(state, model.EdgeActivationPhaseFenced, expected, epochs, "")
@@ -153,8 +143,7 @@ func TestEdgeActivationRejectsSkippedOrUnhealthyFence(t *testing.T) {
 
 func advanceEdgeActivationTest(t *testing.T, s *Store, current model.EdgeActivationState, phase string, expected []model.EdgeExpectedInstance, epochs []model.EdgeActiveEpoch, apiGeneration string) model.EdgeActivationState {
 	t.Helper()
-	next, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(current, phase, expected, epochs, apiGeneration))
-	mustNoErr(t, err)
+	next := testkit.Must(s.AdvanceEdgeActivation(edgeActivationTestAdvance(current, phase, expected, epochs, apiGeneration)))(t)
 	return next
 }
 

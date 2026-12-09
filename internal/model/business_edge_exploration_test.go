@@ -30,9 +30,7 @@ func TestBusinessDNSBaselinesAreExplicitIndependentAndBounded(t *testing.T) {
 		delete(resolved.InitialDNSPublications, "dns-a")
 	}
 	testkit.Require(t, !(policy.BaselineEdgeID != "edge-a" || policy.CandidateEdgeIDs[0] != "edge-a" || len(policy.InitialDNSPublications) != 2), "resolution mutated explicit intent")
-	if _, err := BusinessExplorationPolicyForDNS(policy, "unknown"); err == nil {
-		t.Fatal("undeclared DNS node inherited another node's anchor")
-	}
+	testkit.WantErr(t, testkit.Err(BusinessExplorationPolicyForDNS(policy, "unknown")), "undeclared DNS node inherited another node's anchor")
 	anchor.BaselineEdgeID = "undeclared"
 	policy.InitialDNSPublications["dns-b"] = anchor
 	testkit.Require(t, ValidateBusinessEdgeExplorationPolicy(policy) != nil, "undeclared baseline accepted")
@@ -76,8 +74,7 @@ func TestUnifiedBusinessDNSIdentityCannotChooseQualityBaseline(t *testing.T) {
 
 func TestBusinessExplorationRequiresExplicitBoundedIntent(t *testing.T) {
 	valid := businessPolicyFixture()
-	raw, err := json.Marshal(valid)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(valid))(t)
 	var decoded BusinessEdgeExplorationPolicy
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
 	var fields map[string]json.RawMessage

@@ -14,25 +14,15 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "snapshot tenant")
 	project := mustCreateProject(t, state, tenant.ID, "snapshot project", "")
-	app, err := state.CreateApp(tenant.ID, project.ID, "snapshot app", "", model.AppSpec{
-		Image: "registry.example/fugue-apps/demo:current", Ports: []int{8080}, Replicas: 1,
-		RuntimeID: model.DefaultManagedRuntimeID,
-	})
-	mustNoErr(t, err)
-	release, err := state.CreateAppRelease(model.AppRelease{
+	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "snapshot app", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:current", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+	release := testkit.Must(state.CreateAppRelease(model.AppRelease{
 		TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable,
 		ResolvedImageRef: app.Spec.Image, DeploymentName: "stable-deployment", Status: model.AppReleaseStatusServing,
 		SpecSnapshot: &model.AppSpec{Env: map[string]string{"SECRET": "not-needed-for-observation"}},
-	})
-	mustNoErr(t, err)
-	_, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle,
-		StableReleaseID: release.ID, StableWeight: 100,
-	})
-	mustNoErr(t, err)
+	}))(t)
+	testkit.NoErr(t, testkit.Err(state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
 	s := &Server{store: state}
-	snapshot, err := s.loadManagedAppStoreSnapshot(context.Background(), app.ID)
-	mustNoErr(t, err)
+	snapshot := testkit.Must(s.loadManagedAppStoreSnapshot(context.Background(), app.ID))(t)
 	want, wantFound := s.servingReleaseTrafficTarget(app)
 	testkit.Require(t, want.SpecSnapshot != nil, "full release unexpectedly omitted config")
 	want.SpecSnapshot = nil
@@ -40,16 +30,11 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 	testkit.Requiref(t, !(!wantFound || gotFound != wantFound || !reflect.DeepEqual(got, want)), "snapshot serving target differs from point read: got=%+v found=%t want=%+v found=%t", got, gotFound, want, wantFound)
 	// A complete snapshot remains internally stable during a concurrent policy
 	// change; the next refresh must observe that change rather than retain it.
-	_, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle,
-		StableReleaseID: release.ID, StableWeight: 90, CandidateWeight: 10,
-	})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 90, CandidateWeight: 10})))
 	if _, found := s.servingReleaseTrafficTargetWithSnapshot(app, snapshot); !found {
 		t.Fatal("concurrent policy write mutated an already loaded snapshot")
 	}
-	fresh, err := s.loadManagedAppStoreSnapshot(context.Background())
-	mustNoErr(t, err)
+	fresh := testkit.Must(s.loadManagedAppStoreSnapshot(context.Background()))(t)
 	if _, found := s.servingReleaseTrafficTargetWithSnapshot(app, fresh); found {
 		t.Fatal("new snapshot reused an outdated serving policy")
 	}
@@ -59,13 +44,9 @@ func TestServingReleaseTrafficTargetAcceptsReadyStableBaseline(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "ready baseline tenant")
 	project := mustCreateProject(t, state, tenant.ID, "ready baseline project", "")
-	app, err := state.CreateApp(tenant.ID, project.ID, "ready baseline app", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
-	mustNoErr(t, err)
-	release, err := state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusReady, ResolvedImageRef: app.Spec.Image, DeploymentName: "stable", ServiceName: "stable"})
-	mustNoErr(t, err)
-	if _, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100}); err != nil {
-		t.Fatal(err)
-	}
+	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "ready baseline app", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
+	release := testkit.Must(state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusReady, ResolvedImageRef: app.Spec.Image, DeploymentName: "stable", ServiceName: "stable"}))(t)
+	testkit.NoErr(t, testkit.Err(state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100})))
 	server := &Server{store: state}
 	if _, found := server.servingReleaseTrafficTarget(app); !found {
 		t.Fatal("ready stable baseline was excluded from exact serving observation")

@@ -22,14 +22,11 @@ import (
 
 func savePhysicalDNSTestArtifact(t *testing.T, state *Store, kind, scope, generation string, value any) model.PlatformArtifact {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	var content map[string]any
 	mustNoErr(t, json.Unmarshal(raw, &content))
-	artifact, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-	mustNoErr(t, err)
-	artifact, err = state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
+	artifact := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content}))(t)
+	artifact = testkit.Must(state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 	return artifact
 }
 
@@ -112,13 +109,10 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 	}
 	parsed, err := url.Parse(database)
 	testkit.Require(t, !(err != nil || parsed.Hostname() != "127.0.0.1" || !strings.Contains(parsed.Path, "fugue_test")), "requires disposable loopback PostgreSQL")
-	base, err := sql.Open("pgx", database)
-	mustNoErr(t, err)
+	base := testkit.Must(sql.Open("pgx", database))(t)
 	schema := model.NewID("physical_transition")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
-	if _, err = base.Exec("CREATE SCHEMA " + quoted); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(base.Exec("CREATE SCHEMA "+quoted)))
 	t.Cleanup(func() {
 		if _, err := base.Exec("DROP SCHEMA " + quoted + " CASCADE"); err != nil {
 			t.Error(err)
@@ -126,17 +120,13 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 		base.Close()
 	})
 	database = postgresIntegrationURLWithSearchPath(t, database, schema)
-	bootstrap, err := sql.Open("pgx", database)
-	mustNoErr(t, err)
+	bootstrap := testkit.Must(sql.Open("pgx", database))(t)
 	defer bootstrap.Close()
 	ctx := context.Background()
-	tx, err := bootstrap.BeginTx(ctx, nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(bootstrap.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	state := &Store{db: bootstrap, databaseURL: database}
-	if _, err = state.applyPostgresSchemaTx(ctx, tx); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.applyPostgresSchemaTx(ctx, tx)))
 	testkit.NoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		mustNoErr(t, migrate(ctx, database))

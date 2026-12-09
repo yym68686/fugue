@@ -15,7 +15,7 @@ func TestMailWritesHaveExplicitOwners(t *testing.T) {
 	write := regexp.MustCompile(`(?i)\b(insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:only\s+)?(?:"?public"?\s*\.\s*)?"?fugue_(app_mail_bindings|app_mail_reconcile|mail_platform_config)\b`)
 	executor := regexp.MustCompile(`\.\s*AppMailExecutor\b`)
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -45,7 +45,6 @@ func TestMailWritesHaveExplicitOwners(t *testing.T) {
 			testkit.Checkf(t, !write.Match(body), "%s writes mail data outside the mail repository", relative)
 			testkit.Checkf(t, !(ext == ".go" && relative != "internal/controller/app_mail.go" && executor.Match(body)), "%s acquires the application mail executor outside Controller assembly", relative)
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

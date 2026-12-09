@@ -37,10 +37,8 @@ func TestPhysicalQualityCaptureOutputPreservesEmbeddedReceiptIntegrity(t *testin
 	t.Setenv("FUGUE_CONFIG_DIR", t.TempDir())
 	t.Setenv("FUGUE_CLI_UPDATE_CHECK", "off")
 	actual := cliDNSDecisionFixture(t)
-	rawActual, err := json.Marshal(actual)
-	mustNoErr(t, err)
-	receipt, err := edgequality.Capture(edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: actual.ObservedAt, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "global", Policy: edgequality.DefaultShadowPolicy(), ActualDNSReceipt: rawActual})
-	mustNoErr(t, err)
+	rawActual := testkit.Must(json.Marshal(actual))(t)
+	receipt := testkit.Must(edgequality.Capture(edgequality.Snapshot{Schema: edgequality.Schema, CapturedAt: actual.ObservedAt, Hostname: "app.example.test", TrafficClass: "streaming", Scope: "global", Policy: edgequality.DefaultShadowPolicy(), ActualDNSReceipt: rawActual}))(t)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		testkit.Check(t, !(request.Method != http.MethodGet || request.URL.Query().Get("dns_node_id") != "dns-test"), "capture did not request exact DNS backend")
 		if err := json.NewEncoder(writer).Encode(receipt); err != nil {
@@ -49,11 +47,8 @@ func TestPhysicalQualityCaptureOutputPreservesEmbeddedReceiptIntegrity(t *testin
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	err = runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "edge", "quality-shadow", "capture", "app.example.test", "--traffic-class", "streaming", "--dns-node-id", "dns-test", "--json"}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "edge", "quality-shadow", "capture", "app.example.test", "--traffic-class", "streaming", "--dns-node-id", "dns-test", "--json"}, &stdout, &stderr))
 	var exported edgequality.Receipt
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &exported))
-	if _, err := edgequality.Replay(exported); err != nil {
-		t.Fatal("CLI reordered embedded JSON and broke its integrity", err)
-	}
+	testkit.NoErr(t, testkit.Err(edgequality.Replay(exported)), "CLI reordered embedded JSON and broke its integrity")
 }

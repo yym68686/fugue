@@ -86,9 +86,7 @@ func TestMigrationRetentionKeepsSourceVolumeAndOnlyRemovesUnstartedReplica(t *te
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
 					meta := body["metadata"].(map[string]any)
-					if len(body) != 1 || meta["uid"] != "old-claim" || meta["resourceVersion"] != "9" || len(meta["ownerReferences"].([]any)) != 1 {
-						t.Fatalf("data or identity modified: %v", body)
-					}
+					testkit.Requiref(t, !(len(body) != 1 || meta["uid"] != "old-claim" || meta["resourceVersion"] != "9" || len(meta["ownerReferences"].([]any)) != 1), "data or identity modified: %v", body)
 					if scenario == "conflict" {
 						w.WriteHeader(409)
 						return
@@ -99,9 +97,7 @@ func TestMigrationRetentionKeepsSourceVolumeAndOnlyRemovesUnstartedReplica(t *te
 					var body map[string]any
 					json.NewDecoder(r.Body).Decode(&body)
 					preconditions := body["preconditions"].(map[string]any)
-					if preconditions["uid"] != "old-pod" || preconditions["resourceVersion"] != "7" {
-						t.Fatalf("missing Pod identity fence: %v", body)
-					}
+					testkit.Requiref(t, !(preconditions["uid"] != "old-pod" || preconditions["resourceVersion"] != "7"), "missing Pod identity fence: %v", body)
 					deletes++
 					w.Write([]byte(`{}`))
 				default:

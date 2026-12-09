@@ -12,17 +12,14 @@ import (
 
 func productionIntent(t *testing.T) Intent {
 	t.Helper()
-	raw, err := os.ReadFile("../../deploy/edge/topology.json")
-	testkit.NoErr(t, err)
-	intent, err := Decode(bytes.NewReader(raw))
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/edge/topology.json"))(t)
+	intent := testkit.Must(Decode(bytes.NewReader(raw)))(t)
 	return intent
 }
 
 func TestProductionTopologyRetainsLegacyAuthorityBindings(t *testing.T) {
 	intent := productionIntent(t)
-	raw, err := os.ReadFile("../../deploy/releases/edge-groups.json")
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/edge-groups.json"))(t)
 	var registry struct {
 		Groups []struct {
 			GroupID string `json:"groupId"`
@@ -71,24 +68,18 @@ func TestNeutralCellCanRetireLegacyGroupAlias(t *testing.T) {
 }
 
 func TestDecodeRejectsUnknownAndTrailingFields(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/edge/topology.json")
-	testkit.NoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/edge/topology.json"))(t)
 	for _, value := range [][]byte{
 		bytes.Replace(raw, []byte(`"schema_version"`), []byte(`"unknown_schema"`), 1),
 		append(append([]byte(nil), raw...), []byte(`{"schema_version":"edge-topology/v1"}`)...),
 	} {
-		if _, err := Decode(bytes.NewReader(value)); err == nil {
-			t.Fatal("invalid topology was accepted")
-		}
+		testkit.WantErr(t, testkit.Err(Decode(bytes.NewReader(value))), "invalid topology was accepted")
 	}
 }
 
 func TestAuditReportsDriftWithoutCreatingAuthorization(t *testing.T) {
 	intent := productionIntent(t)
-	observed := []ObservedEdge{
-		{ID: "vps-591f4447", LegacyGroupID: "edge-group-country-de"},
-		{ID: "new-edge", LegacyGroupID: "edge-group-country-us"},
-	}
+	observed := []ObservedEdge{{ID: "vps-591f4447", LegacyGroupID: "edge-group-country-de"}, {ID: "new-edge", LegacyGroupID: "edge-group-country-us"}}
 	got := intent.Audit(observed)
 	testkit.Requiref(t, !(!reflect.DeepEqual(got.UnknownEdges, []string{"new-edge"}) ||
 		!reflect.DeepEqual(got.MismatchedGroups, []string{"vps-591f4447"}) ||

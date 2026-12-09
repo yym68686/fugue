@@ -30,8 +30,7 @@ func TestPostgresBootstrapTimeoutCoversRollingStartupContention(t *testing.T) {
 
 func TestBootstrapRestartsTheWholeLockedTransactionAfterTransientRepairFailure(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New(sqlmock.MonitorPingsOption(true))
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New(sqlmock.MonitorPingsOption(true)))(t)
 	defer db.Close()
 	lock := regexp.QuoteMeta("SELECT pg_advisory_xact_lock($1)")
 	mock.ExpectPing()

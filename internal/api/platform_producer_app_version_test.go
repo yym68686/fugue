@@ -14,8 +14,7 @@ import (
 
 func TestAppVersionShadowWaitIsBounded(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	p := platformproducer.Policy{IntervalSeconds: 60, RefreshSeconds: 600,
-		Serving: &platformproducer.ServingPolicy{RolloutTimeoutSeconds: 600}}
+	p := platformproducer.Policy{IntervalSeconds: 60, RefreshSeconds: 600, Serving: &platformproducer.ServingPolicy{RolloutTimeoutSeconds: 600}}
 	digest := "sha256:" + strings.Repeat("a", 64)
 	binding := platformconfig.AppVersionPublication{
 		TenantID: "tenant", AppID: "app", Revision: 1, BusinessDigest: digest,
@@ -25,8 +24,7 @@ func TestAppVersionShadowWaitIsBounded(t *testing.T) {
 	parent := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "global"}
 	check := func(released, expires time.Time, stage string) bool {
 		binding.ValidUntil = expires
-		raw, err := binding.Encode()
-		mustNoErr(t, err)
+		raw := testkit.Must(binding.Encode())(t)
 		parent.Metadata = map[string]string{platformconfig.AppVersionPublicationMetadata: raw}
 		return keepAppVersionShadowForRetryableAdmission(p, parent, model.PlatformArtifactRelease{ReleasedAt: released}, stage, now)
 	}

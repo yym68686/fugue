@@ -24,9 +24,7 @@ func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 	testkit.NoErr(t, err)
 	defer root.Close()
 	schema := fmt.Sprintf("retirement_%d", time.Now().UnixNano())
-	if _, err = root.Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(root.Exec(`CREATE SCHEMA `+schema)))
 	defer root.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
 	q := u.Query()
 	q.Set("search_path", schema)
@@ -34,22 +32,16 @@ func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 	db, err := sql.Open("pgx", u.String())
 	testkit.NoErr(t, err)
 	defer db.Close()
-	if _, err = db.Exec(`CREATE TABLE fugue_app_releases(id text PRIMARY KEY,app_id text NOT NULL,status text NOT NULL,role text NOT NULL,message text NOT NULL DEFAULT '');
+	testkit.NoErr(t, testkit.Err(db.Exec(`CREATE TABLE fugue_app_releases(id text PRIMARY KEY,app_id text NOT NULL,status text NOT NULL,role text NOT NULL,message text NOT NULL DEFAULT '');
 CREATE TABLE fugue_app_traffic_policies(app_id text PRIMARY KEY,stable_release_id text NOT NULL,candidate_release_id text NOT NULL DEFAULT '',stable_weight int NOT NULL DEFAULT 100);
 INSERT INTO fugue_app_releases(id,app_id,status,role) VALUES ('old','app','draining','previous'),('stable','app','serving','stable');
-INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','stable');`); err != nil {
-		t.Fatal(err)
-	}
+INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','stable');`)))
 	for i := 0; i < 2; i++ {
 		testkit.NoErr(t, MigrateAppReleaseRetirement(context.Background(), u.String()))
 	}
 	// Unretired writers and current serving policy remain compatible.
-	if _, err = db.Exec(`UPDATE fugue_app_releases SET message='old writer' WHERE id='old';UPDATE fugue_app_traffic_policies SET stable_weight=100 WHERE app_id='app'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = db.Exec(`UPDATE fugue_app_releases SET status='retired',role='retired' WHERE id='old'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_app_releases SET message='old writer' WHERE id='old';UPDATE fugue_app_traffic_policies SET stable_weight=100 WHERE app_id='app'`)))
+	testkit.NoErr(t, testkit.Err(db.Exec(`UPDATE fugue_app_releases SET status='retired',role='retired' WHERE id='old'`)))
 	for _, query := range []string{
 		`UPDATE fugue_app_releases SET status='serving',role='stable' WHERE id='old'`,
 		`UPDATE fugue_app_releases SET message='stale writer' WHERE id='old'`,
@@ -60,9 +52,7 @@ INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','
 		`UPDATE fugue_app_releases SET status='retired',role='retired' WHERE id='stable'`,
 		`UPDATE fugue_app_releases SET status='retired' WHERE id='stable'`,
 	} {
-		if _, err = db.Exec(query); err == nil {
-			t.Fatalf("unsafe old writer accepted: %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(db.Exec(query)), "unsafe old writer accepted: %s", query)
 	}
 	testkit.NoErr(t, MigrateAppReleaseRetirement(context.Background(), u.String()))
 	// Race both an existing policy update and its first insertion against
@@ -70,13 +60,9 @@ INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ('app','
 	for i := 0; i < 20; i++ {
 		id := fmt.Sprintf("race-%d", i)
 		app := id + "-app"
-		if _, err = db.Exec(`INSERT INTO fugue_app_releases(id,app_id,status,role) VALUES ($1,$2,'draining','previous')`, id, app); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_app_releases(id,app_id,status,role) VALUES ($1,$2,'draining','previous')`, id, app)))
 		if i%2 == 0 {
-			if _, err = db.Exec(`INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ($1,'stable')`, app); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_app_traffic_policies(app_id,stable_release_id) VALUES ($1,'stable')`, app)))
 		}
 		var wg sync.WaitGroup
 		wg.Add(2)

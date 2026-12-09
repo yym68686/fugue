@@ -39,8 +39,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		in.Intent.Generation += "-" + name
 		in.Policy.Generation += "-" + name
 		in.RuntimeSnapshot.IntentGeneration, in.RuntimeSnapshot.PolicyGeneration = "", ""
-		compiled, err := platformconfig.Compile(in)
-		mustNoErr(t, err)
+		compiled := testkit.Must(platformconfig.Compile(in))(t)
 		prepareCompiledInputPin(t, s, compiled)
 		save(compiled.PolicyArtifact)
 		child := save(compiled.DNSArtifact)

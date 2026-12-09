@@ -94,11 +94,7 @@ func TestRegistryReachabilityCheckFallsBackToReadyNodeLocalImageCache(t *testing
 		controlPlaneNamespace:       "fugue-system",
 		controlPlaneReleaseInstance: "fugue",
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return &clusterNodeClient{
-				client:      kube.Client(),
-				baseURL:     kube.URL,
-				bearerToken: "test-token",
-			}, nil
+			return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "test-token"}, nil
 		},
 	}
 	pass, message := server.registryReachabilityCheck(context.Background())
@@ -159,19 +155,13 @@ func TestImageCacheDaemonSetAvailabilityHonorsConfiguredMinimum(t *testing.T) {
 
 func TestImageStoreMinimumReplicasFromEnv(t *testing.T) {
 	t.Setenv("FUGUE_IMAGE_STORE_MIN_REPLICAS", "")
-	if got := imageStoreMinimumReplicasFromEnv(); got != 1 {
-		t.Fatalf("expected image-store minimum replicas to default to 1, got %d", got)
-	}
+	testkit.Equal(t, imageStoreMinimumReplicasFromEnv(), 1, "expected image-store minimum replicas to default to 1, got")
 
 	t.Setenv("FUGUE_IMAGE_STORE_MIN_REPLICAS", "3")
-	if got := imageStoreMinimumReplicasFromEnv(); got != 3 {
-		t.Fatalf("expected image-store minimum replicas from env, got %d", got)
-	}
+	testkit.Equal(t, imageStoreMinimumReplicasFromEnv(), 3, "expected image-store minimum replicas from env, got")
 
 	t.Setenv("FUGUE_IMAGE_STORE_MIN_REPLICAS", "invalid")
-	if got := imageStoreMinimumReplicasFromEnv(); got != 1 {
-		t.Fatalf("expected invalid image-store minimum replicas to fail safe to 1, got %d", got)
-	}
+	testkit.Equal(t, imageStoreMinimumReplicasFromEnv(), 1, "expected invalid image-store minimum replicas to fail safe to 1, got")
 }
 
 func TestRegistryEndpointIsNodeLocalImageCacheRejectsLegacyNodePort(t *testing.T) {
@@ -220,12 +210,8 @@ func TestRouteServingModesKeepPathPrefixRoutesSeparate(t *testing.T) {
 
 	modes := routeServingModes(routes, generatedAt)
 	testkit.Requiref(t, len(modes) == 2, "expected two serving modes, got %+v", modes)
-	if modes[0].Hostname != "api.example.com" || modes[0].PathPrefix != "/" {
-		t.Fatalf("expected root route first, got %+v", modes[0])
-	}
-	if modes[1].Hostname != "api.example.com" || modes[1].PathPrefix != "/v1" {
-		t.Fatalf("expected /v1 route second, got %+v", modes[1])
-	}
+	testkit.Requiref(t, !(modes[0].Hostname != "api.example.com" || modes[0].PathPrefix != "/"), "expected root route first, got %+v", modes[0])
+	testkit.Requiref(t, !(modes[1].Hostname != "api.example.com" || modes[1].PathPrefix != "/v1"), "expected /v1 route second, got %+v", modes[1])
 }
 
 func TestHeadscaleReachabilityCheckFailsOnBadHealth(t *testing.T) {
@@ -235,10 +221,7 @@ func TestHeadscaleReachabilityCheckFailsOnBadHealth(t *testing.T) {
 	}))
 	defer probe.Close()
 
-	server := &Server{
-		clusterJoinMeshProvider:    "tailscale",
-		clusterJoinMeshLoginServer: probe.URL,
-	}
+	server := &Server{clusterJoinMeshProvider: "tailscale", clusterJoinMeshLoginServer: probe.URL}
 	pass, message := server.headscaleReachabilityCheck(context.Background())
 	testkit.Requiref(t, !pass, "expected unhealthy headscale to fail, got %q", message)
 }
@@ -249,9 +232,7 @@ func TestHeadscaleReachabilityCheckFailsOnUnpinnedHostPathDeployment(t *testing.
 		case "/health":
 			w.WriteHeader(http.StatusOK)
 		case "/key":
-			if r.URL.Query().Get("v") == "" {
-				t.Fatalf("expected headscale key probe to include client version query")
-			}
+			testkit.Requiref(t, r.URL.Query().Get("v") != "", "expected headscale key probe to include client version query")
 			w.WriteHeader(http.StatusOK)
 		default:
 			t.Fatalf("unexpected headscale probe path %q", r.URL.Path)
@@ -321,11 +302,7 @@ func TestHeadscaleReachabilityCheckFailsOnUnpinnedHostPathDeployment(t *testing.
 		controlPlaneNamespace:       "fugue-system",
 		controlPlaneReleaseInstance: "fugue",
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
-			return &clusterNodeClient{
-				client:      kube.Client(),
-				baseURL:     kube.URL,
-				bearerToken: "test-token",
-			}, nil
+			return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "test-token"}, nil
 		},
 	}
 	pass, message := server.headscaleReachabilityCheck(context.Background())
@@ -411,20 +388,8 @@ func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
 	now := time.Now().UTC()
 	stale := now.Add(-1 * time.Hour)
 	policies := []model.ClusterNodePolicyStatus{
-		{
-			NodeName: "edge-us-1",
-			Policy: &model.ClusterNodePolicy{
-				EffectiveEdge: true,
-				EffectiveDNS:  true,
-			},
-		},
-		{
-			NodeName: "fortedrape8",
-			Policy: &model.ClusterNodePolicy{
-				EffectiveEdge: false,
-				EffectiveDNS:  false,
-			},
-		},
+		{NodeName: "edge-us-1", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}},
+		{NodeName: "fortedrape8", Policy: &model.ClusterNodePolicy{EffectiveEdge: false, EffectiveDNS: false}},
 	}
 
 	edgeNodes := []model.EdgeNode{
@@ -478,10 +443,7 @@ func TestActiveInventoryFiltersNodesRetiredByNodePolicy(t *testing.T) {
 	testkit.Requiref(t, !(len(activeDNS) != 1 || activeDNS[0].ID != "edge-us-1"), "expected only active DNS policy node, got %#v", activeDNS)
 	testkit.Requiref(t, dnsInventoryHealthy(activeDNS), "expected active DNS inventory to ignore retired stale DNS node")
 
-	groups := activeEdgeGroupsForInventory([]model.EdgeGroup{
-		{ID: "edge-group-country-us"},
-		{ID: "edge-group-country-hk"},
-	}, activeEdges, activeDNS)
+	groups := activeEdgeGroupsForInventory([]model.EdgeGroup{{ID: "edge-group-country-us"}, {ID: "edge-group-country-hk"}}, activeEdges, activeDNS)
 	testkit.Requiref(t, !(len(groups) != 1 || groups[0].ID != "edge-group-country-us"), "expected discovery groups to keep only active inventory groups, got %#v", groups)
 }
 
@@ -491,30 +453,15 @@ func TestPlatformAutonomyBlockRolloutOnlyHardFailures(t *testing.T) {
 		{Name: "dns", Pass: false, Message: "generation drift"},
 		{Name: "node_policy", Pass: false, Message: "policy inventory stale"},
 	}), "expected data-plane degraded checks to stay visible without blocking rollout")
-	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{
-		{Name: "registry", Pass: false},
-	}), "expected registry hard failure to block rollout")
+	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{}, []model.StoreInvariantCheck{{Name: "registry", Pass: false}}), "expected registry hard failure to block rollout")
 	testkit.Requiref(t, platformAutonomyBlockRollout(model.ControlPlaneStoreStatus{BlockRollout: true}, nil), "expected control-plane store block to block rollout")
-	blocking := platformAutonomyBlockingChecks([]model.StoreInvariantCheck{
-		{Name: "edge", Pass: false},
-		{Name: "discovery_bundle", Pass: false},
-		{Name: "registry", Pass: false},
-		{Name: "headscale", Pass: true},
-	})
+	blocking := platformAutonomyBlockingChecks([]model.StoreInvariantCheck{{Name: "edge", Pass: false}, {Name: "discovery_bundle", Pass: false}, {Name: "registry", Pass: false}, {Name: "headscale", Pass: true}})
 	testkit.Requiref(t, !(len(blocking) != 2 || blocking[0].Name != "discovery_bundle" || blocking[1].Name != "registry"), "expected exact failing hard-check set, got %+v", blocking)
 }
 
 func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) {
 	now := time.Now().UTC()
-	policies := []model.ClusterNodePolicyStatus{
-		{
-			NodeName: "vps-591f4447",
-			Policy: &model.ClusterNodePolicy{
-				EffectiveEdge: true,
-				EffectiveDNS:  true,
-			},
-		},
-	}
+	policies := []model.ClusterNodePolicyStatus{{NodeName: "vps-591f4447", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}}}
 
 	edgeNodes := []model.EdgeNode{
 		{
@@ -564,13 +511,7 @@ func TestActiveInventoryFiltersNodesAbsentFromNodePolicyInventory(t *testing.T) 
 	activeDNS := activeDNSNodesForPolicy(dnsNodes, policies)
 	testkit.Requiref(t, !(len(activeDNS) != 1 || activeDNS[0].ID != "vps-591f4447"), "expected absent DNS node to be treated as retired, got %#v", activeDNS)
 
-	rejoinedPolicies := append(append([]model.ClusterNodePolicyStatus(nil), policies...), model.ClusterNodePolicyStatus{
-		NodeName: "bwg",
-		Policy: &model.ClusterNodePolicy{
-			EffectiveEdge: true,
-			EffectiveDNS:  true,
-		},
-	})
+	rejoinedPolicies := append(append([]model.ClusterNodePolicyStatus(nil), policies...), model.ClusterNodePolicyStatus{NodeName: "bwg", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}})
 	activeEdges = activeEdgeNodesForPolicy(edgeNodes, rejoinedPolicies)
 	testkit.Requiref(t, len(activeEdges) == 2, "expected rejoined edge node to be admitted, got %#v", activeEdges)
 	activeDNS = activeDNSNodesForPolicy(dnsNodes, rejoinedPolicies)
@@ -581,20 +522,8 @@ func TestAutonomyActiveInventoryUsesHeartbeatFreshnessAndFailsClosedWhenEmpty(t 
 	now := time.Now().UTC()
 	stale := now.Add(-platformNodeHeartbeatStaleAfter - time.Second)
 	policies := []model.ClusterNodePolicyStatus{
-		{
-			NodeName: "fresh-node",
-			Policy: &model.ClusterNodePolicy{
-				EffectiveEdge: true,
-				EffectiveDNS:  true,
-			},
-		},
-		{
-			NodeName: "stale-node",
-			Policy: &model.ClusterNodePolicy{
-				EffectiveEdge: true,
-				EffectiveDNS:  true,
-			},
-		},
+		{NodeName: "fresh-node", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}},
+		{NodeName: "stale-node", Policy: &model.ClusterNodePolicy{EffectiveEdge: true, EffectiveDNS: true}},
 	}
 	edgeNodes := []model.EdgeNode{
 		{

@@ -91,22 +91,16 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 						raw, _ := io.ReadAll(r.Body)
 						var fields []map[string]any
 						json.Unmarshal(raw, &fields)
-						if len(fields) < 3 || fields[0]["path"] != "/metadata/uid" || fields[1]["path"] != "/metadata/resourceVersion" || fields[0]["op"] != "test" || fields[1]["op"] != "test" {
-							t.Fatal("missing optimistic identity fence")
-						}
+						testkit.Require(t, !(len(fields) < 3 || fields[0]["path"] != "/metadata/uid" || fields[1]["path"] != "/metadata/resourceVersion" || fields[0]["op"] != "test" || fields[1]["op"] != "test"), "missing optimistic identity fence")
 						for _, field := range fields[2:] {
 							allowed := (path == sourcePath && field["path"] == "/metadata/annotations") || (path == pvPath && field["path"] == "/spec/persistentVolumeReclaimPolicy" && field["value"] == "Retain") || (path == pvcPath && (field["path"] == "/metadata/ownerReferences" || field["path"] == "/metadata/annotations" || field["path"] == "/metadata/labels"))
 							testkit.Check(t, allowed, "unexpected patch field", field)
 						}
 						patch, e := jsonpatch.DecodePatch(raw)
-						if e != nil {
-							t.Fatal(e)
-						}
+						testkit.Require(t, e == nil, e)
 						original, _ := json.Marshal(obj)
 						updated, e := patch.Apply(original)
-						if e != nil {
-							t.Fatal(e)
-						}
+						testkit.Require(t, e == nil, e)
 						json.Unmarshal(updated, &obj)
 						objects[path] = obj
 					case http.MethodDelete:
@@ -115,21 +109,13 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 							w.WriteHeader(400)
 							return
 						}
-						if pgretire.Owned(objects[pvcPath], p.SourceUID) || pgretire.Object(objects[pvPath]["spec"])["persistentVolumeReclaimPolicy"] != "Retain" {
-							t.Fatal("deletion before storage protection")
-						}
+						testkit.Require(t, !(pgretire.Owned(objects[pvcPath], p.SourceUID) || pgretire.Object(objects[pvPath]["spec"])["persistentVolumeReclaimPolicy"] != "Retain"), "deletion before storage protection")
 						var options map[string]any
 						json.NewDecoder(r.Body).Decode(&options)
 						pre := pgretire.Object(options["preconditions"])
-						if pre["uid"] != pgretire.Meta(obj)["uid"] || pre["resourceVersion"] != pgretire.Meta(obj)["resourceVersion"] {
-							t.Fatal("delete lacks UID/RV preconditions")
-						}
-						if path == sourcePath && options["propagationPolicy"] != "Orphan" {
-							t.Fatal("source delete not orphaned")
-						}
-						if path == podPath && options["gracePeriodSeconds"] != float64(30) {
-							t.Fatal("pod removal is not graceful")
-						}
+						testkit.Require(t, !(pre["uid"] != pgretire.Meta(obj)["uid"] || pre["resourceVersion"] != pgretire.Meta(obj)["resourceVersion"]), "delete lacks UID/RV preconditions")
+						testkit.Require(t, !(path == sourcePath && options["propagationPolicy"] != "Orphan"), "source delete not orphaned")
+						testkit.Require(t, !(path == podPath && options["gracePeriodSeconds"] != float64(30)), "pod removal is not graceful")
 						delete(objects, path)
 						if path == sourcePath {
 							delete(pgretire.Meta(objects[podPath]), "ownerReferences") // Orphan GC keeps the exact Pod.

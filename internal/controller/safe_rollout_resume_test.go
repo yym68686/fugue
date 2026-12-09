@@ -41,8 +41,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 				// A fresh operation has no receipt, but its deterministic release is durable.
 				other := op
 				other.ID += "-crash"
-				r, err := s.createSafeRolloutCandidate(other, candidate, state.StableRelease)
-				mustNoErr(t, err)
+				r := testkit.Must(s.createSafeRolloutCandidate(other, candidate, state.StableRelease))(t)
 				op = other
 				state.Candidate = r
 			}
@@ -54,9 +53,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 				mustNoErr(t, err)
 				state.Candidate = r
 				principal := model.Principal{TenantID: candidate.TenantID, ActorType: model.ActorTypeSystem}
-				if _, err = s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 50); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 50)))
 				if phase == "promotion_pending" {
 					r.Role = model.AppReleaseRoleStable
 					r.Status = model.AppReleaseStatusServing
@@ -65,9 +62,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 					mustNoErr(t, err)
 				}
 				if phase == "promoted" || phase == "canonical" {
-					if _, err = s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 100); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 100)))
 				}
 				if phase == "canonical" {
 					r, _ = st.GetAppRelease(candidate.TenantID, true, r.ID)
@@ -85,8 +80,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			}}
 			observer := &resumeEdgeObserver{}
 			restarted.safeRolloutEdgeBundleObserver = observer
-			resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			mustNoErr(t, err)
+			resumed := testkit.Must(restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 			testkit.Requiref(t, !(resumed == nil || !resumed.Resumed || resumed.Candidate.ID != state.Candidate.ID || resumed.StableRelease.ID != state.StableRelease.ID), "identity lost: %+v", resumed)
 			after, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			afterReleases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true})
@@ -96,9 +90,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			}
 			mustNoErr(t, restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed))
 			for _, w := range observer.weights {
-				if w > 0 && w < 50 {
-					t.Fatal("canary weight reset", observer.weights)
-				}
+				testkit.Require(t, !(w > 0 && w < 50), "canary weight reset", observer.weights)
 			}
 			testkit.Require(t, !((phase == "promoted" || phase == "canonical" || phase == "promotion_pending") && !reflect.DeepEqual(observer.weights, []int{0})), "promoted release reentered canary", observer.weights)
 			final, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
@@ -127,9 +119,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 				candidate.Spec.Image = "registry.example/other:v3"
 			case "owner":
 				other, createErr := st.CreateTenant("Different owner")
-				if createErr != nil {
-					t.Fatal(createErr)
-				}
+				testkit.Require(t, createErr == nil, createErr)
 				r := state.Candidate
 				r.TenantID = other.ID
 				_, err = st.UpdateAppRelease(r)
@@ -147,9 +137,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 			mustNoErr(t, err)
 			before, _ := st.ListAppReleases(model.AppReleaseFilter{PlatformAdmin: true, IncludeRetired: true})
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-			if _, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate); err == nil {
-				t.Fatal("changed recovery accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)), "changed recovery accepted")
 			after, _ := st.ListAppReleases(model.AppReleaseFilter{PlatformAdmin: true, IncludeRetired: true})
 			next, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			testkit.Require(t, !(!reflect.DeepEqual(before, after) || !reflect.DeepEqual(policy, next)), "rejected recovery changed state")
@@ -163,8 +151,7 @@ func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
-	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	mustNoErr(t, err)
+	state := testkit.Must(s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.safeRolloutEdgeBundleObserver = &resumeEdgeObserver{cancel: cancel}
@@ -197,9 +184,7 @@ func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	s := &Service{Store: st}
 	first, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
 	mustNoErr(t, err)
-	if _, err = st.RequeueManagedOperation(op.ID, "controller stopped"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.RequeueManagedOperation(op.ID, "controller stopped")))
 	op, claimed, err = st.TryClaimPendingOperation(op.ID)
 	testkit.Require(t, !(err != nil || !claimed), "reclaim", err)
 	restarted := &Service{Store: st}

@@ -39,10 +39,7 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 	lease := now.Add(5 * time.Minute)
 	const jobID = "storage_job_1_aaaaaaaaaaaa"
 	const token = "12345678-0000-4000-8000-123456789012"
-	job := model.StorageMaintenanceJob{
-		ID: jobID, Kind: "transfer-expiry", CreatedAt: now, UpdatedAt: now, RetryAt: &lease,
-		Status: "running", Attempts: 1,
-	}
+	job := model.StorageMaintenanceJob{ID: jobID, Kind: "transfer-expiry", CreatedAt: now, UpdatedAt: now, RetryAt: &lease, Status: "running", Attempts: 1}
 	raw, err := json.Marshal(map[string]any{"job": job, "claim_token": token})
 	testkit.NoErr(t, err)
 	for _, tc := range []struct {
@@ -66,8 +63,7 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 				WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))
 			mock.ExpectQuery(claimQuery).WithArgs(sqlmock.AnyArg()).
 				WillReturnRows(sqlmock.NewRows([]string{"claim"}).AddRow(raw))
-			mock.ExpectQuery(finishQuery).WithArgs(jobID, now, token, tc.status, tc.message,
-				`{"transfer_ids":[],"idle_days":30,"preview":true,"retired":0}`).
+			mock.ExpectQuery(finishQuery).WithArgs(jobID, now, token, tc.status, tc.message, `{"transfer_ids":[],"idle_days":30,"preview":true,"retired":0}`).
 				WillReturnRows(sqlmock.NewRows([]string{"accepted"}).AddRow(tc.accepted))
 			mock.ExpectQuery(unlockQuery).WithArgs(maintenanceLock).
 				WillReturnRows(sqlmock.NewRows([]string{"released"}).AddRow(true))
@@ -90,9 +86,7 @@ func TestTransferExpiryCanceledCallbackDoesNotComplete(t *testing.T) {
 	now := time.Now().UTC()
 	lease := now.Add(5 * time.Minute)
 	raw, err := json.Marshal(map[string]any{
-		"job": model.StorageMaintenanceJob{
-			ID: "storage_job_1_aaaaaaaaaaaa", Kind: "transfer-expiry", Status: "running", UpdatedAt: now, RetryAt: &lease,
-		},
+		"job":         model.StorageMaintenanceJob{ID: "storage_job_1_aaaaaaaaaaaa", Kind: "transfer-expiry", Status: "running", UpdatedAt: now, RetryAt: &lease},
 		"claim_token": "12345678-0000-4000-8000-123456789012",
 	})
 	testkit.NoErr(t, err)

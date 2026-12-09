@@ -16,15 +16,8 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 
 	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
-	target := model.ResourceSpec{
-		CPUMilliCores:        1000,
-		MemoryMebibytes:      1536,
-		CPULimitMilliCores:   1500,
-		MemoryLimitMebibytes: 2048,
-	}
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
-		"runtime_resources": target,
-	})
+	target := model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048}
+	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": target})
 	mustStatus(t, response, http.StatusAccepted)
 	assertResponseOmitsSecrets(t, response.Body.String(), "lifecycle-secret")
 
@@ -45,8 +38,7 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 		t.Fatalf("resize response leaked backing service password: %+v", payload.BackingService.Spec.Postgres)
 	}
 
-	persisted, err := stateStore.GetBackingService(service.ID)
-	mustNoErr(t, err)
+	persisted := testkit.Must(stateStore.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeResources != nil {
 		t.Fatalf("runtime target must not persist before controller verification: %+v", persisted.Spec.Postgres)
 	}
@@ -62,12 +54,7 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 
 	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
-	target := model.ResourceSpec{
-		CPUMilliCores:        1000,
-		MemoryMebibytes:      1536,
-		CPULimitMilliCores:   1500,
-		MemoryLimitMebibytes: 2048,
-	}
+	target := model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048}
 	request := map[string]any{"runtime_resources": target}
 	first := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request, http.StatusAccepted)
 	var firstPayload struct {
@@ -85,13 +72,10 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 
 	changed := target
 	changed.CPUMilliCores++
-	conflict := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
-		"runtime_resources": changed,
-	})
+	conflict := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": changed})
 	mustStatus(t, conflict, http.StatusConflict)
 
-	operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	mustNoErr(t, err)
+	operations := testkit.Must(stateStore.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	resizeCount := 0
 	for _, operation := range operations {
 		if operation.Type == model.OperationTypeDatabaseResize {
@@ -107,16 +91,10 @@ func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 
 	stateStore, server, tenantKey, app, service := managedPostgresLifecycleFixture(t, 0)
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", tenantKey, map[string]any{
-		"runtime_resources": model.ResourceSpec{
-			CPUMilliCores:        1000,
-			MemoryMebibytes:      1536,
-			CPULimitMilliCores:   1500,
-			MemoryLimitMebibytes: 2048,
-		},
+		"runtime_resources": model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048},
 	})
 	mustStatus(t, response, http.StatusForbidden)
-	operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	mustNoErr(t, err)
+	operations := testkit.Must(stateStore.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	for _, operation := range operations {
 		testkit.Requiref(t, operation.Type != model.OperationTypeDatabaseResize, "tenant credential queued resize operation: %+v", operation)
 	}
@@ -130,24 +108,16 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 		resources map[string]any
 	}{
 		{
-			name: "missing cpu limit",
-			resources: map[string]any{
-				"cpu_millicores": 1000, "memory_mebibytes": 1536, "memory_limit_mebibytes": 2048,
-			},
+			name:      "missing cpu limit",
+			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "memory_limit_mebibytes": 2048},
 		},
 		{
-			name: "cpu limit below request",
-			resources: map[string]any{
-				"cpu_millicores": 1000, "memory_mebibytes": 1536,
-				"cpu_limit_millicores": 999, "memory_limit_mebibytes": 2048,
-			},
+			name:      "cpu limit below request",
+			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 999, "memory_limit_mebibytes": 2048},
 		},
 		{
-			name: "memory limit below request",
-			resources: map[string]any{
-				"cpu_millicores": 1000, "memory_mebibytes": 1536,
-				"cpu_limit_millicores": 1500, "memory_limit_mebibytes": 1535,
-			},
+			name:      "memory limit below request",
+			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 1500, "memory_limit_mebibytes": 1535},
 		},
 	}
 	for _, test := range tests {
@@ -156,15 +126,10 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 
 			stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 			apiKey := resourceAdministratorTestKey(t, stateStore)
-			response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
-				"runtime_resources": test.resources,
-			})
+			response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": test.resources})
 			mustStatus(t, response, http.StatusBadRequest)
-			if !strings.Contains(response.Body.String(), "invalid input") {
-				t.Fatalf("expected stable invalid-input error, got %s", response.Body.String())
-			}
-			operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-			mustNoErr(t, err)
+			testkit.Requiref(t, strings.Contains(response.Body.String(), "invalid input"), "expected stable invalid-input error, got %s", response.Body.String())
+			operations := testkit.Must(stateStore.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 			for _, operation := range operations {
 				testkit.Requiref(t, operation.Type != model.OperationTypeDatabaseResize, "invalid request queued resize operation: %+v", operation)
 			}
@@ -213,10 +178,7 @@ func TestResizeBackingServiceAcceptsExplicitUnlimitedCPU(t *testing.T) {
 	stateStore, server, _, _, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
-		"runtime_resources": map[string]int64{
-			"cpu_millicores": 750, "memory_mebibytes": 1536,
-			"cpu_limit_millicores": 0, "memory_limit_mebibytes": 2048,
-		},
+		"runtime_resources": map[string]int64{"cpu_millicores": 750, "memory_mebibytes": 1536, "cpu_limit_millicores": 0, "memory_limit_mebibytes": 2048},
 	})
 	mustStatus(t, response, http.StatusAccepted)
 	var payload struct {

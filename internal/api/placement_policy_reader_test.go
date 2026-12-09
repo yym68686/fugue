@@ -78,9 +78,7 @@ func TestPlacementPolicyReaderMatchesEveryHostnameAndRejection(t *testing.T) {
 				wantRoutes, wantProjection, wantErr := placementRecordRoutes(projection, record)
 				for range 2 {
 					gotRoutes, gotProjection, err := read(record)
-					if !reflect.DeepEqual(gotRoutes, wantRoutes) || !reflect.DeepEqual(gotProjection, wantProjection) || fmt.Sprint(err) != fmt.Sprint(wantErr) {
-						t.Fatal("phase reader changed result or error order", record.Hostname, err, wantErr)
-					}
+					testkit.Require(t, !(!reflect.DeepEqual(gotRoutes, wantRoutes) || !reflect.DeepEqual(gotProjection, wantProjection) || fmt.Sprint(err) != fmt.Sprint(wantErr)), "phase reader changed result or error order", record.Hostname, err, wantErr)
 				}
 			}
 			after, _ := json.Marshal(projection)
@@ -117,20 +115,14 @@ func TestPlacementPolicyReaderRebuiltAtPolicyAndTimeBoundaries(t *testing.T) {
 	projection := placementPolicyReaderFixture(2, 4)
 	record := projection.Intent.DNS[0]
 	read := newPlacementRecordRouteReader(projection)
-	if _, _, err := read(record); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(read(record)))
 	projection.Policy.DNSAnswerRules[0].TTLSeconds = -1
-	if _, _, err := newPlacementRecordRouteReader(projection)(record); err == nil {
-		t.Fatal("policy change reused old validation")
-	}
+	testkit.WantErr(t, testkit.Err2(newPlacementRecordRouteReader(projection)(record)), "policy change reused old validation")
 	projection.Policy.DNSAnswerRules[0].TTLSeconds = 60
 	// A new phase with a later capture time cannot renew old origin evidence.
 	later := projection.CapturedAt.Add(48 * time.Hour)
 	projection.RuntimeSnapshot.CapturedAt = &later
-	if _, _, err := newPlacementRecordRouteReader(projection)(record); err == nil {
-		t.Fatal("stale origin accepted at new phase time")
-	}
+	testkit.WantErr(t, testkit.Err2(newPlacementRecordRouteReader(projection)(record)), "stale origin accepted at new phase time")
 }
 
 func BenchmarkPlacementPolicyPhase(b *testing.B) {
@@ -147,9 +139,7 @@ func BenchmarkPlacementPolicyPhase(b *testing.B) {
 						read = newPlacementRecordRouteReader(projection)
 					}
 					for _, record := range projection.Intent.DNS {
-						if _, _, err := read(record); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err2(read(record)))
 					}
 				}
 			})

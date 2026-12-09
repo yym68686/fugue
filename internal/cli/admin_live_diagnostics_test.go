@@ -24,11 +24,10 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start",
 		"--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), `"control_path": "api"`), "unexpected output: %s", stdout.String())
 }
 

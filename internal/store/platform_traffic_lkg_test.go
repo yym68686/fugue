@@ -37,8 +37,7 @@ func trafficLKGState(t *testing.T, s *Store, scope string) []*model.PlatformLKGS
 	t.Helper()
 	out := []*model.PlatformLKGSnapshot{}
 	for _, kind := range trafficLKGKinds() {
-		lkg, err := s.GetPlatformLKG(kind, scope)
-		mustNoErr(t, err)
+		lkg := testkit.Must(s.GetPlatformLKG(kind, scope))(t)
 		out = append(out, lkg)
 	}
 	return out
@@ -52,9 +51,7 @@ func reportTrafficLKGFixture(t *testing.T, s *Store, f promotionFixture) {
 		set.ID = model.NewID("expected")
 		set.Revision += 10
 		set.ArtifactReleaseID = f.release.ID
-		if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 		for _, consumer := range f.consumers {
 			if consumer.ArtifactKind != set.ArtifactKind {
 				continue
@@ -73,9 +70,7 @@ func reportTrafficLKGFixture(t *testing.T, s *Store, f promotionFixture) {
 			}
 			heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
 			mustNoErr(t, err)
-			if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
 }
@@ -102,16 +97,13 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 			// Keep a real independent route LKG. A gray member's recovery snapshot
 			// must neither erase its history nor authorize other groups to serve it.
 			if scenario == "complete" {
-				child, err := s.GetPlatformArtifact(f.parent.Content["artifact_ids"].([]any)[0].(string))
-				mustNoErr(t, err)
+				child := testkit.Must(s.GetPlatformArtifact(f.parent.Content["artifact_ids"].([]any)[0].(string)))(t)
 				seedVerifiedPlatformLKG(t, s, child)
 			}
 			if address != "" && (scenario == "complete" || scenario == "full complete") {
 				// The actual traffic-member promotion must not parse or read the
 				// retired relation, even when all inputs were written by v4.
-				if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 			}
 			before := trafficLKGState(t, s, scope)
 			request := completePlatformVerificationRequest(f.release.FencingToken, true)
@@ -137,9 +129,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				changed.ID += "-new"
 				changed.Revision += 10
 				changed.TopologyRevision += "-new"
-				if _, err := s.CreatePlatformExpectedConsumerSet(changed); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(changed)))
 			}
 
 			queries := map[string]string{
@@ -153,9 +143,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				"tampered policy": `UPDATE fugue_platform_artifacts SET content_json=content_json||'{"tampered":true}'::jsonb WHERE scope_key=$1 AND artifact_kind='policy_snapshot'`,
 			}
 			if query := queries[scenario]; query != "" {
-				if _, err := s.db.Exec(query, scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(query, scope)))
 			}
 
 			verify := func() error {
@@ -180,9 +168,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 					testkit.Require(t, !time.Now().After(deadline), "verification failed to wait for evidence transaction")
 					time.Sleep(10 * time.Millisecond)
 				}
-				if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE scope_key=$1`, scope); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE scope_key=$1`, scope)))
 				mustNoErr(t, tx.Commit())
 				select {
 				case err = <-done:

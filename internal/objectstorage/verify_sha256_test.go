@@ -74,25 +74,15 @@ func TestBackupRangeVerificationRetriesOnlyInterruptedSegment(t *testing.T) {
 			defer mu.Unlock()
 			switch mode {
 			case "retry":
-				if err != nil || counts[0] != 1 || counts[5] != 2 || counts[10] != 1 {
-					t.Fatalf("retry must preserve completed segments and exact digest: %v, requests=%v", err, counts)
-				}
+				testkit.Requiref(t, !(err != nil || counts[0] != 1 || counts[5] != 2 || counts[10] != 1), "retry must preserve completed segments and exact digest: %v, requests=%v", err, counts)
 			case "persistent-truncation":
-				if err == nil || counts[5] != 3 || counts[10] != 0 || !strings.Contains(err.Error(), "read 2 bytes") {
-					t.Fatalf("expected bounded retries and failure evidence, got %v, requests=%v", err, counts)
-				}
+				testkit.Requiref(t, !(err == nil || counts[5] != 3 || counts[10] != 0 || !strings.Contains(err.Error(), "read 2 bytes")), "expected bounded retries and failure evidence, got %v, requests=%v", err, counts)
 			case "corruption":
-				if err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
-					t.Fatalf("corrupt object must fail final checksum: %v", err)
-				}
+				testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "sha256 mismatch")), "corrupt object must fail final checksum: %v", err)
 			case "cancel":
-				if !errors.Is(err, context.Canceled) || counts[5] != 1 || counts[10] != 0 {
-					t.Fatalf("cancellation must stop retries: %v, requests=%v", err, counts)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, context.Canceled) || counts[5] != 1 || counts[10] != 0), "cancellation must stop retries: %v, requests=%v", err, counts)
 			default:
-				if !errors.Is(err, errBackupRangeMetadata) || counts[5] != 1 || counts[10] != 0 {
-					t.Fatalf("invalid metadata must stop verification: %v, requests=%v", err, counts)
-				}
+				testkit.Requiref(t, !(!errors.Is(err, errBackupRangeMetadata) || counts[5] != 1 || counts[10] != 0), "invalid metadata must stop verification: %v, requests=%v", err, counts)
 			}
 		})
 	}
@@ -111,8 +101,7 @@ func TestBackupVerificationPreservesSmallAndUnknownSizeReads(t *testing.T) {
 				_, _ = w.Write([]byte(payload))
 			}))
 			defer server.Close()
-			err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", expected, fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
-			testkit.NoErr(t, err)
+			testkit.NoErr(t, newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", expected, fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))))
 		})
 	}
 }
@@ -146,23 +135,19 @@ func TestBackupVerificationTruncatedSmallObjectFallsBackToBoundRanges(t *testing
 		_, _ = w.Write([]byte(payload))
 	}))
 	defer server.Close()
-	err := newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256([]byte(payload))))
-	testkit.NoErr(t, err)
+	testkit.NoErr(t, newVerificationBackend(t, server.URL).VerifySHA256(context.Background(), "backup", int64(len(payload)), fmt.Sprintf("%x", sha256.Sum256([]byte(payload)))))
 }
 
 func newVerificationBackend(t *testing.T, endpoint string) *S3Backend {
 	t.Helper()
 	backend, err := NewS3Backend(model.DataBackend{
-		Name:     "fake-s3",
-		Provider: model.DataBackendProviderS3,
-		Bucket:   "bucket",
-		Endpoint: endpoint,
-		Region:   "us-east-1",
-		Prefix:   "",
-		Credentials: model.DataBackendCredentials{
-			AccessKeyID:     "access",
-			SecretAccessKey: "secret",
-		},
+		Name:         "fake-s3",
+		Provider:     model.DataBackendProviderS3,
+		Bucket:       "bucket",
+		Endpoint:     endpoint,
+		Region:       "us-east-1",
+		Prefix:       "",
+		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
 	testkit.NoErrf(t, err, "create backend: %v", err)

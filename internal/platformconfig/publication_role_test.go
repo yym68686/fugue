@@ -17,8 +17,7 @@ func cellRouteCompileFixture(t *testing.T) CompileRequest {
 	r.Intent.DNSConsumers, r.RuntimeSnapshot.DNSConsumers = nil, nil
 	r.Policy.TLSReadiness = &ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 4096, MaxConcurrency: 8}
 	r.Policy.RouteConstraints = []RoutePolicyConstraint{{ID: "dns-constraint", Hostname: "app.example.test", EdgeGroupID: "cell-other", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 2}}
-	topology, err := TrafficConsumerTopologyFromIntent(r.Intent)
-	mustNoErr(t, err)
+	topology := testkit.Must(TrafficConsumerTopologyFromIntent(r.Intent))(t)
 	r.Policy.ConsumerTopologyDigest, _ = Digest(topology)
 	return r
 }
@@ -86,14 +85,10 @@ func TestCellRoutePublicationRejectsImplicitRolesAndDNSOwnership(t *testing.T) {
 				child := compiled.RouteArtifact
 				child.ScopeKey = child.Scope.Key
 				delete(child.Content["policy"].(map[string]any), "publication_role")
-				if ValidateTrafficConsumerTopologyProjection(parent, child) == nil {
-					t.Fatal("child role lost")
-				}
+				testkit.Require(t, ValidateTrafficConsumerTopologyProjection(parent, child) != nil, "child role lost")
 				return
 			}
-			if _, err := ValidateReleaseComposition(parent); err == nil {
-				t.Fatal("invalid composition accepted")
-			}
+			testkit.WantErr(t, testkit.Err(ValidateReleaseComposition(parent)), "invalid composition accepted")
 		})
 	}
 }

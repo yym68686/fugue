@@ -18,8 +18,7 @@ import (
 )
 
 func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
-	listener, err := net.Listen("tcp", "0.0.0.0:0")
-	mustNoErr(t, err)
+	listener := testkit.Must(net.Listen("tcp", "0.0.0.0:0"))(t)
 	defer listener.Close()
 	ip := originDispatchTestIPv4(t)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

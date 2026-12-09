@@ -26,9 +26,7 @@ func TestHeartbeatRetentionPostgresResumesWithSignedBoundary(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	exec(`CREATE SCHEMA IF NOT EXISTS fugue_observation_maintenance;
 CREATE TABLE IF NOT EXISTS fugue_meta(key text PRIMARY KEY,value text NOT NULL,updated_at timestamptz);
@@ -50,12 +48,11 @@ CREATE UNIQUE INDEX ON fugue_audit_events(chain_id,chain_sequence) WHERE chain_i
 		}
 		exec(`INSERT INTO fugue_security_audit_chain_state(chain_id,last_sequence,last_hash,updated_at) VALUES($1,3,'fixture',$2)`, chain, now)
 		for i := 1; i <= 3; i++ {
-			event, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
+			event := testkit.Must(platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
 				ID: fmt.Sprintf("%s-%d", target, i), ActorType: "platform_component", ActorID: "synthetic",
 				Action: action, TargetType: kind, TargetID: target,
 				ChainID: chain, ChainSequence: int64(i), PreviousHash: prior, CreatedAt: now.Add(-10 * 24 * time.Hour),
-			}, keys)
-			testkit.NoErr(t, err)
+			}, keys))(t)
 			prior = event.EventHash
 			provenance, _ := json.Marshal(event.Provenance)
 			exec(`INSERT INTO fugue_audit_events(id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at)
@@ -83,8 +80,7 @@ fugue_observation_maintenance.finish_heartbeat_retention_v1(text,text[],integer,
 	exec(`GRANT SELECT,DELETE ON public.fugue_audit_events TO ` + legacyRole + `;
 GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	open := func() (*Worker, func()) {
-		db, err := sql.Open("pgx", dsn+"&role="+role)
-		testkit.NoErr(t, err)
+		db := testkit.Must(sql.Open("pgx", dsn+"&role="+role))(t)
 		return &Worker{db: db}, func() { _ = db.Close() }
 	}
 	check := func(worker *Worker, state string, count int64) {
@@ -99,9 +95,7 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 		`UPDATE fugue_meta SET value='worker'`, `SELECT * FROM fugue_security_audit_chain_state`,
 		`SELECT fugue_observation_maintenance.next_heartbeat_retention_chain_v1()`,
 	} {
-		if _, err := worker.db.ExecContext(ctx, query); err == nil {
-			t.Fatalf("restricted role could run %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(worker.db.ExecContext(ctx, query)), "restricted role could run %s", query)
 	}
 	check(worker, "standby", 0)
 	var triggerEnabled string
@@ -115,9 +109,7 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	lock, err := admin.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer lock.Rollback()
-	if _, err = lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, HeartbeatRetentionLock); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(lock.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, HeartbeatRetentionLock)))
 	check(worker, "busy", 0)
 	var lockError *pgconn.PgError
 	if _, err = admin.ExecContext(ctx, string(activation)); !errors.As(err, &lockError) || lockError.Code != "55P03" {
@@ -134,12 +126,8 @@ GRANT SELECT,INSERT ON public.fugue_meta TO ` + legacyRole)
 	testkit.NoErr(t, err)
 	defer legacyTx.Rollback()
 	const staleAnchor = "observation-retention/heartbeat-boundary/platform-consumer-heartbeat:consumer-a"
-	if _, err = legacyTx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES($1,'stale',clock_timestamp())`, staleAnchor); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = legacyTx.ExecContext(ctx, `DELETE FROM fugue_audit_events WHERE id='consumer-a-1'`); err == nil {
-		t.Fatal("legacy rollback deleted a worker-owned heartbeat event")
-	}
+	testkit.NoErr(t, testkit.Err(legacyTx.ExecContext(ctx, `INSERT INTO fugue_meta VALUES($1,'stale',clock_timestamp())`, staleAnchor)))
+	testkit.WantErr(t, testkit.Err(legacyTx.ExecContext(ctx, `DELETE FROM fugue_audit_events WHERE id='consumer-a-1'`)), "legacy rollback deleted a worker-owned heartbeat event")
 	testkit.Require(t, legacyTx.Commit() != nil, "legacy rollback committed a stale anchor")
 	check(worker, "ready", 2)
 	closeWorker()

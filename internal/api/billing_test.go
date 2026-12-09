@@ -23,24 +23,14 @@ func deployBillingUsageTestApp(
 ) model.App {
 	t.Helper()
 
-	app, err := s.CreateApp(tenantID, projectID, name, "", spec)
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenantID, projectID, name, "", spec))(t)
 
 	deploySpec := app.Spec
-	op, err := s.CreateOperation(model.Operation{
-		TenantID:    tenantID,
-		Type:        model.OperationTypeDeploy,
-		AppID:       app.ID,
-		DesiredSpec: &deploySpec,
-	})
-	mustNoErr(t, err)
+	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 
-	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done"); err != nil {
-		t.Fatalf("complete deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
 
-	deployed, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	deployed := testkit.Must(s.GetApp(app.ID))(t)
 
 	return deployed
 }
@@ -52,8 +42,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 
 	tenant := mustCreateTenant(t, s, "Billing Usage Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	managedOwnedRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
+	managedOwnedRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
 
 	sharedApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "shared-app", model.AppSpec{
@@ -61,22 +50,12 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: tenantSharedRuntimeID,
-		Postgres: &model.AppPostgresSpec{
-			Database:  "shared",
-			User:      "shared",
-			Password:  "secret",
-			RuntimeID: managedOwnedRuntime.ID,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "shared", User: "shared", Password: "secret", RuntimeID: managedOwnedRuntime.ID},
 	})
 	testkit.Requiref(t, len(sharedApp.BackingServices) == 1, "expected one backing service for shared app, got %#v", sharedApp.BackingServices)
 	sharedService := sharedApp.BackingServices[0]
 
-	byoApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "byo-app", model.AppSpec{
-		Image:     "ghcr.io/example/byo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: managedOwnedRuntime.ID,
-	})
+	byoApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "byo-app", model.AppSpec{Image: "ghcr.io/example/byo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: managedOwnedRuntime.ID})
 
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 
@@ -88,14 +67,8 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name": "node-a",
-						},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-							},
-						},
+						"metadata": map[string]any{"name": "node-a"},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})
@@ -112,12 +85,8 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 								runtime.FugueLabelAppID:     sharedApp.ID,
 							},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-a",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-a"},
+						"status": map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
@@ -130,12 +99,8 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 								runtime.FugueLabelBackingServiceID: sharedService.ID,
 							},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-a",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-a"},
+						"status": map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
@@ -147,65 +112,32 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 								runtime.FugueLabelAppID:     byoApp.ID,
 							},
 						},
-						"spec": map[string]any{
-							"nodeName": "node-a",
-						},
-						"status": map[string]any{
-							"phase": "Running",
-						},
+						"spec":   map[string]any{"nodeName": "node-a"},
+						"status": map[string]any{"phase": "Running"},
 					},
 				},
 			})
 		case "/api/v1/nodes/node-a/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"node": map[string]any{
-					"nodeName": "node-a",
-				},
+				"node": map[string]any{"nodeName": "node-a"},
 				"pods": []map[string]any{
 					{
-						"podRef": map[string]any{
-							"name":      "shared-app-pod",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 100_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 128 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 1 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "shared-app-pod", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 100_000_000},
+						"memory":            map[string]any{"workingSetBytes": 128 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 1 * 1024 * 1024 * 1024},
 					},
 					{
-						"podRef": map[string]any{
-							"name":      "shared-postgres-pod",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 200_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 256 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 2 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "shared-postgres-pod", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 200_000_000},
+						"memory":            map[string]any{"workingSetBytes": 256 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 2 * 1024 * 1024 * 1024},
 					},
 					{
-						"podRef": map[string]any{
-							"name":      "byo-app-pod",
-							"namespace": namespace,
-						},
-						"cpu": map[string]any{
-							"usageNanoCores": 300_000_000,
-						},
-						"memory": map[string]any{
-							"workingSetBytes": 512 * 1024 * 1024,
-						},
-						"ephemeral-storage": map[string]any{
-							"usedBytes": 3 * 1024 * 1024 * 1024,
-						},
+						"podRef":            map[string]any{"name": "byo-app-pod", "namespace": namespace},
+						"cpu":               map[string]any{"usageNanoCores": 300_000_000},
+						"memory":            map[string]any{"workingSetBytes": 512 * 1024 * 1024},
+						"ephemeral-storage": map[string]any{"usedBytes": 3 * 1024 * 1024 * 1024},
 					},
 				},
 			})
@@ -217,11 +149,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
-		return &clusterNodeClient{
-			client:      kubeServer.Client(),
-			baseURL:     kubeServer.URL,
-			bearerToken: "test-token",
-		}, nil
+		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)

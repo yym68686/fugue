@@ -36,9 +36,7 @@ func TestNodeBuildPolicyCommandRejectsIgnoredOrUnappliedIntent(t *testing.T) {
 			defer server.Close()
 			var stdout, stderr bytes.Buffer
 			err := runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap-fixture", "admin", "cluster", "node-policy", "set", "storage-node", "--builds", "off", "--json"}, &stdout, &stderr)
-			if (err == nil) != (scenario == "already-converged") {
-				t.Fatalf("false success or rejected no-op: scenario=%s err=%v output=%s", scenario, err, stdout.String())
-			}
+			testkit.Requiref(t, (err == nil) == (scenario == "already-converged"), "false success or rejected no-op: scenario=%s err=%v output=%s", scenario, err, stdout.String())
 		})
 	}
 }

@@ -20,11 +20,7 @@ func TestTrustedVantageSSHRequiresPinnedDirectHost(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	trusted, err := trustedVantageSSH("remote-probe")
 	testkit.Requiref(t, !(err != nil || trusted.Hostname != "192.0.2.30" || !strings.Contains(trusted.KnownHosts, "ssh-ed25519")), "pinned host rejected: %+v %v", trusted, err)
-	if _, err := trustedVantageSSH("-oProxyCommand=bad"); err == nil {
-		t.Fatal("SSH option injection accepted")
-	}
+	testkit.WantErr(t, testkit.Err(trustedVantageSSH("-oProxyCommand=bad")), "SSH option injection accepted")
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "ssh-keygen"), []byte("#!/bin/sh\nexit 1\n"), 0700))
-	if _, err := trustedVantageSSH("remote-probe"); err == nil {
-		t.Fatal("untrusted host accepted")
-	}
+	testkit.WantErr(t, testkit.Err(trustedVantageSSH("remote-probe")), "untrusted host accepted")
 }

@@ -144,9 +144,7 @@ func TestQualityCapacityPublicationReconstructsExactFacts(t *testing.T) {
 }
 
 func TestPhysicalQualityBatchSnapshotReusesFreshNodeCapacity(t *testing.T) {
-	snap := &physicalQualityBatchSnapshot{
-		capacities: make(map[batchNodeCapacityKey]batchNodeCapacityEntry),
-	}
+	snap := &physicalQualityBatchSnapshot{capacities: make(map[batchNodeCapacityKey]batchNodeCapacityEntry)}
 	var calls atomic.Int32
 	fetch := func(_ context.Context, edgeID, address string) (*model.EdgeNetworkNodeCapacity, error) {
 		calls.Add(1)

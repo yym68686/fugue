@@ -16,11 +16,7 @@ func TestBuilderAdmissionCheckpointNamespaceCannotBeBypassed(t *testing.T) {
 		t.Fatal("out-of-scope checkpoint callback ran")
 		return nil, nil
 	}
-	for _, key := range []string{
-		"builder-memory/v1/tenant/app",
-		"builder-permanent-failures/v1/tenant/app",
-		"builder-oom-history/v1/tenant/app/fingerprint",
-	} {
+	for _, key := range []string{"builder-memory/v1/tenant/app", "builder-permanent-failures/v1/tenant/app", "builder-oom-history/v1/tenant/app/fingerprint"} {
 		if ok, err := s.UpdateObservationCheckpoint(ctx, key, write); ok || !errors.Is(err, errBuilderAdmissionCheckpointScope) {
 			t.Fatalf("generic writer accepted %q: %t %v", key, ok, err)
 		}
@@ -39,18 +35,12 @@ func TestPostgresBuilderAdmissionCheckpointPortPreservesLegacyKeys(t *testing.T)
 	port := s.BuilderAdmissionCheckpoints()
 	entries := []struct {
 		key string
-	}{
-		{contract.Memory("tenant", "app")},
-		{contract.Failure("tenant", "app")},
-		{contract.OOM("tenant", "app", "fingerprint")},
-	}
+	}{{contract.Memory("tenant", "app")}, {contract.Failure("tenant", "app")}, {contract.OOM("tenant", "app", "fingerprint")}}
 	legacy := []byte(`{"version":1,"retained":"legacy"}`)
 	for _, entry := range entries {
 		t.Run(entry.key, func(t *testing.T) {
 			storedKey := observationCheckpointKey(entry.key)
-			if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,$2)`, storedKey, string(legacy)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,$2)`, storedKey, string(legacy))))
 			got, err := port.Read(ctx, entry.key)
 			testkit.Requiref(t, !(err != nil || string(got) != string(legacy)), "read existing checkpoint: %q, err=%v", got, err)
 			ok, err := port.Update(ctx, entry.key, func(raw []byte) ([]byte, error) {

@@ -111,8 +111,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			}))
 			defer fake.Close()
 			db := newStoreTestDatabase(t, "")
-			backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "cleanup-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: fake.URL, Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
-			mustNoErr(t, err)
+			backend := testkit.Must(db.CreateBackupBackend(model.BackupBackend{Name: "cleanup-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: fake.URL, Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}}))(t)
 			finished := time.Now().Add(-48 * time.Hour).UTC()
 			if mode == "recent" {
 				finished = time.Now().UTC()
@@ -139,8 +138,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			}
 			s := NewServer(db, auth.New(db, "bootstrap-test"), nil, ServerConfig{})
 			request := orphanManifestCleanupRequest{RunID: run.ID, ObjectKey: physicalKey}
-			preview, err := s.inspectOrphanManifest(context.Background(), request)
-			mustNoErr(t, err)
+			preview := testkit.Must(s.inspectOrphanManifest(context.Background(), request))(t)
 			wantDelete := mode == "safe" || mode == "changed-etag" || mode == "changed-before-delete"
 			testkit.Requiref(t, !(preview.CanDelete != wantDelete || deleted != 0), "preview=%+v deletions=%d", preview, deleted)
 			request.Execute, request.ExpectedETag = true, preview.ETag

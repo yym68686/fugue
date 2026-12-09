@@ -38,8 +38,7 @@ func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {
 
 func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -50,18 +49,8 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 		serviceID = "service_resize"
 	)
 	now := time.Date(2026, time.July, 28, 10, 11, 12, 0, time.UTC)
-	bootstrap := model.ResourceSpec{
-		CPUMilliCores:        100,
-		MemoryMebibytes:      512,
-		CPULimitMilliCores:   200,
-		MemoryLimitMebibytes: 768,
-	}
-	target := model.ResourceSpec{
-		CPUMilliCores:        400,
-		MemoryMebibytes:      512,
-		CPULimitMilliCores:   500,
-		MemoryLimitMebibytes: 768,
-	}
+	bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
+	target := model.ResourceSpec{CPUMilliCores: 400, MemoryMebibytes: 512, CPULimitMilliCores: 500, MemoryLimitMebibytes: 768}
 	serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 
 	mock.ExpectBegin()
@@ -106,7 +95,7 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 	mock.ExpectCommit()
 
 	maliciousReplicas := 99
-	created, result, err := s.CreateOperationWithResult(model.Operation{
+	created, result := testkit.Must2(s.CreateOperationWithResult(model.Operation{
 		TenantID:        tenantID,
 		Type:            model.OperationTypeDatabaseResize,
 		AppID:           appID,
@@ -121,13 +110,9 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 			Replicas:  99,
 			RuntimeID: "runtime_attacker",
 			Env:       map[string]string{"MUTATED": "true"},
-			Postgres: &model.AppPostgresSpec{
-				Resources:        &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999},
-				RuntimeResources: model.CloneResourceSpec(&target),
-			},
+			Postgres:  &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: model.CloneResourceSpec(&target)},
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged ||
 		created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil ||
 		created.DesiredSpec.Postgres.RuntimeResources == nil || *created.DesiredSpec.Postgres.RuntimeResources != target ||
@@ -137,8 +122,7 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 
 func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 	t.Parallel()
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -150,19 +134,9 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 		opID      = "op_resize"
 	)
 	now := time.Date(2026, time.July, 28, 11, 12, 13, 0, time.UTC)
-	bootstrap := model.ResourceSpec{
-		CPUMilliCores:        100,
-		MemoryMebibytes:      512,
-		CPULimitMilliCores:   200,
-		MemoryLimitMebibytes: 768,
-	}
-	target := model.ResourceSpec{
-		CPUMilliCores:        400,
-		MemoryMebibytes:      512,
-		CPULimitMilliCores:   500,
-		MemoryLimitMebibytes: 768,
-	}
-	desiredSpec, err := json.Marshal(model.AppSpec{
+	bootstrap := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}
+	target := model.ResourceSpec{CPUMilliCores: 400, MemoryMebibytes: 512, CPULimitMilliCores: 500, MemoryLimitMebibytes: 768}
+	desiredSpec := testkit.Must(json.Marshal(model.AppSpec{
 		Image:     "ghcr.io/example/original:1",
 		Replicas:  0,
 		RuntimeID: "runtime_us",
@@ -177,8 +151,7 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 			Resources:        model.CloneResourceSpec(&bootstrap),
 			RuntimeResources: model.CloneResourceSpec(&target),
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 
 	mock.ExpectBegin()
@@ -231,14 +204,13 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 			RuntimeResources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999, CPULimitMilliCores: 9999, MemoryLimitMebibytes: 9999},
 		},
 	}
-	completed, err := s.CompleteManagedOperationWithResult(
+	completed := testkit.Must(s.CompleteManagedOperationWithResult(
 		opID,
 		"",
 		"database runtime resources persisted",
 		&malicious,
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*completed.DesiredSpec.Postgres.RuntimeResources != target), "resize completion replaced the stored target: %+v", completed)

@@ -10,21 +10,18 @@ import (
 func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T) {
 	target := TargetConfig{Key: Key{Component: "edge-worker-fixture", Group: "fixture"}, Namespace: "fixture-system",
 		MonitorComponent: "edge-worker-fixture", DependencyService: "fixture-control"}
-	current := CurrentAuthority{GroupID: "edge-group-fixture", CurrentRecordDigest: otherDigest,
-		CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: testDigest}
+	current := CurrentAuthority{GroupID: "edge-group-fixture", CurrentRecordDigest: otherDigest, CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: testDigest}
 	release := declarativerelease.PlanRelease{
 		ComponentID: target.Key.Component, Concurrency: "fugue-production-" + target.Key.Component,
-		Workload: declarativerelease.Workload{Namespace: target.Namespace, Name: "fixture-front"},
-		Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/worker"},
-		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{
-			GroupID: current.GroupID, FrontName: "fixture-front"}},
-		Delivery: &declarativerelease.Delivery{Writer: "guardian", Group: target.Key.Group, DependencyService: target.DependencyService},
+		Workload:   declarativerelease.Workload{Namespace: target.Namespace, Name: "fixture-front"},
+		Artifact:   declarativerelease.Artifact{Repository: "ghcr.io/example/worker"},
+		Transition: &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: current.GroupID, FrontName: "fixture-front"}},
+		Delivery:   &declarativerelease.Delivery{Writer: "guardian", Group: target.Key.Group, DependencyService: target.DependencyService},
 	}
 	plan := declarativerelease.Plan{Releases: []declarativerelease.PlanRelease{release}, PlanDigest: testDigest}
 	artifact := declarativerelease.ArtifactReceipt{Component: release.ComponentID, OCIRevision: testSHA, TopDigest: testDigest,
 		ImmutableRef: release.Artifact.Repository + "@" + testDigest, ReceiptDigest: otherDigest}
-	prepared := declarativerelease.ExecutionPlan{Component: release.ComponentID, Forward: declarativerelease.TargetIdentity{
-		OCIRevision: testSHA, ImageRef: artifact.ImmutableRef}}
+	prepared := declarativerelease.ExecutionPlan{Component: release.ComponentID, Forward: declarativerelease.TargetIdentity{OCIRevision: testSHA, ImageRef: artifact.ImmutableRef}}
 	monitor := declarativerelease.MonitorRecord{Component: release.ComponentID, RecordDigest: testDigest}
 	proof, err := bindFrontRepairWorkerRelease(target, current, plan, artifact, prepared, monitor)
 	testkit.Requiref(t, !(err != nil || proof.Release.ComponentID != release.ComponentID || proof.PlanDigest != plan.PlanDigest ||
@@ -54,9 +51,7 @@ func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T
 			tc.change(&c, &r, &a, &m)
 			p := plan
 			p.Releases = []declarativerelease.PlanRelease{r}
-			if _, err := bindFrontRepairWorkerRelease(target, c, p, a, prepared, m); err == nil {
-				t.Fatal("unbound production Worker plan authorized a repair")
-			}
+			testkit.WantErr(t, testkit.Err(bindFrontRepairWorkerRelease(target, c, p, a, prepared, m)), "unbound production Worker plan authorized a repair")
 		})
 	}
 }

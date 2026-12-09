@@ -21,8 +21,7 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 	}
 	wg.Wait()
 	s.observeOperation("dns-snapshot-replacement-retry")()
-	value, err := s.OperationSnapshot(context.Background())
-	mustNoErr(t, err)
+	value := testkit.Must(s.OperationSnapshot(context.Background()))(t)
 	raw, _ := json.Marshal(value)
 	var result struct {
 		Stages []struct {
@@ -44,7 +43,5 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.OperationSnapshot(ctx); err == nil {
-		t.Fatal("canceled snapshot accepted")
-	}
+	testkit.WantErr(t, testkit.Err(s.OperationSnapshot(ctx)), "canceled snapshot accepted")
 }

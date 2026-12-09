@@ -56,9 +56,7 @@ func TestSelectionLinksChartsWithoutRequests(t *testing.T) {
 	m.accept("overview", clusterFixture(m.now))
 	m.width, m.height = 200, 50
 	first := m.chartSeries()[2]
-	if m.chartScope() != "Selected · worker-01" {
-		t.Fatal(m.chartScope())
-	}
+	testkit.Require(t, m.chartScope() == "Selected · worker-01", m.chartScope())
 	m.move(1)
 	testkit.Require(t, !(m.chartScope() != "Selected · worker-02" || *m.chartSeries()[2].Points[0].Value == *first.Points[0].Value), "selection did not switch the series")
 	if cmd := press(m, "o"); cmd != nil {
@@ -68,9 +66,7 @@ func TestSelectionLinksChartsWithoutRequests(t *testing.T) {
 	press(m, "o")
 	r := m.layout().table
 	m.click(tea.MouseClickMsg{X: r.Min.X + 3, Y: r.Min.Y + 4, Button: tea.MouseLeft})
-	if m.chartScope() != "Selected · worker-03" {
-		t.Fatalf("mouse selected %s", m.chartScope())
-	}
+	testkit.Requiref(t, m.chartScope() == "Selected · worker-03", "mouse selected %s", m.chartScope())
 	testkit.Require(t, len(m.fetches) == 0, "selection created background requests")
 }
 

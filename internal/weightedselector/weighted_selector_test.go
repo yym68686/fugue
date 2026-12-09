@@ -6,11 +6,7 @@ import "fugue/internal/testkit"
 func TestSelectIsDeterministicAndSkipsInactiveCandidates(t *testing.T) {
 	t.Parallel()
 
-	candidates := []Candidate{
-		{ID: "inactive", Weight: 90},
-		{ID: " stable ", Weight: 90, Active: true},
-		{ID: "candidate", Weight: 10, Active: true},
-	}
+	candidates := []Candidate{{ID: "inactive", Weight: 90}, {ID: " stable ", Weight: 90, Active: true}, {ID: "candidate", Weight: 10, Active: true}}
 	first, ok := Select(candidates, "request-123")
 	testkit.Require(t, ok, "expected weighted selection")
 	second, ok := Select(candidates, "request-123")
@@ -22,12 +18,7 @@ func TestSelectIsDeterministicAndSkipsInactiveCandidates(t *testing.T) {
 func TestSelectRejectsCandidatesWithoutPositiveActiveWeight(t *testing.T) {
 	t.Parallel()
 
-	for _, candidates := range [][]Candidate{
-		nil,
-		{{ID: "inactive", Weight: 100}},
-		{{ID: "zero", Active: true}},
-		{{ID: "negative", Weight: -1, Active: true}},
-	} {
+	for _, candidates := range [][]Candidate{nil, {{ID: "inactive", Weight: 100}}, {{ID: "zero", Active: true}}, {{ID: "negative", Weight: -1, Active: true}}} {
 		if selection, ok := Select(candidates, "request-123"); ok {
 			t.Fatalf("unexpected selection %+v for candidates %+v", selection, candidates)
 		}
@@ -37,10 +28,6 @@ func TestSelectRejectsCandidatesWithoutPositiveActiveWeight(t *testing.T) {
 func TestBucketHandlesNonPositiveTotals(t *testing.T) {
 	t.Parallel()
 
-	if got := Bucket("request-123", 0); got != 0 {
-		t.Fatalf("zero total bucket = %d, want 0", got)
-	}
-	if got := Bucket("request-123", -1); got != 0 {
-		t.Fatalf("negative total bucket = %d, want 0", got)
-	}
+	testkit.Equal(t, Bucket("request-123", 0), 0, "zero total bucket")
+	testkit.Equal(t, Bucket("request-123", -1), 0, "negative total bucket")
 }

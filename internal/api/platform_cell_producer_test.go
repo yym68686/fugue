@@ -43,10 +43,8 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 		raw, _ := json.Marshal(value)
 		content := map[string]any{}
 		json.Unmarshal(raw, &content)
-		a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-		mustNoErr(t, err)
-		a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture-input", Pass: true}})
-		mustNoErr(t, err)
+		a := testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content}))(t)
+		a = testkit.Must(s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture-input", Pass: true}}))(t)
 		return a
 	}
 	base := save(model.PlatformArtifactKindPlatformIntent, scope, intent.Generation, intent)
@@ -74,12 +72,9 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 	if role == platformconfig.PublicationRoleCellRoutes {
 		p.RequireDNSQueryPolicy = false
 	}
-	ownerScope, err := platformproducer.PolicyScopeForTarget(scope)
-	mustNoErr(t, err)
+	ownerScope := testkit.Must(platformproducer.PolicyScopeForTarget(scope))(t)
 	owner := save(model.PlatformArtifactKindPolicySnapshot, ownerScope, p.Generation, p)
-	if _, err := platformproducer.Decode(owner); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(platformproducer.Decode(owner)))
 	if _, _, _, _, err := s.store.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 		t.Fatal(err)
 	}
@@ -99,9 +94,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	verified := time.Now().UTC().Add(-time.Minute)
 	_, err := st.PutAppDomain(model.AppDomain{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady, VerifiedAt: &verified, TLSReadyAt: &verified})
 	mustNoErr(t, err)
-	if _, err := st.PutEdgeTLSCertificate(model.EdgeTLSCertificate{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, CertificatePEM: "synthetic-certificate", PrivateKeyPEM: "synthetic-private-key"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.PutEdgeTLSCertificate(model.EdgeTLSCertificate{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, CertificatePEM: "synthetic-certificate", PrivateKeyPEM: "synthetic-private-key"})))
 	p := cellProducerRoleFixture(t, s, "cell-a", platformconfig.PublicationRoleCellRoutes)
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || strings.HasPrefix(r.URL.Path, "/api/v1/nodes/") {
@@ -116,9 +109,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "reader"}, nil
 	}
 	scope, _ := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)))
 	parent, shadow, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), "cell output absent", err)
 	sets, err := st.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: shadow.ID})
@@ -173,9 +164,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 			mustNoErr(t, err)
-			if _, err := st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
 	report(shadow, []string{platformcontrol.TrafficReleaseCapabilityV1}, false)
@@ -186,9 +175,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	report(shadow, caps, false)
 	_, gray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
 	mustNoErr(t, err)
-	if _, _, err := s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a"); err == nil {
-		t.Fatal("unprepared gray authority became readable")
-	}
+	testkit.WantErr(t, testkit.Err2(s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a")), "unprepared gray authority became readable")
 	report(gray, caps, true)
 	assertCellCertificateAccess(t, s, app, parent, gray, true)
 	projection, found, err := s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a")
@@ -218,9 +205,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		// Before accepting a host it must be present with that exact route
 		// plan; the rest of the Cell cannot become eligible with it.
 		h := "private.example.net"
-		if _, err := s.readHostedDispatchSource(context.Background(), p.TargetScope, h, app.TenantID, app.ID, map[string]string{"/": "foreign-app"}); err == nil {
-			t.Fatal("foreign host target accepted")
-		}
+		testkit.WantErr(t, testkit.Err(s.readHostedDispatchSource(context.Background(), p.TargetScope, h, app.TenantID, app.ID, map[string]string{"/": "foreign-app"})), "foreign host target accepted")
 		rows := map[string]string{}
 		for _, r := range projected.Routes {
 			if r.Hostname == h {
@@ -258,9 +243,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		mustNoErr(t, err)
 		reconcile := func() {
 			t.Helper()
-			if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)))
 		}
 		reconcile()
 		parent, gray, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "gray")
@@ -291,9 +274,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 			t.Fatal("single publication recaptured business after restart")
 			return platformIntentProjectionResponse{}, nil
 		}
-		if _, err := restarted.reconcilePlatformConfigurationScope(context.Background(), scope, capture); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(restarted.reconcilePlatformConfigurationScope(context.Background(), scope, capture)))
 		_, held, _, _ := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full")
 		testkit.Require(t, held.ID == full.ID, "hold changed full")
 		if _, _, _, _, err := st.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, "gray", gray.ID, full.ID, parent.ID, p.Serving.CanaryRuleRef, platformProducerPrincipal()); err == nil {
@@ -303,9 +284,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	}
 	_, err = st.CreateAppWithRoute(app.TenantID, app.ProjectID, "next", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "next.example.test", BaseDomain: "example.test", PublicURL: "https://next.example.test", ServicePort: 8080})
 	mustNoErr(t, err)
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)))
 	previousParent := parent
 	parent, shadow, found, err = st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || parent.ID == previousParent.ID), "live route update did not create candidate", err)
@@ -346,12 +325,8 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "reader"}, nil
 	}
 	// Inventory keeps its old authority and deliberately conflicting address.
-	if _, _, err := st.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-old", PublicIPv4: "9.9.9.9"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-old", Zone: "example.test", PublicIPv4: "9.9.9.10", Healthy: true, ServingGeneration: "legacy"}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(st.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "edge-group-old", PublicIPv4: "9.9.9.9"})))
+	testkit.NoErr(t, testkit.Err(st.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-old", Zone: "example.test", PublicIPv4: "9.9.9.10", Healthy: true, ServingGeneration: "legacy"})))
 	oldEdges, _, _ := st.ListEdgeNodes("")
 	oldDNS, _ := st.ListDNSNodes("")
 	projection, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p)
@@ -364,9 +339,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	testkit.Require(t, foundApp, "current business routes missing")
 	testkit.Require(t, !(len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != 1 || projection.RuntimeSnapshot.DNSEdgeEndpoints[0].A[0] != "1.1.1.1" || projection.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8"), "old inventory supplied cell endpoint")
 	scope, _ := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
-		t.Fatal("cell publish", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)), "cell publish")
 	parent, release, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || parent.Metadata[platformproducer.PolicyReleaseMetadata] == ""), "cell shadow absent", err)
 	if _, _, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow"); err != nil || found {
@@ -420,18 +393,14 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	if _, _, _, _, err := st.ReleaseProducedPlatformArtifact(parent.ID, otherAuthority.ID, release.ID, platformProducerPrincipal()); err == nil {
 		t.Fatal("foreign producer authorized this cell")
 	}
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), otherScope, nil); err != nil {
-		t.Fatal("independent cell publish", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), otherScope, nil)), "independent cell publish")
 	otherParent, otherRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, other.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || otherParent.ID == parent.ID), "independent output absent", err)
 	// Refresh captures live business input instead of copying the first cell
 	// publication or the current global release.
 	added, err := st.CreateAppWithRoute(app.TenantID, app.ProjectID, "second", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "second.example.test", BaseDomain: "example.test", PublicURL: "https://second.example.test", ServicePort: 8080})
 	mustNoErr(t, err)
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
-		t.Fatal("live source refresh", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)), "live source refresh")
 	refreshed, nextRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || refreshed.ID == parent.ID || nextRelease.FencingToken <= release.FencingToken), "business update did not publish a new cell revision", err)
 	route, err := s.consumerAssignmentChild(refreshed, model.PlatformArtifactKindEdgeRouteBundle)
@@ -447,9 +416,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	testkit.Require(t, !(err != nil || !found || retainedOther.ID != otherRelease.ID), "one cell refresh displaced another")
 	parent, release = refreshed, nextRelease
 	missing = true
-	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err == nil {
-		t.Fatal("missing required node was erased")
-	}
+	testkit.WantErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), scope, nil)), "missing required node was erased")
 	retained, rr, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || retained.ID != parent.ID || rr.ID != release.ID), "failed capture changed publication")
 	newEdges, _, _ := st.ListEdgeNodes("")
@@ -457,7 +424,5 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	testkit.Require(t, !(!reflect.DeepEqual(oldEdges, newEdges) || !reflect.DeepEqual(oldDNS, newDNS)), "cell capture relabeled legacy inventory")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.reconcilePlatformConfigurationScope(ctx, scope, nil); err == nil {
-		t.Fatal("canceled producer ran")
-	}
+	testkit.WantErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(ctx, scope, nil)), "canceled producer ran")
 }

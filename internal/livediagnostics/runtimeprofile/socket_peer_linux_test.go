@@ -23,14 +23,11 @@ func TestRuntimeProfileRejectsOtherUsersAndNonUnixPeers(t *testing.T) {
 }
 
 func TestRuntimeProfileChecksActualKernelPeer(t *testing.T) {
-	socket, err := net.ListenUnix("unix", &net.UnixAddr{Name: t.TempDir() + "/profile.sock", Net: "unix"})
-	testkit.NoErr(t, err)
+	socket := testkit.Must(net.ListenUnix("unix", &net.UnixAddr{Name: t.TempDir() + "/profile.sock", Net: "unix"}))(t)
 	defer socket.Close()
-	client, err := net.DialUnix("unix", nil, socket.Addr().(*net.UnixAddr))
-	testkit.NoErr(t, err)
+	client := testkit.Must(net.DialUnix("unix", nil, socket.Addr().(*net.UnixAddr)))(t)
 	defer client.Close()
-	server, err := socket.AcceptUnix()
-	testkit.NoErr(t, err)
+	server := testkit.Must(socket.AcceptUnix())(t)
 	defer server.Close()
 	uid := uint32(os.Geteuid())
 	testkit.Require(t, runtimePeerAllowed(server, uid), "kernel-authenticated owner was rejected")

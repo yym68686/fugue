@@ -13,27 +13,14 @@ import (
 func TestCreateAppStagesGitHubSource(t *testing.T) {
 	t.Parallel()
 
-	s, server, apiKey, existingApp := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	s, server, apiKey, existingApp := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps", apiKey, map[string]any{
 		"tenant_id":  existingApp.TenantID,
 		"project_id": existingApp.ProjectID,
 		"name":       "worker",
-		"spec": map[string]any{
-			"runtime_id":   "runtime_managed_shared",
-			"replicas":     1,
-			"network_mode": "background",
-		},
-		"source": map[string]any{
-			"repo_url":       "example/worker",
-			"repo_branch":    "main",
-			"build_strategy": "buildpacks",
-		},
+		"spec":       map[string]any{"runtime_id": "runtime_managed_shared", "replicas": 1, "network_mode": "background"},
+		"source":     map[string]any{"repo_url": "example/worker", "repo_branch": "main", "build_strategy": "buildpacks"},
 	})
 	mustStatus(t, recorder, http.StatusCreated)
 
@@ -47,8 +34,7 @@ func TestCreateAppStagesGitHubSource(t *testing.T) {
 	testkit.Requiref(t, response.App.Source.Type == model.AppSourceTypeGitHubPublic, "expected github public source, got %+v", response.App.Source)
 	testkit.Requiref(t, !(response.App.Source.RepoURL != "https://github.com/example/worker" || response.App.Source.RepoBranch != "main" || response.App.Source.BuildStrategy != model.AppBuildStrategyBuildpacks), "unexpected created source %+v", response.App.Source)
 
-	storedApp, err := s.GetApp(response.App.ID)
-	mustNoErr(t, err)
+	storedApp := testkit.Must(s.GetApp(response.App.ID))(t)
 	if storedApp.Source == nil || storedApp.Source.Type != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected stored staged source, got %+v", storedApp.Source)
 	}
@@ -75,11 +61,7 @@ func TestCreateAppDefaultsManagedPostgresStorageClass(t *testing.T) {
 		"spec": map[string]any{
 			"image":    "ghcr.io/example/api:latest",
 			"replicas": 1,
-			"postgres": map[string]any{
-				"database": "api",
-				"user":     "api",
-				"password": "secret",
-			},
+			"postgres": map[string]any{"database": "api", "user": "api", "password": "secret"},
 		},
 	})
 	mustStatus(t, recorder, http.StatusCreated)
@@ -92,7 +74,5 @@ func TestCreateAppDefaultsManagedPostgresStorageClass(t *testing.T) {
 	if postgres == nil {
 		t.Fatalf("expected managed postgres spec, got %+v", response.App)
 	}
-	if got := postgres.StorageClassName; got != "fugue-postgres-rwo" {
-		t.Fatalf("expected default managed postgres storage class, got %q", got)
-	}
+	testkit.Equal(t, postgres.StorageClassName, "fugue-postgres-rwo", "expected default managed postgres storage class, got")
 }

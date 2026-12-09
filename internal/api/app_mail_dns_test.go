@@ -17,8 +17,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	cfg := model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}
 	cfg.AppDNSRecords = map[string][]model.AppMailDNSRecord{"peer-app": {{Name: "_key", Type: "TXT", Values: []string{"peer-only-key"}, TTL: 60}}}
 	mustNoErr(t, st.AppMailIntent().SaveMailPlatformConfig(cfg))
-	binding, err := st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
-	mustNoErr(t, err)
+	binding := testkit.Must(st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0))(t)
 	var calls atomic.Int32
 	server.mailDNSLookup = func(_ context.Context, name, kind string) ([]string, error) {
 		calls.Add(1)
@@ -46,9 +45,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	}
 	testkit.Require(t, calls.Load() == 1, "foreign tenant queried DNS")
 	binding.State = "suspended"
-	if _, err = st.AppMailIntent().SaveAppMailBinding(binding, 1); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(st.AppMailIntent().SaveAppMailBinding(binding, 1)))
 	res = performJSONRequest(t, server, http.MethodGet, path, reader, nil)
 	testkit.Require(t, res.Code == 200, res.Code)
 	mustDecodeJSON(t, res, &observation)
@@ -64,9 +61,7 @@ func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 	server.addMailServiceURL(result)
 	testkit.Require(t, result["service_url"] == app.Route.PublicURL, result)
 	for _, raw := range []string{"http://mail.example.test", "https://user:private@mail.example.test", "https://mail.example.test/?token=private", "https://mail.example.test/#private", "https://foreign.example.test", "https://mail.example.test/nested"} {
-		if origin := appMailServiceOrigin(model.AppRoute{Hostname: "mail.example.test", PublicURL: raw}); origin != "" {
-			t.Fatal("unsafe origin", origin)
-		}
+		testkit.Equal(t, appMailServiceOrigin(model.AppRoute{Hostname: "mail.example.test", PublicURL: raw}), "")
 	}
 }
 

@@ -10,8 +10,7 @@ import (
 func TestPlatformArtifactListAcceptsExactGenerationFilter(t *testing.T) {
 	state, server, tenant, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	for _, generation := range []string{"target-generation", "later-generation"} {
-		_, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "authority-cell:cell-filter"}, Generation: generation, Content: map[string]any{"fixture": generation}})
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "authority-cell:cell-filter"}, Generation: generation, Content: map[string]any{"fixture": generation}})))
 	}
 	path := "/v1/admin/artifacts?kind=platform_intent&scope=authority-cell:cell-filter&generation=target-generation&limit=1"
 	response := mustJSONRequest(t, server, http.MethodGet, path, admin, nil, http.StatusOK)

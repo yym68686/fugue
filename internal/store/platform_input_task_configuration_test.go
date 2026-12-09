@@ -17,18 +17,14 @@ import (
 
 func insertTaskConfigurationLKG(t *testing.T, s *Store, artifact string) {
 	t.Helper()
-	a, err := s.GetPlatformArtifact(artifact)
-	mustNoErr(t, err)
+	a := testkit.Must(s.GetPlatformArtifact(artifact))(t)
 	now := time.Now().UTC()
-	snapshot, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
+	snapshot := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID: "task-configuration-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey,
 		SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash,
 		ArtifactProvenance: a.Provenance, VerifiedByReleaseID: "task-configuration-release", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
-		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, s.platformArtifactSigningKeyring())
-	mustNoErr(t, err)
-	if _, err := pgUpsertPlatformLKGSnapshot(t.Context(), s.db, snapshot); err != nil {
-		t.Fatal(err)
-	}
+		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, s.platformArtifactSigningKeyring()))(t)
+	testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(t.Context(), s.db, snapshot)))
 }
 
 func TestTaskClaimPostgresImplicitConfigurationRequiresCompleteInputPins(t *testing.T) {
@@ -37,14 +33,10 @@ func TestTaskClaimPostgresImplicitConfigurationRequiresCompleteInputPins(t *test
 		t.Run(taskType, func(t *testing.T) {
 			s, pins := inputTaskAdmissionFixture(t, 1)
 			insertTaskConfigurationLKG(t, s, "activation-root")
-			if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type=$1,payload_json='{"service":"fugue-edge.service"}'`, taskType); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type=$1,payload_json='{"service":"fugue-edge.service"}'`, taskType)))
 			proof, _, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
 			testkit.Require(t, !(err != nil || len(proof.inputs) != 1 || proof.inputs[0] != pins[0].Digest), "empty payload lost implicit LKG input", proof, err)
-			if _, err := s.db.Exec(`DELETE FROM fugue_platform_input_local_pins`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_input_local_pins`)))
 			if task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater"); err == nil || task.ID != "" {
 				t.Fatal("implicit input bypassed durable full-readback admission", task, err)
 			}
@@ -65,9 +57,7 @@ func TestActivationPostgresLateTaskSelectorChecksPreviouslyResolvedArtifact(t *t
 		t.Run(fmt.Sprint(corrupt), func(t *testing.T) {
 			s, pins := inputTaskAdmissionFixture(t, 1)
 			insertTaskConfigurationLKG(t, s, "activation-root")
-			if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`)))
 			roots := []inputarchive.HotRoot{{Source: "artifacts", ID: "first", Reference: inputarchive.HotReference{Kind: "artifact", ID: "activation-root"}}}
 			for i := 0; i < 31; i++ {
 				id := fmt.Sprintf("neutral-mixed-%02d", i)
@@ -76,9 +66,7 @@ func TestActivationPostgresLateTaskSelectorChecksPreviouslyResolvedArtifact(t *t
 			}
 			roots = append(roots, inputarchive.HotRoot{Source: "tasks", ID: "admission-task", Reference: inputarchive.HotReference{Kind: "task", ID: "admission-task"}})
 			if corrupt {
-				if _, err := s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json=jsonb_set(snapshot_provenance_json,'{signature}','"invalid"')`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json=jsonb_set(snapshot_provenance_json,'{signature}','"invalid"')`)))
 			}
 			proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
 			if corrupt {
@@ -94,37 +82,26 @@ func TestActivationPostgresLateTaskSelectorChecksPreviouslyResolvedArtifact(t *t
 func TestActivationPostgresArtifactOnlyIgnoresUnrelatedInvalidSelector(t *testing.T) {
 	s, roots, _ := inputActivationFixture(t, 1)
 	insertTaskConfigurationLKG(t, s, "activation-root")
-	if _, err := s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json='{}'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.prepareCompilerInputActivation(t.Context(), roots); err != nil {
-		t.Fatal("artifact-only proof acquired unrelated selector admission", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json='{}'`)))
+	testkit.NoErr(t, testkit.Err(s.prepareCompilerInputActivation(t.Context(), roots)), "artifact-only proof acquired unrelated selector admission")
 }
 
 func TestTaskClaimPostgresBindsConfigurationSelectorIncludingAbsentAndABA(t *testing.T) {
 	for _, change := range []string{"insert", "update", "delete", "aba"} {
 		t.Run(change, func(t *testing.T) {
 			s, _ := inputTaskAdmissionFixture(t, 1)
-			if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`)))
 			if change != "insert" {
 				insertTaskConfigurationLKG(t, s, "activation-root")
 			}
-			proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-			mustNoErr(t, err)
+			proof, pins := testkit.Must2(s.prepareNodeTaskInputAdmission(t.Context(), "admission-task"))(t)
 			switch change {
 			case "insert":
 				insertTaskConfigurationLKG(t, s, "activation-root")
 			case "update":
-				if _, err := s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`)))
 			case "delete", "aba":
-				if _, err := s.db.Exec(`DELETE FROM fugue_platform_lkg_snapshots`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_lkg_snapshots`)))
 				if change == "aba" {
 					insertTaskConfigurationLKG(t, s, "activation-root")
 				}
@@ -139,9 +116,7 @@ func TestTaskClaimPostgresBindsConfigurationSelectorIncludingAbsentAndABA(t *tes
 func TestTaskClaimPostgresImplicitConfigurationSucceedsWithOldChunksAbsent(t *testing.T) {
 	s, pins := inputTaskAdmissionFixture(t, 1)
 	insertTaskConfigurationLKG(t, s, "activation-root")
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'; DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'; DROP TABLE fugue_platform_input_chunks`)))
 	task, err := s.ClaimNodeUpdateTask("admission-task", "admission-updater")
 	testkit.Require(t, !(err != nil || task.Status != "running" || task.ClaimedAt == nil), task, err)
 	readback, err := RunCompilerInputLocalReadback(t.Context(), s.databaseURL, CompilerInputLocalReadbackOptions{Digest: pins[0].Digest, MaxRawBytes: 1024})
@@ -150,12 +125,9 @@ func TestTaskClaimPostgresImplicitConfigurationSucceedsWithOldChunksAbsent(t *te
 
 func TestTaskClaimPostgresSelectorLockPreventsPhantomWithinShortTransaction(t *testing.T) {
 	s, _ := inputTaskAdmissionFixture(t, 0)
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`); err != nil {
-		t.Fatal(err)
-	}
-	proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-	mustNoErr(t, err)
-	err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(ctx context.Context, tx *sql.Tx) error {
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`)))
+	proof, pins := testkit.Must2(s.prepareNodeTaskInputAdmission(t.Context(), "admission-task"))(t)
+	testkit.NoErr(t, s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(ctx context.Context, tx *sql.Tx) error {
 		other, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -167,8 +139,7 @@ func TestTaskClaimPostgresSelectorLockPreventsPhantomWithinShortTransaction(t *t
 		_, err = other.Exec(`INSERT INTO fugue_platform_lkg_snapshots(id,artifact_kind,scope_key) VALUES('phantom','release_set','global')`)
 		testkit.Requiref(t, strings.Contains(stringSQLState(err), "55P03"), "selector insertion was not fenced: %v", err)
 		return nil
-	})
-	mustNoErr(t, err)
+	}))
 }
 
 func stringSQLState(err error) string {
@@ -181,9 +152,7 @@ func stringSQLState(err error) string {
 func TestTaskPreparationPostgresImplicitSelectorTicketIsBound(t *testing.T) {
 	s, _ := inputTaskAdmissionFixture(t, 1)
 	insertTaskConfigurationLKG(t, s, "activation-root")
-	if _, err := s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_update_tasks SET task_type='refresh-desired-state',payload_json='{}'`)))
 	c := NodeTaskInputPreparationContract{Version: 1, TaskID: "admission-task", UpdaterID: "admission-updater", OperationKey: "implicit-ticket", MaxInputs: 1, MaxRawBytes: 1024, MaxStoredBytes: 1024, MaxGetBytes: 65536, MaxGetRequests: 1, MaxSeconds: 30}
 	plan, err := s.planNodeTaskInputPreparation(t.Context(), c, "sha256:"+strings.Repeat("b", 64))
 	testkit.Require(t, !(err != nil || plan.Ticket.Validate(plan.VerificationKey, time.Now()) != nil), plan, err)
@@ -194,9 +163,7 @@ func TestTaskPreparationPostgresImplicitSelectorTicketIsBound(t *testing.T) {
 		}
 	}
 	testkit.Require(t, found, "selector absent from signed ticket")
-	if _, err := s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET updated_at=updated_at`)))
 	testkit.Require(t, checkTaskPreparationTicket(t.Context(), s.db, plan.Ticket, false, nil) != nil, "worker accepted changed implicit selector")
 }
 
@@ -211,8 +178,6 @@ func TestCompilerInputHotTaskReferencesDecodeTypedJSONStringAndGeneration(t *tes
 	}
 	testkit.Require(t, len(want) == 0, want)
 	for _, raw := range []string{`{`, `{"generation":"g","artifact_kind":"release_set"}`, `{"artifact_id":3}`} {
-		if _, err := compilerInputHotTaskReferences(map[string]string{"arguments_json": raw}); err == nil {
-			t.Fatal("malformed structured argument accepted", raw)
-		}
+		testkit.WantErr(t, testkit.Err(compilerInputHotTaskReferences(map[string]string{"arguments_json": raw})), "malformed structured argument accepted", raw)
 	}
 }

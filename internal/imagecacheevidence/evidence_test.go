@@ -1,6 +1,7 @@
 package imagecacheevidence
 
 import "testing"
+import "fugue/internal/testkit"
 
 func TestNormalizeGraphEvidenceIsBounded(t *testing.T) {
 	t.Parallel()
@@ -23,14 +24,7 @@ func TestNormalizeGraphEvidenceIsBounded(t *testing.T) {
 			t.Fatalf("reason %q normalized to %q", reason, got)
 		}
 	}
-	for _, value := range []string{
-		"",
-		"missing_manifest",
-		"/var/lib/fugue/cache/blob",
-		"status=404 body=registry response",
-	} {
-		if got := NormalizeGraphFailureReason(value); got != "" {
-			t.Fatalf("unbounded reason %q normalized to %q, want empty", value, got)
-		}
+	for _, value := range []string{"", "missing_manifest", "/var/lib/fugue/cache/blob", "status=404 body=registry response"} {
+		testkit.Equal(t, NormalizeGraphFailureReason(value), "", "unbounded reason")
 	}
 }

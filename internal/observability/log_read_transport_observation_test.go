@@ -92,9 +92,7 @@ func TestLogHTTPResponseRejectsUnexpectedAuditHeadersAndSkipsOutsideStreams(t *t
 				_, err := rt.RoundTrip(req)
 				return nil, err
 			})
-			if !errors.Is(err, errSentinel) || trace.snapshot().HTTPExchange != tc.want {
-				t.Fatalf("wrong projected exchange: %+v", trace.snapshot())
-			}
+			testkit.Requiref(t, !(!errors.Is(err, errSentinel) || trace.snapshot().HTTPExchange != tc.want), "wrong projected exchange: %+v", trace.snapshot())
 		})
 	}
 }
@@ -263,10 +261,9 @@ func TestLogReadTransportRecoveryDoesNotKeepEarlierOpenFailure(t *testing.T) {
 		return nil, io.ErrUnexpectedEOF
 	})
 	testkit.Require(t, errors.Is(err, io.ErrUnexpectedEOF), err)
-	body, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
+	body := testkit.Must(observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("recovered")), nil
-	})
-	mustNoErr(t, err)
+	}))(t)
 	io.ReadAll(body)
 	body.Close()
 	if fact := timing.snapshot(); !fact.StreamOpened || fact.BodyBytes != 9 || fact.BodyReadError {

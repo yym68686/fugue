@@ -41,13 +41,11 @@ func TestEdgePerformanceScannerReusePreservesValuesAndNulls(t *testing.T) {
 		mock.ExpectQuery(test).WillReturnRows(sqlmock.NewRows(columns).AddRow(values...).AddRow(nulls...).AddRow(values...))
 	}
 	read := func(query string, scan func(sqlScanner) (model.EdgePerformanceSample, error)) []model.EdgePerformanceSample {
-		rows, err := db.Query(query)
-		testkit.NoErr(t, err)
+		rows := testkit.Must(db.Query(query))(t)
 		defer rows.Close()
 		var out []model.EdgePerformanceSample
 		for rows.Next() {
-			x, err := scan(rows)
-			testkit.NoErr(t, err)
+			x := testkit.Must(scan(rows))(t)
 			out = append(out, x)
 		}
 		testkit.NoErr(t, rows.Err())
@@ -68,8 +66,7 @@ func BenchmarkEdgeSampleScanDestinations(b *testing.B) {
 	b.Run("per-row", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_, err := legacyEdgePerformanceSampleScan(emptyEdgeSampleRow{})
-			testkit.NoErr(b, err)
+			testkit.NoErr(b, testkit.Err(legacyEdgePerformanceSampleScan(emptyEdgeSampleRow{})))
 		}
 	})
 	b.Run("per-cursor", func(b *testing.B) {
@@ -77,8 +74,7 @@ func BenchmarkEdgeSampleScanDestinations(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			_, err := scanner.scan(emptyEdgeSampleRow{})
-			testkit.NoErr(b, err)
+			testkit.NoErr(b, testkit.Err(scanner.scan(emptyEdgeSampleRow{})))
 		}
 	})
 }

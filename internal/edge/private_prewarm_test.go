@@ -78,21 +78,15 @@ func TestPrivatePrewarmChecksExactOriginWithoutBusinessDispatch(t *testing.T) {
 			result, err := s.prewarmOriginTCP(t.Context(), model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{route, route}}, dial)
 			switch mode {
 			case "good":
-				if len(result) != 1 || dials != 1 || err != nil {
-					t.Fatal(result, dials, err)
-				}
+				testkit.Require(t, !(len(result) != 1 || dials != 1 || err != nil), result, dials, err)
 			case "shadow":
-				if len(result) != 0 || dials != 0 || err != nil {
-					t.Fatal(result, dials, err)
-				}
+				testkit.Require(t, !(len(result) != 0 || dials != 0 || err != nil), result, dials, err)
 			default:
 				want := 0
 				if mode == "unreachable" {
 					want = 1
 				}
-				if len(result) != 0 || dials != want || err == nil {
-					t.Fatal(result, dials, err)
-				}
+				testkit.Require(t, !(len(result) != 0 || dials != want || err == nil), result, dials, err)
 			}
 			testkit.Require(t, !(len(s.originDispatches) != 0 || edgeOriginDirectDials.Load() != before), "a TCP prewarm was recorded as business traffic")
 		})
@@ -137,8 +131,7 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 					b.Routes = append(b.Routes, other)
 				}
 				b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
-				wire, err := json.Marshal(b)
-				mustNoErr(t, err)
+				wire := testkit.Must(json.Marshal(b))(t)
 				bundles[i], wires[i], etags[i] = b, wire, strconv.Quote(fmt.Sprintf("sha256:%x", sha256.Sum256(wire)))
 			}
 			sequence := 0
@@ -209,12 +202,8 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			}
 			testkit.Require(t, !(mode == "identity denied" && calls != 1), "retried a rejected identity", calls)
 			testkit.Require(t, !(err == nil || out != nil), "unsafe private result", out, err)
-			if mode == "continuing advances" && (calls != 5 || localApplies.Load() != 4) {
-				t.Fatal("continuous advances did not stop at the bounded budget", calls, localApplies.Load())
-			}
-			if (mode == "replayed publication" || mode == "publication changed" || mode == "different recovery epoch" || mode == "wrong digest") && (calls != 2 || localApplies.Load() != 1) {
-				t.Fatal("invalid successor was retried or applied", calls, localApplies.Load())
-			}
+			testkit.Require(t, !(mode == "continuing advances" && (calls != 5 || localApplies.Load() != 4)), "continuous advances did not stop at the bounded budget", calls, localApplies.Load())
+			testkit.Require(t, !((mode == "replayed publication" || mode == "publication changed" || mode == "different recovery epoch" || mode == "wrong digest") && (calls != 2 || localApplies.Load() != 1)), "invalid successor was retried or applied", calls, localApplies.Load())
 		})
 	}
 }

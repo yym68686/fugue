@@ -40,13 +40,9 @@ func testImportBuildResult(t *testing.T, s *Store) {
 	before, _ := s.GetApp(app.ID)
 	spec, source := *cloneAppSpec(op.DesiredSpec), *model.CloneAppSource(op.DesiredSource)
 	spec.Image, source.ResolvedImageRef = "registry.example/service@sha256:verified", "registry.example/service:build"
-	_, err := s.RecordImportBuildResult(op, spec, source, &source)
-	mustNoErr(t, err)
-	if _, err := s.FailManagedOperationGuarded(op, "queue deploy after import: billing balance depleted"); err != nil {
-		t.Fatal(err)
-	}
-	persisted, err := s.GetOperation(op.ID)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.RecordImportBuildResult(op, spec, source, &source)))
+	testkit.NoErr(t, testkit.Err(s.FailManagedOperationGuarded(op, "queue deploy after import: billing balance depleted")))
+	persisted := testkit.Must(s.GetOperation(op.ID))(t)
 	testkit.Require(t, !(persisted.DesiredSpec.Image != spec.Image || persisted.DesiredSource.ResolvedImageRef != source.ResolvedImageRef || persisted.DesiredOriginSource.CommitSHA != source.CommitSHA || persisted.ConfigBaseSpec == nil), "build identity lost after admission failure", persisted)
 	after, _ := s.GetApp(app.ID)
 	testkit.Require(t, !(!reflect.DeepEqual(before.Spec, after.Spec) || !reflect.DeepEqual(before.Source, after.Source)), "saving build changed serving intent")
@@ -67,8 +63,6 @@ func TestImportBuildResultPostgres(t *testing.T) {
 
 func prepareImportBuildPostgres(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.db.Exec(postgresSchemaBatch()); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(postgresSchemaBatch())))
 	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), s.databaseURL))
 }

@@ -18,9 +18,7 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 		case "/v1/auth/context":
 			_, _ = w.Write([]byte(`{"principal":{"platform_admin":true}}`))
 		case "/api/admin/workspaces/resolve":
-			if r.URL.Query().Get("email") != "owner@example.com" {
-				t.Error("account lost")
-			}
+			testkit.Check(t, r.URL.Query().Get("email") == "owner@example.com", "account lost")
 			_, _ = w.Write([]byte(`{"email":"owner@example.com","workspace":{"tenantId":"tenant_example","defaultProjectId":"project_existing"}}`))
 		case "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_example","name":"example-node","type":"managed-owned","status":"active"}]}`))
@@ -28,9 +26,7 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 			posts++
 			var req importGitHubRequest
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&req))
-			if req.TenantID != "tenant_example" || req.RuntimeID != "runtime_example" || req.Project == nil || req.Project.Name != "example-project" || req.ProjectID != "" || req.RepoAuthToken != "test-repository-token" || req.RepoVisibility != "private" {
-				t.Errorf("account, new project, runtime or private credentials not forwarded")
-			}
+			testkit.Checkf(t, !(req.TenantID != "tenant_example" || req.RuntimeID != "runtime_example" || req.Project == nil || req.Project.Name != "example-project" || req.ProjectID != "" || req.RepoAuthToken != "test-repository-token" || req.RepoVisibility != "private"), "account, new project, runtime or private credentials not forwarded")
 			_, _ = w.Write([]byte(`{"apps":[],"operations":[]}`))
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -39,7 +35,6 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 	}))
 	defer backend.Close()
 	var out, errs bytes.Buffer
-	err := runWithStreams([]string{"--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false"}, &out, &errs)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false"}, &out, &errs))
 	testkit.Requiref(t, posts == 1, "expected one import submission, got %d", posts)
 }

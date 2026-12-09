@@ -37,52 +37,33 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 			UID:             types.UID("pod-uid-1"),
 			ResourceVersion: "100",
 			Labels:          map[string]string{"app": "web"},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: "apps/v1",
-				Kind:       "ReplicaSet",
-				Name:       "web-rs",
-				UID:        types.UID("rs-uid-1"),
-				Controller: &ctrlTrue,
-			}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-rs", UID: types.UID("rs-uid-1"), Controller: &ctrlTrue}},
 		},
 		Spec: corev1.PodSpec{
 			NodeName: "worker-1",
 			Volumes: []corev1.Volume{{
-				Name: "data",
-				VolumeSource: corev1.VolumeSource{
-					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "web-data"},
-				},
+				Name:         "data",
+				VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "web-data"}},
 			}},
 			InitContainers: []corev1.Container{{
 				Name:          "sidecar",
 				Image:         "registry.invalid/sidecar:v1",
 				RestartPolicy: &restartAlways,
-				Resources: corev1.ResourceRequirements{
-					Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Mi")},
-				},
+				Resources:     corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Mi")}},
 			}},
 			Containers: []corev1.Container{{
 				Name:  "web",
 				Image: "registry.invalid/web:v1",
 				Resources: corev1.ResourceRequirements{
-					Requests: corev1.ResourceList{
-						corev1.ResourceCPU:    resource.MustParse("50m"),
-						corev1.ResourceMemory: resource.MustParse("128Mi"),
-					},
-					Limits: corev1.ResourceList{
-						corev1.ResourceMemory: resource.MustParse("256Mi"),
-					},
+					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("128Mi")},
+					Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},
 				},
 			}},
 		},
 		Status: corev1.PodStatus{
-			Phase:     corev1.PodRunning,
-			StartTime: &started,
-			ContainerStatuses: []corev1.ContainerStatus{{
-				Name:  "web",
-				Ready: true,
-				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}},
-			}},
+			Phase:             corev1.PodRunning,
+			StartTime:         &started,
+			ContainerStatuses: []corev1.ContainerStatus{{Name: "web", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}},
 		},
 	}
 
@@ -95,20 +76,11 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 	}
 
 	node := &corev1.Node{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   "worker-1",
-			UID:    types.UID("node-uid-1"),
-			Labels: map[string]string{"fugue.io/shared-pool": "internal"},
-		},
-		Spec: corev1.NodeSpec{
-			PodCIDR: "10.42.1.0/24",
-			Taints:  []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}},
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: types.UID("node-uid-1"), Labels: map[string]string{"fugue.io/shared-pool": "internal"}},
+		Spec:       corev1.NodeSpec{PodCIDR: "10.42.1.0/24", Taints: []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}}},
 		Status: corev1.NodeStatus{
-			Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
-			Allocatable: corev1.ResourceList{
-				corev1.ResourceMemory: resource.MustParse("8Gi"),
-			},
+			Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+			Allocatable: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")},
 		},
 	}
 	gotNode := convertCoreNodeToControllerNode(node)
@@ -142,36 +114,21 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Strategy: appsv1.DeploymentStrategy{
-				Type: appsv1.RollingUpdateDeploymentStrategyType,
-				RollingUpdate: &appsv1.RollingUpdateDeployment{
-					MaxUnavailable: &maxUnavail,
-					MaxSurge:       &maxSurge,
-				},
+				Type:          appsv1.RollingUpdateDeploymentStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &maxUnavail, MaxSurge: &maxSurge},
 			},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels:      map[string]string{"app": "sample"},
-					Annotations: map[string]string{"checksum": "abc"},
-				},
+				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "sample"}, Annotations: map[string]string{"checksum": "abc"}},
 				Spec: corev1.PodSpec{
 					NodeSelector:          map[string]string{"kubernetes.io/hostname": "worker-1"},
 					ShareProcessNamespace: &shareProc,
 					Containers: []corev1.Container{{
-						Name:  "app",
-						Image: "registry.invalid/app:v2",
-						Lifecycle: &corev1.Lifecycle{
-							PreStop: &corev1.LifecycleHandler{
-								Exec: &corev1.ExecAction{Command: []string{"/bin/sleep", "5"}},
-							},
-						},
+						Name:      "app",
+						Image:     "registry.invalid/app:v2",
+						Lifecycle: &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"/bin/sleep", "5"}}}},
 						Env: []corev1.EnvVar{{
-							Name: "SECRET_TOKEN",
-							ValueFrom: &corev1.EnvVarSource{
-								SecretKeyRef: &corev1.SecretKeySelector{
-									LocalObjectReference: corev1.LocalObjectReference{Name: "app-secret"},
-									Key:                  "token",
-								},
-							},
+							Name:      "SECRET_TOKEN",
+							ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "app-secret"}, Key: "token"}},
 						}},
 					}},
 				},
@@ -213,11 +170,7 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 			Annotations:       map[string]string{"deployment.kubernetes.io/revision": "7"},
 			Labels:            map[string]string{"app": "sample"},
 		},
-		Status: appsv1.ReplicaSetStatus{
-			Replicas:          2,
-			ReadyReplicas:     2,
-			AvailableReplicas: 2,
-		},
+		Status: appsv1.ReplicaSetStatus{Replicas: 2, ReadyReplicas: 2, AvailableReplicas: 2},
 	}
 	gotRS := convertAppsReplicaSetToControllerReplicaSet(rs)
 	testkit.Requiref(t, !(gotRS.Metadata.Name != "sample-app-7c6d" || kubeReplicaSetRevision(gotRS) != 7 || gotRS.Status.ReadyReplicas != 2), "unexpected replicaset conversion: %+v", gotRS)
@@ -225,10 +178,7 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 
 func TestCRDNotFoundCacheRespectsTTL(t *testing.T) {
 	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	cache := &crdNotFoundCache{
-		ttl: 5 * time.Minute,
-		now: func() time.Time { return now },
-	}
+	cache := &crdNotFoundCache{ttl: 5 * time.Minute, now: func() time.Time { return now }}
 	key := "volsync.backube/v1alpha1/replicationsources"
 	testkit.Require(t, !cache.isAbsent(key), "expected unpopulated cache entry to return false")
 	cache.markAbsent(key)
@@ -242,18 +192,11 @@ func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
 	serving := true
 	terminating := false
 	in := &discoveryv1.EndpointSlice{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   "svc-demo-abcde",
-			Labels: map[string]string{discoveryv1.LabelServiceName: "svc-demo"},
-		},
+		ObjectMeta: metav1.ObjectMeta{Name: "svc-demo-abcde", Labels: map[string]string{discoveryv1.LabelServiceName: "svc-demo"}},
 		Endpoints: []discoveryv1.Endpoint{
 			{
-				Addresses: []string{"10.0.0.12"},
-				Conditions: discoveryv1.EndpointConditions{
-					Ready:       &ready,
-					Serving:     &serving,
-					Terminating: &terminating,
-				},
+				Addresses:  []string{"10.0.0.12"},
+				Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating},
 			},
 		},
 	}

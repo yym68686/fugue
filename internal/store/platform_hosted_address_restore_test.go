@@ -28,8 +28,7 @@ func TestHostedDeclarationHistoryRequiresExactSignedVerifiedFull(t *testing.T) {
 	for _, scenario := range []string{"valid", "wrong channel", "unverified", "different fence", "bypassed invariant", "foreign signature", "revoked TLS", "not selected"} {
 		t.Run(scenario, func(t *testing.T) {
 			ledger := exact
-			all := map[string]model.PlatformArtifact{ref.ReleaseSetID: source.Parent, ref.DNSArtifactID: source.DNS,
-				ref.RouteArtifactID: source.Route, ref.TLSArtifactID: source.TLS}
+			all := map[string]model.PlatformArtifact{ref.ReleaseSetID: source.Parent, ref.DNSArtifactID: source.DNS, ref.RouteArtifactID: source.Route, ref.TLSArtifactID: source.TLS}
 			switch scenario {
 			case "wrong channel":
 				ledger.ReleaseChannel = model.PlatformArtifactReleaseChannelGray

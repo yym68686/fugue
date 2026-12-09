@@ -25,8 +25,7 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 		{name: "exact", existing: imageCacheManifestGraphRows()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			database, mock, err := sqlmock.New()
-			testkit.NoErr(t, err)
+			database, mock := testkit.Must2(sqlmock.New())(t)
 			defer database.Close()
 			mock.ExpectBegin()
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT set_config('lock_timeout', $1, true)`)).

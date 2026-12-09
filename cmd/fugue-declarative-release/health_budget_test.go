@@ -40,9 +40,7 @@ func TestReleaseExecutionBudgetIncludesForwardAndRollbackHealth(t *testing.T) {
 		{name: "edge", edge: true, want: 12 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			release := declarativerelease.PlanRelease{
-				Workload: declarativerelease.Workload{HealthTimeoutSeconds: tc.seconds},
-			}
+			release := declarativerelease.PlanRelease{Workload: declarativerelease.Workload{HealthTimeoutSeconds: tc.seconds}}
 			if tc.edge {
 				release.Transition = &declarativerelease.Transition{EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{}}
 			}

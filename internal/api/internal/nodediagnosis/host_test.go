@@ -56,11 +56,7 @@ func TestClusterNodeHotPathsScriptPreservesCollectionFailure(t *testing.T) {
 		lock     int
 		status   int
 		wantExit int
-	}{
-		{"busy", 75, 75, 75},
-		{"traversal failure", 0, 7, 7},
-		{"remote deadline", 0, 124, 0},
-	} {
+	}{{"busy", 75, 75, 75}, {"traversal failure", 0, 7, 7}, {"remote deadline", 0, 124, 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisHotPathsScript, map[string]string{
 				"chroot": fmt.Sprintf(`#!/bin/sh
@@ -85,10 +81,7 @@ func TestCaptureReportsTimedOutInventory(t *testing.T) {
 	for _, tt := range []struct {
 		name, rows, warning string
 		wantPaths           int
-	}{
-		{"partial", "123\t/var/lib/fixture\n", "inventory is incomplete", 1},
-		{"empty", "", "before collecting any paths", 0},
-	} {
+	}{{"partial", "123\t/var/lib/fixture\n", "inventory is incomplete", 1}, {"empty", "", "before collecting any paths", 0}} {
 		t.Run(tt.name, func(t *testing.T) {
 			ev := Capture(t.Context(), ScopeDisk, func(_ context.Context, script string) ([]byte, error) {
 				if script == clusterNodeDiagnosisHotPathsScript {
@@ -192,10 +185,7 @@ func TestClusterNodeJournalScriptDistinguishesEmptyAndUnavailable(t *testing.T) 
 		{"missing journalctl", "exit 127", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisJournalScript, map[string]string{
-				"chroot":     "#!/bin/sh\nexec /bin/sh -c \"$4\"\n",
-				"journalctl": "#!/bin/sh\n" + tc.body + "\n",
-			})
+			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisJournalScript, map[string]string{"chroot": "#!/bin/sh\nexec /bin/sh -c \"$4\"\n", "journalctl": "#!/bin/sh\n" + tc.body + "\n"})
 			testkit.Requiref(t, (err != nil) == tc.wantError, "got err=%v, output=%q", err, output)
 		})
 	}

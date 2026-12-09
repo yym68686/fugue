@@ -10,15 +10,10 @@ import (
 )
 
 func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/api/deployment.json")
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/api/deployment.json"))(t)
+	set := testkit.Must(DecodeResourceSet(bytes.NewReader(raw)))(t)
 
-	service, err := ResourceSetItem(mustCanonical(set), ResourceIdentity{
-		APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls",
-	})
-	mustNoErr(t, err)
+	service := testkit.Must(ResourceSetItem(mustCanonical(set), ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls"}))(t)
 	serviceSpec := apiTLSObject(t, service, "spec")
 	selector := apiTLSObject(t, serviceSpec, "selector")
 	wantSelector := map[string]any{
@@ -34,10 +29,7 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 		t.Fatalf("route-intent TLS service port drifted: %#v", servicePort)
 	}
 
-	deployment, err := ResourceSetItem(mustCanonical(set), ResourceIdentity{
-		APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api",
-	})
-	mustNoErr(t, err)
+	deployment := testkit.Must(ResourceSetItem(mustCanonical(set), ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}))(t)
 	template := apiTLSObject(t, apiTLSObject(t, deployment, "spec"), "template")
 	podSpec := apiTLSObject(t, template, "spec")
 	api := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "containers"), "name", "api")

@@ -16,11 +16,10 @@ func TestPostgresBackupWorkerCredentialBackfillAndRotation(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
 	create := func(name string, credentials model.DataBackendCredentials) model.BackupBackend {
 		t.Helper()
-		backend, err := db.CreateBackupBackend(model.BackupBackend{
+		backend := testkit.Must(db.CreateBackupBackend(model.BackupBackend{
 			Name: name, Provider: model.DataBackendProviderCloudflareR2, Bucket: name,
 			Endpoint: "https://storage.example.test", Credentials: credentials,
-		})
-		mustNoErr(t, err)
+		}))(t)
 		return backend
 	}
 	first := model.DataBackendCredentials{AccessKeyID: "first-access", SecretAccessKey: "first-secret", Token: "first-token"}
@@ -47,9 +46,7 @@ encode(sha256(convert_to(ciphertext,'UTF8')),'hex') FROM fugue_backup_backend_se
 	}
 	check(legacy, first)
 	check(create("dual-write", second), second)
-	if _, err := db.RotateBackupBackendCredentials(legacy.ID, "", true, second); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.RotateBackupBackendCredentials(legacy.ID, "", true, second)))
 	check(legacy, second)
 	if n, err := db.BackfillBackupWorkerCredentials(t.Context(), 1); n != 0 || err != nil {
 		t.Fatalf("backfill repeated an existing write: n=%d, err=%v", n, err)

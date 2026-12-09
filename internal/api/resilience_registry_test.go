@@ -99,11 +99,7 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 				TLSPolicy:         "blocked: cert missing",
 				RouteGeneration:   "route_gen_tls",
 			},
-			{
-				Hostname:          "api.fugue.pro",
-				SelectedEdgeGroup: "edge-group-generation",
-				Status:            "ready",
-			},
+			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-generation", Status: "ready"},
 			{
 				Hostname:          "api.fugue.pro",
 				SelectedEdgeGroup: "edge-group-active",
@@ -124,9 +120,7 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 		"edge-group-exclusion": "service edge exclusion active",
 		"edge-group-tls":       "TLS policy blocks",
 	} {
-		if !strings.Contains(reasons[group], want) {
-			t.Fatalf("expected hard gate reason for %s to contain %q, got %q", group, want, reasons[group])
-		}
+		testkit.Requiref(t, strings.Contains(reasons[group], want), "expected hard gate reason for %s to contain %q, got %q", group, want, reasons[group])
 	}
 	blockers := trafficSafetyRouteBlockers(explain)
 	testkit.Requiref(t, !(!stringSliceContains(blockers, "route api.fugue.pro status is building") || !stringSliceContains(blockers, "route api.fugue.pro has no route generation")), "expected route generation blockers, got %+v", blockers)
@@ -217,9 +211,7 @@ func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *t
 		ReplacementPlan: "create replacement pod on non-quarantined runtime node",
 	}})
 	testkit.Requiref(t, !(len(statelessChecks) != 2 || statelessChecks[1].Pass || statelessChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateless quarantined runtime to be degraded but not a platform hard gate, got %+v", statelessChecks)
-	if statelessChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statelessChecks[1].Evidence["report_only"] != "true" {
-		t.Fatalf("expected stateless continuity to be tenant workload report-only evidence, got %+v", statelessChecks[1].Evidence)
-	}
+	testkit.Requiref(t, !(statelessChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statelessChecks[1].Evidence["report_only"] != "true"), "expected stateless continuity to be tenant workload report-only evidence, got %+v", statelessChecks[1].Evidence)
 
 	statefulChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
 		AppID:             "app_stateful",
@@ -233,9 +225,7 @@ func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *t
 		ReplacementPlan:   "stateful app requires lease/fence/backup/restore preflight before failover",
 	}})
 	testkit.Requiref(t, !(len(statefulChecks) != 2 || statefulChecks[1].Pass || statefulChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateful failover without readiness to be tenant workload risk, got %+v", statefulChecks)
-	if statefulChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statefulChecks[1].Evidence["report_only"] != "true" {
-		t.Fatalf("expected stateful continuity to be tenant workload report-only evidence, got %+v", statefulChecks[1].Evidence)
-	}
+	testkit.Requiref(t, !(statefulChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statefulChecks[1].Evidence["report_only"] != "true"), "expected stateful continuity to be tenant workload report-only evidence, got %+v", statefulChecks[1].Evidence)
 }
 
 func TestObservedRuntimeInvariantFailuresArePlatformHardGates(t *testing.T) {
@@ -244,17 +234,11 @@ func TestObservedRuntimeInvariantFailuresArePlatformHardGates(t *testing.T) {
 		AppName:         "missing",
 		DesiredReplicas: 1,
 		ReadyReplicas:   0,
-		Blockers: []string{
-			"managed app runtime object not found",
-			"endpoint missing",
-			"physical replicas are zero",
-		},
-		Evidence: map[string]string{"cluster_id": "cluster-uid", "fresh": "true"},
+		Blockers:        []string{"managed app runtime object not found", "endpoint missing", "physical replicas are zero"},
+		Evidence:        map[string]string{"cluster_id": "cluster-uid", "fresh": "true"},
 	}})
 	testkit.Requiref(t, !(len(checks) != 1 || checks[0].Pass || checks[0].Severity != model.RobustnessSeverityBlockPublish), "observed runtime contradiction must block publication: %+v", checks)
-	if checks[0].Evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || checks[0].Evidence["report_only"] != "false" {
-		t.Fatalf("hard observed invariant lost control-plane gate evidence: %+v", checks[0].Evidence)
-	}
+	testkit.Requiref(t, !(checks[0].Evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || checks[0].Evidence["report_only"] != "false"), "hard observed invariant lost control-plane gate evidence: %+v", checks[0].Evidence)
 }
 
 func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate(t *testing.T) {

@@ -78,17 +78,14 @@ func TestIndependentNodeWorkerClaimOnlyResumesExactJournal(t *testing.T) {
 		if _, err := readIndependentNodeWorkerClaim(ctx, store, changed, commit, declaration); err == nil || !strings.Contains(err.Error(), "conflicts with the journal") {
 			t.Fatalf("changed claim did not conflict with the %s journal: %v", phase, err)
 		}
-		if _, err := readIndependentNodeWorkerClaim(ctx, store, journal, commit, digest("3")); err == nil {
-			t.Fatalf("changed declaration reused the %s journal", phase)
-		}
+		testkit.WantErrf(t, testkit.Err(readIndependentNodeWorkerClaim(ctx, store, journal, commit, digest("3"))), "changed declaration reused the %s journal", phase)
 	}
 	check("reserved")
-	_, err = store.ClaimPlannedNodeWorker(ctx, journal, releaseguardian.NodeWorkerPlan{
+	testkit.NoErr(t, testkit.Err(store.ClaimPlannedNodeWorker(ctx, journal, releaseguardian.NodeWorkerPlan{
 		Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: journal.Digest, SourceCommit: commit,
 		DeclarationDigest: declaration, Scope: releaseguardian.NodeWorkerScopeLocal, TransportDigest: digest("4"),
 		ProbeProtocol: releaseguardian.NodeWorkerProbeIndependent,
-	})
-	testkit.NoErr(t, err)
+	})))
 	check("claimed")
 }
 

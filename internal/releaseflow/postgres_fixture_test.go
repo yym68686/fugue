@@ -14,25 +14,20 @@ func newStoreTestDatabase(t testing.TB, fixture string) *store.Store {
 	s := store.New(testpostgres.Database(t, fixture))
 	t.Cleanup(func() { _ = s.Close() })
 	s.ConfigureDataBlobDir(t.TempDir())
-	if err := s.Init(); err != nil {
-		t.Fatal("init isolated PostgreSQL store: ", err)
-	}
+	testkit.NoErr(t, s.Init(), "init isolated PostgreSQL store")
 	return s
 }
 
 func seedReleaseflowApp(t testing.TB, s *store.Store, app model.App) model.App {
 	t.Helper()
-	tenant, err := s.CreateTenant("release-flow")
-	testkit.NoErr(t, err)
-	project, err := s.CreateProject(tenant.ID, "release-flow", "", "")
-	testkit.NoErr(t, err)
+	tenant := testkit.Must(s.CreateTenant("release-flow"))(t)
+	project := testkit.Must(s.CreateProject(tenant.ID, "release-flow", "", ""))(t)
 	spec := app.Spec
 	spec.RuntimeID = model.DefaultManagedRuntimeID
 	if spec.Replicas == 0 {
 		spec.Replicas = 1
 	}
-	saved, err := s.CreateApp(tenant.ID, project.ID, app.Name, "", spec)
-	testkit.NoErr(t, err)
+	saved := testkit.Must(s.CreateApp(tenant.ID, project.ID, app.Name, "", spec))(t)
 	app.ID, app.TenantID, app.ProjectID = saved.ID, saved.TenantID, saved.ProjectID
 	return app
 }

@@ -14,16 +14,12 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 
 	var createRequest createHostedDNSZoneClientRequest
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.Header.Get("Authorization"); got != "Bearer admin-token" {
-			t.Fatalf("unexpected api auth header %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected api auth header")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/auth/context":
 			_, _ = w.Write([]byte(`{"principal":{"actor_type":"bootstrap","actor_id":"bootstrap","scopes":["platform.admin"],"platform_admin":true}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects":
-			if got := r.URL.Query().Get("tenant_id"); got != "tenant_acct" {
-				t.Fatalf("expected tenant_acct project lookup, got %q", got)
-			}
+			testkit.Equal(t, r.URL.Query().Get("tenant_id"), "tenant_acct", "expected tenant_acct project lookup, got")
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_target","tenant_id":"tenant_acct","name":"codex2","slug":"codex2","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/dns/zones":
 			mustNoErr(t, json.NewDecoder(r.Body).Decode(&createRequest))
@@ -38,19 +34,15 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve" {
 			t.Fatalf("unexpected web request %s %s", r.Method, r.URL.String())
 		}
-		if got := r.Header.Get("Authorization"); got != "Bearer admin-token" {
-			t.Fatalf("unexpected web auth header %q", got)
-		}
-		if got := r.URL.Query().Get("email"); got != "user@example.com" {
-			t.Fatalf("unexpected account query %q", got)
-		}
+		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected web auth header")
+		testkit.Equal(t, r.URL.Query().Get("email"), "user@example.com", "unexpected account query")
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))
 	}))
 	defer webServer.Close()
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", apiServer.URL,
 		"--web-base-url", webServer.URL,
 		"--token", "admin-token",
@@ -58,8 +50,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		"--project", "codex2",
 		"--json",
 		"dns", "zone", "add", "example.com",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	testkit.Requiref(t, createRequest.ZoneName == "example.com", "expected zone name example.com, got %+v", createRequest)
 	testkit.Requiref(t, createRequest.TenantID == "tenant_acct", "expected resolved tenant id, got %+v", createRequest)

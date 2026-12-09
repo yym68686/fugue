@@ -16,10 +16,7 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 	for _, item := range []struct {
 		node         string
 		capabilities []string
-	}{
-		{"worker-1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReportLocalPV}},
-		{"worker-2", []string{"heartbeat", "tasks"}},
-	} {
+	}{{"worker-1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReportLocalPV}}, {"worker-2", []string{"heartbeat", "tasks"}}} {
 		if _, _, err := stateStore.EnrollNodeUpdater(
 			nodeSecret,
 			item.node,
@@ -35,15 +32,11 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 		}
 	}
 
-	svc := &Service{
-		Store:  stateStore,
-		Config: config.ControllerConfig{LocalPVInventoryEnabled: true},
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{LocalPVInventoryEnabled: true}}
 	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
 	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
 
-	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
 
 	testkit.Requiref(t, len(tasks) == 2, "expected inventory and protocol upgrade, got %+v", tasks)
 	kinds := map[string]int{}
@@ -64,12 +57,6 @@ func TestControllerLocalPVInventoryHasStorageDoesNotInventVolumeGroup(t *testing
 		ImageSizeBytes: 32 << 30,
 		UnsafeReasons:  []string{"loop_device_missing", "lvm_tools_unavailable_or_vg_missing"},
 	}), "an unattached backing file without observed storage must not emit capacity metrics")
-	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{
-		VGName:      "fugue-vg",
-		PVSizeBytes: 96 << 30,
-	}), "an observed LocalPV physical-volume size must emit capacity metrics")
-	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{
-		VGName:     "fugue-vg",
-		LoopDevice: "/dev/loop0",
-	}), "an attached LocalPV backing device with unavailable volume-group capacity must emit fail-closed capacity metrics")
+	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{VGName: "fugue-vg", PVSizeBytes: 96 << 30}), "an observed LocalPV physical-volume size must emit capacity metrics")
+	testkit.Require(t, controllerLocalPVInventoryHasStorage(model.LocalPVInventory{VGName: "fugue-vg", LoopDevice: "/dev/loop0"}), "an attached LocalPV backing device with unavailable volume-group capacity must emit fail-closed capacity metrics")
 }

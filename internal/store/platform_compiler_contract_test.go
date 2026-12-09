@@ -24,9 +24,7 @@ func installCompilerContractTest(t *testing.T, s *Store) {
 
 func enforceCompilerContractTest(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.db.Exec(`UPDATE fugue_platform_compiler_contract SET epoch=epoch+1,phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton`, strings.Repeat("a", 64)); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_compiler_contract SET epoch=epoch+1,phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton`, strings.Repeat("a", 64))))
 }
 
 func TestCompilerContractPostgresOverridesCapabilityAndTraversesChildren(t *testing.T) {
@@ -56,9 +54,7 @@ func TestCompilerContractPostgresLedgerCannotBeDisarmedOrTruncated(t *testing.T)
 		`TRUNCATE fugue_platform_compiler_contract`,
 		`UPDATE fugue_platform_compiler_contract SET compiler_version='platform-config-compiler/v39',epoch=epoch+1`,
 	} {
-		if _, err := s.db.Exec(q); err == nil {
-			t.Fatal("ledger was disarmed", q)
-		}
+		testkit.WantErr(t, testkit.Err(s.db.Exec(q)), "ledger was disarmed", q)
 	}
 }
 
@@ -71,14 +67,10 @@ func TestCompilerContractPostgresOldWriterIsFenced(t *testing.T) {
 		`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('compiler_version','platform-config-compiler/v37') WHERE id='activation-root'`,
 		`INSERT INTO fugue_platform_artifact_releases(id,artifact_id,artifact_kind,scope_key,generation,release_channel,status,released_at,created_at,updated_at) VALUES('old-release','legacy','edge_route_bundle','global','legacy','full','active',now(),now(),now())`,
 	} {
-		if _, err := s.db.Exec(q); err == nil {
-			t.Fatal("old direct writer escaped database fence")
-		}
+		testkit.WantErr(t, testkit.Err(s.db.Exec(q)), "old direct writer escaped database fence")
 	}
 	// A non-compiler artifact remains compatible with the independent ledger.
-	if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now() WHERE id='activation-root'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now() WHERE id='activation-root'`)))
 }
 
 func TestCompilerContractPostgresEnforcedNonCompilerProofStillCommits(t *testing.T) {
@@ -96,17 +88,13 @@ func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
 	tx, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
-	if _, err := tx.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now() WHERE id='activation-root'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now() WHERE id='activation-root'`)))
 	// An old writer has passed observe admission but has not committed. The
 	// epoch transition must wait for that writer, rather than overtake it.
 	transition, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer transition.Rollback()
-	if _, err := transition.Exec(`SET LOCAL lock_timeout='100ms'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(transition.Exec(`SET LOCAL lock_timeout='100ms'`)))
 	_, err = transition.Exec(`UPDATE fugue_platform_compiler_contract SET epoch=epoch+1,phase='enforced',plan_sha256=$1,enforced_at=now() WHERE singleton`, strings.Repeat("a", 64))
 	var blocked *pgconn.PgError
 	testkit.Require(t, !(!errors.As(err, &blocked) || blocked.Code != "55P03"), "transition did not wait for an admitted observe writer", err)

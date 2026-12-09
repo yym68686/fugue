@@ -15,12 +15,10 @@ import (
 )
 
 func TestAsyncSinkDrainFlushesQueuedTerminals(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "fugue-sink-")
-	testkit.NoErr(t, err)
+	root := testkit.Must(os.MkdirTemp("/tmp", "fugue-sink-"))(t)
 	defer os.RemoveAll(root)
 	path := filepath.Join(root, "sink.sock")
-	ln, err := net.Listen("unix", path)
-	testkit.NoErr(t, err)
+	ln := testkit.Must(net.Listen("unix", path))(t)
 	var mu sync.Mutex
 	got := make(map[string]bool)
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,8 +34,7 @@ func TestAsyncSinkDrainFlushesQueuedTerminals(t *testing.T) {
 	})}
 	go srv.Serve(ln)
 	defer srv.Close()
-	sink, err := NewAsyncSink(path, 16)
-	testkit.NoErr(t, err)
+	sink := testkit.Must(NewAsyncSink(path, 16))(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for i := 0; i < 12; i++ {
@@ -57,12 +54,10 @@ func TestAsyncSinkDrainFlushesQueuedTerminals(t *testing.T) {
 }
 
 func TestAsyncSinkDrainDeadlineDoesNotRequireCollectorResponse(t *testing.T) {
-	root, err := os.MkdirTemp("/tmp", "fugue-sink-")
-	testkit.NoErr(t, err)
+	root := testkit.Must(os.MkdirTemp("/tmp", "fugue-sink-"))(t)
 	defer os.RemoveAll(root)
 	path := filepath.Join(root, "sink.sock")
-	ln, err := net.Listen("unix", path)
-	testkit.NoErr(t, err)
+	ln := testkit.Must(net.Listen("unix", path))(t)
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -76,8 +71,7 @@ func TestAsyncSinkDrainDeadlineDoesNotRequireCollectorResponse(t *testing.T) {
 	go srv.Serve(ln)
 	defer srv.Close()
 	defer close(release)
-	sink, err := NewAsyncSink(path, 2)
-	testkit.NoErr(t, err)
+	sink := testkit.Must(NewAsyncSink(path, 2))(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go sink.Run(ctx)

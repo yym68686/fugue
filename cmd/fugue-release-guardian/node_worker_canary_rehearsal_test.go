@@ -83,8 +83,7 @@ func TestIndependentNodeWorkerWitnessSurvivesRunnerTermination(t *testing.T) {
 
 func freeRehearsalAddress(t *testing.T) string {
 	t.Helper()
-	l, err := net.Listen("tcp4", "127.0.0.1:0")
-	testkit.NoErr(t, err)
+	l := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 	addr := l.Addr().String()
 	testkit.NoErr(t, l.Close())
 	return addr
@@ -129,8 +128,7 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 		client, err = kubernetes.NewForConfig(cfg)
 		testkit.Require(t, err == nil, "cannot open isolated Kubernetes credentials")
 		namespaces := client.CoreV1().Namespaces()
-		created, err := namespaces.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "node-worker-test-"}}, metav1.CreateOptions{})
-		testkit.NoErr(t, err)
+		created := testkit.Must(namespaces.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{GenerateName: "node-worker-test-"}}, metav1.CreateOptions{}))(t)
 		ns = created.Name
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -149,8 +147,7 @@ func nodeWorkerRehearsalStore(t *testing.T, ctx context.Context, fallbackNamespa
 		client = f
 	}
 	open := func() *releaseguardian.AuthorityStore {
-		store, err := releaseguardian.NewAuthorityStore(client, ns)
-		testkit.NoErr(t, err)
+		store := testkit.Must(releaseguardian.NewAuthorityStore(client, ns))(t)
 		return store
 	}
 	return open(), open
@@ -173,15 +170,11 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	}, time.Now().UTC())
 	testkit.NoErr(t, err)
 	j, err := (edgegroupfront.NodeWorkerJournal{
-		Schema: edgegroupfront.NodeWorkerJournalSchema, Recipient: edgegroupfront.NativeRecipient{
-			PodUID: uid(1), Group: group, Node: node, Incarnation: digest("1"),
-		},
+		Schema: edgegroupfront.NodeWorkerJournalSchema, Recipient: edgegroupfront.NativeRecipient{PodUID: uid(1), Group: group, Node: node, Incarnation: digest("1")},
 		NodeUID: uid(2), ServiceUID: uid(3), PredecessorWorkerUID: uid(4), CandidateWorkerUID: uid(5), ProbeServiceUID: uid(6),
 		FixedTransport: true, OverlapPredecessor: overlap, PredecessorProcess: digest("2"), CandidateProcess: digest("3"),
 		CandidateComponent: "test-worker", Expected: prior.Current,
-		Candidate: edgegroupfront.ActivationRepairRelease{
-			Slot: "a", BundleGeneration: "next", WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: digest("a"),
-		},
+		Candidate:     edgegroupfront.ActivationRepairRelease{Slot: "a", BundleGeneration: "next", WorkerSourceCommit: strings.Repeat("a", 40), WorkerImageDigest: digest("a")},
 		ReleaseDigest: digest("4"), CreatedAt: time.Now().UTC(),
 	}).Seal()
 	testkit.NoErr(t, err)
@@ -322,8 +315,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}))
 		if realFront {
 			_ = s.Listener.Close()
-			l, err := net.Listen("tcp4", address)
-			testkit.NoErr(t, err)
+			l := testkit.Must(net.Listen("tcp4", address))(t)
 			s.Listener = l
 		}
 		s.Config.ConnContext = func(c context.Context, socket net.Conn) context.Context {
@@ -369,9 +361,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 			stopFront()
 			select {
 			case err := <-frontErr:
-				if !errors.Is(err, context.Canceled) {
-					t.Error(err)
-				}
+				testkit.Check(t, errors.Is(err, context.Canceled), err)
 			case <-time.After(5 * time.Second):
 				t.Error("disposable Front did not stop")
 			}
@@ -429,9 +419,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}
 		return out, nil
 	}
-	probe := candidateCanaryProbe{Path: "/canary", ExpectedBodyDigest: shaDigest([]byte(body)),
-		KeyID: "test-key", SigningMaterial: []byte(strings.Repeat("k", 32)),
-	}
+	probe := candidateCanaryProbe{Path: "/canary", ExpectedBodyDigest: shaDigest([]byte(body)), KeyID: "test-key", SigningMaterial: []byte(strings.Repeat("k", 32))}
 	key, err := releaseguardian.CandidateCanaryPublicKey(probe.SigningMaterial)
 	testkit.NoErr(t, err)
 	verifier := releaseguardian.CandidateCanaryVerifier{KeyID: probe.KeyID, Key: key}
@@ -509,8 +497,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	testkit.NoErr(t, err)
 	inv, err := json.Marshal(map[string]any{"count": len(all), "active": all})
 	testkit.NoErr(t, err)
-	testkit.Require(t, !(len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID,
-		[]releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) ||
+	testkit.Require(t, !(len(all) != 3 || !nodeWorkerConnectionInventoryMatches(inv, j.Recipient.PodUID, []releaseguardian.NodeWorkerConnection{w.Witness.Held, w.Witness.Fresh, *w.Witness.ProbeFresh}) ||
 		!realFront && (!strings.HasPrefix(w.Witness.Fresh.ID, "public-") || !strings.HasPrefix(w.Witness.ProbeFresh.ID, "probe-"))), "the original public TLS connection and both new ingress sockets were not live together")
 	testkit.NoErr(t, reader.RecordNodeWorkerDrainStart(ctx, fence, a, *w.Witness, time.Now().UTC()))
 	testkit.NoErr(t, <-finished)

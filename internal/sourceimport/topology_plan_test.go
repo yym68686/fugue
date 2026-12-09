@@ -6,27 +6,22 @@ import "fugue/internal/testkit"
 func TestAnalyzeNormalizedTopologyIgnoresComposeServiceSelectorEnvBindings(t *testing.T) {
 	t.Parallel()
 
-	plan, err := AnalyzeNormalizedTopology(NormalizedTopology{
+	plan := testkit.Must(AnalyzeNormalizedTopology(NormalizedTopology{
 		Services: []ComposeService{
 			{
 				Name:        "gateway",
 				Kind:        ComposeServiceKindApp,
 				ServiceType: ServiceTypeApp,
-				Environment: map[string]string{
-					"ARGUS_FUGUE_RUNTIME_COMPOSE_SERVICE": "runtime",
-				},
+				Environment: map[string]string{"ARGUS_FUGUE_RUNTIME_COMPOSE_SERVICE": "runtime"},
 			},
 			{
 				Name:        "runtime",
 				Kind:        ComposeServiceKindApp,
 				ServiceType: ServiceTypeApp,
-				Environment: map[string]string{
-					"ARGUS_CODEX_MCP_URL": "http://gateway:8080/mcp",
-				},
+				Environment: map[string]string{"ARGUS_CODEX_MCP_URL": "http://gateway:8080/mcp"},
 			},
 		},
-	}, "gateway")
-	mustNoErr(t, err)
+	}, "gateway"))(t)
 
 	if got := plan.BindingsBySource["gateway"]; len(got) != 0 {
 		t.Fatalf("expected compose service selector env to be ignored, got %+v", got)

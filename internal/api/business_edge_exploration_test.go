@@ -129,14 +129,12 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	result, _ := dnsserver.ReplayDNSDecision(actual)
 	actual.RRSet, actual.Records = result.RRSet, result.Records
 	sign()
-	answer, err := dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute)
-	mustNoErr(t, err)
+	answer := testkit.Must(dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute))(t)
 	raw, _ := json.Marshal(actual)
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, Hostname: route.Hostname, PathPrefix: route.PathPrefix, TrafficClass: route.TrafficClass, Scope: "global", CapturedAt: now,
 		Policy: route.Policy, Candidates: candidates, ActualDNSReceipt: raw, NetworkSamples: []model.EdgeNetworkSample{}}
 	bindPhysicalQualityEvidence(&snapshot, answer)
-	source, err := edgequality.Capture(snapshot)
-	mustNoErr(t, err)
+	source := testkit.Must(edgequality.Capture(snapshot))(t)
 	return source, route
 }
 
@@ -144,9 +142,7 @@ func TestBusinessPublicationInitialAnchorsAreBoundToEachDNSNode(t *testing.T) {
 	for _, nodeID := range []string{"dns-a", "dns-b"} {
 		t.Run(nodeID, func(t *testing.T) {
 			source, route := businessPublicationFixtureForNode(t, nil, false, nodeID)
-			if _, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt); err != nil {
-				t.Fatal("distinct fenced child artifact must initialize", err)
-			}
+			testkit.NoErr(t, testkit.Err(captureBusinessPublication(source, route, source.Snapshot.CapturedAt)), "distinct fenced child artifact must initialize")
 			for _, invalid := range []string{"missing", "other_node"} {
 				policy := model.CloneBusinessEdgeExplorationPolicy(*route.BusinessExploration)
 				otherNodeID := "dns-a"
@@ -160,9 +156,7 @@ func TestBusinessPublicationInitialAnchorsAreBoundToEachDNSNode(t *testing.T) {
 				}
 				changed := route
 				changed.BusinessExploration = &policy
-				if _, err := captureBusinessPublication(source, changed, source.Snapshot.CapturedAt); err == nil {
-					t.Fatal("accepted invalid DNS node publication anchor", invalid)
-				}
+				testkit.WantErr(t, testkit.Err(captureBusinessPublication(source, changed, source.Snapshot.CapturedAt)), "accepted invalid DNS node publication anchor", invalid)
 			}
 		})
 	}
@@ -179,9 +173,7 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 			testkit.Require(t, !(compiled.Selection.PrimaryEdgeID != baseline || allocation.Policy.BaselineEdgeID != baseline || allocation.State.BasisPoints[baseline] != 9900 || route.BusinessExploration.BaselineEdgeID != "edge-a"), "initialization replaced a DNS node's serving baseline", allocation)
 			var evidence businessPublicationEvidence
 			mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
-			if _, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt); err != nil {
-				t.Fatal("node-local evaluation did not replay", err)
-			}
+			testkit.NoErr(t, testkit.Err(compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt)), "node-local evaluation did not replay")
 			other := "edge-b"
 			if baseline == other {
 				other = "edge-a"
@@ -195,9 +187,7 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 			anchor := route.BusinessExploration.InitialDNSPublications[nodeID]
 			anchor.BaselineEdgeID = other
 			route.BusinessExploration.InitialDNSPublications[nodeID] = anchor
-			if _, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt); err == nil {
-				t.Fatal("declared baseline mismatch authorized a bulk traffic move")
-			}
+			testkit.WantErr(t, testkit.Err(captureBusinessPublication(source, route, source.Snapshot.CapturedAt)), "declared baseline mismatch authorized a bulk traffic move")
 		})
 	}
 }
@@ -219,16 +209,12 @@ func TestBusinessPublicationPreservesActualStoppedStateAcrossCapture(t *testing.
 	evidence.Evaluation.Input.Previous = nil
 	evidence.Evaluation, err = edgequality.CaptureBusinessExploration(evidence.Evaluation.Input)
 	mustNoErr(t, err)
-	if _, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt); err == nil {
-		t.Fatal("freshly rehashed offline reset replaced stopped serving state")
-	}
+	testkit.WantErr(t, testkit.Err(compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt)), "freshly rehashed offline reset replaced stopped serving state")
 }
 
 func TestBusinessPublicationCannotInitializeFromFallbackLKG(t *testing.T) {
 	source, route := businessPublicationFixtureWithSelection(t, nil, true)
-	if _, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt); err == nil {
-		t.Fatal("fallback silently initialized a new exploration state")
-	}
+	testkit.WantErr(t, testkit.Err(captureBusinessPublication(source, route, source.Snapshot.CapturedAt)), "fallback silently initialized a new exploration state")
 }
 
 func TestBusinessPublicationRetainsCapturedPassiveSamples(t *testing.T) {
@@ -245,14 +231,11 @@ func TestBusinessPublicationRetainsCapturedPassiveSamples(t *testing.T) {
 	source.Snapshot.NetworkSamples = []model.EdgeNetworkSample{sample}
 	var actual dnsserver.DNSDecisionReceipt
 	mustNoErr(t, json.Unmarshal(source.Snapshot.ActualDNSReceipt, &actual))
-	answer, err := dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute)
-	mustNoErr(t, err)
+	answer := testkit.Must(dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute))(t)
 	source.Snapshot.Observations = nil
 	bindPhysicalQualityEvidence(&source.Snapshot, answer)
-	source, err = edgequality.Capture(source.Snapshot)
-	mustNoErr(t, err)
-	compiled, err := captureBusinessPublication(source, route, now)
-	mustNoErr(t, err)
+	source = testkit.Must(edgequality.Capture(source.Snapshot))(t)
+	compiled := testkit.Must(captureBusinessPublication(source, route, now))(t)
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 	testkit.Require(t, !(len(evidence.Evaluation.Input.NetworkSamples) != 1 || evidence.Evaluation.Input.NetworkSamples[0].ID != sample.ID), "derived observation ID omitted the original passive TCP sample")
@@ -297,9 +280,7 @@ func TestBusinessPublicationReconstructsExactDNSAndServingPredecessor(t *testing
 				changed.Source.Snapshot.Candidates[0].RouteGeneration = "forged"
 				changed.Source, _ = edgequality.Capture(changed.Source.Snapshot)
 			}
-			if _, err := compileBoundBusinessSelection(changed, changedRoute, now); err == nil {
-				t.Fatal("unbound business evidence obtained serving authority")
-			}
+			testkit.WantErr(t, testkit.Err(compileBoundBusinessSelection(changed, changedRoute, now)), "unbound business evidence obtained serving authority")
 		})
 	}
 }

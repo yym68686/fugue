@@ -44,22 +44,16 @@ func TestParsePlacementRouteProofBindsNonceIdentityExpiryAndNoStore(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			r := &http.Response{StatusCode: response.Code, Header: response.Header().Clone()}
 			mutate(r)
-			if _, err := parsePlacementRouteProof(r, nonce, now); err == nil {
-				t.Fatal("invalid proof accepted")
-			}
+			testkit.WantErr(t, testkit.Err(parsePlacementRouteProof(r, nonce, now)), "invalid proof accepted")
 		})
 	}
 }
 
 func TestProbePlacementRouteRejectsPrivateAddressAndMalformedHost(t *testing.T) {
 	for _, address := range []string{"127.0.0.1", "10.0.0.1", "not-an-ip"} {
-		if _, err := probePlacementRoute(nil, "app.example.test", "/", address); err == nil {
-			t.Fatalf("accepted %s", address)
-		}
+		testkit.WantErrf(t, testkit.Err(probePlacementRoute(nil, "app.example.test", "/", address)), "accepted %s", address)
 	}
 	for _, host := range []string{"", "app.example.test/path", "app:example.test"} {
-		if _, err := probePlacementRoute(nil, host, "/", "93.184.216.34"); err == nil {
-			t.Fatalf("accepted %q", host)
-		}
+		testkit.WantErrf(t, testkit.Err(probePlacementRoute(nil, host, "/", "93.184.216.34")), "accepted %q", host)
 	}
 }

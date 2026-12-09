@@ -182,8 +182,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	a.Status = model.PlatformArtifactStatusValidated
 	a.ContentHash, err = platformconfig.Digest(a.Content)
 	mustNoErr(t, err)
-	a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring(key, "signer", "", "", nil))
-	mustNoErr(t, err)
+	a = testkit.Must(platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring(key, "signer", "", "", nil)))(t)
 	assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", ArtifactReleaseID: "release-1", ReleaseSetID: "release-set-1", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: a.ScopeKey, ExpectedGeneration: a.Generation, ContentHash: a.ContentHash, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}
 	candidate := dnsPlatformCandidate{Artifact: a, Assignment: assignment, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "release-set-1", ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: a.Metadata["release_set_generation"], ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}}
 	lastSequence := int64(0)
@@ -211,22 +210,14 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 			json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: []model.PlatformConsumerAssignment{current}})
 		case "/v1/platform-state/consumers/artifacts/dns-candidate":
 			artifactFetched = true
-			if r.URL.Query().Get("expected_consumer_set_id") != "dns-set" {
-				t.Error("missing exact expected set binding")
-			}
+			testkit.Check(t, r.URL.Query().Get("expected_consumer_set_id") == "dns-set", "missing exact expected set binding")
 			json.NewEncoder(w).Encode(candidate)
 		case "/v1/platform-state/consumers/trusted-heartbeat":
 			var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-			if json.NewDecoder(r.Body).Decode(&h) != nil {
-				t.Fatal("heartbeat decode")
-			}
+			testkit.Require(t, json.NewDecoder(r.Body).Decode(&h) == nil, "heartbeat decode")
 			digest, _ := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if h.ConsumerID != consumerID || h.NodeID != "physical-dns-node" {
-				t.Error("shadow receipt lost authority or physical node")
-			}
-			if !slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || h.Sequence <= lastSequence || h.EvidenceHash != digest || h.ApplyStatus != "staged" || h.ProbeStatus == "passed" || h.ActualGeneration != "legacy-generation" || h.DesiredGeneration != assignment.ExpectedGeneration {
-				t.Errorf("shadow produced false serving evidence: %+v", h)
-			}
+			testkit.Check(t, !(h.ConsumerID != consumerID || h.NodeID != "physical-dns-node"), "shadow receipt lost authority or physical node")
+			testkit.Checkf(t, !(!slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || h.Sequence <= lastSequence || h.EvidenceHash != digest || h.ApplyStatus != "staged" || h.ProbeStatus == "passed" || h.ActualGeneration != "legacy-generation" || h.DesiredGeneration != assignment.ExpectedGeneration), "shadow produced false serving evidence: %+v", h)
 			lastSequence = h.Sequence
 			reports++
 			if loseReceipt {
@@ -266,9 +257,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		t.Fatal("fresh enrolled reader must keep artifact authority without a checkpoint", bound, err)
 	}
 	service.syncPlatformConsumersOnce(context.Background())
-	if strings.Contains(consumerLogs.String(), "serving sync failed") || service.platformServingError != "" {
-		t.Fatal("shadow-only enrollment was reported as a serving failure", consumerLogs.String(), service.platformServingError)
-	}
+	testkit.Require(t, !(strings.Contains(consumerLogs.String(), "serving sync failed") || service.platformServingError != ""), "shadow-only enrollment was reported as a serving failure", consumerLogs.String(), service.platformServingError)
 	testkit.Require(t, !(!service.platformServingBound.Load() || service.platformServing.Load() != nil), "shadow enrollment downgraded artifact authority or created serving state")
 	checkServing := func(s *Service) {
 		t.Helper()
@@ -287,9 +276,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 			other.Config.DNSNodeID = identity[0]
 			other.Config.EdgeGroupID = identity[1]
 			other.Config.Zone = identity[2]
-			if _, err := other.verifyPlatformDNSCandidate(candidate, assignment); err == nil {
-				t.Fatal("candidate authorized an unassigned consumer")
-			}
+			testkit.WantErr(t, testkit.Err(other.verifyPlatformDNSCandidate(candidate, assignment)), "candidate authorized an unassigned consumer")
 		}
 	}
 	stagedBefore, _ := os.ReadFile(cfg.CachePath + ".platform-shadow.json")

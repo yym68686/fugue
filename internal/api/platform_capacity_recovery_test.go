@@ -27,13 +27,10 @@ func capacityRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pl
 	raw, _ := json.Marshal(input)
 	var content map[string]any
 	json.Unmarshal(raw, &content)
-	source, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: input.Generation, Content: content})
-	mustNoErr(t, err)
-	source, err = s.store.ValidatePlatformArtifact(source.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	mustNoErr(t, err)
+	source := testkit.Must(s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: input.Generation, Content: content}))(t)
+	source = testkit.Must(s.store.ValidatePlatformArtifact(source.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}}))(t)
 	p.DNSPolicyArtifactID, p.DNSPolicyDigest = source.ID, source.ContentHash
-	_, _, err = s.store.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Healthy: true, Status: model.EdgeHealthHealthy})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err2(s.store.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Healthy: true, Status: model.EdgeHealthHealthy})))
 	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 		return testCapacityCode(), nil
 	}
@@ -54,8 +51,7 @@ func capacityReport(t *testing.T, s *Server, plan model.EdgeClientProbePlan, sta
 	for _, permit := range plan.Permits {
 		rtt := 30.0
 		sample := model.EdgeClientNetworkSample{ConnectionID: "connection-" + permit.AttemptID, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: started, ObservedAt: started, TCPInfoAvailable: true, RTTMS: &rtt, Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
-		attestation, err := clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: permit.EdgeID, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: sample.ObservedAt, ClientNetwork: sample}, s.clientProbeKeys())
-		mustNoErr(t, err)
+		attestation := testkit.Must(clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: permit.EdgeID, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: sample.ObservedAt, ClientNetwork: sample}, s.clientProbeKeys()))(t)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: started, CompletedAt: completed, BytesReceived: clientmeasurement.BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: completed.Sub(started).Seconds() / 2, HTTPStatus: 200, Attestation: &attestation})
 	}
 	return report

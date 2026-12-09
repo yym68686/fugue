@@ -20,11 +20,9 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 
 	tenant := mustCreateTenant(t, stateStore, "Agent Prune Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	token, secret, err := stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour)
-	mustNoErr(t, err)
+	token, secret := testkit.Must2(stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour))(t)
 	testkit.Require(t, !(token.ID == "" || secret == ""), "expected enrollment token secret")
-	externalRuntime, runtimeKey, err := stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", "")
-	mustNoErr(t, err)
+	externalRuntime, runtimeKey := testkit.Must2(stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", ""))(t)
 
 	const (
 		pushBase = "registry.push.example"
@@ -42,49 +40,33 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 		Replicas:         1,
 		RuntimeID:        externalRuntime.ID,
 	}
-	oldSource := model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		ResolvedImageRef: oldImageRef,
-	}
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{
-		Hostname:    "demo.apps.example.com",
-		BaseDomain:  "apps.example.com",
-		PublicURL:   "https://demo.apps.example.com",
-		ServicePort: 80,
-	})
-	mustNoErr(t, err)
+	oldSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: oldImageRef}
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
 
-	oldDeployOp, err := stateStore.CreateOperation(model.Operation{
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
-	})
-	mustNoErr(t, err)
-	claimedOld, found, err := stateStore.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	}))(t)
+	claimedOld, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected old deploy operation to be claimable")
 	testkit.Requiref(t, claimedOld.ID == oldDeployOp.ID, "expected claimed old deploy operation %s, got %s", oldDeployOp.ID, claimedOld.ID)
-	if _, err := stateStore.CompleteAgentOperation(oldDeployOp.ID, externalRuntime.ID, "/tmp/old.yaml", "old deployed"); err != nil {
-		t.Fatalf("complete old deploy operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.CompleteAgentOperation(oldDeployOp.ID, externalRuntime.ID, "/tmp/old.yaml", "old deployed")), "complete old deploy operation")
 
 	currentSpec := oldSpec
 	currentSpec.Image = currentRuntimeImageRef
 	currentSource := oldSource
 	currentSource.ResolvedImageRef = currentImageRef
-	currentDeployOp, err := stateStore.CreateOperation(model.Operation{
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
-	})
-	mustNoErr(t, err)
-	claimedCurrent, found, err := stateStore.ClaimNextPendingOperation()
-	mustNoErr(t, err)
+	}))(t)
+	claimedCurrent, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected current deploy operation to be claimable")
 	testkit.Requiref(t, claimedCurrent.ID == currentDeployOp.ID, "expected claimed current deploy operation %s, got %s", currentDeployOp.ID, claimedCurrent.ID)
 	testkit.Requiref(t, !(claimedCurrent.Status != model.OperationStatusWaitingAgent || claimedCurrent.AssignedRuntimeID != externalRuntime.ID), "expected waiting agent deploy operation assigned to %s, got %+v", externalRuntime.ID, claimedCurrent)
@@ -98,22 +80,16 @@ func TestAgentCompleteDeployOperationPrunesExcessAppImages(t *testing.T) {
 	fakeRegistry := &fakeAppImageRegistry{
 		images: map[string]appImageRegistryInspectResult{
 			oldImageRef: {
-				ImageRef: oldImageRef,
-				Digest:   "sha256:manifest-old",
-				Exists:   true,
-				BlobSizes: map[string]int64{
-					"sha256:manifest-old": 10,
-					"sha256:config-old":   20,
-				},
+				ImageRef:  oldImageRef,
+				Digest:    "sha256:manifest-old",
+				Exists:    true,
+				BlobSizes: map[string]int64{"sha256:manifest-old": 10, "sha256:config-old": 20},
 			},
 			currentImageRef: {
-				ImageRef: currentImageRef,
-				Digest:   "sha256:manifest-current",
-				Exists:   true,
-				BlobSizes: map[string]int64{
-					"sha256:manifest-current": 10,
-					"sha256:config-current":   20,
-				},
+				ImageRef:  currentImageRef,
+				Digest:    "sha256:manifest-current",
+				Exists:    true,
+				BlobSizes: map[string]int64{"sha256:manifest-current": 10, "sha256:config-current": 20},
 			},
 		},
 	}

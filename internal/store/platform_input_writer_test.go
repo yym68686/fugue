@@ -30,9 +30,7 @@ func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
 		testkit.Require(t, !(len(raw) == len(random) && got[0] != 0), "incompressible input did not use raw fallback")
 	}
 	for _, raw := range [][]byte{nil, make([]byte, inputChunkBytes)} {
-		if _, err := e.encode(raw); err == nil {
-			t.Fatal("invalid logical chunk accepted")
-		}
+		testkit.WantErr(t, testkit.Err(e.encode(raw)), "invalid logical chunk accepted")
 	}
 }
 func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
@@ -56,16 +54,13 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 		if cold {
 			s.compilerDNSInputs = compilerdnsindex.Cache{}
 		}
-		got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })
-		mustNoErr(t, err)
+		got := testkit.Must(s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" }))(t)
 		a, _ := json.Marshal(got.DNSSelections)
 		b, _ := json.Marshal(snapshot.DNSSelections[2:3])
 		testkit.Require(t, !(!bytes.Equal(a, b) || len(got.Omitted) != 4), "selective read differs")
 	}
 	for i := 0; i < 2; i++ {
-		if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-			t.Fatal("existing input", err)
-		}
+		testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest), "existing input")
 	}
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Codec.Policy.Enabled = false
@@ -92,9 +87,7 @@ func TestCompilerInputCodecWriterRollsBackChangedStoredBytes(t *testing.T) {
 	snapshot, digest := chunkedInputFixture(t)
 	name := fmt.Sprintf("codec_corruption_%d", os.Getpid())
 	body := fmt.Sprintf(`CREATE FUNCTION %s() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.content_hash='%s' AND NEW.ordinal=1 THEN NEW.data=set_byte(NEW.data,octet_length(NEW.data)-1,(get_byte(NEW.data,octet_length(NEW.data)-1)+1)%%256);NEW.chunk_hash='sha256:'||encode(sha256(NEW.data),'hex');END IF;RETURN NEW;END $$;CREATE TRIGGER %s BEFORE INSERT ON fugue_platform_input_hot_chunks FOR EACH ROW EXECUTE FUNCTION %s()`, name, digest, name, name)
-	if _, err := s.db.Exec(body); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(body)))
 	t.Cleanup(func() {
 		s.db.Exec("DROP TRIGGER " + name + " ON fugue_platform_input_hot_chunks")
 		s.db.Exec("DROP FUNCTION " + name + "()")
@@ -116,9 +109,7 @@ func BenchmarkCompilerInputCodecEncode(b *testing.B) {
 			for i := 0; i < b.N; i++ {
 				out := raw
 				if codec {
-					var err error
-					out, err = e.encode(raw)
-					testkit.NoErr(b, err)
+					out = testkit.Must(e.encode(raw))(b)
 				}
 				sha256.Sum256(out)
 			}
@@ -130,8 +121,7 @@ func BenchmarkCompilerInputCodecEncode(b *testing.B) {
 func TestCompilerInputCodecPhysicalWitness(t *testing.T) {
 	e := inputChunkEncoder{}
 	raw := []byte(strings.Repeat("payload", 100))
-	out, err := e.encode(raw)
-	mustNoErr(t, err)
+	out := testkit.Must(e.encode(raw))(t)
 	a := sha256.Sum256(raw)
 	b := sha256.Sum256(out)
 	testkit.Require(t, hex.EncodeToString(a[:]) != hex.EncodeToString(b[:]), "physical and logical identities collapsed")

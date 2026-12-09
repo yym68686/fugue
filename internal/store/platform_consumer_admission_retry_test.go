@@ -57,9 +57,7 @@ func TestConsumerAdmissionLockRetryChecksCurrentWitnessesInFreshTransaction(t *t
 			holder, err := s.db.BeginTx(t.Context(), nil)
 			mustNoErr(t, err)
 			defer holder.Rollback()
-			if _, err := holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`)))
 			ctx, observe := WithPlatformInputFailureObservation(t.Context())
 			calls, applied := 0, 0
 			err = retryConsumerAdmissionLock(ctx, func(ctx context.Context) error {
@@ -84,9 +82,7 @@ func TestConsumerAdmissionLockRetryChecksCurrentWitnessesInFreshTransaction(t *t
 			})
 			testkit.Require(t, calls == 2, "admission did not retry once", calls, err)
 			if change {
-				if !errors.Is(err, ErrConflict) || applied != 0 || observe().Check != "dependency_changed" {
-					t.Fatal("retry accepted or concealed a stale dependency", err, applied, observe())
-				}
+				testkit.Require(t, !(!errors.Is(err, ErrConflict) || applied != 0 || observe().Check != "dependency_changed"), "retry accepted or concealed a stale dependency", err, applied, observe())
 			} else if err != nil || applied != 1 || observe().Phase != "" {
 				t.Fatal("retry did not recover exactly once", err, applied, observe())
 			}
@@ -111,9 +107,7 @@ func TestTrustedHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 			return err
 		}
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`)))
 		rollbackScope, lockErr := pgLockConsumerHeartbeatScope(ctx, tx, claims, platformcontrol.PlatformConsumerHeartbeatEnvelope{})
 		if calls == 1 {
 			var busy *preApplyAdmissionLockBusy
@@ -131,8 +125,7 @@ func TestTrustedHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 	for _, busyAt := range []string{"scope", "consumer"} {
 		t.Run(busyAt, func(t *testing.T) {
-			db, mock, err := sqlmock.New()
-			mustNoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			claims := platformcontrol.PlatformComponentIdentityClaims{ScopeKey: "neutral-scope"}
 			scope := regexp.QuoteMeta("SELECT pg_advisory_xact_lock($1)")
@@ -150,7 +143,7 @@ func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 			mock.ExpectExec(scope).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec(consumer).WithArgs("fugue-shadow/" + claims.ConsumerID() + "/" + claims.ScopeKey).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
-			err = retryConsumerAdmissionLock(t.Context(), func(ctx context.Context) error {
+			testkit.NoErr(t, retryConsumerAdmissionLock(t.Context(), func(ctx context.Context) error {
 				tx, err := db.BeginTx(ctx, nil)
 				if err != nil {
 					return err
@@ -160,8 +153,7 @@ func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 					return err
 				}
 				return tx.Commit()
-			})
-			mustNoErr(t, err)
+			}))
 			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}

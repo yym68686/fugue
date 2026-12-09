@@ -28,14 +28,12 @@ func TestDirectPlatformDiagnosticsFreezesTrustedTargetAndRunner(t *testing.T) {
 		},
 	}
 	client := &directPlatformDiagnosticClient{client: fake.NewSimpleClientset(objects...), controlNS: "fugue-system", releaseInstance: "fugue"}
-	response, err := client.Start(context.Background(), platformDiagnosticStartRequest{
+	response := testkit.Must(client.Start(context.Background(), platformDiagnosticStartRequest{
 		Target: platformDiagnosticTargetRequest{Type: livediagnostics.TargetPlatformComponent, Component: "api"},
 		Kind:   livediagnostics.ProbeMemoryProfile, DurationSeconds: 300, SampleIntervalMilliseconds: 500,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, !(response.Session.ControlPath != "direct-kubernetes" || response.Session.Target.PodUID != "pod-uid"), "unexpected session: %+v", response.Session)
-	job, err := client.client.BatchV1().Jobs("fugue-system").Get(context.Background(), response.Session.ID, metav1.GetOptions{})
-	mustNoErr(t, err)
+	job := testkit.Must(client.client.BatchV1().Jobs("fugue-system").Get(context.Background(), response.Session.ID, metav1.GetOptions{}))(t)
 	testkit.Requiref(t, !(job.Spec.Template.Spec.NodeName != "control-1" || job.Annotations[livediagnostics.TargetContainerIDAnnotation] != "containerd://abcdef1234567890" || job.Spec.Template.Spec.Containers[0].Image != "registry.example/api@"+digest), "unexpected direct diagnostic job: %+v", job)
 }
 

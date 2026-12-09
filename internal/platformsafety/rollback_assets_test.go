@@ -40,11 +40,7 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 		wantState    string
 		wantMessage  string
 	}{
-		{
-			name:        "empty requirements",
-			wantState:   model.InvariantEvidenceStateUnknown,
-			wantMessage: "requirements are empty",
-		},
+		{name: "empty requirements", wantState: model.InvariantEvidenceStateUnknown, wantMessage: "requirements are empty"},
 		{
 			name:         "missing evidence",
 			requirements: []RollbackAssetRequirement{base},
@@ -52,12 +48,10 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 			wantMessage:  "evidence is missing",
 		},
 		{
-			name: "malformed image digest",
-			requirements: []RollbackAssetRequirement{{
-				Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/api", Identity: "sha256:short",
-			}},
-			wantState:   model.InvariantEvidenceStateFail,
-			wantMessage: "full sha256 digest",
+			name:         "malformed image digest",
+			requirements: []RollbackAssetRequirement{{Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/api", Identity: "sha256:short"}},
+			wantState:    model.InvariantEvidenceStateFail,
+			wantMessage:  "full sha256 digest",
 		},
 		{
 			name:         "identity mismatch",
@@ -174,16 +168,10 @@ func TestEvaluateRollbackAssetPreflightRejectsDuplicateRequirements(t *testing.T
 	now := time.Date(2026, 7, 11, 8, 0, 0, 0, time.UTC)
 	requirement := rollbackAssetRequirementsForTest()[1]
 	evidence := passingRollbackAssetEvidenceForTest(requirement, now)
-	result := EvaluateRollbackAssetPreflight(
-		[]RollbackAssetRequirement{requirement, requirement},
-		[]RollbackAssetEvidence{evidence},
-		now,
-	)
+	result := EvaluateRollbackAssetPreflight([]RollbackAssetRequirement{requirement, requirement}, []RollbackAssetEvidence{evidence}, now)
 	testkit.Requiref(t, !(result.Pass || len(result.Checks) != 2 || !result.Checks[0].Pass || result.Checks[1].Pass), "duplicate requirement must fail closed without hiding the first result: %+v", result)
-	if result.Checks[1].State != model.InvariantEvidenceStateFail ||
-		!strings.Contains(result.Checks[1].Message, "duplicated") {
-		t.Fatalf("duplicate requirement check = %+v", result.Checks[1])
-	}
+	testkit.Requiref(t, !(result.Checks[1].State != model.InvariantEvidenceStateFail ||
+		!strings.Contains(result.Checks[1].Message, "duplicated")), "duplicate requirement check = %+v", result.Checks[1])
 }
 
 func rollbackAssetRequirementsForTest() []RollbackAssetRequirement {
@@ -191,18 +179,10 @@ func rollbackAssetRequirementsForTest() []RollbackAssetRequirement {
 		{
 			Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64),
 		},
-		{
-			Kind: RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7",
-		},
-		{
-			Kind: RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7",
-		},
-		{
-			Kind: RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7",
-		},
-		{
-			Kind: RollbackAssetKindNodeDesiredState, ScopeKey: "node:edge-a", Reference: "node-updater", Identity: "node_gen_7",
-		},
+		{Kind: RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7"},
+		{Kind: RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7"},
+		{Kind: RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7"},
+		{Kind: RollbackAssetKindNodeDesiredState, ScopeKey: "node:edge-a", Reference: "node-updater", Identity: "node_gen_7"},
 	}
 }
 

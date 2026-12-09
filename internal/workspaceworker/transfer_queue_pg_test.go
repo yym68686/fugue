@@ -26,9 +26,7 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 	defer cancel()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	expectNoClaim := func(db *sql.DB) {
 		t.Helper()
@@ -60,9 +58,7 @@ func TestTransferExpiryPassRecoversAfterPostgreSQLSessionLoss(t *testing.T) {
 		}
 		select {
 		case <-runCtx.Done():
-			if !errors.Is(context.Cause(runCtx), ErrClaimLost) {
-				t.Fatalf("callback missed session loss: %v", context.Cause(runCtx))
-			}
+			testkit.Requiref(t, errors.Is(context.Cause(runCtx), ErrClaimLost), "callback missed session loss: %v", context.Cause(runCtx))
 		case <-time.After(4 * time.Second):
 			t.Fatal("callback was not canceled after losing its session")
 		}

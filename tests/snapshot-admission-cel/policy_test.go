@@ -2,6 +2,7 @@ package snapshotadmission
 
 import (
 	"encoding/json"
+	"fugue/internal/testkit"
 	"os/exec"
 	"testing"
 
@@ -23,13 +24,9 @@ print(json.dumps({k:barrier_objects(c,r,'operation-example',**kw)[0]['spec']['va
 `)
 	command.Dir = "../.."
 	output, err := command.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	var expressions map[string]string
-	if err := json.Unmarshal(output, &expressions); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, json.Unmarshal(output, &expressions))
 	f := func(n string, d *kcel.DeclType) *kcel.DeclField { return kcel.NewDeclField(n, d, false, nil, nil) }
 	spec := kcel.NewObjectType("SnapshotSpec", map[string]*kcel.DeclField{
 		"volume": f("volume", kcel.StringType), "createSnapshot": f("createSnapshot", kcel.BoolType),
@@ -38,21 +35,13 @@ print(json.dumps({k:barrier_objects(c,r,'operation-example',**kw)[0]['spec']['va
 	meta := kcel.NewObjectType("SnapshotMetadata", map[string]*kcel.DeclField{"uid": f("uid", kcel.StringType)})
 	obj := kcel.NewObjectType("Snapshot", map[string]*kcel.DeclField{"spec": f("spec", spec), "metadata": f("metadata", meta)})
 	base, err := cel.NewEnv()
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	opts, err := kcel.NewDeclTypeProvider(obj).EnvOptions(base.CELTypeProvider())
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	typed, err := base.Extend(append(opts, cel.Variable("object", obj.CelType()), cel.Variable("oldObject", obj.CelType()), cel.Variable("request", cel.DynType))...)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	dyn, err := cel.NewEnv(cel.Variable("object", cel.DynType), cel.Variable("oldObject", cel.DynType), cel.Variable("request", cel.DynType))
-	if err != nil {
-		t.Fatal(err)
-	}
+	testkit.Require(t, err == nil, err)
 	object := func(extra map[string]any, uid string) map[string]any {
 		s := map[string]any{"volume": "data-volume", "createSnapshot": true}
 		for k, v := range extra {
@@ -70,9 +59,7 @@ print(json.dumps({k:barrier_objects(c,r,'operation-example',**kw)[0]['spec']['va
 				t.Fatal(issues.Err())
 			}
 			program, err := dyn.Program(ast)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testkit.Require(t, err == nil, err)
 			cases := []struct {
 				name, op          string
 				current, previous any

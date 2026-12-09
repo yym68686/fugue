@@ -19,9 +19,7 @@ func TestSchemaMigratorUsesRollingLKGDeployment(t *testing.T) {
 	deployment := items[0].(map[string]any)
 	testkit.Requiref(t, !(deployment["apiVersion"] != "apps/v1" || deployment["kind"] != "Deployment"), "schema workload is not an apps/v1 Deployment: %+v", deployment)
 	spec := deployment["spec"].(map[string]any)
-	if spec["replicas"] != float64(1) {
-		t.Fatalf("schema replicas = %v", spec["replicas"])
-	}
+	testkit.Requiref(t, spec["replicas"] == float64(1), "schema replicas = %v", spec["replicas"])
 	strategy := spec["strategy"].(map[string]any)
 	rolling := strategy["rollingUpdate"].(map[string]any)
 	testkit.Requiref(t, !(strategy["type"] != "RollingUpdate" || rolling["maxUnavailable"] != float64(0) || rolling["maxSurge"] != float64(1)), "unsafe schema rollout strategy: %+v", strategy)

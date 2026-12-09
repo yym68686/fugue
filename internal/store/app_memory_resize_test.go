@@ -30,9 +30,7 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 	if _, err := s.RequeueManagedOperationGuarded(op, "restart"); !errors.Is(err, ErrConflict) {
 		t.Fatal("accepted resize became cancellable", err)
 	}
-	if _, err := s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil)))
 	actual, _ := s.GetApp(app.ID)
 	testkit.Require(t, !(actual.Spec.Resources.MemoryMebibytes != 96 || actual.Spec.MemoryRequestTemplateMebibytes == nil || *actual.Spec.MemoryRequestTemplateMebibytes != 128 || !reflect.DeepEqual(actual.Status, app.Status)), "verified target/status lost")
 	observed, err := s.SyncObservedManagedAppBaseline(app.ID, app.Spec, nil)

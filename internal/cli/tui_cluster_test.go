@@ -34,8 +34,7 @@ func TestTUINodePreviewAndPeakAttribution(t *testing.T) {
 func TestTUIEntrypointsExposeSharedFlags(t *testing.T) {
 	for _, path := range [][]string{{"app", "top"}, {"project", "top"}, {"admin", "cluster", "top"}, {"console"}} {
 		root := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
-		cmd, _, err := root.Find(path)
-		mustNoErr(t, err)
+		cmd, _ := testkit.Must2(root.Find(path))(t)
 		for _, name := range []string{"mouse", "theme", "graph", "window", "screen-mode", "interval", "once", "plain"} {
 			testkit.Requiref(t, cmd.Flags().Lookup(name) != nil, "%v lacks --%s", path, name)
 		}

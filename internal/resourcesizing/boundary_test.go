@@ -28,7 +28,7 @@ func TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts(t *testing.T) 
 	methods := []string{"CreateAutoscalingDeployOperation", "EnqueueAutomaticResourceSizingRequest", "RunAutomaticResourceSizing"}
 	root := filepath.Join("..", "..")
 	for _, tree := range []string{"internal", "cmd"} {
-		err := filepath.WalkDir(filepath.Join(root, tree), func(path string, d fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,6 @@ func TestOnlyAPIResourceSizingAdapterAcquiresAutomaticSizingPorts(t *testing.T) 
 				})
 			}
 			return nil
-		})
-		testkit.NoErr(t, err)
+		}))
 	}
 }

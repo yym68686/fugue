@@ -30,19 +30,10 @@ func TestLookupCountryCodeForPublicIPFallsBackAcrossProviders(t *testing.T) {
 
 	geoIPHTTPClient = server.Client()
 	geoIPLookupEndpoints = []geoIPLookupEndpoint{
-		{
-			Name:   "primary",
-			URL:    func(string) string { return server.URL + "/primary" },
-			Decode: decodeIPAPICountryCode,
-		},
-		{
-			Name:   "secondary",
-			URL:    func(string) string { return server.URL + "/secondary" },
-			Decode: decodePlainCountryCode,
-		},
+		{Name: "primary", URL: func(string) string { return server.URL + "/primary" }, Decode: decodeIPAPICountryCode},
+		{Name: "secondary", URL: func(string) string { return server.URL + "/secondary" }, Decode: decodePlainCountryCode},
 	}
 
-	country, source, err := lookupCountryCodeForPublicIP(context.Background(), "203.0.113.10")
-	mustNoErr(t, err)
+	country, source := testkit.Must2(lookupCountryCodeForPublicIP(context.Background(), "203.0.113.10"))(t)
 	testkit.Requiref(t, !(country != "us" || source != "secondary"), "expected secondary fallback to return us, got country=%q source=%q", country, source)
 }

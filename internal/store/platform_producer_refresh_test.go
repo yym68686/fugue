@@ -19,8 +19,7 @@ import (
 func refreshFixture(t *testing.T, address string) reconfigurationFixture {
 	t.Helper()
 	f := activationFixture(t, address)
-	r, err := f.release()
-	mustNoErr(t, err)
+	r := testkit.Must(f.release())(t)
 	f.old = f.next
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.request.ProducerReconfiguration.Operation = "refresh_serving"

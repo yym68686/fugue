@@ -32,8 +32,7 @@ func streamBackoffCollector(t *testing.T, body func(*http.Request) io.Reader) (*
 	transport := logStreamTransport(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(body(r)), Request: r}, nil
 	})
-	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: observeLogHTTPResponse(transport)})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: observeLogHTTPResponse(transport)}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogPollInterval: 15 * time.Second}, nil)
 	return newKubernetesLogCollectorWithClient(p, client), p
 }
@@ -60,10 +59,8 @@ func TestCursorBodyTransportFailureBacksOffNodeAndPreservesAdmittedProgress(t *t
 			collectStreamTarget(c, t.Context(), target)
 			cur := c.cursors[logTargetKey(target)]
 			state := c.nodeRetries["node"]
-			if p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 1 || cur.Failures != 1 ||
-				!cur.Time.Equal(at) || cur.PendingAt.IsZero() || state.Failures != 1 || state.Probe || !state.NextAttempt.After(now) {
-				t.Fatalf("body failure lost cursor or node backoff: cursor=%+v node=%+v errors=%d lines=%d", cur, state, p.kubernetesLogErrors.Load(), p.kubernetesLogLines.Load())
-			}
+			testkit.Requiref(t, !(p.kubernetesLogErrors.Load() != 1 || p.kubernetesLogLines.Load() != 1 || cur.Failures != 1 ||
+				!cur.Time.Equal(at) || cur.PendingAt.IsZero() || state.Failures != 1 || state.Probe || !state.NextAttempt.After(now)), "body failure lost cursor or node backoff: cursor=%+v node=%+v errors=%d lines=%d", cur, state, p.kubernetesLogErrors.Load(), p.kubernetesLogLines.Load())
 			if _, _, ok := c.beginLogNodeRead("node", now); ok {
 				t.Fatal("sibling bypassed failed body node circuit")
 			}
@@ -152,9 +149,7 @@ func TestCursorHalfOpenProbeWaitsForBodyAndDistinguishesCancellation(t *testing.
 			c.nodeRetries = map[string]kubernetesLogNodeRetry{"node": {Failures: 2, NextAttempt: now, Epoch: 7}}
 			collectStreamTarget(c, parent, kubernetesLogTarget{pod: runningLogPod("probe"), container: "app"})
 			state := c.nodeRetries["node"]
-			if state.Probe || state.Failures != test.wantFailure || p.kubernetesLogErrors.Load() != test.wantErrors {
-				t.Fatalf("incorrect terminal classification: node=%+v errors=%d", state, p.kubernetesLogErrors.Load())
-			}
+			testkit.Requiref(t, !(state.Probe || state.Failures != test.wantFailure || p.kubernetesLogErrors.Load() != test.wantErrors), "incorrect terminal classification: node=%+v errors=%d", state, p.kubernetesLogErrors.Load())
 		})
 	}
 }
@@ -173,7 +168,5 @@ func TestCursorRotationTransportFailureOpensNodeCircuit(t *testing.T) {
 	target := kubernetesLogTarget{pod: pod, container: "app"}
 	c.cursors = map[string]kubernetesLogCursor{logTargetKey(target): {Time: now.Add(-time.Minute), RecoveringRotation: true}}
 	collectStreamTarget(c, t.Context(), target)
-	if c.nodeRetries["node"].Failures != 1 || p.kubernetesLogErrors.Load() != 1 || !c.cursors[logTargetKey(target)].RecoveringRotation {
-		t.Fatalf("rotation body failure bypassed node circuit: node=%+v errors=%d", c.nodeRetries["node"], p.kubernetesLogErrors.Load())
-	}
+	testkit.Requiref(t, !(c.nodeRetries["node"].Failures != 1 || p.kubernetesLogErrors.Load() != 1 || !c.cursors[logTargetKey(target)].RecoveringRotation), "rotation body failure bypassed node circuit: node=%+v errors=%d", c.nodeRetries["node"], p.kubernetesLogErrors.Load())
 }

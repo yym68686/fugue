@@ -61,16 +61,11 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 	next.Policy.TrafficConstraints = slices.Clone(p.Policy.TrafficConstraints)
 	next.Policy.TrafficConstraints[0].StableWeight, next.Policy.TrafficConstraints[0].CandidateWeight = 75, 25
 	var err error
-	next.Plan, err = platformconfig.ComposeAppVersionReadiness(p.Plan, &policy, []platformconfig.AppVersionReadinessEdit{
-		{Hostname: host, Path: "/api", EdgeGroupID: group, BeforeDigest: priorDigest, AfterDigest: nextDigest},
-	})
+	next.Plan, err = platformconfig.ComposeAppVersionReadiness(p.Plan, &policy, []platformconfig.AppVersionReadinessEdit{{Hostname: host, Path: "/api", EdgeGroupID: group, BeforeDigest: priorDigest, AfterDigest: nextDigest}})
 	mustNoErr(t, err)
-	previous := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute), Candidate: dnsPlatformCandidate{
-		Release: model.PlatformArtifactRelease{ID: "previous", ReleasedAt: now.Add(-time.Minute)},
-	}}
+	previous := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute), Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "previous", ReleasedAt: now.Add(-time.Minute)}}}
 	successor := dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "successor", ReleasedAt: now}}
-	old, err := buildDNSServingState(previous, p, "route-before", node, group, nil, now)
-	mustNoErr(t, err)
+	old := testkit.Must(buildDNSServingState(previous, p, "route-before", node, group, nil, now))(t)
 	hosts := dnsTransitionRecords(old, &dnsReleaseBridge{payload: next, candidate: successor})
 	testkit.Requiref(t, !(!hosts[host] || !hosts[alias]), "signed version-only successor did not cover direct and alias records: %v", hosts)
 	for _, missing := range []string{"none", "old-version", "ipv6", "sibling"} {
@@ -89,8 +84,7 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 					CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second),
 				}})
 			}
-			state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: successor}, next, "route-after", node, group, facts, now)
-			mustNoErr(t, err)
+			state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: successor}, next, "route-after", node, group, facts, now))(t)
 			retained := *old
 			retained.transition = &dnsRecordTransition{state: state, hosts: hosts}
 			for _, name := range []string{host, alias} {

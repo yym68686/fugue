@@ -26,16 +26,11 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	var cache appobservation.Cache
 	const id = "app"
 	namespacePresent := true
-	observed := appobservation.Evidence{
-		NamespacePresent: &namespacePresent,
-		EvidenceSources:  []string{"kubernetes"},
-	}
+	observed := appobservation.Evidence{NamespacePresent: &namespacePresent, EvidenceSources: []string{"kubernetes"}}
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Labels: map[string]string{"owner": "app"}},
-		Spec: runtime.ManagedAppSpec{
-			Source: &model.AppSource{ComposeDependsOn: []string{"db"}},
-		},
-		Status: runtime.ManagedAppStatus{Conditions: []runtime.ManagedAppCondition{{Type: "Ready"}}},
+		Spec:     runtime.ManagedAppSpec{Source: &model.AppSource{ComposeDependsOn: []string{"db"}}},
+		Status:   runtime.ManagedAppStatus{Conditions: []runtime.ManagedAppCondition{{Type: "Ready"}}},
 	}
 	input := appobservation.ListEntry{
 		Items:     map[string]runtime.ManagedAppObject{id: managed},
@@ -61,9 +56,7 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	delete(input.Evidence, id)
 
 	snapshot, ok, expired := cache.GetObservedList()
-	if !ok || expired || snapshot.ManagedCount() != 1 {
-		t.Fatalf("expected a fresh list snapshot: ok=%v expired=%v count=%d", ok, expired, snapshot.ManagedCount())
-	}
+	testkit.Requiref(t, !(!ok || expired || snapshot.ManagedCount() != 1), "expected a fresh list snapshot: ok=%v expired=%v count=%d", ok, expired, snapshot.ManagedCount())
 	app = snapshot.App(id)
 	app.Managed.Spec.Source.ComposeDependsOn[0] = "caller"
 	app.Managed.Status.Conditions[0].Type = "caller"
@@ -102,11 +95,9 @@ func TestListBackoffDoesNotBlockInventoryAndInvalidationClearsIt(t *testing.T) {
 	if _, err := cache.RefreshList(unexpected); !errors.Is(err, appobservation.ErrRefreshBackoff) {
 		t.Fatalf("expected refresh to back off: %v", err)
 	}
-	if _, err := cache.RefreshInventory(func() (appobservation.ListSnapshot, error) {
+	testkit.NoErr(t, testkit.Err(cache.RefreshInventory(func() (appobservation.ListSnapshot, error) {
 		return appobservation.ListSnapshot{OK: true}, nil
-	}); err != nil {
-		t.Fatalf("list backoff blocked an inventory fetch: %v", err)
-	}
+	})), "list backoff blocked an inventory fetch")
 	cache.Invalidate()
 	testkit.Require(t, cache.ListRefreshAllowed(time.Now()), "invalidation did not clear list backoff")
 }

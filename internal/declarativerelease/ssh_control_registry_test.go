@@ -9,10 +9,8 @@ import (
 )
 
 func TestSSHControlEnrollmentDoesNotGrantServingMutationAuthority(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/ssh-control/resources.json")
-	mustNoErr(t, err)
-	resources, err := DecodeResourceSet(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/ssh-control/resources.json"))(t)
+	resources := testkit.Must(DecodeResourceSet(bytes.NewReader(raw)))(t)
 	foundObserver, foundDeployment := false, false
 	for _, item := range resources.Items {
 		switch stringField(item, "kind") {
@@ -31,9 +29,7 @@ func TestSSHControlEnrollmentDoesNotGrantServingMutationAuthority(t *testing.T) 
 		case "Deployment":
 			foundDeployment = true
 			workload := Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-ssh-control", Container: "ssh-control", Replicas: 1, RolloutMode: "rolling"}
-			if _, err := resources.Primary(workload); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(resources.Primary(workload)))
 			spec, _ := objectField(item, "spec")
 			template, _ := objectField(spec, "template")
 			pod, _ := objectField(template, "spec")

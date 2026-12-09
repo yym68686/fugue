@@ -21,9 +21,8 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "repair", []string{"app.write"})
 
-	upload, err := s.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	mustNoErr(t, err)
-	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	upload := testkit.Must(s.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes")))(t)
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:        "registry.pull.example/fugue-apps/demo:upload-current",
 		Replicas:     1,
 		RuntimeID:    "runtime_managed_shared",
@@ -40,20 +39,11 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 		ImageNameSuffix:  "gateway",
 		ComposeService:   "gateway",
 		ComposeDependsOn: []string{"runtime"},
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	}, model.AppRoute{}))(t)
 
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		AppBaseDomain: "apps.example.com",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 
-	requestBody, err := json.Marshal(map[string]any{
-		"origin_source": map[string]any{
-			"repo_url":    "https://github.com/example/demo",
-			"repo_branch": "main",
-		},
-	})
-	mustNoErr(t, err)
+	requestBody := testkit.Must(json.Marshal(map[string]any{"origin_source": map[string]any{"repo_url": "https://github.com/example/demo", "repo_branch": "main"}}))(t)
 	req := httptest.NewRequest(http.MethodPatch, "/v1/apps/"+app.ID+"/source", bytes.NewReader(requestBody))
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -76,8 +66,7 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 		t.Fatalf("expected response origin source to switch to github-public, got %+v", got)
 	}
 
-	persistedApp, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
+	persistedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if persistedApp.Source == nil || persistedApp.Source.Type != model.AppSourceTypeUpload {
 		t.Fatalf("expected persisted current build source to remain upload-backed, got %+v", persistedApp.Source)
 	}
@@ -88,20 +77,12 @@ func TestPatchAppSourceRebindsOriginWithoutChangingBuildSource(t *testing.T) {
 	if got := persistedApp.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected persisted origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
 	}
-	if got := persistedApp.OriginSource.RepoURL; got != "https://github.com/example/demo" {
-		t.Fatalf("expected persisted origin repo url, got %q", got)
-	}
-	if got := persistedApp.OriginSource.RepoBranch; got != "main" {
-		t.Fatalf("expected persisted origin branch main, got %q", got)
-	}
+	testkit.Equal(t, persistedApp.OriginSource.RepoURL, "https://github.com/example/demo", "expected persisted origin repo url, got")
+	testkit.Equal(t, persistedApp.OriginSource.RepoBranch, "main", "expected persisted origin branch main, got")
 	if got := persistedApp.OriginSource.BuildStrategy; got != model.AppBuildStrategyDockerfile {
 		t.Fatalf("expected persisted origin build strategy to be preserved, got %q", got)
 	}
-	if got := persistedApp.OriginSource.DockerfilePath; got != "Dockerfile" {
-		t.Fatalf("expected persisted origin dockerfile path to be preserved, got %q", got)
-	}
-	if got := persistedApp.OriginSource.ComposeService; got != "gateway" {
-		t.Fatalf("expected persisted origin compose service to be preserved, got %q", got)
-	}
+	testkit.Equal(t, persistedApp.OriginSource.DockerfilePath, "Dockerfile", "expected persisted origin dockerfile path to be preserved, got")
+	testkit.Equal(t, persistedApp.OriginSource.ComposeService, "gateway", "expected persisted origin compose service to be preserved, got")
 	testkit.Requiref(t, !(len(persistedApp.OriginSource.ComposeDependsOn) != 1 || persistedApp.OriginSource.ComposeDependsOn[0] != "runtime"), "expected persisted origin compose dependencies to be preserved, got %+v", persistedApp.OriginSource.ComposeDependsOn)
 }

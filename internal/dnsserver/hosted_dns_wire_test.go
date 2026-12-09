@@ -234,9 +234,7 @@ func TestHostedDNSWireIndependentForwardWithdrawalAndRestart(t *testing.T) {
 		q := new(dns.Msg).SetQuestion(dns.Fqdn(host), dns.TypeA)
 		st := idx.forQuery(base, q, when)
 		captured := captureDecision(t, st, q, "", when)
-		if _, err := QualityEvidenceFromDNSDecision(captured, when, time.Minute); err == nil {
-			t.Fatal("scoped answer credited to the parent quality publication")
-		}
+		testkit.WantErr(t, testkit.Err(QualityEvidenceFromDNSDecision(captured, when, time.Minute)), "scoped answer credited to the parent quality publication")
 		replayed, err := ReplayDNSDecision(captured)
 		if err != nil || !replayed.Matched || captured.RCode != rcode || captured.AnswerPublication == nil || captured.AnswerPublication.HostedDecision != want || captured.AnswerPublication.HostedHostname != host {
 			t.Fatal("scoped DNS replay or attribution mismatch", host, err, replayed, captured.AnswerPublication)

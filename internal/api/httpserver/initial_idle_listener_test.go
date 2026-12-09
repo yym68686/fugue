@@ -32,8 +32,7 @@ func initialIdleTestServer(t *testing.T, handler http.Handler) *httptest.Server 
 
 func idleTestDial(t *testing.T, server *httptest.Server) net.Conn {
 	t.Helper()
-	conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second)
-	testkit.NoErr(t, err)
+	conn := testkit.Must(net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second))(t)
 	t.Cleanup(func() { _ = conn.Close() })
 	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
 	return conn
@@ -64,15 +63,12 @@ func TestInitialIdleAllowsUnusedConnectionAndSubsequentReuse(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		// First wait is on a never-used connection; second is keep-alive.
 		time.Sleep(2 * testHeaderTimeout)
-		_, err := io.WriteString(conn, "POST / HTTP/1.1\r\nHost: fixture\r\nContent-Length: 7\r\n\r\npayload")
-		testkit.NoErr(t, err)
+		testkit.NoErr(t, testkit.Err(io.WriteString(conn, "POST / HTTP/1.1\r\nHost: fixture\r\nContent-Length: 7\r\n\r\npayload")))
 		if got := readIdleTestResponse(t, reader); got != conn.LocalAddr().String()+":payload" {
 			t.Fatalf("unexpected response %q", got)
 		}
 	}
-	if posts.Load() != 2 {
-		t.Fatalf("POSTs=%d, want exactly two distinct requests", posts.Load())
-	}
+	testkit.Requiref(t, posts.Load() == 2, "POSTs=%d, want exactly two distinct requests", posts.Load())
 }
 
 func TestInitialIdleStillBoundsEmptyConnections(t *testing.T) {
@@ -83,9 +79,7 @@ func TestInitialIdleStillBoundsEmptyConnections(t *testing.T) {
 	conn := idleTestDial(t, server)
 	started := time.Now()
 	_, err := conn.Read(make([]byte, 1))
-	if !errors.Is(err, io.EOF) || time.Since(started) < 3*testHeaderTimeout || time.Since(started) > 3*time.Second {
-		t.Fatalf("empty connection closed after %s with %v", time.Since(started), err)
-	}
+	testkit.Requiref(t, !(!errors.Is(err, io.EOF) || time.Since(started) < 3*testHeaderTimeout || time.Since(started) > 3*time.Second), "empty connection closed after %s with %v", time.Since(started), err)
 }
 
 func TestInitialIdleHeaderBudgetDoesNotResetOnDrippedBytes(t *testing.T) {
@@ -152,9 +146,7 @@ func TestInitialIdleDoesNotLimitBodiesOrActiveHandlers(t *testing.T) {
 	_, _ = io.WriteString(conn, "POST / HTTP/1.1\r\nHost: fixture\r\nContent-Length: 7\r\n\r\n")
 	time.Sleep(2 * testHeaderTimeout)
 	_, _ = io.WriteString(conn, "payload")
-	if body := readIdleTestResponse(t, bufio.NewReader(conn)); body != "payload" {
-		t.Fatalf("body=%q", body)
-	}
+	testkit.Equal(t, readIdleTestResponse(t, bufio.NewReader(conn)), "payload", "body")
 }
 
 func TestInitialIdleSpeculativeTransportDialRemainsUsable(t *testing.T) {
@@ -278,15 +270,11 @@ func TestInitialIdleExplicitDeadlineOverridesWaiting(t *testing.T) {
 			// Receiving the first byte must not reinstate the deferred header
 			// budget after a newer explicit deadline has replaced it.
 			_, _ = client.Write([]byte("x"))
-			if _, err := conn.Read(make([]byte, 1)); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(conn.Read(make([]byte, 1))))
 			started := time.Now()
 			_, err = conn.Read(make([]byte, 1))
 			var timeout net.Error
-			if !errors.As(err, &timeout) || !timeout.Timeout() || time.Since(started) > 800*time.Millisecond {
-				t.Fatalf("explicit deadline elapsed=%s error=%v", time.Since(started), err)
-			}
+			testkit.Requiref(t, !(!errors.As(err, &timeout) || !timeout.Timeout() || time.Since(started) > 800*time.Millisecond), "explicit deadline elapsed=%s error=%v", time.Since(started), err)
 		})
 	}
 }

@@ -38,8 +38,7 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 		}
 	}
 	assertUnchanged(transfer, 0)
-	committed, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin})
-	mustNoErr(t, err)
+	committed := testkit.Must(s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin}))(t)
 	if _, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale plan was not fenced: %v", err)
 	}

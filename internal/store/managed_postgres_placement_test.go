@@ -24,19 +24,13 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Postgres Placement")
 	project := mustCreateProject(t, s, tenant.ID, "placement", "")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
-		CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20,
-	}); err != nil {
-		t.Fatalf("raise placement billing cap: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})), "raise placement billing cap")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-source", model.RuntimeTypeManagedOwned, "", nil)
 	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-target", model.RuntimeTypeManagedOwned, "", nil)
 	mustNoErr(t, err)
 
-	appSpec := model.AppSpec{
-		Image: "ghcr.io/example/placement:1", Replicas: 1, RuntimeID: sourceRuntime.ID,
-	}
+	appSpec := model.AppSpec{Image: "ghcr.io/example/placement:1", Replicas: 1, RuntimeID: sourceRuntime.ID}
 	postgres := model.AppPostgresSpec{
 		Database: "placement", User: "placement", Password: "secret",
 		ServiceName: "placement-postgres", RuntimeID: sourceRuntime.ID,
@@ -51,13 +45,9 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 
 	var service model.BackingService
 	if bound {
-		service, err = s.CreateBackingService(tenant.ID, project.ID, "placement-postgres", "", model.BackingServiceSpec{
-			Postgres: model.CloneAppPostgresSpec(&postgres),
-		})
+		service, err = s.CreateBackingService(tenant.ID, project.ID, "placement-postgres", "", model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)})
 		mustNoErr(t, err)
-		if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
-			t.Fatalf("bind placement service: %v", err)
-		}
+		testkit.NoErr(t, testkit.Err(s.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil)), "bind placement service")
 		app, err = s.GetApp(app.ID)
 		mustNoErr(t, err)
 	} else {
@@ -65,10 +55,7 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 		service = app.BackingServices[0]
 	}
 
-	return managedPostgresPlacementFixture{
-		store: s, tenant: tenant, project: project, app: app, service: service,
-		sourceRuntime: sourceRuntime, targetRuntime: targetRuntime,
-	}
+	return managedPostgresPlacementFixture{store: s, tenant: tenant, project: project, app: app, service: service, sourceRuntime: sourceRuntime, targetRuntime: targetRuntime}
 }
 
 func managedPostgresPlacementMutationFor(
@@ -96,13 +83,11 @@ func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *tes
 	desired.PrimaryNodeName = "node-source-current"
 	mutation := managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName)
 
-	updated, err := f.store.SyncObservedManagedPostgresPlacement(mutation)
-	mustNoErr(t, err)
+	updated := testkit.Must(f.store.SyncObservedManagedPostgresPlacement(mutation))(t)
 	if updated.Spec.Postgres != nil {
 		t.Fatalf("bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	}
-	stored, err := f.store.GetBackingService(f.service.ID)
-	mustNoErr(t, err)
+	stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	if got := stored.Spec.Postgres.PrimaryNodeName; got != desired.PrimaryNodeName {
 		t.Fatalf("bound primary node = %q, want %q", got, desired.PrimaryNodeName)
 	}
@@ -118,15 +103,9 @@ func TestSyncObservedManagedPostgresPlacementRejectsEveryActiveAppOperation(t *t
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node-source-current"
 	one := 1
-	if _, err := f.store.CreateOperation(model.Operation{
-		TenantID: f.tenant.ID, Type: model.OperationTypeScale, AppID: f.app.ID, DesiredReplicas: &one,
-	}); err != nil {
-		t.Fatalf("create active app operation: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, Type: model.OperationTypeScale, AppID: f.app.ID, DesiredReplicas: &one})), "create active app operation")
 
-	_, err := f.store.SyncObservedManagedPostgresPlacement(
-		managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName),
-	)
+	_, err := f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "placement sync during active operation error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected placement sync: %v", getErr)
@@ -142,9 +121,7 @@ func TestSyncObservedManagedPostgresPlacementRejectsCrossRuntimeNodeSnapshot(t *
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node-target"
 
-	_, err := f.store.SyncObservedManagedPostgresPlacement(
-		managedPostgresPlacementMutationFor(f, current, desired, f.targetRuntime.ID, desired.PrimaryNodeName),
-	)
+	_, err := f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, f.targetRuntime.ID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrInvalidInput), "cross-runtime node snapshot error = %v, want invalid input", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected cross-runtime placement: %v", getErr)
@@ -173,9 +150,7 @@ func TestSyncObservedManagedPostgresPlacementRejectsFailoverConsumptionWhileSour
 	desired.SynchronousReplicas = 0
 	desired.PrimaryPlacementPendingRebalance = false
 
-	_, err = f.store.SyncObservedManagedPostgresPlacement(
-		managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
-	)
+	_, err = f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "failover consumption with active source error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
 	testkit.Requiref(t, getErr == nil, "get service after rejected failover consumption: %v", getErr)
@@ -221,11 +196,10 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 				// must still resolve and lock the exact app-owned service.
 				operationServiceID = ""
 			}
-			created, err := f.store.CreateOperation(model.Operation{
+			created := testkit.Must(f.store.CreateOperation(model.Operation{
 				TenantID: f.tenant.ID, Type: model.OperationTypeDatabaseSwitchover,
 				AppID: f.app.ID, ServiceID: operationServiceID, TargetRuntimeID: f.targetRuntime.ID,
-			})
-			mustNoErr(t, err)
+			}))(t)
 			current := *model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 			desired := *model.CloneAppPostgresSpec(&current)
 			desired.RuntimeID = f.targetRuntime.ID
@@ -235,13 +209,9 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 			desired.SynchronousReplicas = 1
 			mutation := managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName)
 
-			completed, err := f.store.CompleteManagedPostgresSwitchoverWithPlacement(
-				created.ID, "/tmp/placement.yaml", "switchover complete", mutation,
-			)
-			mustNoErr(t, err)
+			completed := testkit.Must(f.store.CompleteManagedPostgresSwitchoverWithPlacement(created.ID, "/tmp/placement.yaml", "switchover complete", mutation))(t)
 			testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil), "operation not completed atomically: %+v", completed)
-			stored, err := f.store.GetBackingService(f.service.ID)
-			mustNoErr(t, err)
+			stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 			if got := stored.Spec.Postgres.RuntimeID; got != desired.RuntimeID {
 				t.Fatalf("stored runtime = %q, want %q", got, desired.RuntimeID)
 			}

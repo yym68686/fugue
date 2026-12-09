@@ -89,20 +89,12 @@ FOR UPDATE
 	testkit.Requiref(t, len(runtimes) == 1, "expected 1 runtime, got %d", len(runtimes))
 
 	runtimeObj := runtimes[0]
-	if runtimeObj.ID != managedSharedLocationRuntimeID("region:us-west1") {
-		t.Fatalf("expected runtime id %q, got %q", managedSharedLocationRuntimeID("region:us-west1"), runtimeObj.ID)
-	}
+	testkit.Requiref(t, runtimeObj.ID == managedSharedLocationRuntimeID("region:us-west1"), "expected runtime id %q, got %q", managedSharedLocationRuntimeID("region:us-west1"), runtimeObj.ID)
 	testkit.Require(t, runtimeObj.PublicOffer != nil, "expected managed shared location runtime to decode public offer")
-	if got := runtimeObj.PublicOffer.ReferenceMonthlyPriceMicroCents; got != 123456789 {
-		t.Fatalf("expected reference monthly price 123456789, got %d", got)
-	}
-	if got := runtimeObj.PublicOffer.ReferenceBundle.CPUMilliCores; got != 2000 {
-		t.Fatalf("expected reference cpu 2000, got %d", got)
-	}
+	testkit.Equal(t, runtimeObj.PublicOffer.ReferenceMonthlyPriceMicroCents, 123456789, "expected reference monthly price 123456789, got")
+	testkit.Equal(t, runtimeObj.PublicOffer.ReferenceBundle.CPUMilliCores, 2000, "expected reference cpu 2000, got")
 	testkit.Require(t, runtimeObj.PublicOffer.FreeStorage, "expected free storage flag to decode")
-	if got := runtimeObj.PublicOffer.PriceBook.CPUMicroCentsPerMilliCoreHour; got != 77 {
-		t.Fatalf("expected cpu price 77, got %d", got)
-	}
+	testkit.Equal(t, runtimeObj.PublicOffer.PriceBook.CPUMicroCentsPerMilliCoreHour, 77, "expected cpu price 77, got")
 	if got := runtimeObj.Labels[managedSharedLocationKeyLabelKey]; got != "region:us-west1" {
 		t.Fatalf("expected managed shared location label %q, got %q", "region:us-west1", got)
 	}

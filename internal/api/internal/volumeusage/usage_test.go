@@ -13,14 +13,8 @@ func TestPlanPersistentVolumeUsagePoliciesClassifiesLocalPath(t *testing.T) {
 	t.Parallel()
 
 	observed := map[string]observedPersistentVolumeClaim{
-		claimKey("tenant", "local-data"): {
-
-			nodes: map[string]struct{}{"node-a": {}},
-		},
-		claimKey("tenant", "lvm-data"): {
-
-			nodes: map[string]struct{}{"node-b": {}},
-		},
+		claimKey("tenant", "local-data"): {nodes: map[string]struct{}{"node-a": {}}},
+		claimKey("tenant", "lvm-data"):   {nodes: map[string]struct{}{"node-b": {}}},
 	}
 	localVolume := persistentVolumeForClaim("tenant", "local-data", legacyLocalPathProvisioner)
 	localVolume.Metadata.Annotations[legacyLocalPathSelectedNodeAnnotation] = "node-a"
@@ -42,11 +36,7 @@ func TestPlanPersistentVolumeUsagePoliciesClassifiesLocalPath(t *testing.T) {
 func TestLegacyLocalPathClassificationSupportsHistoricalMetadata(t *testing.T) {
 	t.Parallel()
 
-	for _, annotation := range []string{
-		persistentVolumeProvisionerAnnotation,
-		persistentVolumeStorageAnnotation,
-		persistentVolumeBetaStorageAnnotation,
-	} {
+	for _, annotation := range []string{persistentVolumeProvisionerAnnotation, persistentVolumeStorageAnnotation, persistentVolumeBetaStorageAnnotation} {
 		volume := Volume{}
 		volume.Metadata.Annotations = map[string]string{annotation: legacyLocalPathProvisioner}
 		testkit.Requiref(t, isLegacyLocalPathPersistentVolume(volume), "expected annotation %q to classify local-path volume", annotation)
@@ -64,9 +54,7 @@ func TestPlanPersistentVolumeUsagePoliciesIgnoresReleasedVolume(t *testing.T) {
 	t.Parallel()
 
 	claimKey := claimKey("tenant", "data")
-	observed := map[string]observedPersistentVolumeClaim{
-		claimKey: {nodes: map[string]struct{}{"node-a": {}}},
-	}
+	observed := map[string]observedPersistentVolumeClaim{claimKey: {nodes: map[string]struct{}{"node-a": {}}}}
 	volume := persistentVolumeForClaim("tenant", "data", "local.csi.openebs.io")
 	volume.Status.Phase = "Released"
 
@@ -80,9 +68,7 @@ func TestPlanPersistentVolumeUsagePoliciesSuppressesSharedNFSFilesystemStats(t *
 	t.Parallel()
 
 	claimKey := claimKey("tenant", "shared-workspace")
-	observed := map[string]observedPersistentVolumeClaim{
-		claimKey: {nodes: map[string]struct{}{"node-a": {}}},
-	}
+	observed := map[string]observedPersistentVolumeClaim{claimKey: {nodes: map[string]struct{}{"node-a": {}}}}
 	volume := persistentVolumeForClaim("tenant", "shared-workspace", "fugue.pro/nfs-rwx")
 	volume.Spec.NFS = &struct {
 		Server string `json:"server,omitempty"`
@@ -104,17 +90,9 @@ func TestMergePersistentVolumeUsagePoliciesKeepsOnlyRecentAccurateValue(t *testi
 	previous := Policies{
 		fingerprint: "same",
 		strict:      true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
-			claimKey: {usedBytes: &usedBytes, measuredAt: now.Add(-10 * time.Minute)},
-		},
+		byClaim:     map[string]persistentVolumeUsagePolicy{claimKey: {usedBytes: &usedBytes, measuredAt: now.Add(-10 * time.Minute)}},
 	}
-	current := Policies{
-		fingerprint: "same",
-		strict:      true,
-		byClaim: map[string]persistentVolumeUsagePolicy{
-			claimKey: {},
-		},
-	}
+	current := Policies{fingerprint: "same", strict: true, byClaim: map[string]persistentVolumeUsagePolicy{claimKey: {}}}
 
 	merged := mergePersistentVolumeUsagePolicies(current, previous, now)
 	if merged.byClaim[claimKey].usedBytes == nil || *merged.byClaim[claimKey].usedBytes != usedBytes {
@@ -174,8 +152,7 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 		return source, nil
 	}
 	loader := NewLoader()
-	policies, err := loader.Load(context.Background(), claims, open, nil)
-	testkit.NoErr(t, err)
+	policies := testkit.Must(loader.Load(context.Background(), claims, open, nil))(t)
 	if use, bytes := policies.ForClaim(claimKey("tenant", "local")); use || bytes == nil || *bytes != 42 {
 		t.Fatalf("local policy: use kubelet = %t, bytes = %v", use, bytes)
 	} else {
@@ -184,8 +161,7 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 	var reordered ObservedClaims
 	reordered.Add("tenant", "dedicated", "worker")
 	reordered.Add("tenant", "local", "worker")
-	policies, err = loader.Load(context.Background(), reordered, open, nil)
-	testkit.NoErr(t, err)
+	policies = testkit.Must(loader.Load(context.Background(), reordered, open, nil))(t)
 	if use, bytes := policies.ForClaim(claimKey("tenant", "local")); use || bytes == nil || *bytes != 42 {
 		t.Fatalf("cached local policy: use kubelet = %t, bytes = %v", use, bytes)
 	}
@@ -198,9 +174,7 @@ func TestLoaderReusesFreshSnapshotWithoutSharingMutableValues(t *testing.T) {
 	testkit.Requiref(t, !(opens != 1 || source.closed != 1 || source.node != "worker" || !strings.Contains(source.script, "/var/lib/example/pvc")), "unexpected probe lifecycle: opens=%d, closed=%d, node=%q, script=%q", opens, source.closed, source.node, source.script)
 	var moved ObservedClaims
 	moved.Add("tenant", "local", "other-worker")
-	if _, err := loader.Load(context.Background(), moved, open, nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(loader.Load(context.Background(), moved, open, nil)))
 	testkit.Requiref(t, !(opens != 2 || source.closed != 2 || source.node != "other-worker"), "claim placement change did not refresh: opens=%d, closed=%d, node=%q", opens, source.closed, source.node)
 }
 

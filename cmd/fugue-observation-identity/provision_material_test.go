@@ -21,8 +21,7 @@ func materialFixture(t *testing.T) (*fake.Clientset, materialDeclaration, time.T
 	spec := materialDeclaration{"r37", "77d21120-cb9d-4201-8fb1-d5db63fa165b", "aaa78b12-ab43-418c-8888-a5be896a63ad"}
 	objects := []runtime.Object{}
 	for _, item := range [][2]string{{"kube-system", spec.clusterUID}, {materialNamespace, spec.namespaceUID}} {
-		objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: item[0], UID: types.UID(item[1])},
-			Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}})
+		objects = append(objects, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: item[0], UID: types.UID(item[1])}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}})
 	}
 	kube := fake.NewSimpleClientset(objects...)
 	kube.PrependReactor("create", "*", func(a kubetesting.Action) (bool, runtime.Object, error) {
@@ -85,9 +84,7 @@ func TestProvisionMaterialStopsBeforeWrongClusterOrOrphanedTrust(t *testing.T) {
 		t.Fatal("a declaration for another cluster accessed material")
 	}
 	name := materialComponent + "-" + spec.version
-	if _, err := core.ConfigMaps(materialNamespace).Create(t.Context(), &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: materialNamespace},
-	}, metav1.CreateOptions{}); err != nil {
+	if _, err := core.ConfigMaps(materialNamespace).Create(t.Context(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: materialNamespace}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal("fixture setup failed")
 	}
 	kube.ClearActions()

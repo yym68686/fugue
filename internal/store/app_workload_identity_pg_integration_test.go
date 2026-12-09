@@ -32,13 +32,9 @@ func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing
 		spec.Files = []model.AppFile{{Path: "/config", Content: "not needed", Secret: true}}
 		specJSON, _ := json.Marshal(spec)
 		statusJSON, _ := json.Marshal(model.AppStatus{Phase: test.phase, CurrentReplicas: test.current, CurrentRuntimeID: test.currentRuntime})
-		if _, err := s.db.Exec(`UPDATE fugue_apps SET name=$2,spec_json=$3,status_json=$4 WHERE id=$1`, app.ID, test.name, specJSON, statusJSON); err != nil {
-			t.Fatal(err)
-		}
-		full, err := s.ListApps(tenant.ID, false)
-		mustNoErr(t, err)
-		identities, _, err := s.ListAppWorkloadIdentitiesWithTiming(tenant.ID, false)
-		mustNoErr(t, err)
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_apps SET name=$2,spec_json=$3,status_json=$4 WHERE id=$1`, app.ID, test.name, specJSON, statusJSON)))
+		full := testkit.Must(s.ListApps(tenant.ID, false))(t)
+		identities, _ := testkit.Must2(s.ListAppWorkloadIdentitiesWithTiming(tenant.ID, false))(t)
 		type identity struct{ ID, TenantID, ProjectID, Name, DesiredRuntime, CurrentRuntime string }
 		project := func(apps []model.App) []identity {
 			result := []identity{}

@@ -45,14 +45,10 @@ func newExecutorTest(t *testing.T) (*Executor, *fakeDNS) {
 
 func TestExecutorRequiresSignedAutomaticModeAndProvedCandidate(t *testing.T) {
 	e, d := newExecutorTest(t)
-	if _, err := e.Switch(context.Background(), "managed", true); err == nil {
-		t.Fatal("shadow policy permitted automatic mutation")
-	}
+	testkit.WantErr(t, testkit.Err(e.Switch(context.Background(), "managed", true)), "shadow policy permitted automatic mutation")
 	testkit.Require(t, d.writes == 0, "automatic shadow wrote DNS")
 	e.VerifyTarget = func(context.Context, Target) error { return errors.New("business route not ready") }
-	if _, err := e.Switch(context.Background(), "managed", false); err == nil {
-		t.Fatal("unproved target selected")
-	}
+	testkit.WantErr(t, testkit.Err(e.Switch(context.Background(), "managed", false)), "unproved target selected")
 	testkit.Require(t, d.writes == 0, "failed target proof wrote DNS")
 	e.VerifyTarget = func(context.Context, Target) error { return nil }
 	op, err := e.Switch(context.Background(), "managed", false)
@@ -92,9 +88,7 @@ func TestExecutorQuarantinesUncertainAndMixedDNS(t *testing.T) {
 func TestExecutorRejectsUnownedDNSValue(t *testing.T) {
 	e, d := newExecutorTest(t)
 	d.records["api.example.test"] = Record{ID: "b", Name: "api.example.test", Type: "A", Content: "192.0.2.91", TTL: 1}
-	if _, _, err := e.Plan(context.Background(), "managed"); err == nil {
-		t.Fatal("drift accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(e.Plan(context.Background(), "managed")), "drift accepted")
 	if _, err := e.Switch(context.Background(), "managed", false); err == nil || d.writes != 0 {
 		t.Fatalf("drift wrote DNS: %v", err)
 	}

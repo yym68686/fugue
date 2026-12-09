@@ -15,20 +15,8 @@ import (
 func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *testing.T) {
 	t.Parallel()
 
-	app := model.App{
-		ID: "app_demo", Name: "demo",
-		Spec: model.AppSpec{
-			Replicas: 1,
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   100,
-				MemoryMebibytes: 128,
-			},
-		},
-	}
-	selector := map[string]string{
-		runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "de",
-	}
+	app := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}
+	selector := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de"}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -70,19 +58,14 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 	svc := &Service{newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
-	nodeName, found, err := svc.selectManagedSharedAppNode(context.Background(), app, selector)
-	mustNoErr(t, err)
+	nodeName, found := testkit.Must2(svc.selectManagedSharedAppNode(context.Background(), app, selector))(t)
 	testkit.Requiref(t, !(!found || nodeName != "node-a"), "expected serving node-a to remain pinned, got node=%q found=%t", nodeName, found)
 }
 
 func TestManagedSharedAppPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 	t.Parallel()
 
-	candidate := managedSharedNodeCandidate{
-		allocatableCPUMilli:    1000,
-		requestedCPUMilli:      5000,
-		allocatableMemoryBytes: 4 * 1024 * 1024 * 1024,
-	}
+	candidate := managedSharedNodeCandidate{allocatableCPUMilli: 1000, requestedCPUMilli: 5000, allocatableMemoryBytes: 4 * 1024 * 1024 * 1024}
 	request := managedSharedNodeRequests{cpuMilli: 500, memoryBytes: 512 * 1024 * 1024}
 	testkit.Require(t, managedSharedNodeCandidateFitsPolicy(candidate, request, appPlacementPolicy{cpuOvercommitRatio: 1, memoryRequestRatio: 0.9}), "expected CPU request pressure not to eliminate an otherwise safe placement candidate")
 }
@@ -92,8 +75,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "demo-tenant")
-	rt, _, err := stateStore.CreateRuntime(tenant.ID, "shared-de", model.RuntimeTypeManagedShared, "de", nil)
-	mustNoErr(t, err)
+	rt, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "shared-de", model.RuntimeTypeManagedShared, "de", nil))(t)
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
@@ -102,10 +84,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 			RuntimeID: rt.ID,
 			Replicas:  1,
 			Image:     "registry.example/demo:v1",
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   100,
-				MemoryMebibytes: 128,
-			},
+			Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128},
 		},
 	}
 	renderer := runtimepkg.Renderer{}
@@ -116,10 +95,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 	}
 	pinnedSelector[kubeHostnameLabelKey] = "node-a"
 	prepared := renderer.PrepareApp(app)
-	releaseKey := renderer.ManagedAppReleaseKey(prepared, runtimepkg.SchedulingConstraints{
-		NodeSelector: pinnedSelector,
-		Tolerations:  base.Tolerations,
-	})
+	releaseKey := renderer.ManagedAppReleaseKey(prepared, runtimepkg.SchedulingConstraints{NodeSelector: pinnedSelector, Tolerations: base.Tolerations})
 	deploymentPath := "/apis/apps/v1/namespaces/" + runtimepkg.NamespaceForTenant(app.TenantID) + "/deployments/" + runtimepkg.RuntimeAppResourceName(app)
 
 	runCase := func(t *testing.T, ctx context.Context, nodeUnschedulable bool, deploymentFound bool, wantPodsCalls int, wantNode string) {
@@ -134,12 +110,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 					return
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"metadata": map[string]any{
-						"name": runtimepkg.RuntimeAppResourceName(app),
-						"annotations": map[string]any{
-							runtimepkg.FugueAnnotationReleaseKey: releaseKey,
-						},
-					},
+					"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: releaseKey}},
 					"spec": map[string]any{
 						"replicas": 1,
 						"template": map[string]any{
@@ -147,18 +118,11 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 								"nodeName":     "",
 								"nodeSelector": pinnedSelector,
 								"tolerations":  base.Tolerations,
-								"containers": []map[string]any{
-									{"name": "app", "image": "registry.example/demo:v1"},
-								},
+								"containers":   []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}},
 							},
 						},
 					},
-					"status": map[string]any{
-						"replicas":          1,
-						"readyReplicas":     1,
-						"availableReplicas": 1,
-						"updatedReplicas":   1,
-					},
+					"status": map[string]any{"replicas": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
 				})
 			case "/api/v1/nodes/node-a":
 				_ = json.NewEncoder(w).Encode(map[string]any{
@@ -181,17 +145,10 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 		defer server.Close()
 
 		client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
-		svc := &Service{
-			Store:         stateStore,
-			Renderer:      renderer,
-			newKubeClient: func(string) (*kubeClient, error) { return client, nil },
-		}
-		got, err := svc.managedSchedulingConstraintsForApp(ctx, app)
-		mustNoErr(t, err)
+		svc := &Service{Store: stateStore, Renderer: renderer, newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
+		got := testkit.Must(svc.managedSchedulingConstraintsForApp(ctx, app))(t)
 		testkit.Requiref(t, podsCalls == wantPodsCalls, "expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
-		if got.NodeSelector[kubeHostnameLabelKey] != wantNode {
-			t.Fatalf("expected pinned node %q, got %q", wantNode, got.NodeSelector[kubeHostnameLabelKey])
-		}
+		testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == wantNode, "expected pinned node %q, got %q", wantNode, got.NodeSelector[kubeHostnameLabelKey])
 	}
 
 	t.Run("audit fast-path hit skips pods list", func(t *testing.T) {
@@ -225,21 +182,11 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Replicas: 1,
-			Image:    "registry.example/demo:v1",
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   100,
-				MemoryMebibytes: 128,
-			},
-		},
+		Spec:     model.AppSpec{Replicas: 1, Image: "registry.example/demo:v1", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}},
 	}
 	renderer := runtimepkg.Renderer{}
 	base := runtimepkg.SchedulingConstraints{
-		NodeSelector: map[string]string{
-			runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-			runtimepkg.LocationCountryCodeLabelKey: "de",
-		},
+		NodeSelector: map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de"},
 	}
 	pinnedSelector := map[string]string{
 		runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
@@ -286,26 +233,16 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 						"spec": map[string]any{
 							"replicas": 1,
 							"template": map[string]any{
-								"spec": map[string]any{
-									"nodeSelector": pinnedSelector,
-									"containers":   []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}},
-								},
+								"spec": map[string]any{"nodeSelector": pinnedSelector, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}},
 							},
 						},
-						"status": map[string]any{
-							"replicas":          1,
-							"readyReplicas":     tc.readyReplicas,
-							"availableReplicas": tc.readyReplicas,
-							"updatedReplicas":   1,
-						},
+						"status": map[string]any{"replicas": 1, "readyReplicas": tc.readyReplicas, "availableReplicas": tc.readyReplicas, "updatedReplicas": 1},
 					})
 				case "/api/v1/nodes/node-a":
 					_ = json.NewEncoder(w).Encode(map[string]any{
 						"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector},
 						"spec":     map[string]any{"unschedulable": tc.nodeUnschedulable},
-						"status": map[string]any{
-							"conditions": []map[string]any{{"type": "Ready", "status": tc.nodeReady}, {"type": "DiskPressure", "status": "False"}},
-						},
+						"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": tc.nodeReady}, {"type": "DiskPressure", "status": "False"}}},
 					})
 				case "/api/v1/pods":
 					podsCalls++
@@ -317,10 +254,7 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 			defer server.Close()
 
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
-			svc := &Service{
-				Renderer:      renderer,
-				newKubeClient: func(string) (*kubeClient, error) { return client, nil },
-			}
+			svc := &Service{Renderer: renderer, newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 			got, ok := svc.preserveStatelessManagedSharedPlacementForAudit(context.Background(), app, base)
 			testkit.Requiref(t, ok == tc.wantOK, "ok=%v, want %v", ok, tc.wantOK)
 			testkit.Requiref(t, podsCalls == 0, "expected 0 /api/v1/pods calls, got %d", podsCalls)

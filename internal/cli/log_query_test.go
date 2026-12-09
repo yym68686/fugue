@@ -51,15 +51,14 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--redact=false",
 		"--confirm-raw-output",
 		"--json",
 		"logs", "query", "demo",
 		"--request-id", "req-123",
 		"--since", "2026-04-19T23:00:00Z",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -99,19 +98,9 @@ func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--redact=false",
-		"--confirm-raw-output",
-		"--json",
-		"logs", "query", "demo",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr))
 	out := stdout.String()
-	for _, want := range []string{
-		`"backend_status": "ok"`,
-		`"result_status": "empty"`,
-		`"summary": "no runtime log entries matched because no live pods were available"`,
-	} {
+	for _, want := range []string{`"backend_status": "ok"`, `"result_status": "empty"`, `"summary": "no runtime log entries matched because no live pods were available"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected empty logs query output to contain %q, got %q", want, out)
 	}
 }
@@ -137,19 +126,10 @@ func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--redact=false",
-		"--confirm-raw-output",
-		"--json",
-		"logs", "query", "demo",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected logs query to fail when backend is unavailable")
 	out := stdout.String()
-	for _, want := range []string{
-		`"backend_status": "unavailable"`,
-		`"result_status": "backend_unavailable"`,
-		`"summary": "the runtime log backend is unavailable"`,
-	} {
+	for _, want := range []string{`"backend_status": "unavailable"`, `"result_status": "backend_unavailable"`, `"summary": "the runtime log backend is unavailable"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected backend-unavailable logs query output to contain %q, got %q", want, out)
 	}
 }

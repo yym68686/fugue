@@ -110,30 +110,19 @@ func TestRetentionInventoryFailurePreservesSafeCategoryAndWithholdsComplement(t 
 	var success bytes.Buffer
 	testkit.NoErr(t, writeRetentionInventoryReport(&success, report, nil))
 	original, _ := json.Marshal(report)
-	if strings.TrimSpace(success.String()) != string(original) || strings.Contains(success.String(), `"failure"`) {
-		t.Fatal("successful inventory shape changed", success.String())
-	}
+	testkit.Require(t, !(strings.TrimSpace(success.String()) != string(original) || strings.Contains(success.String(), `"failure"`)), "successful inventory shape changed", success.String())
 }
 
 func TestTaskPreparationContractIsStrictAndApplyRequiresExactPlan(t *testing.T) {
 	c := store.NodeTaskInputPreparationContract{Version: 1, TaskID: "neutral-task", UpdaterID: "neutral-updater", OperationKey: "neutral-operation", MaxInputs: 1, MaxRawBytes: 1024, MaxStoredBytes: 1024, MaxGetBytes: 65536, MaxGetRequests: 1, MaxSeconds: 60}
-	raw, err := json.Marshal(c)
-	testkit.NoErr(t, err)
-	if _, err := decodeTaskInputPreparationContract(bytes.NewReader(raw), false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := decodeTaskInputPreparationContract(bytes.NewReader(raw), true); err == nil {
-		t.Fatal("apply accepted without plan")
-	}
+	raw := testkit.Must(json.Marshal(c))(t)
+	testkit.NoErr(t, testkit.Err(decodeTaskInputPreparationContract(bytes.NewReader(raw), false)))
+	testkit.WantErr(t, testkit.Err(decodeTaskInputPreparationContract(bytes.NewReader(raw), true)), "apply accepted without plan")
 	c.ExpectedPlanSHA256 = strings.Repeat("a", 64)
 	raw, _ = json.Marshal(c)
-	if _, err := decodeTaskInputPreparationContract(bytes.NewReader(raw), true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(decodeTaskInputPreparationContract(bytes.NewReader(raw), true)))
 	for _, bad := range []string{string(raw) + "{}", strings.TrimSuffix(string(raw), "}") + `,"unreviewed":true}`, `{}`, strings.Repeat(" ", 16385) + string(raw), string(raw) + strings.Repeat(" ", 16385)} {
-		if _, err := decodeTaskInputPreparationContract(strings.NewReader(bad), true); err == nil {
-			t.Fatal("non-strict contract accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeTaskInputPreparationContract(strings.NewReader(bad), true)), "non-strict contract accepted")
 	}
 	for _, change := range []func(*store.NodeTaskInputPreparationContract){
 		func(c *store.NodeTaskInputPreparationContract) { c.MaxInputs = 33 },
@@ -169,12 +158,8 @@ func TestTaskPreparationPlanDecoderStrictPublicEnvelope(t *testing.T) {
 	ticket.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(private, data))
 	plan := store.NodeTaskInputPreparationPlan{Ticket: ticket, VerificationKey: key}
 	data, _ = json.Marshal(plan)
-	if _, err := decodeTaskInputPreparationPlan(bytes.NewReader(data), now); err != nil {
-		t.Fatal("valid public plan", err)
-	}
+	testkit.NoErr(t, testkit.Err(decodeTaskInputPreparationPlan(bytes.NewReader(data), now)), "valid public plan")
 	for _, bad := range []string{string(data) + "{}", strings.TrimSuffix(string(data), "}") + `,"unreviewed":true}`, strings.Replace(string(data), `"epoch":0`, `"epoch":1`, 1), strings.Repeat(" ", (513<<10)+1) + string(data), `{}`} {
-		if _, err := decodeTaskInputPreparationPlan(strings.NewReader(bad), now); err == nil {
-			t.Fatal("non-strict or unsigned change accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeTaskInputPreparationPlan(strings.NewReader(bad), now)), "non-strict or unsigned change accepted")
 	}
 }

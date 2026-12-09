@@ -13,16 +13,14 @@ import (
 )
 
 func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-test", dbReady: true}
 
 	baseTime := time.Date(2026, 7, 28, 8, 0, 0, 0, time.UTC)
 	input := testAutomationPolicy("tenant_a", "project_a", "API Recovery")
 	input.ID = "automation_policy_test"
-	normalized, err := normalizeAutomationPolicyForStore(input)
-	mustNoErr(t, err)
+	normalized := testkit.Must(normalizeAutomationPolicyForStore(input))(t)
 	createdRow := normalized
 	createdRow.Generation = 1
 	createdRow.CreatedAt = baseTime
@@ -44,8 +42,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 		WillReturnRows(automationPolicySQLRows(t, createdRow))
 	mock.ExpectCommit()
 
-	created, err := stateStore.CreateAutomationPolicy(input)
-	mustNoErr(t, err)
+	created := testkit.Must(stateStore.CreateAutomationPolicy(input))(t)
 	testkit.Requiref(t, !(created.ID != input.ID || created.Generation != 1), "created policy=%+v", created)
 
 	update := created
@@ -75,8 +72,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 		WillReturnRows(automationPolicySQLRows(t, updatedRow))
 	mock.ExpectCommit()
 
-	updated, err := stateStore.UpdateAutomationPolicy(update, created.TenantID, false, 1)
-	mustNoErr(t, err)
+	updated := testkit.Must(stateStore.UpdateAutomationPolicy(update, created.TenantID, false, 1))(t)
 	testkit.Requiref(t, !(updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow), "updated policy=%+v", updated)
 
 	mock.ExpectBegin()
@@ -103,8 +99,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	removed, err := stateStore.DeleteAutomationPolicy(updated.ID, updated.TenantID, false, 2)
-	mustNoErr(t, err)
+	removed := testkit.Must(stateStore.DeleteAutomationPolicy(updated.ID, updated.TenantID, false, 2))(t)
 	testkit.Requiref(t, !(removed.ID != updated.ID || removed.Generation != updated.Generation), "removed policy=%+v", removed)
 
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -124,18 +119,14 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 	mock.ExpectQuery(`(?s)FROM fugue_automation_policies\s+WHERE owner_type = 'user' AND managed = FALSE AND tenant_id = \$1 AND project_id = \$2`).
 		WithArgs(policy.TenantID, policy.ProjectID).
 		WillReturnRows(automationPolicySQLRows(t, policy))
-	policies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{
-		TenantID: policy.TenantID, ProjectID: policy.ProjectID,
-	})
+	policies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: policy.TenantID, ProjectID: policy.ProjectID})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "tenant/project list=%+v", policies)
 
 	mock.ExpectQuery(`(?s)FROM fugue_automation_policies\s+WHERE owner_type = 'user' AND managed = FALSE AND project_id = \$1`).
 		WithArgs(policy.ProjectID).
 		WillReturnRows(automationPolicySQLRows(t, policy))
-	policies, err = stateStore.ListAutomationPolicies(AutomationPolicyFilter{
-		ProjectID: policy.ProjectID, PlatformAdmin: true,
-	})
+	policies, err = stateStore.ListAutomationPolicies(AutomationPolicyFilter{ProjectID: policy.ProjectID, PlatformAdmin: true})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(policies) != 1 || policies[0].ID != policy.ID), "admin project list=%+v", policies)
 
@@ -156,8 +147,7 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 }
 
 func TestPostgresAutomationPolicyCreateRejectsDeletingProject(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-test", dbReady: true}
 	policy := testAutomationPolicy("tenant_a", "project_a", "Recovery")
@@ -186,10 +176,8 @@ func automationPolicySQLRows(t *testing.T, policies ...model.AutomationPolicy) *
 		"rules_json", "generation", "metadata_json", "created_at", "updated_at",
 	})
 	for _, policy := range policies {
-		rulesJSON, err := json.Marshal(policy.Rules)
-		mustNoErr(t, err)
-		metadataJSON, err := json.Marshal(policy.Metadata)
-		mustNoErr(t, err)
+		rulesJSON := testkit.Must(json.Marshal(policy.Rules))(t)
+		metadataJSON := testkit.Must(json.Marshal(policy.Metadata))(t)
 		var projectID any
 		if policy.ProjectID != "" {
 			projectID = policy.ProjectID

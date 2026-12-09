@@ -40,9 +40,7 @@ func TestHTTPCacheGCExpiryAndStaleWindow(t *testing.T) {
 		}
 	}
 	for _, n := range []string{"stale", "fresh", "legacy-stale"} {
-		if _, err := os.Stat(filepath.Join(s.Config.AssetCachePath, n+".json")); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(os.Stat(filepath.Join(s.Config.AssetCachePath, n+".json"))))
 	}
 	testkit.Require(t, s.httpCacheDisk().removed[0] == 2, "expired removals not counted")
 }
@@ -106,8 +104,7 @@ func TestHTTPCacheGCConfinesFilesAndBypassesWithoutInventory(t *testing.T) {
 
 func gcTestBody(t *testing.T, size int) []byte {
 	t.Helper()
-	data, err := json.Marshal(edgeHTTPCacheEntry{Version: 1, Namespace: "sample", ExpiresAt: time.Now().Add(time.Hour), Body: []byte(strings.Repeat("x", size))})
-	mustNoErr(t, err)
+	data := testkit.Must(json.Marshal(edgeHTTPCacheEntry{Version: 1, Namespace: "sample", ExpiresAt: time.Now().Add(time.Hour), Body: []byte(strings.Repeat("x", size))}))(t)
 	return data
 }
 

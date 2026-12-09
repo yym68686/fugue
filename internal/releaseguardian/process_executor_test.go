@@ -71,13 +71,11 @@ func TestProcessExecutorRejectsACompensatedRepairWithUnprovenTerminalMetadata(t 
 	configureInClusterExecutorFixture(t)
 	snapshot := processSnapshot(t)
 	result := processResult(t, "compensated", "continuous-repair-forward-unhealthy-lkg-restored")
-	raw, err := declarativerelease.CanonicalJSON(result)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf '%%s\\n' %q\nexit 1\n", string(raw))
 	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
-	executor, err := NewProcessExecutor(path, "pod-uid")
-	mustNoErr(t, err)
+	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
 	if _, err := executor.Repair(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "terminal metadata is unproven") {
 		t.Fatalf("failed repair metadata transaction was accepted: %v", err)
 	}
@@ -88,8 +86,7 @@ func TestProcessExecutorFailsClosedOnMissingReceipt(t *testing.T) {
 	snapshot := processSnapshot(t)
 	path := filepath.Join(t.TempDir(), "executor")
 	mustNoErr(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o700))
-	executor, err := NewProcessExecutor(path, "pod-uid")
-	mustNoErr(t, err)
+	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
 	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "result is unknown") {
 		t.Fatalf("unknown child result was accepted: %v", err)
 	}
@@ -99,13 +96,11 @@ func TestProcessExecutorRejectsVerifiedRolloutWithUnprovenMonitor(t *testing.T) 
 	configureInClusterExecutorFixture(t)
 	snapshot := processSnapshot(t)
 	result := processResult(t, "verified", "forward-verified")
-	raw, err := declarativerelease.CanonicalJSON(result)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'monitor activation failed\\n' >&2\nexit 1\n", string(raw))
 	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
-	executor, err := NewProcessExecutor(path, "pod-uid")
-	mustNoErr(t, err)
+	executor := testkit.Must(NewProcessExecutor(path, "pod-uid"))(t)
 	if _, err := executor.Rollout(t.Context(), snapshot); err == nil || !strings.Contains(err.Error(), "monitor activation failed") {
 		t.Fatalf("workload receipt was mistaken for stable metadata: %v", err)
 	}
@@ -210,8 +205,7 @@ func TestProcessExecutorFailsClosedWithoutInClusterKubeconfigMaterial(t *testing
 	t.Setenv("KUBERNETES_SERVICE_PORT_HTTPS", "443")
 	snapshot := processSnapshot(t)
 	binary := writeExecutorFixture(t, "execute", snapshot.Record.RecordDigest, processResult(t, "verified", "forward-verified"))
-	executor, err := NewProcessExecutor(binary, "pod-uid")
-	mustNoErr(t, err)
+	executor := testkit.Must(NewProcessExecutor(binary, "pod-uid"))(t)
 	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "host is invalid") {
 		t.Fatalf("invalid in-cluster identity was accepted: %v", err)
 	}
@@ -232,16 +226,14 @@ func TestWriteInClusterKubeconfigUsesAProtectedTokenFileReference(t *testing.T) 
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("kubeconfig mode=%v err=%v", info.Mode().Perm(), err)
 	}
-	raw, err := os.ReadFile(path)
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile(path))(t)
 	testkit.Requiref(t, !(!strings.Contains(string(raw), "tokenFile: "+tokenPath) || strings.Contains(string(raw), token)), "kubeconfig did not preserve token-file-only authentication: %q", raw)
 }
 
 func processSnapshot(t *testing.T) Snapshot {
 	t.Helper()
 	key := Key{Component: "edge-control-de", Group: "de"}
-	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	mustNoErr(t, err)
+	record := testkit.Must(NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest))(t)
 	files := map[string][]byte{}
 	for _, name := range executionFileNames {
 		files[name] = []byte("{}")
@@ -261,8 +253,7 @@ func processResult(t *testing.T, status, reason string) declarativerelease.Execu
 		Component: "edge-control-de", ConfigSHA: testSHA, ExecutionPlanDigest: testDigest,
 		Status: status, Reason: reason,
 	}
-	raw, err := declarativerelease.CanonicalJSON(result)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	result.ReceiptDigest = digest(raw)
 	return result
 }
@@ -270,16 +261,14 @@ func processResult(t *testing.T, status, reason string) declarativerelease.Execu
 func resealProcessResult(t *testing.T, result declarativerelease.ExecutionResult) declarativerelease.ExecutionResult {
 	t.Helper()
 	result.ReceiptDigest = ""
-	raw, err := declarativerelease.CanonicalJSON(result)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	result.ReceiptDigest = digest(raw)
 	return result
 }
 
 func writeExecutorFixture(t *testing.T, operation, recordDigest string, result declarativerelease.ExecutionResult) string {
 	t.Helper()
-	raw, err := declarativerelease.CanonicalJSON(result)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(result))(t)
 	path := filepath.Join(t.TempDir(), "executor")
 	expectedFiles := len(executionFileNames)
 	if operation == "repair-monitor" {

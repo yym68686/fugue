@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 
@@ -11,17 +12,14 @@ import (
 )
 
 func TestDatabaseConcurrencyWaitsInsteadOfOpeningMoreConnections(t *testing.T) {
-	db, _, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, _ := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{db: db}
 	s.ConfigureDatabaseConcurrency(2)
 	s.ConfigureDatabasePool(2, time.Minute)
-	first, err := db.Conn(context.Background())
-	mustNoErr(t, err)
+	first := testkit.Must(db.Conn(context.Background()))(t)
 	defer first.Close()
-	second, err := db.Conn(context.Background())
-	mustNoErr(t, err)
+	second := testkit.Must(db.Conn(context.Background()))(t)
 	defer second.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -32,22 +30,19 @@ func TestDatabaseConcurrencyWaitsInsteadOfOpeningMoreConnections(t *testing.T) {
 		t.Fatalf("connection limit not enforced: %+v", stats)
 	}
 	mustNoErr(t, first.Close())
-	third, err := db.Conn(context.Background())
-	mustNoErr(t, err)
+	third := testkit.Must(db.Conn(context.Background()))(t)
 	third.Close()
 }
 
 func TestDatabasePoolReusesConcurrentReadConnections(t *testing.T) {
-	db, _, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, _ := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{db: db}
 	s.ConfigureDatabasePool(6, time.Minute)
 	for round := 0; round < 2; round++ {
 		var connections []*sql.Conn
 		for i := 0; i < 6; i++ {
-			conn, err := db.Conn(context.Background())
-			mustNoErr(t, err)
+			conn := testkit.Must(db.Conn(context.Background()))(t)
 			connections = append(connections, conn)
 		}
 		for _, conn := range connections {

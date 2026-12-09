@@ -12,10 +12,7 @@ import (
 func TestDecisionECSCoverageDoesNotTreatResolverScopeAsClient(t *testing.T) {
 	state, now := decisionTestState(t)
 	var err error
-	state.matcher, err = platformconfig.NewDNSClientMatcher([]platformconfig.DNSClientRule{
-		{CIDR: "198.51.100.0/24", ASN: "64496"},
-		{CIDR: "203.0.113.0/24", ASN: "64497"},
-	})
+	state.matcher, err = platformconfig.NewDNSClientMatcher([]platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}, {CIDR: "203.0.113.0/24", ASN: "64497"}})
 	mustNoErr(t, err)
 	for _, test := range []struct {
 		name       string

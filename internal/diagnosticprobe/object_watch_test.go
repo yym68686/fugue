@@ -23,8 +23,7 @@ func TestObjectWatchStartsFromObservedVersionAndProjectsFields(t *testing.T) {
 	}))
 	defer server.Close()
 	k := &kubeReader{client: server.Client(), base: server.URL}
-	v, err := k.objectChanges(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "pods", Namespace: "ns", ObjectName: "sample", CaptureSeconds: 3, Fields: []string{"status"}})
-	testkit.NoErr(t, err)
+	v := testkit.Must(k.objectChanges(context.Background(), livediagnostics.ProbeRequest{}, Collector{Resource: "pods", Namespace: "ns", ObjectName: "sample", CaptureSeconds: 3, Fields: []string{"status"}}))(t)
 	rows := v.(map[string]any)["events"].([]any)
 	testkit.Require(t, len(rows) == 1, "missing watch event")
 	object := rows[0].(map[string]any)["object"].(map[string]any)

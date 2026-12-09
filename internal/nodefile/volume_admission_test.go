@@ -93,9 +93,7 @@ func nodeFileVolumeFixture() (VolumeEnrollment, *corev1.Pod, *corev1.PersistentV
 			Volumes:    []corev1.Volume{{Name: "files", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "claim"}}}},
 			Containers: []corev1.Container{{Name: target.ContainerName, VolumeMounts: []corev1.VolumeMount{{Name: "files", MountPath: e.ContainerPath}}}},
 		},
-		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{
-			{Name: target.ContainerName, ContainerID: target.ContainerID, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}},
-		}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: target.ContainerName, ContainerID: target.ContainerID, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}},
 	}
 	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "claim", Namespace: target.Namespace, UID: e.ClaimUID, Labels: labels()},
 		Spec:   corev1.PersistentVolumeClaimSpec{VolumeName: "volume", AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOncePod}},

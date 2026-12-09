@@ -30,9 +30,7 @@ VALUES
 ('target-a','release-target','artifact-neutral','edge_route_bundle','scope-neutral','generation-neutral','full','release','2026-01-02')`,
 		`ANALYZE fugue_platform_release_messages`,
 	} {
-		if _, err := db.ExecContext(ctx, statement); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, statement)))
 	}
 	message, err := pgGetLatestPlatformReleaseMessage(ctx, db, "release-target")
 	testkit.Requiref(t, !(err != nil || message.ID != "target-a"), "latest message must preserve release isolation, timestamp and ID tie-break: id=%q err=%v", message.ID, err)
@@ -41,8 +39,7 @@ VALUES
 	}
 	// Explain the actual production query without disabling sequential scans:
 	// both filtering and ordering must be satisfied by the bounded lookup.
-	rows, err := db.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+pgLatestPlatformReleaseMessageSQL, "release-target")
-	mustNoErr(t, err)
+	rows := testkit.Must(db.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+pgLatestPlatformReleaseMessageSQL, "release-target"))(t)
 	defer rows.Close()
 	var lines []string
 	for rows.Next() {

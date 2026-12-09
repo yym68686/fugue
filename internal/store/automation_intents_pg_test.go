@@ -115,12 +115,9 @@ func automationActionIntentSQLRows(
 		"production_mutation_allowed", "expires_at", "created_at", "updated_at",
 	})
 	for _, intent := range intents {
-		ruleJSON, err := json.Marshal(intent.RuleSnapshot)
-		mustNoErr(t, err)
-		evidenceJSON, err := json.Marshal(intent.Evidence)
-		mustNoErr(t, err)
-		decisionJSON, err := json.Marshal(intent.Decision)
-		mustNoErr(t, err)
+		ruleJSON := testkit.Must(json.Marshal(intent.RuleSnapshot))(t)
+		evidenceJSON := testkit.Must(json.Marshal(intent.Evidence))(t)
+		decisionJSON := testkit.Must(json.Marshal(intent.Decision))(t)
 		rows.AddRow(
 			intent.ID, intent.TenantID, intent.ProjectID, intent.PolicyID, intent.PolicyGeneration, intent.RuleID,
 			intent.Scope.Type, intent.Scope.ID, intent.Mode, intent.Source, intent.Status,
@@ -141,11 +138,7 @@ func postgresAutomationIntentFixture(
 		ID:        "app_intent",
 		TenantID:  "tenant_intent",
 		ProjectID: "project_intent",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/intent:latest",
-			Replicas:  1,
-			RuntimeID: "runtime_managed_shared",
-		},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/intent:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"},
 	}
 	policy := testAutomationPolicy(app.TenantID, app.ProjectID, "Intent Policy")
 	policy.ID = "automation_policy_intent"
@@ -153,15 +146,9 @@ func postgresAutomationIntentFixture(
 	policy.Mode = model.GatePolicyModeShadow
 	policy.Rules[0].Trigger.Source = "app_request_outcomes"
 	policy.Rules[0].Trigger.InvariantID = "app.request_unavailability"
-	policy.Rules[0].Trigger.RequiredEvidence = []string{
-		"app_request_outcomes",
-		"app_revision",
-		"app_readiness",
-	}
+	policy.Rules[0].Trigger.RequiredEvidence = []string{"app_request_outcomes", "app_revision", "app_readiness"}
 	policy.Rules[0].Trigger.MinimumFailureDomains = 1
-	var err error
-	policy, err = normalizeAutomationPolicyForStore(policy)
-	mustNoErr(t, err)
+	policy = testkit.Must(normalizeAutomationPolicyForStore(policy))(t)
 	policy.Generation = 1
 	policy.CreatedAt = now.Add(-time.Hour)
 	policy.UpdatedAt = policy.CreatedAt

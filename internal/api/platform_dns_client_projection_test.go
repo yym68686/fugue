@@ -16,8 +16,7 @@ func dnsClientWorkload() appsv1.DaemonSet {
 
 func TestDNSClientMigrationCapturesExplicitRulesAndEmptyMapping(t *testing.T) {
 	workload := dnsClientWorkload()
-	values, err := dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
-	mustNoErr(t, err)
+	values := testkit.Must(dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload}))(t)
 	testkit.Require(t, !(len(values["group-a"]) != 2 || values["group-a"][0].CIDR != "192.0.2.0/24" || values["group-a"][0].Country != "aa"), "precedence or normalization lost", values)
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-b", EdgeGroupID: "group-a"}, {NodeID: "dns-a", EdgeGroupID: "group-a"}}}, Policy: platformconfig.PolicySnapshot{Generation: "old"}}
 	intent := result.Intent
@@ -26,8 +25,7 @@ func TestDNSClientMigrationCapturesExplicitRulesAndEmptyMapping(t *testing.T) {
 	values["group-a"][0].Country = "zz"
 	testkit.Require(t, result.Policy.DNSClientPolicies[0].Rules[0].Country == "aa", "capture aliases mutable input")
 	workload.Spec.Template.Spec.Containers[0].Env = workload.Spec.Template.Spec.Containers[0].Env[:2]
-	values, err = dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
-	mustNoErr(t, err)
+	values = testkit.Must(dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload}))(t)
 	if rules, exists := values["group-a"]; !exists || rules == nil || len(rules) != 0 {
 		t.Fatal("missing override is not explicit empty mapping")
 	}
@@ -53,15 +51,11 @@ func TestDNSClientMigrationRejectsUnresolvedConflictingOrInvalidDeclarations(t *
 		t.Run(name, func(t *testing.T) {
 			w := dnsClientWorkload()
 			mutate(&w)
-			if _, err := dnsClientRulesFromWorkloads([]appsv1.DaemonSet{w}); err == nil {
-				t.Fatal("unresolved client declaration accepted")
-			}
+			testkit.WantErr(t, testkit.Err(dnsClientRulesFromWorkloads([]appsv1.DaemonSet{w})), "unresolved client declaration accepted")
 		})
 	}
 	w := dnsClientWorkload()
-	if _, err := dnsClientRulesFromWorkloads([]appsv1.DaemonSet{w, w}); err == nil {
-		t.Fatal("ambiguous group accepted")
-	}
+	testkit.WantErr(t, testkit.Err(dnsClientRulesFromWorkloads([]appsv1.DaemonSet{w, w})), "ambiguous group accepted")
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "group-a"}}}, Policy: platformconfig.PolicySnapshot{Generation: "old"}}
 	before, _ := json.Marshal(result)
 	testkit.Require(t, projectDNSClientPolicies(&result, nil) != nil, "missing consumer mapping accepted")

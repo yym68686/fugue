@@ -42,13 +42,9 @@ func TestRecoveryCapacityReservationDoesNotActivateBilling(t *testing.T) {
 	testkit.Requiref(t, !(summary.ManagedCommitted.CPUMilliCores != 0 || summary.ManagedRecoveryReserved.CPUMilliCores != 500 || summary.ManagedAvailable.CPUMilliCores != 0 || summary.HourlyRateMicroCents != 0), "reservation billed as usage or lost: %+v", summary)
 	st.Apps[0].Status.CurrentRuntimeID = app.Spec.RuntimeID
 	st.Apps[0].Status.CurrentReplicas = 1
-	if got := tenantRecoveryReservedResources(&st, app.TenantID).CPUMilliCores; got != 250 {
-		t.Fatal("already accounted replica counted twice", got)
-	}
+	testkit.Equal(t, tenantRecoveryReservedResources(&st, app.TenantID).CPUMilliCores, 250)
 	st.AppRecoveries[0].Active = false
-	if got := tenantRecoveryReservedResources(&st, app.TenantID).CPUMilliCores; got != 0 {
-		t.Fatal("released capacity retained", got)
-	}
+	testkit.Equal(t, tenantRecoveryReservedResources(&st, app.TenantID).CPUMilliCores, 0)
 }
 
 func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
@@ -58,9 +54,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	mustNoErr(t, s.Init())
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "recovery", "isolated integration fixture")
-	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048})))
 	app, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/gateway:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}})
 	mustNoErr(t, err)
 	r, err := s.StartAppRecovery(app, recoveryTestRequest())
@@ -71,8 +65,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	if _, err := reopened.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDelete}); !errors.Is(err, ErrConflict) {
 		t.Fatal("operation bypassed SQL hold", err)
 	}
-	summary, err := s.GetTenantBillingSummary(tenant.ID)
-	mustNoErr(t, err)
+	summary := testkit.Must(s.GetTenantBillingSummary(tenant.ID))(t)
 	testkit.Require(t, summary.ManagedRecoveryReserved.CPUMilliCores >= 2*appEffectiveResources(app.Spec).CPUMilliCores, "SQL snapshot lost reservation")
 	next := r
 	next.Phase = "probing"
@@ -80,31 +73,22 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	spec.WorkloadGeneration = "sql-isolated"
 	spec.Image = "registry.example/gateway@sha256:replacement"
 	next.ReplacementSpec = &spec
-	r, err = reopened.SaveAppRecovery(r, next, false)
-	mustNoErr(t, err)
+	r = testkit.Must(reopened.SaveAppRecovery(r, next, false))(t)
 	if _, err := reopened.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("SQL cutover accepted missing business proof", err)
 	}
 	next = r
 	next.ProbeResults = []model.AppReleaseProbeResult{{Status: model.AppReleaseGateStatusPass}}
-	r, err = reopened.SaveAppRecovery(r, next, true)
-	mustNoErr(t, err)
-	updated, err := reopened.GetApp(app.ID)
-	mustNoErr(t, err)
-	policy, err := reopened.GetAppTrafficPolicy(tenant.ID, true, app.ID)
-	mustNoErr(t, err)
-	release, err := reopened.GetAppRelease(tenant.ID, true, policy.StableReleaseID)
-	mustNoErr(t, err)
+	r = testkit.Must(reopened.SaveAppRecovery(r, next, true))(t)
+	updated := testkit.Must(reopened.GetApp(app.ID))(t)
+	policy := testkit.Must(reopened.GetAppTrafficPolicy(tenant.ID, true, app.ID))(t)
+	release := testkit.Must(reopened.GetAppRelease(tenant.ID, true, policy.StableReleaseID))(t)
 	testkit.Require(t, !(updated.Spec.WorkloadGeneration != spec.WorkloadGeneration || release.ResolvedImageRef != spec.Image || policy.StableWeight != 100 || policy.CandidateWeight != 0 || r.Phase != "publishing" || r.CutoverAt == nil), "SQL cutover did not atomically persist app, release, policy and recovery")
 	previous := r
 	r.Active = false
 	r.Phase = "released"
-	if _, err := s.SaveAppRecovery(previous, r, false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.Exec(`DELETE FROM fugue_apps WHERE id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SaveAppRecovery(previous, r, false)))
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_apps WHERE id=$1`, app.ID)))
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_app_recoveries WHERE app_id=$1`, app.ID).Scan(&count); err != nil || count != 0 {
 		t.Fatal("private recovery snapshot survived app deletion", count, err)
@@ -113,8 +97,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 
 func TestRecoveryHoldSerializesAgainstAllOperations(t *testing.T) {
 	s, _, _, app := newAppImageTrackingTestStore(t)
-	r, err := s.StartAppRecovery(app, recoveryTestRequest())
-	mustNoErr(t, err)
+	r := testkit.Must(s.StartAppRecovery(app, recoveryTestRequest()))(t)
 	if _, err := s.StartAppRecovery(app, recoveryTestRequest()); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate recovery", err)
 	}
@@ -132,8 +115,7 @@ func TestRecoveryHoldSerializesAgainstAllOperations(t *testing.T) {
 	if _, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal"}); !errors.Is(err, ErrConflict) {
 		t.Fatal("release bypassed hold", err)
 	}
-	requested, err := s.ReleaseAppRecovery(app.ID, r.ID)
-	mustNoErr(t, err)
+	requested := testkit.Must(s.ReleaseAppRecovery(app.ID, r.ID))(t)
 	stale := r
 	stale.Phase = "preparing"
 	if _, err := s.SaveAppRecovery(r, stale, false); !errors.Is(err, ErrConflict) {
@@ -141,15 +123,11 @@ func TestRecoveryHoldSerializesAgainstAllOperations(t *testing.T) {
 	}
 	requested.Active = false
 	requested.Phase = "released"
-	if _, err := s.SaveAppRecovery(requested, requested, false); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SaveAppRecovery(requested, requested, false)))
 	if held, err := s.AppRecoveryHeld(app.ID); err != nil || held {
 		t.Fatal("hold not released", held, err)
 	}
-	if _, err := s.DeleteTenant(app.TenantID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.DeleteTenant(app.TenantID)))
 	if records, err := s.ListAppRecoveries(app.ID); err != nil || len(records) != 0 {
 		t.Fatal("private recovery history survived tenant deletion", err)
 	}
@@ -176,29 +154,23 @@ func TestRecoveryOperationCreationRace(t *testing.T) {
 
 func TestRecoveryCutoverIsAtomicAndRequiresBusinessPass(t *testing.T) {
 	s, _, _, app := newAppImageTrackingTestStore(t)
-	r, err := s.StartAppRecovery(app, recoveryTestRequest())
-	mustNoErr(t, err)
+	r := testkit.Must(s.StartAppRecovery(app, recoveryTestRequest()))(t)
 	next := r
 	next.Phase = "probing"
 	spec := app.Spec
 	spec.WorkloadGeneration = "isolated"
 	spec.Image = "registry.example/app@sha256:replacement"
 	next.ReplacementSpec = &spec
-	r, err = s.SaveAppRecovery(r, next, false)
-	mustNoErr(t, err)
+	r = testkit.Must(s.SaveAppRecovery(r, next, false))(t)
 	if _, err := s.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("cutover accepted missing business proof", err)
 	}
 	next = r
 	next.ProbeResults = []model.AppReleaseProbeResult{{Status: model.AppReleaseGateStatusPass}}
-	r, err = s.SaveAppRecovery(r, next, true)
-	mustNoErr(t, err)
-	got, err := s.GetApp(app.ID)
-	mustNoErr(t, err)
-	policy, err := s.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	mustNoErr(t, err)
-	release, err := s.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
-	mustNoErr(t, err)
+	r = testkit.Must(s.SaveAppRecovery(r, next, true))(t)
+	got := testkit.Must(s.GetApp(app.ID))(t)
+	policy := testkit.Must(s.GetAppTrafficPolicy(app.TenantID, true, app.ID))(t)
+	release := testkit.Must(s.GetAppRelease(app.TenantID, true, policy.StableReleaseID))(t)
 	testkit.Require(t, !(got.Spec.WorkloadGeneration != "isolated" || release.ResolvedImageRef != spec.Image || policy.CandidateWeight != 0 || policy.StableWeight != 100 || r.CutoverAt == nil || r.Phase != "publishing"), "cutover was incomplete")
 	if _, err := s.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate cutover", err)

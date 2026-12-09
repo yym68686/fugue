@@ -21,16 +21,14 @@ func partitionCompileFixture(t *testing.T) (CompileRequest, CompiledRoute) {
 	r.Intent.Routes = append(r.Intent.Routes, RouteIntent{Hostname: "peer.example", AppID: "peer", TenantID: "tenant", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://peer:8080", ServicePort: 8080})
 	r.Policy.TrafficConstraints = append(r.Policy.TrafficConstraints, TrafficPolicyConstraint{ID: "peer-traffic", AppID: "peer", TenantID: "tenant", Mode: model.AppTrafficModeSingle, StableReleaseID: "peer-release", StableWeight: 100})
 	r.RuntimeSnapshot.Releases = append(r.RuntimeSnapshot.Releases, ReleaseObservation{ID: "peer-release", AppID: "peer", TenantID: "tenant", ObservedAt: *r.RuntimeSnapshot.CapturedAt, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://peer-old:8080"})
-	old, err := Compile(r)
-	mustNoErr(t, err)
+	old := testkit.Must(Compile(r))(t)
 	var previous CompiledRoute
 	for _, route := range compiledReleaseRoutes(t, old) {
 		if route.AppID == "app" {
 			previous = route
 		}
 	}
-	digest, err := TrafficPartitionInputDigest(r.Intent, r.Policy, "tenant", "app")
-	mustNoErr(t, err)
+	digest := testkit.Must(TrafficPartitionInputDigest(r.Intent, r.Policy, "tenant", "app"))(t)
 	r.RuntimeSnapshot.RetainedTrafficPartitions = []RetainedTrafficPartition{{AppID: "app", TenantID: "tenant", InputDigest: digest, Source: model.PlatformPublicationPrecondition{ArtifactID: "verified-parent", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "verified-full", FencingToken: 7}, RouteArtifactID: "verified-routes", RouteArtifactDigest: "sha256:" + strings.Repeat("b", 64), ObservedAt: *r.RuntimeSnapshot.CapturedAt, ExpiresAt: r.RuntimeSnapshot.CapturedAt.Add(30 * time.Second), Routes: []CompiledRoute{previous}}}
 	r.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	r.RuntimeSnapshot.Releases[0].StatusReason = "release endpoint identity differs: field=pod_release_key"
@@ -42,8 +40,7 @@ func partitionCompileFixture(t *testing.T) (CompileRequest, CompiledRoute) {
 func TestTrafficPartitionKeepsExactVerifiedBindingWhilePeerAdvances(t *testing.T) {
 	r, previous := partitionCompileFixture(t)
 	before, _ := json.Marshal(r)
-	got, err := Compile(r)
-	mustNoErr(t, err)
+	got := testkit.Must(Compile(r))(t)
 	for _, route := range compiledReleaseRoutes(t, got) {
 		testkit.Require(t, !(route.AppID == "app" && !reflect.DeepEqual(route, previous)), "retained partition rewritten", route)
 		testkit.Require(t, !(route.AppID == "peer" && (len(route.Upstreams) != 1 || route.Upstreams[0].UpstreamURL != "http://peer-new:8080")), "healthy peer blocked", route)
@@ -53,16 +50,13 @@ func TestTrafficPartitionKeepsExactVerifiedBindingWhilePeerAdvances(t *testing.T
 	testkit.Require(t, got.RouteArtifact.Metadata[RetainedTrafficPartitionsMetadata] != "", "partition provenance missing from signed artifact")
 	// Without an authorized old binding only the failed partition closes.
 	r.RuntimeSnapshot.RetainedTrafficPartitions = nil
-	got, err = Compile(r)
-	mustNoErr(t, err)
+	got = testkit.Must(Compile(r))(t)
 	for _, route := range compiledReleaseRoutes(t, got) {
 		testkit.Require(t, !(route.AppID == "app" && (route.Status != model.EdgeRouteStatusUnavailable || len(route.Upstreams) > 0)), "unproven target received traffic", route)
 		testkit.Require(t, !(route.AppID == "peer" && len(route.Upstreams) != 1), "peer lost route", route)
 	}
 	r.RuntimeSnapshot.IsolateTrafficAvailability = false
-	if _, err = Compile(r); err == nil {
-		t.Fatal("legacy strict policy silently opted into isolation")
-	}
+	testkit.WantErr(t, testkit.Err(Compile(r)), "legacy strict policy silently opted into isolation")
 }
 
 func TestTrafficPartitionRejectsChangedAuthorityAndUntrustedEvidence(t *testing.T) {
@@ -97,9 +91,7 @@ func TestTrafficPartitionRejectsChangedAuthorityAndUntrustedEvidence(t *testing.
 		t.Run(name, func(t *testing.T) {
 			r, _ := partitionCompileFixture(t)
 			change(&r)
-			if _, err := Compile(r); err == nil {
-				t.Fatal("untrusted old partition reused")
-			}
+			testkit.WantErr(t, testkit.Err(Compile(r)), "untrusted old partition reused")
 		})
 	}
 }
@@ -114,15 +106,13 @@ func TestTrafficPartitionRetentionCannotOverrideNegativeOrigin(t *testing.T) {
 			r.Policy.TrafficConstraints[0].CandidateReleaseID = ""
 			r.Intent.Routes[0].RuntimeID, r.Intent.Routes[0].OriginRef = "runtime-a", "origin-a"
 			r.RuntimeSnapshot.Origins = []OriginObservation{{Ref: "origin-a", RuntimeID: "runtime-a", Status: model.EdgeRouteStatusActive, ObservedAt: *r.RuntimeSnapshot.CapturedAt}}
-			old, err := Compile(r)
-			mustNoErr(t, err)
+			old := testkit.Must(Compile(r))(t)
 			digest, _ := TrafficPartitionInputDigest(r.Intent, r.Policy, "tenant", "app")
 			r.RuntimeSnapshot.RetainedTrafficPartitions = []RetainedTrafficPartition{{AppID: "app", TenantID: "tenant", InputDigest: digest, Source: model.PlatformPublicationPrecondition{ArtifactID: "verified-parent", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "verified-full", FencingToken: 7}, RouteArtifactID: "verified-routes", RouteArtifactDigest: "sha256:" + strings.Repeat("b", 64), ObservedAt: *r.RuntimeSnapshot.CapturedAt, ExpiresAt: r.RuntimeSnapshot.CapturedAt.Add(30 * time.Second), Routes: compiledReleaseRoutes(t, old)}}
 			r.RuntimeSnapshot.Origins[0].Status = status
 			r.RuntimeSnapshot.Origins[0].StatusReason = "origin independently unavailable"
 			r.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
-			got, err := Compile(r)
-			mustNoErr(t, err)
+			got := testkit.Must(Compile(r))(t)
 			for _, route := range compiledReleaseRoutes(t, got) {
 				testkit.Require(t, !(route.Status != status || route.StatusReason != "origin independently unavailable" || len(route.Upstreams) != 0), "retention bypassed the current origin gate", route)
 			}

@@ -14,9 +14,7 @@ import (
 
 func TestDecodeEdgeGroupRegistryRejectsPreClientShape(t *testing.T) {
 	legacy := []byte(`{"apiVersion":"release.fugue.dev/v1","kind":"EdgeGroupRegistry","groups":[{"id":"de","groupId":"edge-group-country-de","control":{},"worker":{}}]}`)
-	if _, err := DecodeEdgeGroupRegistry(bytes.NewReader(legacy)); err == nil {
-		t.Fatal("pre-client edge group registry shape was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeEdgeGroupRegistry(bytes.NewReader(legacy))), "pre-client edge group registry shape was accepted")
 }
 
 func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
@@ -40,8 +38,7 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 	edge.Groups = append(edge.Groups, virtual)
 	sort.Slice(edge.Groups, func(i, j int) bool { return edge.Groups[i].ID < edge.Groups[j].ID })
 	mustNoErr(t, edge.Validate())
-	registry, err := MergeEdgeGroupRegistry(base, edge)
-	mustNoErr(t, err)
+	registry := testkit.Must(MergeEdgeGroupRegistry(base, edge))(t)
 
 	byID := make(map[string]Component, len(registry.Components))
 	for _, component := range registry.Components {
@@ -70,16 +67,10 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 			t.Fatalf("third-group %s resources are invalid: identities=%+v err=%v", component.ID, identities, identityErr)
 		}
 		for _, identity := range identities {
-			if strings.Contains(identity.Name, "-de") || strings.Contains(identity.Name, "-us") {
-				t.Fatalf("third-group %s inherited a configured group resource: %+v", component.ID, identity)
-			}
+			testkit.Requiref(t, !(strings.Contains(identity.Name, "-de") || strings.Contains(identity.Name, "-us")), "third-group %s inherited a configured group resource: %+v", component.ID, identity)
 		}
 	}
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/edge/service.go",
-		virtual.Worker.IntentPath,
-	})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/edge/service.go", virtual.Worker.IntentPath}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != virtual.Worker.ID), "third group release plan was not isolated: %+v", plan.Releases)
 }
 
@@ -124,8 +115,7 @@ func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
 	mustNoErr(t, err)
-	merged, err := MergeEdgeGroupRegistry(base, edge)
-	mustNoErr(t, err)
+	merged := testkit.Must(MergeEdgeGroupRegistry(base, edge))(t)
 	byID := make(map[string]Component, len(merged.Components))
 	for _, component := range merged.Components {
 		byID[component.ID] = component
@@ -142,28 +132,20 @@ func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {
 			mustNoErr(t, probe.validate())
 			testkit.Requiref(t, probe.Name == group.GroupID, "group %s public route canary is not group-bound: %+v", group.ID, probe)
 		}
-		if count != 1 {
-			t.Fatalf("group %s must define exactly one generic public route canary, got %d", group.ID, count)
-		}
+		testkit.Requiref(t, count == 1, "group %s must define exactly one generic public route canary, got %d", group.ID, count)
 		controlCount := 0
 		authorityCount := 0
 		for _, probe := range byID[group.Control.ID].Health {
 			if probe.Type == "public-route-http" {
 				controlCount++
-				if !reflect.DeepEqual(probe, workerCanary) {
-					t.Fatalf("group %s control canary did not derive exactly from worker data: got=%+v want=%+v", group.ID, probe, workerCanary)
-				}
+				testkit.Requiref(t, reflect.DeepEqual(probe, workerCanary), "group %s control canary did not derive exactly from worker data: got=%+v want=%+v", group.ID, probe, workerCanary)
 			}
 			if probe.Type == "service-http" && probe.Name == group.Control.Workload.Name && probe.Path == "/v1/authority/groups/"+group.GroupID+"/readyz" {
 				authorityCount++
 			}
 		}
-		if controlCount != 1 {
-			t.Fatalf("group %s control must inherit exactly one public route canary, got %d", group.ID, controlCount)
-		}
-		if authorityCount != 0 {
-			t.Fatalf("group %s inactive control candidate must not gate LKG health on candidate authority readiness, got %d probes", group.ID, authorityCount)
-		}
+		testkit.Requiref(t, controlCount == 1, "group %s control must inherit exactly one public route canary, got %d", group.ID, controlCount)
+		testkit.Requiref(t, authorityCount == 0, "group %s inactive control candidate must not gate LKG health on candidate authority readiness, got %d probes", group.ID, authorityCount)
 	}
 }
 
@@ -199,19 +181,15 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 				foundPrimary = foundPrimary || (identity.APIVersion == component.Workload.APIVersion && identity.Kind == component.Workload.Kind &&
 					identity.Namespace == component.Workload.Namespace && identity.Name == component.Workload.Name)
 			}
-			if !foundPrimary {
-				t.Fatalf("%s shared manifest omitted primary workload: %+v", component.ID, identities)
-			}
+			testkit.Requiref(t, foundPrimary, "%s shared manifest omitted primary workload: %+v", component.ID, identities)
 			for _, other := range edge.Groups {
-				if other.ID != group.ID && (strings.Contains(string(materialized), other.GroupID) ||
-					strings.Contains(string(materialized), other.Control.Workload.Name) || strings.Contains(string(materialized), other.Worker.Workload.Name)) {
-					t.Fatalf("%s materialized resources contain %s identity", component.ID, other.ID)
-				}
+				testkit.Requiref(t, !(other.ID != group.ID && (strings.Contains(string(materialized), other.GroupID) ||
+					strings.Contains(string(materialized), other.Control.Workload.Name) || strings.Contains(string(materialized), other.Worker.Workload.Name))), "%s materialized resources contain %s identity", component.ID, other.ID)
 			}
 		}
 	}
 	for _, root := range []string{"../edge", "../edgecontrol", "../edgegroupfront"} {
-		err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		testkit.NoErr(t, filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
@@ -226,8 +204,7 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 				testkit.Requiref(t, !strings.Contains(string(raw), group.GroupID), "product Go file %s names configured group %q", path, group.GroupID)
 			}
 			return nil
-		})
-		mustNoErr(t, err)
+		}))
 	}
 }
 
@@ -242,11 +219,9 @@ func TestSharedEdgeWorkerManifestRollsOneGroupPerIntent(t *testing.T) {
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
 	mustNoErr(t, err)
-	registry, err := MergeEdgeGroupRegistry(base, edge)
-	mustNoErr(t, err)
+	registry := testkit.Must(MergeEdgeGroupRegistry(base, edge))(t)
 	selected := edge.Groups[0].Worker
-	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{selected.ManifestPath, selected.IntentPath})
-	mustNoErr(t, err)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{selected.ManifestPath, selected.IntentPath}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != selected.ID), "shared manifest did not remain single-group: %+v", plan.Releases)
 }
 
@@ -265,10 +240,7 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 	mustNoErr(t, err)
 	checks := []struct {
 		group, component, dependency string
-	}{
-		{"us", "edge-worker-us", "edge-control-us"},
-		{"de", "edge-worker-de", "edge-control-de"},
-	}
+	}{{"us", "edge-worker-us", "edge-control-us"}, {"de", "edge-worker-de", "edge-control-de"}}
 	for _, check := range checks {
 		t.Run(check.group, func(t *testing.T) {
 			var worker Component
@@ -318,9 +290,7 @@ func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testi
 	const caddyImage = "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
 	for _, group := range edge.Groups {
 		for _, target := range group.Worker.ArtifactTargets {
-			if target.Container == "caddy" {
-				t.Fatalf("group %s treats external Caddy as a Fugue artifact", group.ID)
-			}
+			testkit.Requiref(t, target.Container != "caddy", "group %s treats external Caddy as a Fugue artifact", group.ID)
 		}
 		raw, readErr := os.ReadFile(filepath.Join("../..", group.Worker.ManifestPath))
 		testkit.Require(t, readErr == nil, readErr)
@@ -352,14 +322,10 @@ func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testi
 			for _, rawContainer := range containers {
 				container, _ := rawContainer.(map[string]any)
 				if stringField(container, "name") == "caddy" {
-					if stringField(container, "image") != caddyImage {
-						t.Fatalf("group %s Caddy image is not independently pinned: %+v", group.ID, container)
-					}
+					testkit.Requiref(t, stringField(container, "image") == caddyImage, "group %s Caddy image is not independently pinned: %+v", group.ID, container)
 					security, _ := container["securityContext"].(map[string]any)
 					capabilities, _ := security["capabilities"].(map[string]any)
-					if fmt.Sprint(capabilities["add"]) != "[NET_BIND_SERVICE]" || fmt.Sprint(capabilities["drop"]) != "[ALL]" || security["allowPrivilegeEscalation"] != false {
-						t.Fatalf("group %s Caddy cannot bind its declared low ports with the minimum capability: %+v", group.ID, security)
-					}
+					testkit.Requiref(t, !(fmt.Sprint(capabilities["add"]) != "[NET_BIND_SERVICE]" || fmt.Sprint(capabilities["drop"]) != "[ALL]" || security["allowPrivilegeEscalation"] != false), "group %s Caddy cannot bind its declared low ports with the minimum capability: %+v", group.ID, security)
 				}
 			}
 		}
@@ -367,13 +333,10 @@ func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testi
 }
 
 func TestEdgeWorkerTemplateOmitsAPIServerDefaultedEmptyEnvValues(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
 			continue
@@ -396,13 +359,10 @@ func TestEdgeWorkerTemplateOmitsAPIServerDefaultedEmptyEnvValues(t *testing.T) {
 }
 
 func TestEdgeWorkerTemplateSeparatesProcessLivenessFromServingReadiness(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
@@ -434,13 +394,10 @@ func TestEdgeWorkerTemplateSeparatesProcessLivenessFromServingReadiness(t *testi
 }
 
 func TestEdgeWorkerTemplateSharesCaddyStorageAcrossSlots(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 
 	wantCaddyPath := "/var/lib/fugue/edge-owned/edge-group-metro-gamma/caddy-data"
 	wantWorkerPaths := map[string]string{
@@ -468,25 +425,18 @@ func TestEdgeWorkerTemplateSharesCaddyStorageAcrossSlots(t *testing.T) {
 			hostPath, _ := volume["hostPath"].(map[string]any)
 			paths[stringField(volume, "name")] = stringField(hostPath, "path")
 		}
-		if paths["caddy-data"] != wantCaddyPath {
-			t.Fatalf("worker %s does not use shared Caddy storage: got %q want %q", name, paths["caddy-data"], wantCaddyPath)
-		}
-		if paths["worker-state"] != wantWorkerPath {
-			t.Fatalf("worker %s route state is not slot-isolated: got %q want %q", name, paths["worker-state"], wantWorkerPath)
-		}
+		testkit.Requiref(t, paths["caddy-data"] == wantCaddyPath, "worker %s does not use shared Caddy storage: got %q want %q", name, paths["caddy-data"], wantCaddyPath)
+		testkit.Requiref(t, paths["worker-state"] == wantWorkerPath, "worker %s route state is not slot-isolated: got %q want %q", name, paths["worker-state"], wantWorkerPath)
 		checked++
 	}
 	testkit.Requiref(t, checked == 2, "checked %d edge worker templates, want 2", checked)
 }
 
 func TestEdgeWorkerTemplateAllowsActiveSlotHeartbeats(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
@@ -508,13 +458,10 @@ func TestEdgeWorkerTemplateAllowsActiveSlotHeartbeats(t *testing.T) {
 }
 
 func TestEdgeWorkerTemplateBindsCurrentAndInactiveCandidateBundleSources(t *testing.T) {
-	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json"))(t)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
-	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	mustNoErr(t, err)
-	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	mustNoErr(t, err)
+	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
+	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
 	wantCurrent := "http://edge-control-gamma.fugue-system.svc:8092/v1/edge/routes"
 	wantCandidate := "http://edge-control-gamma.fugue-system.svc:8092/v1/edge/candidate-routes"
 	checked := 0
@@ -546,12 +493,8 @@ func TestEdgeWorkerTemplateBindsCurrentAndInactiveCandidateBundleSources(t *test
 			env, _ := rawEnv.(map[string]any)
 			values[fmt.Sprint(env["name"])] = fmt.Sprint(env["value"])
 		}
-		if values["FUGUE_EDGE_ROUTE_BUNDLE_URL"] != wantCurrent {
-			t.Fatalf("%s current route source=%q, want %q", name, values["FUGUE_EDGE_ROUTE_BUNDLE_URL"], wantCurrent)
-		}
-		if values["FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL"] != wantCandidate {
-			t.Fatalf("%s candidate route source=%q, want %q", name, values["FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL"], wantCandidate)
-		}
+		testkit.Requiref(t, values["FUGUE_EDGE_ROUTE_BUNDLE_URL"] == wantCurrent, "%s current route source=%q, want %q", name, values["FUGUE_EDGE_ROUTE_BUNDLE_URL"], wantCurrent)
+		testkit.Requiref(t, values["FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL"] == wantCandidate, "%s candidate route source=%q, want %q", name, values["FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL"], wantCandidate)
 		checked++
 	}
 	testkit.Requiref(t, checked == 2, "checked %d worker slots, want 2", checked)

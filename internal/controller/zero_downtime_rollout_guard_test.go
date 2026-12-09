@@ -16,12 +16,7 @@ func TestZeroDowntimeRolloutGuardAllowsValidatedLocalRWOEnvironmentRestart(t *te
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}})
 	testkit.Requiref(t, !decision.Refused, "expected validated local RWO rollout to be allowed: %+v", decision)
 	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineEnvironmentUpdate, "expected environment rollout intent, got %+v", decision)
 }
@@ -48,12 +43,7 @@ func TestZeroDowntimeRolloutGuardRefusesWorkspaceRWO(t *testing.T) {
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}})
 	testkit.Requiref(t, decision.Refused, "expected workspace RWO rollout to be refused: %+v", decision)
 	testkit.Requiref(t, decision.Reason == "storage class fugue-workspace-rwo does not support same-node online dual mount", "unexpected refusal reason: %+v", decision)
 }
@@ -66,12 +56,7 @@ func TestZeroDowntimeRolloutGuardRefusesUnclassifiedRestart(t *testing.T) {
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan"), "expected unclassified restart to fail closed: %+v", decision)
 }
 
@@ -81,12 +66,7 @@ func TestZeroDowntimeRolloutGuardRefusesMigration(t *testing.T) {
 	desired.Spec.RuntimeID = "runtime_other"
 	op := model.Operation{Type: model.OperationTypeMigrate, DesiredSpec: &desired.Spec}
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart has no validated online rollout plan"), "expected migration without an online handoff plan to fail closed: %+v", decision)
 }
 
@@ -104,10 +84,7 @@ func TestZeroDowntimeRolloutGuardAllowsStatelessManagedRuntimeMigration(t *testi
 		current,
 		desired,
 		runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal"}},
-		runtime.SchedulingConstraints{NodeSelector: map[string]string{
-			"fugue.io/shared-pool":           "internal",
-			"fugue.io/location-country-code": "de",
-		}},
+		runtime.SchedulingConstraints{NodeSelector: map[string]string{"fugue.io/shared-pool": "internal", "fugue.io/location-country-code": "de"}},
 		"",
 	)
 	testkit.Requiref(t, !decision.Refused, "stateless managed runtime migration should have a validated online plan: %+v", decision)
@@ -122,12 +99,7 @@ func TestZeroDowntimeRolloutGuardRefusesRestartThatRemovesService(t *testing.T) 
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(!decision.Refused || decision.Reason != "the requested restart removes the cluster service while zero downtime is enabled"), "expected service removal to fail closed: %+v", decision)
 }
 
@@ -138,12 +110,7 @@ func TestZeroDowntimeRolloutGuardDisablesPolicyThroughOnlineLocalRWORollout(t *t
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !decision.Refused, "expected local RWO policy disable to preserve zero downtime: %+v", decision)
 	testkit.Requiref(t, decision.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected policy disable to use online restart, got %+v", decision)
 	objects := runtime.BuildManagedAppChildObjects(desired, runtime.SchedulingConstraints{}, nil)
@@ -159,12 +126,7 @@ func TestZeroDowntimeRolloutGuardRefusesPolicyDisableThatWouldRecreate(t *testin
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	desired.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, current, desired)
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, decision.Refused, "expected policy disable on unsupported storage to fail closed: %+v", decision)
 	testkit.Requiref(t, !(decision.Strategy != "RollingUpdate" || decision.DowntimeClass != "online-required" || decision.RolloutMode != "rolling-restart"), "expected the service default to prevent rendering Recreate: %+v", decision)
 	testkit.Requiref(t, decision.Reason == "storage class fugue-workspace-rwo does not support same-node online dual mount", "unexpected rendered-strategy refusal reason: %+v", decision)
@@ -178,12 +140,7 @@ func TestZeroDowntimeRolloutGuardProtectsRunningServiceWithoutExplicitPolicy(t *
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, decision.Refused, "running service should fail closed without requiring an explicit policy: %+v", decision)
 	testkit.Requiref(t, decision.RequirementSource == model.AppZeroDowntimeRequirementSourceServiceDefault, "expected service-default requirement source: %+v", decision)
 }
@@ -197,12 +154,7 @@ func TestZeroDowntimeRolloutGuardProtectsPreviouslyServingAppWhileReplicasAreUno
 	desired.Spec.NetworkMode = model.AppNetworkModeBackground
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, decision.Refused, "previously serving app must remain protected while observed replicas are zero: %+v", decision)
 	testkit.Requiref(t, decision.Reason == "the requested restart removes the cluster service while zero downtime is enabled", "unexpected refusal reason: %+v", decision)
 }
@@ -216,12 +168,7 @@ func TestZeroDowntimeRolloutGuardAllowsInitialDeployWithoutAServiceToProtect(t *
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 
-	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(
-		op,
-		current,
-		desired,
-		runtime.SchedulingConstraints{},
-	)
+	decision := (&Service{Renderer: runtime.Renderer{}}).zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(decision.Refused || decision.RequirementSource != ""), "initial deploy has no live service to protect: %+v", decision)
 }
 
@@ -230,24 +177,13 @@ func TestManagedAppReconcileGuardRefusesStoredDriftBeforeApply(t *testing.T) {
 	current.Spec.Continuity = nil
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec: runtime.ManagedAppSpec{
-			AppID:     current.ID,
-			TenantID:  current.TenantID,
-			ProjectID: current.ProjectID,
-			Name:      current.Name,
-			AppSpec:   current.Spec,
-		},
-		Status: runtime.ManagedAppStatus{
-			Phase:         runtime.ManagedAppPhaseReady,
-			ReadyReplicas: 1,
-		},
+		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1},
 	}
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
-	_, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(
-		context.Background(), managed, desired, runtime.SchedulingConstraints{},
-	)
+	_, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, desired, runtime.SchedulingConstraints{})
 	testkit.Require(t, err != nil, "stored desired drift on unsupported serving storage must be refused before Kubernetes apply")
 }
 
@@ -256,23 +192,13 @@ func TestManagedAppReconcileGuardAllowsInitialStoredSnapshot(t *testing.T) {
 	current.Spec.Continuity = nil
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec: runtime.ManagedAppSpec{
-			AppID:     current.ID,
-			TenantID:  current.TenantID,
-			ProjectID: current.ProjectID,
-			Name:      current.Name,
-			AppSpec:   current.Spec,
-		},
-		Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhasePending},
+		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhasePending},
 	}
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
-	if _, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(
-		context.Background(), managed, desired, runtime.SchedulingConstraints{},
-	); err != nil {
-		t.Fatalf("initial stored snapshot must not be blocked: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err((&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, desired, runtime.SchedulingConstraints{})), "initial stored snapshot must not be blocked")
 }
 
 func TestManagedAppReconcileGuardAllowsRecoveryFromInitialFailure(t *testing.T) {
@@ -280,20 +206,10 @@ func TestManagedAppReconcileGuardAllowsRecoveryFromInitialFailure(t *testing.T) 
 	current.Spec.Continuity = nil
 	managed := runtime.ManagedAppObject{
 		Metadata: runtime.ManagedAppMeta{Name: "app-demo", Namespace: "fg-tenant-demo"},
-		Spec: runtime.ManagedAppSpec{
-			AppID:     current.ID,
-			TenantID:  current.TenantID,
-			ProjectID: current.ProjectID,
-			Name:      current.Name,
-			AppSpec:   current.Spec,
-		},
-		Status: runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError},
+		Spec:     runtime.ManagedAppSpec{AppID: current.ID, TenantID: current.TenantID, ProjectID: current.ProjectID, Name: current.Name, AppSpec: current.Spec},
+		Status:   runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError},
 	}
-	if _, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(
-		context.Background(), managed, current, runtime.SchedulingConstraints{},
-	); err != nil {
-		t.Fatalf("an initial failed deployment must remain repairable: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err((&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRollout(context.Background(), managed, current, runtime.SchedulingConstraints{})), "an initial failed deployment must remain repairable")
 }
 
 func TestManagedAppAllowsRecoveryFromCrashLoopAfterPreviouslySuccessfulRelease(t *testing.T) {
@@ -316,21 +232,16 @@ func zeroDowntimeGuardTestApp(storageClass string) model.App {
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env:       map[string]string{"MODE": "old"},
-			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
-				Enabled: true,
-				Mode:    model.AppZeroDowntimeModeDrainOnly,
-			}},
+			Image:      "ghcr.io/example/demo:latest",
+			Ports:      []int{8080},
+			Replicas:   1,
+			RuntimeID:  "runtime_demo",
+			Env:        map[string]string{"MODE": "old"},
+			Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeDrainOnly}},
 			PersistentStorage: &model.AppPersistentStorageSpec{
 				Mode:             model.AppPersistentStorageModeMovableRWO,
 				StorageClassName: storageClass,
-				Mounts: []model.AppPersistentStorageMount{
-					{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"},
-				},
+				Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
 			},
 		},
 	}

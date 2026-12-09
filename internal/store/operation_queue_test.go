@@ -30,15 +30,11 @@ func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 		testkit.Requiref(t, !(err != nil || current.Status != want), "status=%q, want=%q err=%v", current.Status, want, err)
 	}
 	expectStatus(model.OperationStatusRunning)
-	if _, err := cancelOperationForTest(s, op, "user cancelled"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(cancelOperationForTest(s, op, "user cancelled")))
 	expectStatus(model.OperationStatusCanceled)
 
-	next, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	mustNoErr(t, err)
-	next, err = s.GetOperation(next.ID)
-	mustNoErr(t, err)
+	next := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec}))(t)
+	next = testkit.Must(s.GetOperation(next.ID))(t)
 	if failed, wrote, err := queue.FailBeforeClaim(next, "missing dependency"); err != nil || !wrote || failed.Status != model.OperationStatusFailed {
 		t.Fatalf("pending snapshot was not failed: %s %v %v", failed.Status, wrote, err)
 	}

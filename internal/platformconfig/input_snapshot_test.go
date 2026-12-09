@@ -54,9 +54,7 @@ func FuzzRuntimeSnapshotPhysicalEvidenceV1(f *testing.F) {
 		f.Add([]byte(raw), []byte(nil))
 	}
 	f.Fuzz(func(t *testing.T, physical, retained []byte) {
-		snapshot := RuntimeSnapshot{DNSSelections: []DNSSelectionObservation{{
-			NodeID: "test-dns", SourceDigest: "sha256:" + strings.Repeat("a", 64), PhysicalEvidence: physical, RetainedPhysicalEvidence: retained,
-		}}}
+		snapshot := RuntimeSnapshot{DNSSelections: []DNSSelectionObservation{{NodeID: "test-dns", SourceDigest: "sha256:" + strings.Repeat("a", 64), PhysicalEvidence: physical, RetainedPhysicalEvidence: retained}}}
 		// The same claimed digest would not justify reusing distinct evidence.
 		beforePhysical, beforeRetained := bytes.Clone(physical), bytes.Clone(retained)
 		want, wantErr := legacyEvidenceSnapshot(snapshot)
@@ -90,9 +88,7 @@ func BenchmarkRuntimeSnapshotPairedEvidence(b *testing.B) {
 		b.Run(test.name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, err := test.fn(snapshot); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(test.fn(snapshot)))
 			}
 		})
 	}
@@ -136,20 +132,12 @@ func TestCanonicalPhysicalEvidenceCacheHitCloneIsolationAndInvalidRejection(t *t
 	rew2, err := canonicalPhysicalEvidence(nonCanonicalInput)
 	testkit.Requiref(t, !(err != nil || string(rew2) != string(canonicalInput)), "second canonicalPhysicalEvidence(non-canonical) = %q, %v", rew2, err)
 
-	for _, invalid := range []json.RawMessage{
-		json.RawMessage(`{"a":`),
-		json.RawMessage(`{} {}`),
-		json.RawMessage(`{"a":1},`),
-	} {
+	for _, invalid := range []json.RawMessage{json.RawMessage(`{"a":`), json.RawMessage(`{} {}`), json.RawMessage(`{"a":1},`)} {
 		sum := sha256.Sum256(invalid)
-		if _, err := canonicalPhysicalEvidence(invalid); err == nil {
-			t.Fatalf("invalid JSON %q was accepted", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err(canonicalPhysicalEvidence(invalid)), "invalid JSON %q was accepted", invalid)
 		if _, cached := physicalEvidenceCanonicalCache.lookup(sum, invalid); cached {
 			t.Fatalf("invalid JSON %q was stored in cache", invalid)
 		}
-		if _, err := canonicalPhysicalEvidence(invalid); err == nil {
-			t.Fatalf("invalid JSON %q was accepted on repeat call", invalid)
-		}
+		testkit.WantErrf(t, testkit.Err(canonicalPhysicalEvidence(invalid)), "invalid JSON %q was accepted on repeat call", invalid)
 	}
 }

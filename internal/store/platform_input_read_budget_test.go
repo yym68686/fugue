@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fugue/internal/testkit"
 	"regexp"
 	"testing"
 	"testing/synctest"
@@ -51,9 +52,7 @@ func checkCompilerInputReadBudget(t *testing.T, callerBudget time.Duration, want
 	started := time.Now()
 	got, err := s.GetPlatformCompilerInputContext(ctx, digest)
 	if wantDeadline {
-		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) != callerBudget {
-			t.Fatalf("read returned %v after %s, want caller deadline at %s", err, time.Since(started), callerBudget)
-		}
+		testkit.Requiref(t, !(!errors.Is(err, context.DeadlineExceeded) || time.Since(started) != callerBudget), "read returned %v after %s, want caller deadline at %s", err, time.Since(started), callerBudget)
 	} else {
 		if err != nil || time.Since(started) != 31*time.Second {
 			t.Fatalf("complete read returned %v after %s, want success after 31s", err, time.Since(started))

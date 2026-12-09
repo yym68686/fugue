@@ -57,15 +57,11 @@ func TestProtectManifestGraphPropagatesParentDisposition(t *testing.T) {
 	}
 
 	got := ProtectManifestGraph(manifests, candidates)
-	if !got[1].Protected || got[1].SkipReason != "referenced_by_protected_manifest" {
-		t.Fatalf("protected parent did not protect child: %+v", got[1])
-	}
+	testkit.Requiref(t, !(!got[1].Protected || got[1].SkipReason != "referenced_by_protected_manifest"), "protected parent did not protect child: %+v", got[1])
 	if got[3].Protected || got[3].Reason != "deleted_image_generation" || len(got[3].MatchedImageIDs) != 1 {
 		t.Fatalf("authorized parent disposition did not reach child: %+v", got[3])
 	}
-	if !got[5].Protected || got[5].SkipReason != "referenced_by_quarantined_manifest" {
-		t.Fatalf("untracked parent did not quarantine child: %+v", got[5])
-	}
+	testkit.Requiref(t, !(!got[5].Protected || got[5].SkipReason != "referenced_by_quarantined_manifest"), "untracked parent did not quarantine child: %+v", got[5])
 }
 
 func TestProtectManifestGraphQuarantinesIndexWithoutChildEvidence(t *testing.T) {
@@ -97,15 +93,9 @@ func TestProtectManifestGraphQuarantinesIndexWithoutChildEvidence(t *testing.T) 
 	}
 
 	got := ProtectManifestGraph(manifests, candidates)
-	if !got[0].Protected || got[0].Reason != "" || got[0].SkipReason != "manifest_graph_evidence_missing" {
-		t.Fatalf("index without child evidence was not quarantined: %+v", got[0])
-	}
-	if got[1].Protected || got[1].Reason != "deleted_image_generation" {
-		t.Fatalf("ordinary manifest was changed: %+v", got[1])
-	}
-	if !got[2].Protected || got[2].SkipReason != "manifest_graph_evidence_missing" {
-		t.Fatalf("same-digest alias was not quarantined: %+v", got[2])
-	}
+	testkit.Requiref(t, !(!got[0].Protected || got[0].Reason != "" || got[0].SkipReason != "manifest_graph_evidence_missing"), "index without child evidence was not quarantined: %+v", got[0])
+	testkit.Requiref(t, !(got[1].Protected || got[1].Reason != "deleted_image_generation"), "ordinary manifest was changed: %+v", got[1])
+	testkit.Requiref(t, !(!got[2].Protected || got[2].SkipReason != "manifest_graph_evidence_missing"), "same-digest alias was not quarantined: %+v", got[2])
 }
 
 func TestOrderCandidatesParentsFirstBeforeApplyingTargetLimit(t *testing.T) {
@@ -160,12 +150,7 @@ func TestSelectCandidatesWithGraphClosureUsesSoftLimit(t *testing.T) {
 			Reason:              "deleted_image_generation",
 			ReferencedManifests: []string{childDigest},
 		},
-		{
-			Repo:   "fugue-apps/demo",
-			Target: childDigest,
-			Digest: childDigest,
-			Reason: "deleted_image_generation",
-		},
+		{Repo: "fugue-apps/demo", Target: childDigest, Digest: childDigest, Reason: "deleted_image_generation"},
 		{
 			Repo:   "fugue-apps/demo",
 			Target: "unrelated",

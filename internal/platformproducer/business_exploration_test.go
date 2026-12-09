@@ -15,9 +15,7 @@ func TestBusinessExplorationConfigurationHasIndependentSingleRouteBoundary(t *te
 	next := cloneBusinessProjectionPolicy(prior)
 	next.Generation = "after"
 	next.DNSQueryPolicy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{route}
-	if err := validateBusinessExplorationDelta(prior, next); err != nil {
-		t.Fatal("independent enrollment rejected", err)
-	}
+	testkit.NoErr(t, validateBusinessExplorationDelta(prior, next), "independent enrollment rejected")
 	for _, mode := range []string{"adaptive", "paused", "remove"} {
 		changed := cloneBusinessProjectionPolicy(next)
 		changed.Generation = "next-" + mode
@@ -57,9 +55,7 @@ func TestBusinessExplorationConfigurationHasIndependentSingleRouteBoundary(t *te
 
 func TestBusinessExplorationRemovalRequiresExpiredLease(t *testing.T) {
 	expires := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	prior := ProjectionPolicyInput{Generation: "before", Scope: "global", DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "active", PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{
-		Hostname: "app.example.test", BusinessExploration: &model.BusinessEdgeExplorationPolicy{IntentID: "intent-a", ExpiresAt: expires},
-	}}}}
+	prior := ProjectionPolicyInput{Generation: "before", Scope: "global", DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "active", PhysicalRoutes: []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", BusinessExploration: &model.BusinessEdgeExplorationPolicy{IntentID: "intent-a", ExpiresAt: expires}}}}}
 	for _, scenario := range []struct {
 		name string
 		now  time.Time

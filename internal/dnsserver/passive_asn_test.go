@@ -20,10 +20,7 @@ import (
 func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingState, *dnsPassiveRuntime, time.Time) {
 	t.Helper()
 	st, now := decisionTestState(t)
-	st.payload.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{
-		DynamicQuality:    &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic"},
-		OrderedProjection: &platformconfig.DNSOrderedProjection{},
-	}
+	st.payload.Policy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{DynamicQuality: &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic"}, OrderedProjection: &platformconfig.DNSOrderedProjection{}}
 	st.record.Candidate.Assignment.ReleaseSetID = "parent-a"
 	st.record.Candidate.Assignment.ExpectedConsumerSetID = "set-a"
 	st.record.Candidate.Assignment.FencingToken = 1
@@ -40,10 +37,8 @@ func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingSta
 			Preferred: "edge-b", SharedWindows: 3, RightWinWindows: 3, ObservedAt: now.Add(-time.Hour), Prefixes: []netip.Prefix{prefix}}}
 	}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
-	signed, err := passiveasn.Sign(p, keys)
-	mustNoErr(t, err)
-	view, err := passiveasn.Verify(signed, model.PlatformConsumerAssignment{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash, ReleaseSetID: "parent-a", ExpectedConsumerSetID: "set-a", FencingToken: 1}, "dns-a", keys, now)
-	mustNoErr(t, err)
+	signed := testkit.Must(passiveasn.Sign(p, keys))(t)
+	view := testkit.Must(passiveasn.Verify(signed, model.PlatformConsumerAssignment{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash, ReleaseSetID: "parent-a", ExpectedConsumerSetID: "set-a", FencingToken: 1}, "dns-a", keys, now))(t)
 	return st, &dnsPassiveRuntime{view: view, node: "dns-a"}, now
 }
 
@@ -150,8 +145,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 			if tc.inputReason == model.DNSFleetDefaultLive || tc.inputReason == model.DNSFleetDefaultHistorical {
 				policy.RankingVersion = model.DNSFleetDefaultRankingVersion
 			}
-			policy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion,
-				OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
+			policy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
 			p.Plan.Records[0].MinimumHealthyEdges = 1
 			queryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: record.Name, Policy: *policy.Availability}}
 			queryPolicy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{
@@ -168,8 +162,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 					fact.ProbeHistory = []time.Time{at.Add(-10 * time.Second), at}
 				}
 			}
-			st, err := buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now)
-			mustNoErr(t, err)
+			st = testkit.Must(buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now))(t)
 			// Isolate the ordinary signed baseline from exploration.
 			runtime.view.CohortExploration = false
 			for _, transport := range []string{"udp", "tcp"} {

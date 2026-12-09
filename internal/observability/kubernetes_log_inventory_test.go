@@ -90,33 +90,23 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 	rotated.TypeMeta = metav1.TypeMeta{Kind: "Pod", APIVersion: "v1"}
 	rotated.ResourceVersion = "102"
 	rotated.Status.ContainerStatuses[0].RestartCount = 1
-	rotated.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{
-		ContainerID: "containerd://previous", FinishedAt: metav1.Now(), Message: "omit",
-	}
+	rotated.Status.ContainerStatuses[0].LastTerminationState.Terminated = &corev1.ContainerStateTerminated{ContainerID: "containerd://previous", FinishedAt: metav1.Now(), Message: "omit"}
 	var lists, watches atomic.Int32
 	send := make(chan struct{})
 	closeWatch := make(chan struct{})
 	cfg := Config{KubernetesLogNodeName: "node", KubernetesLogNamespaces: []string{"ns"}}
 	c, _ := coverageCollector(t, cfg, func(w http.ResponseWriter, r *http.Request) {
 		values := r.URL.Query()
-		if values.Get("fieldSelector") != "spec.nodeName=node" || values.Get("labelSelector") != "fixture=managed" {
-			t.Errorf("unscoped request: %s", r.URL)
-		}
+		testkit.Checkf(t, !(values.Get("fieldSelector") != "spec.nodeName=node" || values.Get("labelSelector") != "fixture=managed"), "unscoped request: %s", r.URL)
 		w.Header().Set("Content-Type", "application/json")
 		if values.Get("watch") != "true" {
 			lists.Add(1)
-			if values.Get("limit") != "500" {
-				t.Errorf("unbounded list: %s", r.URL)
-			}
-			_ = json.NewEncoder(w).Encode(corev1.PodList{
-				ListMeta: metav1.ListMeta{ResourceVersion: "101"}, Items: []corev1.Pod{pod, outside},
-			})
+			testkit.Checkf(t, values.Get("limit") == "500", "unbounded list: %s", r.URL)
+			_ = json.NewEncoder(w).Encode(corev1.PodList{ListMeta: metav1.ListMeta{ResourceVersion: "101"}, Items: []corev1.Pod{pod, outside}})
 			return
 		}
 		watches.Add(1)
-		if values.Get("resourceVersion") != "101" || values.Get("timeoutSeconds") == "" {
-			t.Errorf("unfenced or unbounded watch: %s", r.URL)
-		}
+		testkit.Checkf(t, !(values.Get("resourceVersion") != "101" || values.Get("timeoutSeconds") == ""), "unfenced or unbounded watch: %s", r.URL)
 		w.WriteHeader(http.StatusOK)
 		w.(http.Flusher).Flush()
 		select {
@@ -165,9 +155,7 @@ func TestNodeLogInventoryUsesOneListForMultipleCycles(t *testing.T) {
 			len(targets[0].pod.Spec.Containers[0].Env) != 0 ||
 			targets[0].pod.Labels[kubernetesLabelFugueTenantID] != "tenant" || targets[0].pod.Labels["discard"] != ""), "watch changed source coverage, identity, or retained unnecessary Pod metadata")
 	}
-	if lists.Load() != 1 || watches.Load() != 1 {
-		t.Fatalf("cycles repeated discovery: lists=%d watches=%d", lists.Load(), watches.Load())
-	}
+	testkit.Requiref(t, !(lists.Load() != 1 || watches.Load() != 1), "cycles repeated discovery: lists=%d watches=%d", lists.Load(), watches.Load())
 	close(send)
 	eventually(func() bool {
 		targets, _, ok := c.kubernetesLogTargets(ctx, "fixture=managed")

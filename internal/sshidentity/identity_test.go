@@ -112,10 +112,7 @@ func TestEncryptionRotationPreservesHostIdentity(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	rotated, err := NewKeyring("storage-v2", map[string][]byte{
-		"storage-v1": bytes.Repeat([]byte{7}, 32),
-		"storage-v2": bytes.Repeat([]byte{9}, 32),
-	})
+	rotated, err := NewKeyring("storage-v2", map[string][]byte{"storage-v1": bytes.Repeat([]byte{7}, 32), "storage-v2": bytes.Repeat([]byte{9}, 32)})
 	if err != nil {
 		test.Fatal(err)
 	}

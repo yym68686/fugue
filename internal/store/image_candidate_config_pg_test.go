@@ -26,17 +26,12 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 		id := seed.ID
 		if i > 0 {
 			id = model.NewID("history")
-			if _, err := s.db.Exec(`INSERT INTO fugue_operations SELECT (jsonb_populate_record(NULL::fugue_operations,to_jsonb(o) || jsonb_build_object('id',$2::text))).* FROM fugue_operations o WHERE id=$1`, seed.ID, id); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_operations SELECT (jsonb_populate_record(NULL::fugue_operations,to_jsonb(o) || jsonb_build_object('id',$2::text))).* FROM fugue_operations o WHERE id=$1`, seed.ID, id)))
 		}
-		raw, err := marshalOperationSourceState(model.Operation{ConfigBaseSpec: &model.AppSpec{Env: map[string]string{"PAYLOAD": strings.Repeat(string(rune('a'+i)), 1<<20)}}})
-		mustNoErr(t, err)
+		raw := testkit.Must(marshalOperationSourceState(model.Operation{ConfigBaseSpec: &model.AppSpec{Env: map[string]string{"PAYLOAD": strings.Repeat(string(rune('a'+i)), 1<<20)}}}))(t)
 		ids = append(ids, id)
 		status := []string{model.OperationStatusPending, model.OperationStatusCompleted, model.OperationStatusCompleted, model.OperationStatusFailed}[i]
-		if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json=$3::jsonb,created_at=$2,updated_at=$2,status=$4 WHERE id=$1`, id, base.Add(time.Duration(i)*time.Minute), raw, status); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_operations SET desired_source_json=$3::jsonb,created_at=$2,updated_at=$2,status=$4 WHERE id=$1`, id, base.Add(time.Duration(i)*time.Minute), raw, status)))
 	}
 	assertProjection := func(t *testing.T) {
 		t.Helper()
@@ -64,9 +59,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 	t.Run("trigger", assertProjection)
 	// Simulate rows written by the previous trigger, then exercise the actual
 	// idempotent bootstrap backfill instead of repairing rows in the test.
-	if _, err := s.db.Exec(`UPDATE fugue_image_candidate_operations p SET source=o.desired_source_json FROM fugue_operations o WHERE p.operation_id=o.id AND o.app_id=$1`, app.ID); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_image_candidate_operations p SET source=o.desired_source_json FROM fugue_operations o WHERE p.operation_id=o.id AND o.app_id=$1`, app.ID)))
 	var backfill string
 	for _, statement := range postgresSchemaStatements {
 		if strings.HasPrefix(statement, "INSERT INTO fugue_image_candidate_operations (") {
@@ -75,15 +68,11 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 	}
 	testkit.Require(t, backfill != "", "candidate projection bootstrap backfill missing")
 	for i := 0; i < 2; i++ {
-		if _, err := s.db.Exec(backfill); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(backfill)))
 	}
 	t.Run("backfill", assertProjection)
 	// Legacy unwrapped source fields must survive alongside the removed config.
-	if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json=desired_source_json || jsonb_build_object('type','docker-image','image_ref','registry.example/app:v2') WHERE id=$1`, ids[1]); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_operations SET desired_source_json=desired_source_json || jsonb_build_object('type','docker-image','image_ref','registry.example/app:v2') WHERE id=$1`, ids[1])))
 	t.Run("legacy_source", assertProjection)
 }
 

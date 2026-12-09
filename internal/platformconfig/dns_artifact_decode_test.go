@@ -47,17 +47,13 @@ func previousDNSArtifactDecode(artifact model.PlatformArtifact) (DNSArtifactPayl
 }
 
 func TestDNSArtifactDecodeMatchesPriorValidation(t *testing.T) {
-	compiled, err := Compile(dnsReadinessFixture())
-	mustNoErr(t, err)
+	compiled := testkit.Must(Compile(dnsReadinessFixture()))(t)
 	baseline := compiled.DNSArtifact
 	// Persistence materializes the compiler's scope into the stored artifact.
 	baseline.ScopeKey = baseline.Scope.Key
-	if _, err := previousDNSArtifactDecode(baseline); err != nil {
-		t.Fatal("valid fixture rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(previousDNSArtifactDecode(baseline)), "valid fixture rejected")
 	clone := func() model.PlatformArtifact {
-		raw, err := json.Marshal(baseline)
-		mustNoErr(t, err)
+		raw := testkit.Must(json.Marshal(baseline))(t)
 		var a model.PlatformArtifact
 		testkit.NoErr(t, json.Unmarshal(raw, &a))
 		return a
@@ -109,11 +105,7 @@ func TestDNSArtifactDecodeRereadsInputAndIsolatesResults(t *testing.T) {
 	after, _ := json.Marshal(a)
 	testkit.Require(t, bytes.Equal(before, after), "decode mutated artifact")
 	a.Content["foreign"] = true
-	if _, err = DecodeDNSArtifact(a); err == nil {
-		t.Fatal("subsequent read reused prior validation")
-	}
+	testkit.WantErr(t, testkit.Err(DecodeDNSArtifact(a)), "subsequent read reused prior validation")
 	delete(a.Content, "foreign")
-	if _, err = DecodeDNSArtifact(a); err != nil {
-		t.Fatal("restored valid input rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(DecodeDNSArtifact(a)), "restored valid input rejected")
 }

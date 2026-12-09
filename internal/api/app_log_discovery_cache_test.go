@@ -65,9 +65,7 @@ func TestRuntimeLogDiscoverySharesWithoutSharingCancellationOrPodSlices(t *testi
 		others, err := cache.list(ctx, client, scope.namespace, scope.selector, time.Minute)
 		testkit.Requiref(t, !(err != nil || len(others) != 1 || others[0].Metadata.Name != scope.namespace+scope.selector), "cross-scope result: %+v, %v", others, err)
 	}
-	if client.calls.Load() != 3 {
-		t.Fatalf("want one lookup per distinct scope, got %d", client.calls.Load())
-	}
+	testkit.Requiref(t, client.calls.Load() == 3, "want one lookup per distinct scope, got %d", client.calls.Load())
 }
 
 func TestRuntimeLogDiscoveryExpiresFailureAndRecovers(t *testing.T) {

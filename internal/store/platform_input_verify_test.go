@@ -120,9 +120,7 @@ func TestChunkedCompilerInputRechecksExistingBytes(t *testing.T) {
 			case "order":
 				query = `UPDATE fugue_platform_input_hot_chunks SET ordinal=99999 WHERE content_hash=$1 AND ordinal=0`
 			}
-			if _, err := state.db.Exec(query, digest); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(state.db.Exec(query, digest)))
 			testkit.Require(t, state.EnsurePlatformCompilerInput(snapshot, digest) != nil, "existing stored corruption was accepted")
 		})
 	}

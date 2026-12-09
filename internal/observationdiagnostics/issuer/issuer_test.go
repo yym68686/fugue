@@ -64,15 +64,13 @@ func token(audiences string) string {
 
 func newKey(t *testing.T) *ecdsa.PrivateKey {
 	t.Helper()
-	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.NoErr(t, err)
+	k := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	return k
 }
 
 func csrFor(t *testing.T, key *ecdsa.PrivateKey, template *x509.CertificateRequest) []byte {
 	t.Helper()
-	der, err := x509.CreateCertificateRequest(rand.Reader, template, key)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificateRequest(rand.Reader, template, key))(t)
 	return der
 }
 
@@ -84,10 +82,8 @@ func testCA(t *testing.T, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey) 
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, cert, cert, k.Public(), k)
-	testkit.NoErr(t, err)
-	result, err := x509.ParseCertificate(der)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, cert, k.Public(), k))(t)
+	result := testkit.Must(x509.ParseCertificate(der))(t)
 	return result, k
 }
 
@@ -108,10 +104,7 @@ func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 		t: t,
 		status: authv1.TokenReviewStatus{Authenticated: true, Audiences: []string{Audience}, User: authv1.UserInfo{
 			Username: "system:serviceaccount:system:diagnostics", UID: "sa-uid",
-			Extra: map[string]authv1.ExtraValue{
-				"authentication.kubernetes.io/pod-name": {"fixture-pod"},
-				"authentication.kubernetes.io/pod-uid":  {"pod-uid"},
-			},
+			Extra: map[string]authv1.ExtraValue{"authentication.kubernetes.io/pod-name": {"fixture-pod"}, "authentication.kubernetes.io/pod-uid": {"pod-uid"}},
 		}},
 		pod: &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: "fixture-pod", Namespace: "system", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{owner}},
@@ -125,14 +118,11 @@ func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 	}
 	if kind == "Deployment" {
 		cluster.pod.OwnerReferences[0] = ref("ReplicaSet", "fixture-rs", "rs-uid")
-		cluster.rs = &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{
-			Name: "fixture-rs", Namespace: "system", UID: "rs-uid", OwnerReferences: []metav1.OwnerReference{owner},
-		}}
+		cluster.rs = &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "fixture-rs", Namespace: "system", UID: "rs-uid", OwnerReferences: []metav1.OwnerReference{owner}}}
 	}
 	now := time.Now().UTC().Truncate(time.Second)
 	ca, key := testCA(t, now)
-	issuer, err := New(cluster, ca, key, []Binding{binding})
-	testkit.NoErr(t, err)
+	issuer := testkit.Must(New(cluster, ca, key, []Binding{binding}))(t)
 	issuer.now = func() time.Time { return now }
 	return issuer, cluster, binding
 }
@@ -149,23 +139,17 @@ func TestIssueDerivesSinglePurposeIdentity(t *testing.T) {
 		t.Run(tc.role, func(t *testing.T) {
 			i, cluster, _ := fixture(t, tc.kind, tc.role)
 			key := newKey(t)
-			der, err := i.Issue(t.Context(), token(`["`+Audience+`"]`), csrFor(t, key, &x509.CertificateRequest{}))
-			testkit.NoErr(t, err)
-			cert, err := x509.ParseCertificate(der)
-			testkit.NoErr(t, err)
+			der := testkit.Must(i.Issue(t.Context(), token(`["`+Audience+`"]`), csrFor(t, key, &x509.CertificateRequest{})))(t)
+			cert := testkit.Must(x509.ParseCertificate(der))(t)
 			testkit.Require(t, !(cert.IsCA || cert.KeyUsage != x509.KeyUsageDigitalSignature || len(cert.DNSNames) != 1 || cert.DNSNames[0] != tc.name ||
 				!cert.NotBefore.Equal(i.now()) || cert.NotAfter.Sub(cert.NotBefore) != lifetime ||
 				!key.PublicKey.Equal(cert.PublicKey) || cluster.reviews != 1), "leaf does not match the admitted identity, purpose, lifetime or public key")
 			roots := x509.NewCertPool()
 			roots.AddCert(i.ca)
 			options := x509.VerifyOptions{DNSName: tc.name, Roots: roots, CurrentTime: i.now(), KeyUsages: []x509.ExtKeyUsage{tc.allowed}}
-			if _, err := cert.Verify(options); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(cert.Verify(options)))
 			options.KeyUsages = []x509.ExtKeyUsage{tc.denied}
-			if _, err := cert.Verify(options); err == nil {
-				t.Fatal("leaf verifies for the opposite TLS usage")
-			}
+			testkit.WantErr(t, testkit.Err(cert.Verify(options)), "leaf verifies for the opposite TLS usage")
 		})
 	}
 }
@@ -266,8 +250,7 @@ func TestIssueFailsClosedOnReviewAndShortCALifetime(t *testing.T) {
 func TestIssueAdmitsOnlyExplicitRollbackImage(t *testing.T) {
 	i, cluster, binding := fixture(t, "Deployment", Worker)
 	binding.RollbackImage = "registry.example/diagnostics@sha256:" + strings.Repeat("b", 64)
-	withRollback, err := New(cluster, i.ca, i.key, []Binding{binding})
-	testkit.NoErr(t, err)
+	withRollback := testkit.Must(New(cluster, i.ca, i.key, []Binding{binding}))(t)
 	cluster.pod.Spec.Containers[0].Image = binding.RollbackImage
 	valid := token(`["` + Audience + `"]`)
 	der := csrFor(t, newKey(t), &x509.CertificateRequest{})
@@ -278,9 +261,7 @@ func TestIssueAdmitsOnlyExplicitRollbackImage(t *testing.T) {
 		t.Fatal("issued while the running image still differed from the spec")
 	}
 	cluster.pod.Status.ContainerStatuses[0].ImageID = "docker-pullable://" + binding.RollbackImage
-	if _, err := withRollback.Issue(t.Context(), valid, der); err != nil {
-		t.Fatalf("declared rollback image rejected: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(withRollback.Issue(t.Context(), valid, der)), "declared rollback image rejected")
 	binding.RollbackImage = "wrong.example/diagnostics@sha256:" + strings.Repeat("b", 64)
 	if _, err := New(cluster, i.ca, i.key, []Binding{binding}); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("accepted rollback from a different repository")

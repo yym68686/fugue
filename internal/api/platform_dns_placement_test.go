@@ -60,8 +60,7 @@ func TestDNSRouteAliasCompilationAndPromotionGate(t *testing.T) {
 	now := time.Now().UTC()
 	intent := platformconfig.NormalizePlatformIntent(platformconfig.PlatformIntent{Generation: "platform-route-dns", Routes: []platformconfig.RouteIntent{{Hostname: "api.example.test", Enabled: true, UpstreamURL: "http://origin:8080"}}, DNS: []platformconfig.DNSIntent{{Hostname: "target.example.test", Type: "FUGUE_ROUTE", Values: []string{}, TTL: 60, Route: &platformconfig.DNSRouteIntent{Hostnames: []string{"api.example.test"}, DNSApplicationIntent: platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}}})
 	policy := platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{Generation: "route-dns-policy", MaxStaleSeconds: 90})
-	digest, err := platformconfig.DNSPlacementInputDigest(intent.DNS[0], []platformconfig.CompiledRoute{{RouteIntent: intent.Routes[0]}}, policy)
-	mustNoErr(t, err)
+	digest := testkit.Must(platformconfig.DNSPlacementInputDigest(intent.DNS[0], []platformconfig.CompiledRoute{{RouteIntent: intent.Routes[0]}}, policy))(t)
 	request := platformConfigCompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSPlacements: []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{{EdgeID: "edge-a", EdgeGroupID: "edge-group-test-a", ServingGeneration: "loaded-a", ObservedAt: now.Add(-time.Second), ValidUntil: now.Add(30 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"93.184.216.34"}}}}}}}
 	response := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, request, http.StatusCreated)
 	var result platformConfigCompileResponse

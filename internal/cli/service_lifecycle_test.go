@@ -29,9 +29,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/svc_pg/suspend":
 			body, err := io.ReadAll(r.Body)
 			mustNoErr(t, err)
-			if len(bytes.TrimSpace(body)) != 0 && string(bytes.TrimSpace(body)) != "null" {
-				t.Fatalf("expected empty suspend body, got %q", body)
-			}
+			testkit.Requiref(t, !(len(bytes.TrimSpace(body)) != 0 && string(bytes.TrimSpace(body)) != "null"), "expected empty suspend body, got %q", body)
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","password":"response-secret","service_name":"demo-postgres","instances":1,"suspended":true}},"runtime_status":{"phase":"suspending","ready_instances":1,"desired_instances":0},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:01Z"},"operation":{"id":"op_suspend","tenant_id":"tenant_123","service_id":"svc_pg","type":"database-suspend","status":"pending","desired_spec":{"env":{"OP_SECRET":"operation-secret"},"postgres":{"password":"operation-db-secret"}},"created_at":"2026-04-02T00:00:01Z","updated_at":"2026-04-02T00:00:01Z"},"already_current":false}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_suspend":
@@ -44,13 +42,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"service", "suspend", "main-db",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "suspend", "main-db"}, &stdout, &stderr))
 	testkit.Requiref(t, !(detailCalls != 2 || operationCalls != 1), "expected default wait and final service refresh, detail_calls=%d operation_calls=%d", detailCalls, operationCalls)
 	for _, secret := range []string{"list-secret", "detail-secret", "response-secret", "final-secret", "operation-secret", "operation-db-secret"} {
 		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "JSON output leaked %q: %s", secret, stdout.String())
@@ -101,13 +93,7 @@ func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) 
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "resume", "main-db",
-		"--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "resume", "main-db", "--wait=false"}, &stdout, &stderr))
 	for _, want := range []string{
 		"operation_id=op_resume",
 		"operation_status=pending",
@@ -130,12 +116,7 @@ func TestRunServicePostgresOrphanList(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "postgres", "orphan", "ls",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"APP_ID", "MANAGED_APP", "ACTIONABLE", "VALIDATION", "app_a", "ember-postgres", "true", "ready", "1/1", "app_b", "river-postgres", "false", "conflict", "0/1", "retained for audit"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected orphan table to contain %q, got %s", want, out)
@@ -165,13 +146,12 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--json",
 		"service", "postgres", "orphan", "adopt", "app_123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	for _, secret := range []string{"app-secret", "app-db-secret", "nested-service-secret", "service-secret"} {
 		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "adopt JSON leaked %q: %s", secret, stdout.String())
 	}
@@ -196,12 +176,11 @@ func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"service", "postgres", "orphan", "suspend", "app_123", "--wait=false",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	for _, want := range []string{"app_id=app_123", "already_current=false", "retained-db", "suspending"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected orphan suspend output to contain %q, got %s", want, stdout.String())
 	}
@@ -225,13 +204,12 @@ func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 	defer server.Close()
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--json",
 		"service", "postgres", "orphan", "suspend", "app_123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, listRequests == 1, "--wait must observe runtime even when intent is already current, got %d list requests", listRequests)
 	testkit.Requiref(t, !(!strings.Contains(stdout.String(), `"runtime_phase": "suspended"`) || !strings.Contains(stdout.String(), `"ready_instances": 0`)), "expected converged runtime in output, got %s", stdout.String())
 }
@@ -260,14 +238,13 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 	testkit.Requiref(t, requests == 0, "unsafe orphan delete must not call API, got %d requests", requests)
 
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"service", "postgres", "orphan", "delete", "app_123",
 		"--confirm", "app_123",
 		"--backup-artifact-id", "backup_artifact_123",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "deletion_requested=true"), "expected deletion request output, got %s", stdout.String())
 }
 
@@ -290,9 +267,7 @@ func TestServiceLifecycleAndOrphanHelp(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
 		for _, want := range tc.want {
-			if !strings.Contains(stdout.String(), want) {
-				t.Fatalf("help %v missing %q: %s", tc.args, want, stdout.String())
-			}
+			testkit.Requiref(t, strings.Contains(stdout.String(), want), "help %v missing %q: %s", tc.args, want, stdout.String())
 		}
 	}
 }

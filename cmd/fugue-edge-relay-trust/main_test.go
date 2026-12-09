@@ -36,8 +36,7 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 		if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 			t.Fatalf("not a private file: %v", err)
 		}
-		raw, err := os.ReadFile(path)
-		testkit.NoErr(t, err)
+		raw := testkit.Must(os.ReadFile(path))(t)
 		return raw
 	}
 	var r trustReceipt
@@ -49,8 +48,7 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 		t.Helper()
 		block, _ := pem.Decode(file(issuer, name))
 		testkit.Require(t, !(block == nil || block.Type != "PRIVATE KEY"), "missing expected private key")
-		parsed, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		testkit.NoErr(t, err)
+		parsed := testkit.Must(x509.ParsePKCS8PrivateKey(block.Bytes))(t)
 		return parsed.(ed25519.PrivateKey)
 	}
 	caKey, signer := readKey("ca-key.pem"), readKey("policy-signer.pem")
@@ -69,9 +67,7 @@ func TestTrustPrivatePackagesAreSeparatedAndExact(t *testing.T) {
 		leaf, err := tls.X509KeyPair(file(dir, "leaf.pem"), file(dir, "key.pem"))
 		testkit.Requiref(t, !(err != nil || certDigest(leaf.Certificate[0]) != entry.Leaf || !slices.Equal(leaf.Leaf.DNSNames, []string{entry.TLSName}) || leaf.Leaf.IsCA), "incorrect leaf identity: %v", err)
 		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
-			if _, err := leaf.Leaf.Verify(x509.VerifyOptions{DNSName: entry.TLSName, Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(leaf.Leaf.Verify(x509.VerifyOptions{DNSName: entry.TLSName, Roots: pool, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}})))
 		}
 		for _, prior := range keys {
 			testkit.Require(t, !bytes.Equal(prior, leaf.PrivateKey.(ed25519.PrivateKey)), "private key reused across roles or slots")

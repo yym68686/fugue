@@ -78,10 +78,7 @@ func TestReleaseGuardAutonomyBlockedReasonsClassifyStoreInvariants(t *testing.T)
 		ControlPlaneStore: model.ControlPlaneStoreStatus{
 			BlockRollout: true,
 			GateReason:   "do not copy raw store detail secret-value",
-			Invariants: []model.StoreInvariantCheck{
-				{Name: "permission_verification", Pass: false, Message: "secret-value"},
-				{Name: "schema", Pass: true},
-			},
+			Invariants:   []model.StoreInvariantCheck{{Name: "permission_verification", Pass: false, Message: "secret-value"}, {Name: "schema", Pass: true}},
 		},
 	}
 	reasons := releaseGuardAutonomyBlockedReasons(autonomy)
@@ -189,16 +186,10 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 		t.Fatalf("expected default node.kubernetes_service_dns gate policy, got %+v", listed.Policies)
 	}
 
-	rejected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{
-		Mode: model.GatePolicyModeEnforced,
-	})
+	rejected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeEnforced})
 	mustStatus(t, rejected, http.StatusBadRequest)
 
-	promoted := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{
-		Mode:         model.GatePolicyModeCanary,
-		Reason:       "test canary promotion",
-		CanaryScopes: []string{"node:test-canary"},
-	})
+	promoted := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{Mode: model.GatePolicyModeCanary, Reason: "test canary promotion", CanaryScopes: []string{"node:test-canary"}})
 	mustStatus(t, promoted, http.StatusOK)
 	var promotion model.GatePolicyPromotionResponse
 	mustDecodeJSON(t, promoted, &promotion)
@@ -220,18 +211,9 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 func TestEdgeRouteInventoryBlastRadiusKeepsLastHealthyGroups(t *testing.T) {
 	t.Parallel()
 
-	beforeHealthy := map[string]bool{
-		"edge-group-country-us": true,
-		"edge-group-country-jp": true,
-	}
-	beforeIDs := map[string][]string{
-		"edge-group-country-us": []string{"edge-us-1"},
-		"edge-group-country-jp": []string{"edge-jp-1"},
-	}
-	afterHealthy := map[string]bool{
-		"edge-group-country-us": false,
-		"edge-group-country-jp": false,
-	}
+	beforeHealthy := map[string]bool{"edge-group-country-us": true, "edge-group-country-jp": true}
+	beforeIDs := map[string][]string{"edge-group-country-us": []string{"edge-us-1"}, "edge-group-country-jp": []string{"edge-jp-1"}}
+	afterHealthy := map[string]bool{"edge-group-country-us": false, "edge-group-country-jp": false}
 	afterIDs := map[string][]string{}
 
 	healthy, ids := applyEdgeRouteInventoryBlastRadiusCap(beforeHealthy, beforeIDs, afterHealthy, afterIDs)

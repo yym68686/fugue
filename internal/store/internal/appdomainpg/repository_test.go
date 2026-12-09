@@ -35,12 +35,10 @@ func TestHostnameWriteChecksTenantWhileHoldingTheAppLock(t *testing.T) {
 }
 
 func TestAppDeletionKeepsDomainAndCertificateCleanupInTheCallerTransaction(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	mock.ExpectBegin()
-	tx, err := db.BeginTx(t.Context(), nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	sentinel := errors.New("hostname cleanup interrupted")
 	mock.ExpectExec(`DELETE FROM fugue_edge_tls_certificates`).WithArgs("app-a").WillReturnResult(sqlmock.NewResult(0, 1))

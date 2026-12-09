@@ -25,15 +25,9 @@ func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 	testkit.NoErrf(t, err, "second reconcile failed: %v\n%s", err, out)
 	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=false")), "unexpected second result: %s", out)
 	calls := mustReadHostJournaldTestFile(t, fixture.callsFile)
-	if got := strings.Count(calls, "systemctl restart systemd-journald.service"); got != 1 {
-		t.Fatalf("expected exactly one restart, got %d calls:\n%s", got, calls)
-	}
-	if got := strings.Count(calls, "journalctl --rotate"); got != 2 {
-		t.Fatalf("expected a rotation on every reconciliation, got %d calls:\n%s", got, calls)
-	}
-	if got := strings.Count(calls, "journalctl --vacuum-time=30day --vacuum-size=1G"); got != 2 {
-		t.Fatalf("expected a bounded vacuum on every reconciliation, got %d calls:\n%s", got, calls)
-	}
+	testkit.Equal(t, strings.Count(calls, "systemctl restart systemd-journald.service"), 1, "expected exactly one restart, got")
+	testkit.Equal(t, strings.Count(calls, "journalctl --rotate"), 2, "expected a rotation on every reconciliation, got")
+	testkit.Equal(t, strings.Count(calls, "journalctl --vacuum-time=30day --vacuum-size=1G"), 2, "expected a bounded vacuum on every reconciliation, got")
 }
 
 func TestHostJournaldPolicyShellLibraryDryRunDoesNotMutate(t *testing.T) {
@@ -175,7 +169,6 @@ exit "${rc}"
 
 func mustReadHostJournaldTestFile(t *testing.T, path string) string {
 	t.Helper()
-	content, err := os.ReadFile(path)
-	testkit.NoErr(t, err)
+	content := testkit.Must(os.ReadFile(path))(t)
 	return string(content)
 }

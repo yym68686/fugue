@@ -33,13 +33,9 @@ func TestProxyObservesSSEFromResponseWithoutRequestAccept(t *testing.T) {
 			r.Header.Set("Accept", "*/*")
 			w := httptest.NewRecorder()
 			s.ProxyHandler().ServeHTTP(w, r)
-			if w.Code != 200 || w.Body.String() != body || w.Header().Get("Content-Type") != contentType {
-				t.Fatalf("response changed: status=%d content-type=%q body=%q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
-			}
+			testkit.Requiref(t, !(w.Code != 200 || w.Body.String() != body || w.Header().Get("Content-Type") != contentType), "response changed: status=%d content-type=%q body=%q", w.Code, w.Header().Get("Content-Type"), w.Body.String())
 			wantSSE := strings.HasPrefix(contentType, "text/event-stream")
-			if !strings.Contains(logs.String(), fmt.Sprintf("sse=%t streaming=%t", wantSSE, wantSSE)) {
-				t.Fatalf("response stream misclassified: %s", logs.String())
-			}
+			testkit.Requiref(t, strings.Contains(logs.String(), fmt.Sprintf("sse=%t streaming=%t", wantSSE, wantSSE)), "response stream misclassified: %s", logs.String())
 		})
 	}
 }

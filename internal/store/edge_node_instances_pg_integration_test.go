@@ -22,9 +22,7 @@ func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepguid"))
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})))
 	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, s, groupID) })
 	old := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-old", "release-b")
 	old.Node.RouteBundleVersion = "route-old"
@@ -37,17 +35,11 @@ func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg-replacement")
 	replacement := healthyEdgeTestInstance(edgeID, groupID, old.Slot, "pod-new", old.ReleaseEpoch)
 	replacement.Node.RouteBundleVersion = "route-new"
-	if _, err := s.UpdateEdgeInstanceHeartbeat(replacement); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(replacement)))
 	assertActiveRouteVersion(t, s, groupID, "route-old", true)
-	if _, err := s.UpdateEdgeInstanceHeartbeat(replacement); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(replacement)))
 	assertActiveRouteVersion(t, s, groupID, "route-new", true)
-	if _, err := s.UpdateEdgeInstanceHeartbeat(old); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(old)))
 	assertActiveRouteVersion(t, s, groupID, "route-new", true)
 	wrong := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotA, "pod-wrong", "release-wrong")
 	wrong.Node.RouteBundleVersion = "route-wrong"
@@ -69,24 +61,17 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 		}
 	})
 
-	legacyNode, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: legacyEdgeID, EdgeGroupID: legacyGroupID, Status: model.EdgeHealthHealthy, Healthy: true})
-	mustNoErr(t, err)
-	legacyJSON, err := json.Marshal(legacyNode)
-	mustNoErr(t, err)
+	legacyNode, _ := testkit.Must2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: legacyEdgeID, EdgeGroupID: legacyGroupID, Status: model.EdgeHealthHealthy, Healthy: true}))(t)
+	legacyJSON := testkit.Must(json.Marshal(legacyNode))(t)
 	now := time.Now().UTC()
-	if _, err := s.db.Exec(`INSERT INTO fugue_edge_node_instances (
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_edge_node_instances (
 		edge_id,edge_group_id,slot,instance_uid,release_epoch,node_json,failure_class,
 		effective_healthy,consecutive_healthy,consecutive_unhealthy,health_state_since,
 		last_heartbeat_at,created_at,updated_at
 	) VALUES ($1,$2,$3,$4,$5,$6,'',false,0,0,NULL,$7,$7,$7)`,
-		legacyEdgeID, legacyGroupID, edgeactivation.LegacySlot, legacyEdgeInstanceUID(legacyEdgeID), edgeactivation.LegacyEpoch, legacyJSON, now); err != nil {
-		t.Fatalf("insert legacy migration row: %v", err)
-	}
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: activeEdgeID, EdgeGroupID: activeGroupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatal(err)
-	}
-	state, err := s.GetEdgeActivationState()
-	mustNoErr(t, err)
+		legacyEdgeID, legacyGroupID, edgeactivation.LegacySlot, legacyEdgeInstanceUID(legacyEdgeID), edgeactivation.LegacyEpoch, legacyJSON, now)), "insert legacy migration row")
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: activeEdgeID, EdgeGroupID: activeGroupID, Status: model.EdgeHealthUnknown})))
+	state := testkit.Must(s.GetEdgeActivationState())(t)
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	active := healthyEdgeTestInstance(activeEdgeID, activeGroupID, model.EdgeSlotA, "pod-active", "release-current")
 	heartbeatEdgeInstanceTwice(t, s, active)
@@ -95,8 +80,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg-mixed-inventory")
 
-	nodes, _, err := s.ListActiveEdgeNodes("")
-	mustNoErr(t, err)
+	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes(""))(t)
 	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].ID != activeEdgeID || !nodes[0].Healthy), "unexpected active inventory with legacy migration row: %+v", nodes)
 }
 
@@ -114,9 +98,7 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 		Instances  []model.EdgeNodeInstance  `json:"instances"`
 	}
 	run := func(s *Store) paritySnapshot {
-		if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})))
 		state, _ := s.GetEdgeActivationState()
 		state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 		active := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
@@ -129,9 +111,7 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 		inactive.Node.Healthy = false
 		inactive.Node.Status = model.EdgeHealthUnhealthy
 		inactive.FailureClass = model.EdgeInstanceFailureSignatureInvalid
-		if _, err := s.UpdateEdgeInstanceHeartbeat(inactive); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(inactive)))
 		target := model.EdgeRemediationTarget{EdgeID: edgeID, EdgeGroupID: groupID, Slot: inactive.Slot, InstanceUID: inactive.InstanceUID, ReleaseEpoch: inactive.ReleaseEpoch, DaemonSetName: "fugue-worker-a", DaemonSetUID: "daemonset-a", DaemonSetVersion: "9", FailureClass: inactive.FailureClass}
 		prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 		state, _ = s.AdvanceEdgeRemediation(prepare)
@@ -141,8 +121,7 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 		verified := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseVerified, target)
 		verified.ReleaseFence, verified.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 		state, _ = s.AdvanceEdgeRemediation(verified)
-		instances, activeEpochs, err := s.ListEdgeNodeInstances(groupID)
-		mustNoErr(t, err)
+		instances, activeEpochs := testkit.Must2(s.ListEdgeNodeInstances(groupID))(t)
 		return paritySnapshot{Activation: state, Epochs: activeEpochs, Instances: instances}
 	}
 	fileState, pgState := run(file), run(pg)
@@ -153,8 +132,7 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 
 func canonicalEdgeActivationSemantics(t *testing.T, state any) []byte {
 	t.Helper()
-	raw, err := json.Marshal(state)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(state))(t)
 	var value any
 	mustNoErr(t, json.Unmarshal(raw, &value))
 	timeFields := map[string]struct{}{"created_at": {}, "updated_at": {}, "recorded_at": {}, "activated_at": {}, "last_heartbeat_at": {}, "health_state_since": {}, "soak_started_at": {}, "last_seen_at": {}, "tls_ready_at": {}, "public_probe_last_at": {}}
@@ -178,8 +156,7 @@ func canonicalEdgeActivationSemantics(t *testing.T, state any) []byte {
 		}
 	}
 	strip(value)
-	out, err := json.Marshal(value)
-	mustNoErr(t, err)
+	out := testkit.Must(json.Marshal(value))(t)
 	return out
 }
 
@@ -211,12 +188,8 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	suffix := strings.ToLower(model.NewID("edgepg"))
 	edgeID := "edge-" + suffix
 	groupID := "edge-group-" + suffix
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatalf("create postgres edge control identity: %v", err)
-	}
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true}); err != nil {
-		t.Fatalf("phase0 legacy heartbeat must remain compatible: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create postgres edge control identity")
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true})), "phase0 legacy heartbeat must remain compatible")
 	t.Cleanup(func() {
 		resetPostgresEdgeActivationTestState(t, s, groupID)
 	})
@@ -224,21 +197,16 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseShadow, nil, nil, "")
 	instance := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
 	fakeCallerTime := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-	first, err := s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime)
-	mustNoErr(t, err)
+	first := testkit.Must(s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime))(t)
 	testkit.Requiref(t, !(first.LastHeartbeatAt.Equal(fakeCallerTime) || time.Since(first.LastHeartbeatAt) > time.Minute), "postgres heartbeat must use canonical server time, got %s", first.LastHeartbeatAt)
-	if _, err := s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime); err != nil {
-		t.Fatalf("second postgres heartbeat: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime)), "second postgres heartbeat")
 	expected := []model.EdgeExpectedInstance{{EdgeID: edgeID, EdgeGroupID: groupID, Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: "release-b"}}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: groupID, Slot: model.EdgeSlotB, ReleaseEpoch: "release-b", FenceSequence: 1, MinHealthyInstances: 1}}
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
 	assertOnlyActiveEdge(t, s, groupID, "release-b", true)
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation-pg")
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true}); err == nil {
-		t.Fatal("phase4 legacy flat heartbeat write must fail closed")
-	}
+	testkit.WantErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true})), "phase4 legacy flat heartbeat write must fail closed")
 
 	reopened := New(databaseURL)
 	mustNoErr(t, reopened.Init())
@@ -256,9 +224,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	suffix := strings.ToLower(model.NewID("edgepg"))
 	edgeID := "edge-" + suffix
 	groupID := "edge-group-" + suffix
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatalf("create postgres edge control identity: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})), "create postgres edge control identity")
 	t.Cleanup(func() {
 		resetPostgresEdgeActivationTestState(t, s, groupID)
 	})
@@ -284,8 +250,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	_ = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
 	assertOnlyActiveEdge(t, s, groupID, "release-b", true)
-	instances, _, err := s.ListEdgeNodeInstances(groupID)
-	mustNoErr(t, err)
+	instances, _ := testkit.Must2(s.ListEdgeNodeInstances(groupID))(t)
 	testkit.Requiref(t, !(len(instances) != 1 || instances[0].ConsecutiveHealthy != 32), "postgres concurrent replica writes lost observations: %+v", instances)
 }
 
@@ -299,17 +264,13 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgeremediationpg"))
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
-	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown})))
 	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, s, groupID) })
 	state, _ := s.GetEdgeActivationState()
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	active := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
 	for index := 0; index < 2; index++ {
-		if _, err := s.UpdateEdgeInstanceHeartbeat(active); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(active)))
 	}
 	expected := []model.EdgeExpectedInstance{{EdgeID: edgeID, EdgeGroupID: groupID, Slot: active.Slot, InstanceUID: active.InstanceUID, ReleaseEpoch: active.ReleaseEpoch}}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: groupID, Slot: active.Slot, ReleaseEpoch: active.ReleaseEpoch, FenceSequence: 9, MinHealthyInstances: 1}}
@@ -328,9 +289,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	inactive.Node.Healthy = false
 	inactive.Node.Status = model.EdgeHealthUnhealthy
 	inactive.FailureClass = model.EdgeInstanceFailureSignatureInvalid
-	if _, err := s.UpdateEdgeInstanceHeartbeat(inactive); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(inactive)))
 	target := model.EdgeRemediationTarget{EdgeID: edgeID, EdgeGroupID: groupID, Slot: inactive.Slot, InstanceUID: inactive.InstanceUID, ReleaseEpoch: inactive.ReleaseEpoch, DaemonSetName: "fugue-worker-a", DaemonSetUID: "daemonset-a", DaemonSetVersion: "51", FailureClass: inactive.FailureClass}
 	prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 	prepared, err := s.AdvanceEdgeRemediation(prepare)

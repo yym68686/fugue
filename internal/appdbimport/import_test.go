@@ -1,6 +1,7 @@
 package appdbimport
 
 import (
+	"fugue/internal/testkit"
 	"io"
 	"strings"
 	"testing"
@@ -21,7 +22,5 @@ func TestCommandOutputDrainsWithoutRetainingUnboundedLogs(t *testing.T) {
 func TestCommandOutputTrimsSmallLog(t *testing.T) {
 	var out commandOutput
 	_, _ = io.WriteString(&out, "\n NOTICE: done \n")
-	if got := out.String(); got != "NOTICE: done" {
-		t.Fatalf("small log = %q", got)
-	}
+	testkit.Equal(t, out.String(), "NOTICE: done", "small log")
 }

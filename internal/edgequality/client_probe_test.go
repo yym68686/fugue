@@ -53,9 +53,7 @@ func TestClientProbeRejectsUnboundedPrivateOrAmbiguousTargets(t *testing.T) {
 		{{EdgeID: "edge-a", Address: "10.0.0.1"}},
 		{{EdgeID: "edge-a", Address: "8.8.8.8"}, {EdgeID: "edge-a", Address: "9.9.9.9"}},
 	} {
-		if _, err := CaptureClientPath(context.Background(), "app.example.test", "/", "observer", targets, 1, time.Minute, time.Second); err == nil {
-			t.Fatal("accepted unsafe probe targets", targets)
-		}
+		testkit.WantErr(t, testkit.Err(CaptureClientPath(context.Background(), "app.example.test", "/", "observer", targets, 1, time.Minute, time.Second)), "accepted unsafe probe targets", targets)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -22,14 +22,10 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 		case "/v1/apps":
 			json.NewEncoder(w).Encode(map[string]any{"apps": []model.App{app}})
 		case "/v1/apps/app_fixture/recoveries/recovery_fixture":
-			if r.Method != http.MethodGet {
-				t.Error("inspect mutated resources")
-			}
+			testkit.Check(t, r.Method == http.MethodGet, "inspect mutated resources")
 			json.NewEncoder(w).Encode(record)
 		case "/v1/apps/app_fixture/recoveries/recovery_fixture/release":
-			if r.Method != http.MethodPost {
-				t.Error("release used wrong method")
-			}
+			testkit.Check(t, r.Method == http.MethodPost, "release used wrong method")
 			post++
 			json.NewEncoder(w).Encode(record)
 		default:
@@ -40,8 +36,7 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 	defer server.Close()
 	for _, action := range []string{"inspect", "release"} {
 		var out, stderr bytes.Buffer
-		err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID}, &out, &stderr)
-		mustNoErr(t, err)
+		testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID}, &out, &stderr))
 		testkit.Require(t, !(action == "inspect" && (!strings.Contains(out.String(), "UID=original-uid") || !strings.Contains(out.String(), "--container business-worker"))), "investigation command lost container identity", out.String())
 	}
 	testkit.Require(t, post == 1, "release intent not submitted exactly once", post)

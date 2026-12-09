@@ -55,9 +55,7 @@ func TestTLSDomainLifecycleBindsArtifactsWithoutRenewingEvidence(t *testing.T) {
 	request = tlsLifecycleFixture()
 	request.Intent.DNS = []platformconfig.DNSIntent{{Hostname: "domain.example.test", AppID: "app", TenantID: "tenant", Type: "FUGUE_APP", Values: []string{"app"}, TTL: 60,
 		Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}
-	if _, err := platformconfig.Compile(request); err == nil {
-		t.Fatal("historical TLS ready bypassed independent DNS placement")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(request)), "historical TLS ready bypassed independent DNS placement")
 }
 
 func TestTLSDomainLifecycleRejectsUnboundOrFabricatedFacts(t *testing.T) {
@@ -92,13 +90,10 @@ func TestTLSDomainLifecycleRejectsUnboundOrFabricatedFacts(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := tlsLifecycleFixture()
 			mutate(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("invalid domain lifecycle accepted")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "invalid domain lifecycle accepted")
 		})
 	}
-	compiled, err := platformconfig.Compile(tlsLifecycleFixture())
-	testkit.NoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(tlsLifecycleFixture()))(t)
 	for name, entries := range map[string][]model.EdgeTLSAllowlistEntry{
 		"foreign owner":    {{Hostname: "domain.example.test", AppID: "other", TenantID: "tenant", Status: "verified", TLSStatus: "ready"}},
 		"foreign tenant":   {{Hostname: "domain.example.test", AppID: "app", TenantID: "other", Status: "verified", TLSStatus: "ready"}},
@@ -107,9 +102,7 @@ func TestTLSDomainLifecycleRejectsUnboundOrFabricatedFacts(t *testing.T) {
 	} {
 		t.Run("projection "+name, func(t *testing.T) {
 			compiled.RouteArtifact.Content["tls_allowlist"] = entries
-			if _, err := Project(compiled.RouteArtifact); err == nil {
-				t.Fatal("executor accepted invalid signed allowlist semantics")
-			}
+			testkit.WantErr(t, testkit.Err(Project(compiled.RouteArtifact)), "executor accepted invalid signed allowlist semantics")
 		})
 	}
 }

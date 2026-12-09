@@ -27,16 +27,14 @@ func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "release-fence", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "release-fence", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "release-fence", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}}))(t)
 	testAppReleaseRetirementFence(t, s, app)
 }
 
 func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	create := func(role, status string) model.AppRelease {
-		r, err := s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: role, Status: status})
-		mustNoErr(t, err)
+		r := testkit.Must(s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: role, Status: status}))(t)
 		return r
 	}
 	stable := create(model.AppReleaseRoleStable, model.AppReleaseStatusServing)
@@ -106,9 +104,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 			}
 		}
 		testkit.Requiref(t, wins == 1, "competing writes committed %d times", wins)
-		if _, err = s.UpsertAppTrafficPolicy(policy); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(policy)))
 	}
 	for _, failed := range []bool{false, true} {
 		for _, change := range []string{"none", "same_policy", "wrong_app_port", "wrong_tenant_port", "previous", "stable", "policy", "retention", "canceled"} {
@@ -128,27 +124,19 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 				case "previous":
 					copy := r
 					copy.DeploymentName = "new-target"
-					if _, err = s.UpdateAppRelease(copy); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.UpdateAppRelease(copy)))
 				case "stable":
 					copy := stableNow
 					copy.UpstreamURL = "http://different.example"
-					if _, err = s.UpdateAppRelease(copy); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.UpdateAppRelease(copy)))
 				case "policy":
 					copy := p
 					copy.StickyCookie += "-changed"
-					if _, err = s.UpsertAppTrafficPolicy(copy); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
 				case "same_policy":
 					copy := p
 					copy.UpdatedByID = "reconcile-retry"
-					if _, err = s.UpsertAppTrafficPolicy(copy); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(copy)))
 				case "retention":
 					future := time.Now().Add(time.Hour)
 					r.RetentionUntil = &future

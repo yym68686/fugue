@@ -16,8 +16,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "certificate-test-"+model.NewID("tenant"))
 	project := mustCreateProject(t, s, tenant.ID, "certificate-test", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "certificate-test", "", model.AppSpec{
-		Image: "ghcr.io/example/certificate-test:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
+	app, err := s.CreateApp(tenant.ID, project.ID, "certificate-test", "", model.AppSpec{Image: "ghcr.io/example/certificate-test:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	host := "certificate-" + strings.ToLower(model.NewID("test")) + ".external.test"
 	_, err = s.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant.ID, AppID: app.ID,
@@ -31,9 +30,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 		CertificateSHA256: strings.Repeat("a", 64), NotAfter: &firstExpiry}
 	stored, err := s.ImportAppDomainCertificate(first, project.ID, "", []string{host})
 	testkit.Requiref(t, !(err != nil || stored.CertificateSHA256 != first.CertificateSHA256), "initial import: %+v %v", stored, err)
-	if _, err := s.ImportAppDomainCertificate(first, project.ID, "", []string{host}); err != nil {
-		t.Fatalf("identical retry: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.ImportAppDomainCertificate(first, project.ID, "", []string{host})), "identical retry")
 	secondExpiry := now.Add(40 * 24 * time.Hour)
 	second := first
 	second.CertificatePEM, second.PrivateKeyPEM = "second-certificate", "second-key"
@@ -75,9 +72,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	testkit.Requiref(t, !(successes != 1 || conflicts != 1), "CAS allowed %d winners and %d conflicts", successes, conflicts)
 	current, err := s.GetEdgeTLSCertificate(host)
 	mustNoErr(t, err)
-	if _, err := s.PutEdgeTLSCertificate(first); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.PutEdgeTLSCertificate(first)))
 	after, err := s.GetEdgeTLSCertificate(host)
 	testkit.Requiref(t, !(err != nil || after.CertificateSHA256 != current.CertificateSHA256), "edge report replaced imported certificate: %v", err)
 }

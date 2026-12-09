@@ -28,8 +28,7 @@ func placementFixture(t *testing.T) (Policy, platformconfig.PolicySnapshot, Stat
 	}
 	expired := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	rule := normalizedRouteConstraint(platformconfig.RoutePolicyConstraint{ID: "policy-a", Hostname: "app.example.test", AppID: "app-a", TenantID: "tenant-a", MatchScope: "tenant_hostname", EdgeGroupID: "edge-group-second", ExcludedEdgeIDs: []string{"node-a"}, ExcludedEdgeGroupIDs: []string{"edge-group-first"}, ExclusionReason: "retained hold", ExclusionExpiresAt: &expired, ExclusionOwnerDigest: "sha256:" + strings.Repeat("b", 64), ExclusionGeneration: 9007199254740993, ExclusionFence: "fence-a", MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true})
-	digest, err := RouteConstraintDigest(rule)
-	testkit.NoErr(t, err)
+	digest := testkit.Must(RouteConstraintDigest(rule))(t)
 	p := Policy{SchemaVersion: Schema, Generation: "producer", PublicationRole: platformconfig.PublicationRoleCellRoutes, AuthorityCellID: "cell-a", TargetScope: "authority-cell:cell-a", Mode: "shadow", InputSource: "business-static-intent", StaticIntentArtifactID: "static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), DNSPolicyArtifactID: "projection", DNSPolicyDigest: "sha256:" + strings.Repeat("b", 64), RequireRouteDefaults: true, RequireApplicationDomains: true, IntervalSeconds: 30, RefreshSeconds: 120,
 		RoutePlacementTransition: &RoutePlacementTransition{PreviousTopology: previous, NextTopology: next, Constraints: []RouteConstraintTransition{{Source: rule, SourceDigest: digest}}}}
 	policy := platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{SchemaVersion: platformconfig.SchemaVersion, Generation: "source", Scope: p.TargetScope, PublicationRole: p.PublicationRole, AuthorityCellID: p.AuthorityCellID, ConsumerTopologyDigest: "sha256:" + strings.Repeat("c", 64), MinimumHealthyEdges: 1, MaxStaleSeconds: 300, TLSReadiness: &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}, RouteConstraints: []platformconfig.RoutePolicyConstraint{rule}})
@@ -42,9 +41,7 @@ func placementFixture(t *testing.T) (Policy, platformconfig.PolicySnapshot, Stat
 func TestPlacementMutationAdmissionPreservesPinnedSource(t *testing.T) {
 	p, policy, _ := placementFixture(t)
 	rule := policy.RouteConstraints[0]
-	if err := ValidateRouteConstraintMutation(p, rule.Hostname, &rule); err != nil {
-		t.Fatal("unchanged source rejected", err)
-	}
+	testkit.NoErr(t, ValidateRouteConstraintMutation(p, rule.Hostname, &rule), "unchanged source rejected")
 	testkit.Require(t, ValidateRouteConstraintMutation(p, rule.Hostname, nil) != nil, "pinned deletion accepted")
 	changed := rule
 	changed.MinHealthyEdgeNodes++
@@ -54,13 +51,9 @@ func TestPlacementMutationAdmissionPreservesPinnedSource(t *testing.T) {
 	testkit.Require(t, ValidateRouteConstraintMutation(p, changed.Hostname, &changed) != nil, "unlisted legacy alias accepted")
 	changed.EdgeGroupID = "cell-b"
 	changed.ExcludedEdgeGroupIDs = nil
-	if err := ValidateRouteConstraintMutation(p, changed.Hostname, &changed); err != nil {
-		t.Fatal("unrelated neutral rule rejected", err)
-	}
+	testkit.NoErr(t, ValidateRouteConstraintMutation(p, changed.Hostname, &changed), "unrelated neutral rule rejected")
 	p.Mode = "paused"
-	if err := ValidateRouteConstraintMutation(p, rule.Hostname, nil); err != nil {
-		t.Fatal("paused migration blocked repair", err)
-	}
+	testkit.NoErr(t, ValidateRouteConstraintMutation(p, rule.Hostname, nil), "paused migration blocked repair")
 }
 
 func TestPlacementTransitionPreservesPhysicalEligibilityAndExpiredHold(t *testing.T) {
@@ -139,9 +132,7 @@ func TestPlacementTransitionRequiresExactCaptureAndPublication(t *testing.T) {
 			t.Run(fmtTestName(output, scenario), func(t *testing.T) {
 				p, input, _ := placementFixture(t)
 				if output {
-					var err error
-					input, err = ApplyRoutePlacementTransition(p, input)
-					testkit.NoErr(t, err)
+					input = testkit.Must(ApplyRoutePlacementTransition(p, input))(t)
 				}
 				r := &input.RouteConstraints[0]
 				switch scenario {
@@ -195,15 +186,9 @@ func TestPlacementTransitionDecodeIsOptInAndStrict(t *testing.T) {
 	d := json.NewDecoder(strings.NewReader(string(raw)))
 	d.UseNumber()
 	testkit.NoErr(t, d.Decode(&a.Content))
-	if _, err := Decode(a); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(Decode(a)))
 	a.Content["route_placement_transition"] = nil
-	if _, err := Decode(a); err == nil {
-		t.Fatal("explicit null accepted")
-	}
+	testkit.WantErr(t, testkit.Err(Decode(a)), "explicit null accepted")
 	delete(a.Content, "route_placement_transition")
-	if _, err := Decode(a); err != nil {
-		t.Fatal("unchanged producer rejected", err)
-	}
+	testkit.NoErr(t, testkit.Err(Decode(a)), "unchanged producer rejected")
 }

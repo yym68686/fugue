@@ -152,16 +152,12 @@ func TestPassiveASNAuthorizedCacheBehavior(t *testing.T) {
 			},
 		},
 	}
-	validRaw, err := json.Marshal(validPolicy)
-	mustNoErr(t, err)
+	validRaw := testkit.Must(json.Marshal(validPolicy))(t)
 	var validPolicyMap any
 	mustNoErr(t, json.Unmarshal(validRaw, &validPolicyMap))
 
 	validHash := "sha256:test-passive-asn-auth-valid-0001"
-	validArtifact := model.PlatformArtifact{
-		ContentHash: validHash,
-		Content:     map[string]any{"policy": validPolicyMap},
-	}
+	validArtifact := model.PlatformArtifact{ContentHash: validHash, Content: map[string]any{"policy": validPolicyMap}}
 	testkit.Require(t, passiveASNAuthorized(validArtifact), "expected valid all_dynamic artifact to be authorized")
 	// Repeat call with same ContentHash hits cache without re-decoding content.
 	testkit.Require(t, passiveASNAuthorized(model.PlatformArtifact{ContentHash: validHash}), "expected cached positive authorization hit for matching ContentHash")
@@ -190,14 +186,7 @@ func TestPassiveASNClientsCacheDeepCloneIsolation(t *testing.T) {
 	}
 
 	hash := "sha256:test-passive-asn-clients-clone-0001"
-	input := []platformconfig.DNSClientPolicy{
-		{
-			NodeID: "dns-a",
-			Rules: []platformconfig.DNSClientRule{
-				{CIDR: "203.0.113.0/24", Country: "us", ASN: "64496", EdgeGroupID: "shared"},
-			},
-		},
-	}
+	input := []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "203.0.113.0/24", Country: "us", ASN: "64496", EdgeGroupID: "shared"}}}}
 	storeCachedPassiveASNClients(hash, input)
 
 	// Mutating the caller's input after storing must not affect cached value.

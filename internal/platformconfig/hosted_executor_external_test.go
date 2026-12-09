@@ -26,8 +26,7 @@ func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {
 	const enrollment = "0123456789abcdef0123456789abcdef"
 	build := func(kind string, topology platformcontrol.ExpectedConsumerTopology) model.PlatformExpectedConsumerSet {
 		t.Helper()
-		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ArtifactKind: kind, ScopeKey: "global", Generation: "v1", Revision: 1, PreparedAt: time.Now(), Topology: topology})
-		testkit.NoErr(t, err)
+		set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ArtifactKind: kind, ScopeKey: "global", Generation: "v1", Revision: 1, PreparedAt: time.Now(), Topology: topology}))(t)
 		return set
 	}
 	nodes := []model.EdgeNode{{ID: held.EdgeID, EdgeGroupID: held.EdgeGroupID, PublicIPv4: held.Address}}
@@ -78,9 +77,7 @@ func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {
 					case "missing":
 						current.Consumers = nil
 					}
-					if _, _, err := routeartifact.AddressHostedPreparation(proposal, draft, img.Digest, img.Wire, "prepare", identity, assignment, current); err == nil {
-						t.Fatal("accepted a non-authorized physical recipient")
-					}
+					testkit.WantErr(t, testkit.Err2(routeartifact.AddressHostedPreparation(proposal, draft, img.Digest, img.Wire, "prepare", identity, assignment, current)), "accepted a non-authorized physical recipient")
 				})
 			}
 		})
@@ -152,10 +149,7 @@ func TestExternalHeldCompilerProgramReachesEveryRecipient(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		fixture func(*testing.T) (pc.HostedAddressSource, pc.HostedScopeProposal)
-	}{
-		{"newly withheld", pc.ExternalHeldFixtureForTest},
-		{"already withheld", pc.ExternalWithheldRosterFixtureForTest},
-	} {
+	}{{"newly withheld", pc.ExternalHeldFixtureForTest}, {"already withheld", pc.ExternalWithheldRosterFixtureForTest}} {
 		t.Run(tc.name, func(t *testing.T) { assertExternalHeldRecipients(t, tc.fixture) })
 	}
 }
@@ -178,12 +172,8 @@ func assertExternalHeldRecipients(t *testing.T, fixture func(*testing.T) (pc.Hos
 			case part.DNS != nil:
 				dns++
 				base, err := routeartifact.HostedDNSMemberBase(p.Host, who.Node, who.Group, s.Prior)
-				if err != nil || !reflect.DeepEqual(base[who].Records, part.Records) {
-					t.Fatal("selected DNS parent and signed program disagree about declaration", err)
-				}
-				if !slices.Equal(part.DNS.Withheld, p.ExternalPath.Held) || !reflect.DeepEqual(part.Records, p.Records) {
-					t.Fatal("DNS declaration or hold lost")
-				}
+				testkit.Require(t, !(err != nil || !reflect.DeepEqual(base[who].Records, part.Records)), "selected DNS parent and signed program disagree about declaration", err)
+				testkit.Require(t, !(!slices.Equal(part.DNS.Withheld, p.ExternalPath.Held) || !reflect.DeepEqual(part.Records, p.Records)), "DNS declaration or hold lost")
 				for _, r := range part.DNS.Plan.Records {
 					for _, target := range r.Targets {
 						testkit.Require(t, target.Address != p.ExternalPath.Held[0].Address, "DNS hold recovered without a release")
@@ -191,9 +181,7 @@ func assertExternalHeldRecipients(t *testing.T, fixture func(*testing.T) (pc.Hos
 				}
 			case len(part.TLS) > 0:
 				tls++
-				if !reflect.DeepEqual(part.TLS, []model.EdgeTLSAllowlistEntry{p.Before.Owner}) {
-					t.Fatal("changed certificate ownership")
-				}
+				testkit.Require(t, reflect.DeepEqual(part.TLS, []model.EdgeTLSAllowlistEntry{p.Before.Owner}), "changed certificate ownership")
 			case len(part.Routes) > 0:
 				routes++
 				if len(part.Routes) != []int{1, 4}[i] {
@@ -211,29 +199,21 @@ func TestStableFourPathProgramOnRefreshedRoster(t *testing.T) {
 		testkit.NoErr(t, err)
 		img, err := routeartifact.FreezeHostedProgram(s, p, d)
 		testkit.Require(t, err == nil, "freeze path-only program", err)
-		a, b, err := routeartifact.BuildHostedProgramUnits(s, p)
-		testkit.NoErr(t, err)
+		a, b := testkit.Must2(routeartifact.BuildHostedProgramUnits(s, p))(t)
 		for i, phase := range []routeartifact.HostedPhase{a, b} {
-			parts, err := routeartifact.HostedRecipientInputs(p, phase)
-			testkit.NoErr(t, err)
+			parts := testkit.Must(routeartifact.HostedRecipientInputs(p, phase))(t)
 			kinds := [3]int{}
 			for _, v := range parts {
 				switch {
 				case v.DNS != nil:
 					kinds[0]++
-					if !reflect.DeepEqual(v.Records, p.Records) || len(v.DNS.Withheld) != 0 {
-						t.Fatal("changed wire or eligible roster")
-					}
+					testkit.Require(t, !(!reflect.DeepEqual(v.Records, p.Records) || len(v.DNS.Withheld) != 0), "changed wire or eligible roster")
 				case len(v.TLS) > 0:
 					kinds[1]++
-					if !reflect.DeepEqual(v.TLS, []model.EdgeTLSAllowlistEntry{p.Before.Owner}) {
-						t.Fatal("changed certificate owner")
-					}
+					testkit.Require(t, reflect.DeepEqual(v.TLS, []model.EdgeTLSAllowlistEntry{p.Before.Owner}), "changed certificate owner")
 				case len(v.Routes) > 0:
 					kinds[2]++
-					if len(v.Routes) != []int{1, 4}[i] {
-						t.Fatal("wrong route count", i)
-					}
+					testkit.Require(t, len(v.Routes) == []int{1, 4}[i], "wrong route count", i)
 				}
 			}
 			testkit.Require(t, !(kinds[0] == 0 || kinds[1] != len(p.Physical) || kinds[2] != kinds[1]), "incomplete delivery", kinds)

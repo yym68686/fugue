@@ -10,9 +10,7 @@ import (
 
 func TestAppMailHostnameRequiresExactOwnedApplicationSubdomain(t *testing.T) {
 	for _, host := range []string{"apps.example.test", "nested.app.apps.example.test", "foreign.example.test", "-invalid.apps.example.test"} {
-		if _, err := Hostname(model.App{Route: &model.AppRoute{Hostname: host}}, "apps.example.test"); err == nil {
-			t.Fatal("accepted", host)
-		}
+		testkit.WantErr(t, testkit.Err(Hostname(model.App{Route: &model.AppRoute{Hostname: host}}, "apps.example.test")), "accepted", host)
 	}
 	if host, err := Hostname(model.App{Route: &model.AppRoute{Hostname: "app.apps.example.test"}}, "apps.example.test"); err != nil || host != "app.apps.example.test" {
 		t.Fatal(host, err)

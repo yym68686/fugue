@@ -43,35 +43,16 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 		snapshots: map[string]GroupInventorySnapshot{
 			"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-7", true),
 			"edge-group-country-de": groupInventoryFixture("edge-group-country-de", "b", "epoch-de-b", "inventory-de-9", false),
-			"edge-group-country-hk": {
-				Schema:     GroupInventorySchemaV1,
-				GroupID:    "edge-group-country-hk",
-				Sequence:   1,
-				Generation: "inventory-hk-legacy",
-			},
+			"edge-group-country-hk": {Schema: GroupInventorySchemaV1, GroupID: "edge-group-country-hk", Sequence: 1, Generation: "inventory-hk-legacy"},
 		},
-		errors: map[string]error{
-			"edge-group-country-jp": errors.New("simulated isolated inventory store failure"),
-		},
+		errors: map[string]error{"edge-group-country-jp": errors.New("simulated isolated inventory store failure")},
 	}
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time { return now }}
 
-	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{
-		"edge-group-country-jp",
-		"edge-group-country-us",
-		"edge-group-country-hk",
-		"edge-group-country-de",
-		"edge-group-country-us",
-	})
-	mustNoErr(t, err)
+	batch := testkit.Must(compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-jp", "edge-group-country-us", "edge-group-country-hk", "edge-group-country-de", "edge-group-country-us"}))(t)
 	testkit.Requiref(t, !(batch.Schema != GroupShadowBatchSchemaV1 || batch.RouteIntentGeneration != "route-intents-42" || batch.Succeeded != 2 || batch.Failed != 2), "unexpected batch: %+v", batch)
-	if got, want := shadowResultGroups(batch.Results), []string{
-		"edge-group-country-de",
-		"edge-group-country-hk",
-		"edge-group-country-jp",
-		"edge-group-country-us",
-	}; !reflect.DeepEqual(got, want) {
+	if got, want := shadowResultGroups(batch.Results), []string{"edge-group-country-de", "edge-group-country-hk", "edge-group-country-jp", "edge-group-country-us"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("result groups = %v, want %v", got, want)
 	}
 
@@ -115,9 +96,7 @@ func TestGroupShadowCompilerKeepsLastSuccessAfterGroupFailure(t *testing.T) {
 	t.Parallel()
 
 	groupID := "edge-group-country-us"
-	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-		groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false),
-	}}
+	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false)}}
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time {
 		return time.Date(2026, 8, 4, 10, 0, 0, 0, time.UTC)
@@ -128,8 +107,7 @@ func TestGroupShadowCompilerKeepsLastSuccessAfterGroupFailure(t *testing.T) {
 	firstGeneration := first.Results[0].BundleGeneration
 	reader.errors = map[string]error{groupID: errors.New("inventory unavailable")}
 
-	second, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	mustNoErr(t, err)
+	second := testkit.Must(compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID}))(t)
 	testkit.Requiref(t, !(second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryRead || second.Results[0].LastSuccessfulBundleGeneration != firstGeneration), "failed reconcile lost LKG evidence: %+v", second)
 	history := ledger.History(groupID)
 	testkit.Requiref(t, !(len(history) != 2 || history[0].Bundle == nil || history[1].Bundle != nil || history[1].LastSuccessfulBundleGeneration != firstGeneration), "group ledger did not preserve last success: %+v", history)
@@ -146,8 +124,7 @@ func TestGroupShadowCompilerLedgerCASFailureIsGroupScoped(t *testing.T) {
 	ledger := &rejectingShadowLedger{GroupShadowLedger: inner, rejectGroup: "edge-group-country-de"}
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
 
-	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-us", "edge-group-country-de"})
-	mustNoErr(t, err)
+	batch := testkit.Must(compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-us", "edge-group-country-de"}))(t)
 	byGroup := shadowResultsByGroup(batch.Results)
 	if byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || len(inner.History("edge-group-country-us")) != 1 {
 		t.Fatalf("US was contaminated by DE CAS failure: result=%+v history=%+v", byGroup["edge-group-country-us"], inner.History("edge-group-country-us"))
@@ -174,29 +151,16 @@ func TestGroupShadowCompilerRefreshesOnlyConflictedGroupAfterInputCAS(t *testing
 		thirdGroup: {groupInventoryFixture(thirdGroup, "b", "epoch-third-b", "inventory-third-1", false)},
 	}}
 	inner := NewMemoryGroupShadowLedger()
-	ledger := &scriptedShadowLedger{
-		GroupShadowLedger: inner,
-		errors: map[string][]error{
-			usGroup: {ErrGroupShadowInputCAS},
-		},
-	}
+	ledger := &scriptedShadowLedger{GroupShadowLedger: inner, errors: map[string][]error{usGroup: {ErrGroupShadowInputCAS}}}
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
 
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{usGroup, deGroup, thirdGroup})
 	testkit.Requiref(t, !(err != nil || batch.Succeeded != 3 || batch.Failed != 0), "Reconcile() = %+v, %v", batch, err)
-	if got := reader.ReadCalls(usGroup); got != 2 {
-		t.Fatalf("US inventory reads = %d, want 2", got)
-	}
-	if got := ledger.AppendCalls(usGroup); got != 2 {
-		t.Fatalf("US append calls = %d, want 2", got)
-	}
+	testkit.Equal(t, reader.ReadCalls(usGroup), 2, "US inventory reads")
+	testkit.Equal(t, ledger.AppendCalls(usGroup), 2, "US append calls")
 	for _, groupID := range []string{deGroup, thirdGroup} {
-		if got := reader.ReadCalls(groupID); got != 1 {
-			t.Fatalf("%s inventory reads = %d, want 1", groupID, got)
-		}
-		if got := ledger.AppendCalls(groupID); got != 1 {
-			t.Fatalf("%s append calls = %d, want 1", groupID, got)
-		}
+		testkit.Equal(t, reader.ReadCalls(groupID), 1)
+		testkit.Equal(t, ledger.AppendCalls(groupID), 1)
 	}
 	history := inner.History(usGroup)
 	testkit.Requiref(t, !(len(history) != 1 || history[0].InventoryGeneration != usFresh.Generation || history[0].InventoryDigest != groupInventorySemanticDigest(usFresh)), "US retry did not bind the fresh exact inventory: %+v", history)
@@ -238,12 +202,8 @@ func TestGroupShadowCompilerCASRefreshIsBoundedAndExact(t *testing.T) {
 		compiler, reader, ledger := newCompiler([]error{errors.New("durable ledger unavailable")})
 		batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
 		testkit.Requiref(t, !(err != nil || batch.Failed != 1 || batch.Results[0].FailureCode != GroupShadowFailureLedgerCAS), "Reconcile() = %+v, %v", batch, err)
-		if got := reader.ReadCalls(groupID); got != 1 {
-			t.Fatalf("inventory reads = %d, want 1", got)
-		}
-		if got := ledger.AppendCalls(groupID); got != 1 {
-			t.Fatalf("append calls = %d, want 1", got)
-		}
+		testkit.Equal(t, reader.ReadCalls(groupID), 1, "inventory reads")
+		testkit.Equal(t, ledger.AppendCalls(groupID), 1, "append calls")
 	})
 }
 
@@ -288,9 +248,7 @@ func TestGroupShadowCompilerDoesNotRematerializeForHeartbeatOnlyInventory(t *tes
 
 	const groupID = "edge-group-country-us"
 	now := time.Date(2026, 8, 26, 9, 0, 0, 0, time.UTC)
-	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-		groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false),
-	}}
+	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false)}}
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger, Now: func() time.Time { return now }}
 
@@ -333,10 +291,8 @@ func TestGroupShadowCompilerRetainsRoutesDuringTrafficExclusion(t *testing.T) {
 
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{
-		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-			groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false),
-		}},
-		Ledger: ledger,
+		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false)}},
+		Ledger:    ledger,
 	}
 	batch, err := compiler.Reconcile(context.Background(), intent, []string{groupID})
 	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1 || len(batch.Results) != 1), "Reconcile() = %+v, %v", batch, err)
@@ -356,10 +312,8 @@ func TestMemoryGroupShadowLedgerRejectsCASAndLKGForgery(t *testing.T) {
 	groupID := "edge-group-country-us"
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{
-		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-			groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false),
-		}},
-		Ledger: ledger,
+		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{groupID: groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false)}},
+		Ledger:    ledger,
 		Now: func() time.Time {
 			return time.Date(2026, 8, 4, 12, 0, 0, 0, time.UTC)
 		},
@@ -398,17 +352,13 @@ func TestGroupShadowCompilerRejectsInvalidGlobalIntentWithoutLedgerWrites(t *tes
 
 	ledger := NewMemoryGroupShadowLedger()
 	compiler := GroupShadowCompiler{
-		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{
-			"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-1", false),
-		}},
-		Ledger: ledger,
+		Inventory: &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{"edge-group-country-us": groupInventoryFixture("edge-group-country-us", "b", "epoch-us-b", "inventory-us-1", false)}},
+		Ledger:    ledger,
 	}
 	intent := routeIntentFixture()
 	intent.SchemaVersion = "edge-route-intent/v0"
 
-	if _, err := compiler.Reconcile(context.Background(), intent, []string{"edge-group-country-us"}); err == nil {
-		t.Fatal("invalid global RouteIntent unexpectedly reconciled")
-	}
+	testkit.WantErr(t, testkit.Err(compiler.Reconcile(context.Background(), intent, []string{"edge-group-country-us"})), "invalid global RouteIntent unexpectedly reconciled")
 	if history := ledger.History("edge-group-country-us"); len(history) != 0 {
 		t.Fatalf("invalid global RouteIntent wrote ledger: %+v", history)
 	}

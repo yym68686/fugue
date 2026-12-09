@@ -72,9 +72,7 @@ func TestSchedulingNodeRecordsAllGatesWithoutAddingCPUGate(t *testing.T) {
 		got[r.Code] = true
 	}
 	for _, code := range []string{"runtime_selector_mismatch", "node_not_ready", "node_unschedulable", "node_disk_pressure", "node_taint_not_tolerated", "pod_addresses_insufficient", "memory_request_budget_exceeded", "ephemeral_storage_insufficient"} {
-		if !got[code] {
-			t.Errorf("missing %s: %+v", code, n.Rejections)
-		}
+		testkit.Checkf(t, got[code], "missing %s: %+v", code, n.Rejections)
 	}
 	testkit.Requiref(t, len(got) == 8, "unexpected admission gate: %+v", got)
 }
@@ -119,9 +117,7 @@ func TestSchedulingStopHasNoObservationDependencyAndIdleDoesNotInventOperation(t
 	app.Spec.Replicas = 0
 	app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{StorageClassName: f.class.Name}
 	ctx := context.WithValue(context.Background(), schedulingOperationKey{}, op.ID)
-	if _, err := svc.managedSchedulingConstraintsForApp(ctx, app); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(svc.managedSchedulingConstraintsForApp(ctx, app)))
 	items, _ := svc.Store.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeSchedulingDecision}})
 	testkit.Requiref(t, len(items) == 1, "stop evidence count: %d", len(items))
 	o := newSchedulingObservation(app, "app_placement")

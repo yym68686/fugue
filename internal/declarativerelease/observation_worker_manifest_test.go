@@ -42,8 +42,7 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		mountCount++
 		// The comparison release must be declared explicitly. The separate
 		// stage preflight verifies that no inventory or database grants exist.
-		stageRaw, err := os.ReadFile("../../deploy/releases/observation-worker/comparison-stage.json")
-		mustNoErr(t, err)
+		stageRaw := testkit.Must(os.ReadFile("../../deploy/releases/observation-worker/comparison-stage.json"))(t)
 		var stage struct {
 			Schema   string   `json:"schema"`
 			DNSNodes []string `json:"dnsNodes"`

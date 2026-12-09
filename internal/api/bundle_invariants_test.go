@@ -37,10 +37,7 @@ func TestEdgeDNSBundleInvariantRejectsMissingProtectedRecord(t *testing.T) {
 			},
 		},
 	}
-	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options:          edgeDNSBundleOptions{Zone: "fugue.pro"},
-		ProtectedRecords: protected,
-	})
+	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{Options: edgeDNSBundleOptions{Zone: "fugue.pro"}, ProtectedRecords: protected})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "protected fugue.pro NS value is missing")), "expected protected record invariant failure, got %v", err)
 }
 
@@ -70,14 +67,10 @@ func TestEdgeDNSBundleInvariantRejectsRouteReadyMismatch(t *testing.T) {
 		},
 	}
 	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options: edgeDNSBundleOptions{Zone: "fugue.pro"},
-		AnswerEdgeGroupsByIP: map[string][]string{
-			"203.0.113.10": []string{"edge-group-country-us"},
-		},
+		Options:                       edgeDNSBundleOptions{Zone: "fugue.pro"},
+		AnswerEdgeGroupsByIP:          map[string][]string{"203.0.113.10": []string{"edge-group-country-us"}},
 		RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{},
-		RecordRouteHostsByName: map[string][]string{
-			"demo.fugue.pro": {"demo.fugue.pro"},
-		},
+		RecordRouteHostsByName:        map[string][]string{"demo.fugue.pro": {"demo.fugue.pro"}},
 	})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for demo.fugue.pro")), "expected route-ready mismatch failure, got %v", err)
 }
@@ -108,16 +101,10 @@ func TestEdgeDNSBundleInvariantRejectsCustomDomainTargetRouteReadyMismatch(t *te
 		},
 	}
 	err := validateEdgeDNSBundleForPublish(bundle, edgeDNSBundleInvariantInput{
-		Options: edgeDNSBundleOptions{Zone: "fugue.pro"},
-		AnswerEdgeGroupsByIP: map[string][]string{
-			"203.0.113.10": {"edge-group-country-de"},
-		},
-		RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{
-			"shared.example.net": {"edge-group-country-us": true},
-		},
-		RecordRouteHostsByName: map[string][]string{
-			"d-shared.dns.fugue.pro": {"shared.example.net"},
-		},
+		Options:                       edgeDNSBundleOptions{Zone: "fugue.pro"},
+		AnswerEdgeGroupsByIP:          map[string][]string{"203.0.113.10": {"edge-group-country-de"}},
+		RouteReadyByHostnameEdgeGroup: map[string]map[string]bool{"shared.example.net": {"edge-group-country-us": true}},
+		RecordRouteHostsByName:        map[string][]string{"d-shared.dns.fugue.pro": {"shared.example.net"}},
 	})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "without active route for shared.example.net")), "expected custom-domain target route-ready mismatch failure, got %v", err)
 }
@@ -186,19 +173,15 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 func forceEdgeInstanceHeartbeatTimeForAPITest(t *testing.T, fixture string, heartbeatAt time.Time) {
 	t.Helper()
 	db := openStoreTestSQL(t, fixture)
-	tx, err := db.Begin()
-	mustNoErr(t, err)
+	tx := testkit.Must(db.Begin())(t)
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE fugue_edge_node_instances
+	result := testkit.Must(tx.Exec(`UPDATE fugue_edge_node_instances
 SET last_heartbeat_at = $1, updated_at = $1, node_json = node_json || jsonb_build_object(
-    'last_heartbeat_at', $1::timestamptz, 'last_seen_at', $1::timestamptz, 'updated_at', $1::timestamptz)`, heartbeatAt)
-	mustNoErr(t, err)
+    'last_heartbeat_at', $1::timestamptz, 'last_seen_at', $1::timestamptz, 'updated_at', $1::timestamptz)`, heartbeatAt))(t)
 	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		t.Fatalf("edge instance fixture is empty: %v", err)
 	}
-	if _, err := tx.Exec(`UPDATE fugue_edge_nodes SET last_heartbeat_at = $1, last_seen_at = $1, updated_at = $1`, heartbeatAt); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.Exec(`UPDATE fugue_edge_nodes SET last_heartbeat_at = $1, last_seen_at = $1, updated_at = $1`, heartbeatAt)))
 	mustNoErr(t, tx.Commit())
 }
 
@@ -206,7 +189,7 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 	t.Parallel()
 
 	storeState := newStoreTestDatabase(t, "")
-	if _, _, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
+	testkit.NoErr(t, testkit.Err2(storeState.CreateEdgeNodeToken(model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",
 		Status:             model.EdgeHealthDegraded,
@@ -215,9 +198,7 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 		ServingGeneration:  "routegen_lkg",
 		LKGGeneration:      "routegen_lkg",
 		RouteBundleVersion: "routegen_lkg",
-	}); err != nil {
-		t.Fatalf("create edge node: %v", err)
-	}
+	})), "create edge node")
 	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",

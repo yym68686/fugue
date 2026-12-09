@@ -211,15 +211,11 @@ func TestVolumeRetirementPlanTamperRejected(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "plan.json")
 	raw, _ := json.Marshal(p)
 	mustNoErr(t, os.WriteFile(filename, raw, 0600))
-	if _, err := loadRetirementPlan(filename, p.SHA256); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(loadRetirementPlan(filename, p.SHA256)))
 	p.Plan.Path = "/var/lib/storage/other"
 	raw, _ = json.Marshal(p)
 	_ = os.WriteFile(filename, raw, 0600)
-	if _, err := loadRetirementPlan(filename, p.SHA256); err == nil {
-		t.Fatal("tampered target accepted")
-	}
+	testkit.WantErr(t, testkit.Err(loadRetirementPlan(filename, p.SHA256)), "tampered target accepted")
 }
 
 func TestVolumeRetirementTerminalJobRequiresExplicitPolicy(t *testing.T) {
@@ -251,9 +247,7 @@ func TestVolumeRetirementBroadAdministrativeMountIsNotOwnership(t *testing.T) {
 func TestVolumeRetirementReceiptPreservesLargeInode(t *testing.T) {
 	f := newRetirementFake(t)
 	p := f.plan()
-	if _, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(executeVolumeRetirement(context.Background(), f.kube, f.host, p, "test")))
 	receipt, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "read existing receipt")
 	mustNoErr(t, err)
 	raw, err := json.Marshal(receipt)

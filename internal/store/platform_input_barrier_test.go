@@ -13,18 +13,12 @@ import (
 
 func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
-	holder, err := db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	holder := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer holder.Rollback()
-	if _, err := holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`)))
+	tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`)))
 	started := time.Now()
 	if err := waitCompilerInputAdmissionWriter(t.Context(), tx); stringSQLState(err) != "55P03" {
 		t.Fatal("contention did not retain the existing retry classification", err)
@@ -32,9 +26,7 @@ func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *t
 	if elapsed := time.Since(started); elapsed < 40*time.Millisecond || elapsed > time.Second {
 		t.Fatal("stricter caller lock budget was ignored", elapsed)
 	}
-	if _, err := tx.ExecContext(t.Context(), `SELECT 1`); err != nil {
-		t.Fatal("ordinary contention aborted the database transaction", err)
-	}
+	testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `SELECT 1`)), "ordinary contention aborted the database transaction")
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if err := waitCompilerInputAdmissionWriter(ctx, tx); !errors.Is(err, context.Canceled) {
@@ -52,15 +44,11 @@ func TestAdmissionBarrierSeparatesActualAndSyntheticLockTimeouts(t *testing.T) {
 			holder, err := db.BeginTx(t.Context(), nil)
 			mustNoErr(t, err)
 			defer holder.Rollback()
-			if _, err := holder.ExecContext(t.Context(), pair.lock); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(holder.ExecContext(t.Context(), pair.lock)))
 			tx, err := db.BeginTx(t.Context(), nil)
 			mustNoErr(t, err)
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`)))
 			source, cancel := context.WithCancel(t.Context())
 			source, observed := WithPlatformInputFailureObservation(source)
 			cancel()
@@ -91,9 +79,7 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 			mustNoErr(t, err)
 			defer guard.Rollback()
 			table := "fugue_platform_input_manifests"
-			if _, err = guard.Exec("LOCK TABLE " + table + " IN SHARE MODE"); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(guard.Exec("LOCK TABLE "+table+" IN SHARE MODE")))
 			next := snapshot
 			next.IntentGeneration += "-new"
 			nextDigest, _ := platformconfig.RuntimeSnapshotDigest(next)
@@ -121,9 +107,7 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 			reader, err := s.db.BeginTx(ctx, nil)
 			mustNoErr(t, err)
 			defer reader.Rollback()
-			if err = waitCompilerInputAdmissionWriter(ctx, reader); err != nil {
-				t.Fatal("append blocked committed input admission", err)
-			}
+			testkit.NoErr(t, waitCompilerInputAdmissionWriter(ctx, reader), "append blocked committed input admission")
 			got, err := s.GetPlatformCompilerInputContext(ctx, digest)
 			testkit.Require(t, !(err != nil || got.IntentGeneration != snapshot.IntentGeneration), "committed input became unreadable during append", err)
 			var maintenance bool
@@ -142,12 +126,8 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 			testkit.Require(t, failure.Phase == "append_queue", "append queue was confused with lifecycle contention", failure)
 			testkit.NoErr(t, reader.Rollback())
 			testkit.NoErr(t, guard.Commit())
-			if err = <-done; err != nil {
-				t.Fatal("append failed after its write was released", err)
-			}
-			if _, err = s.GetPlatformCompilerInputContext(ctx, nextDigest); err != nil {
-				t.Fatal("verified append was not committed", err)
-			}
+			testkit.NoErr(t, <-done, "append failed after its write was released")
+			testkit.NoErr(t, testkit.Err(s.GetPlatformCompilerInputContext(ctx, nextDigest)), "verified append was not committed")
 		})
 	}
 }
@@ -157,9 +137,7 @@ func TestAdmissionWriterAcquiresAfterReleaseAndHoldsUntilRollback(t *testing.T) 
 	holder, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
-	if _, err := holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`)))
 	tx, err := db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer tx.Rollback()
@@ -172,8 +150,7 @@ func TestAdmissionWriterAcquiresAfterReleaseAndHoldsUntilRollback(t *testing.T) 
 	}
 	mustNoErr(t, holder.Rollback())
 	mustNoErr(t, <-result)
-	other, err := db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	other := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 	defer other.Rollback()
 	var acquired bool
 	if err := other.QueryRowContext(t.Context(), `SELECT pg_try_advisory_xact_lock(315609238744290)`).Scan(&acquired); err != nil || acquired {

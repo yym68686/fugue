@@ -13,9 +13,7 @@ type completedLonghornBackup struct {
 
 func (completedLonghornBackup) GetJSON(_ context.Context, _ string, out any) error {
 	result := out.(*map[string]any)
-	*result = map[string]any{
-		"status": map[string]any{"state": "Completed", "backupTargetName": "other"},
-	}
+	*result = map[string]any{"status": map[string]any{"state": "Completed", "backupTargetName": "other"}}
 	return nil
 }
 

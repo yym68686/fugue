@@ -69,18 +69,12 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 				t.Errorf("accepted obsolete external binding after %s changed", name)
 			}
 		}
-		if _, err := matchHostedProjectIntent(in, q); err == nil {
-			t.Fatal("existing managed zone was treated as external")
-		}
-		if _, err := matchHostedProjectIntent(x, p); err == nil {
-			t.Fatal("address-hold proposal was applied to an external CNAME")
-		}
+		testkit.WantErr(t, testkit.Err(matchHostedProjectIntent(in, q)), "existing managed zone was treated as external")
+		testkit.WantErr(t, testkit.Err(matchHostedProjectIntent(x, p)), "address-hold proposal was applied to an external CNAME")
 	})
 	in.DNS.TTL++
 	got, err = matchHostedProjectIntent(in, p)
 	testkit.Require(t, !(err != nil || got.OwnerDigest == forward.OwnerDigest), "changed wire identity reused old binding", err)
 	in.Table.Entrypoints[0].Routes[1].StripPrefix = true
-	if _, err := matchHostedProjectIntent(in, p); err == nil {
-		t.Fatal("different dispatch transformation matched")
-	}
+	testkit.WantErr(t, testkit.Err(matchHostedProjectIntent(in, p)), "different dispatch transformation matched")
 }

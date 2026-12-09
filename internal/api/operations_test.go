@@ -21,9 +21,8 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	projectA := mustCreateProject(t, s, tenant.ID, "project-a", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "project-b", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
-	appA, err := s.CreateApp(tenant.ID, projectA.ID, "app-a", "", model.AppSpec{Image: "ghcr.io/example/a", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	mustNoErr(t, err)
-	appB, err := s.CreateApp(tenant.ID, projectB.ID, "app-b", "", model.AppSpec{
+	appA := testkit.Must(s.CreateApp(tenant.ID, projectA.ID, "app-a", "", model.AppSpec{Image: "ghcr.io/example/a", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
+	appB := testkit.Must(s.CreateApp(tenant.ID, projectB.ID, "app-b", "", model.AppSpec{
 		Image:     "ghcr.io/example/b",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
@@ -32,24 +31,15 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 			User:        "appb",
 			Password:    "cross-project-postgres-secret",
 			StorageSize: "1Gi",
-			Resources: &model.ResourceSpec{
-				CPUMilliCores:   750,
-				MemoryMebibytes: 1024,
-			},
+			Resources:   &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1024},
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(appB.BackingServices) == 1, "expected app B managed postgres, got %+v", appB.BackingServices)
 	zero := 0
-	scaleB, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero})
-	mustNoErr(t, err)
-	if _, err := s.CompleteManagedOperation(scaleB.ID, "", "disabled for lifecycle operation access test"); err != nil {
-		t.Fatalf("complete app B disable: %v", err)
-	}
-	appB, err = s.GetApp(appB.ID)
-	mustNoErr(t, err)
-	serviceB, err := s.GetBackingService(appB.BackingServices[0].ID)
-	mustNoErr(t, err)
+	scaleB := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero}))(t)
+	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(scaleB.ID, "", "disabled for lifecycle operation access test")), "complete app B disable")
+	appB = testkit.Must(s.GetApp(appB.ID))(t)
+	serviceB := testkit.Must(s.GetBackingService(appB.BackingServices[0].ID))(t)
 	testkit.Requiref(t, serviceB.Spec.Postgres != nil, "app B managed postgres service is missing postgres spec: %+v", serviceB)
 
 	const (
@@ -64,18 +54,11 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	)
 	desiredSpec := appA.Spec
 	desiredSpec.Env = map[string]string{"API_TOKEN": envSecret, "LOG_LEVEL": "info"}
-	desiredSpec.Files = []model.AppFile{
-		{Path: "/app/public.txt", Content: "public-content"},
-		{Path: "/run/secret.txt", Content: fileSecret, Secret: true},
-	}
+	desiredSpec.Files = []model.AppFile{{Path: "/app/public.txt", Content: "public-content"}, {Path: "/run/secret.txt", Content: fileSecret, Secret: true}}
 	desiredSpec.PersistentStorage = &model.AppPersistentStorageSpec{
 		StorageSize: "1Gi",
 		ResetToken:  "persistent-reset-secret-sentinel",
-		Mounts: []model.AppPersistentStorageMount{{
-			Path:        "/data/seed.txt",
-			SeedContent: mountSecret,
-			Secret:      true,
-		}},
+		Mounts:      []model.AppPersistentStorageMount{{Path: "/data/seed.txt", SeedContent: mountSecret, Secret: true}},
 	}
 	desiredSpec.Postgres = &model.AppPostgresSpec{Database: "app", User: "app", Password: postgresSecret, RuntimeID: "runtime_managed_shared"}
 	desiredSpec.RestartToken = restartSecret
@@ -84,7 +67,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		RepoURL:       "https://embedded-user:embedded-password@example.com/private.git?token=" + repoQuerySecret,
 		RepoAuthToken: repositorySecret,
 	}
-	opA, err := s.CreateOperation(model.Operation{
+	opA := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         appA.ID,
@@ -95,26 +78,22 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 			RepoURL:       "https://origin-user:origin-password@origin.example.com/private.git?token=" + originSecret,
 			RepoAuthToken: originSecret,
 		},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	specB := appB.Spec
 	postgresB := *serviceB.Spec.Postgres
 	postgresB.Suspended = true
 	specB.Postgres = &postgresB
-	opB, err := s.CreateOperation(model.Operation{
+	opB := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
 		Type:        model.OperationTypeDatabaseSuspend,
 		AppID:       appB.ID,
 		ServiceID:   serviceB.ID,
 		DesiredSpec: &specB,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	projectPrincipal := model.Principal{TenantID: tenant.ID, ProjectID: projectA.ID}
-	if _, err := server.loadAuthorizedOperation(projectPrincipal, opA.ID); err != nil {
-		t.Fatalf("same-project operation unexpectedly denied: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(server.loadAuthorizedOperation(projectPrincipal, opA.ID)), "same-project operation unexpectedly denied")
 	if _, err := server.loadAuthorizedOperation(projectPrincipal, opB.ID); !errors.Is(err, errOperationNotVisible) {
 		t.Fatalf("cross-project operation must be denied, got %v", err)
 	}
@@ -125,10 +104,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		t.Fatalf("cross-project list filter must be denied, got %v", err)
 	}
 
-	for _, path := range []string{
-		"/v1/operations/" + opA.ID,
-		"/v1/operations?app_id=" + appA.ID + "&include_desired=true",
-	} {
+	for _, path := range []string{"/v1/operations/" + opA.ID, "/v1/operations?app_id=" + appA.ID + "&include_desired=true"} {
 		recorder := mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusOK)
 		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {
 			testkit.Requiref(t, !strings.Contains(recorder.Body.String(), secret), "operation read %s leaked %q: %s", path, secret, recorder.Body.String())
@@ -147,31 +123,19 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 	raiseManagedTestCap(t, s, tenant.ID)
 	project := mustCreateProject(t, s, tenant.ID, "ops", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:old",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:old", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
-	desiredSpec.Files = []model.AppFile{{
-		Path:    "/app/generated.txt",
-		Content: strings.Repeat("x", 4096),
-	}}
-	desiredSource := model.AppSource{
-		Type:     model.AppSourceTypeDockerImage,
-		ImageRef: "ghcr.io/example/demo:new",
-	}
-	op, err := s.CreateOperation(model.Operation{
+	desiredSpec.Files = []model.AppFile{{Path: "/app/generated.txt", Content: strings.Repeat("x", 4096)}}
+	desiredSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:new"}
+	op := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
 		AppID:         app.ID,
 		DesiredSpec:   &desiredSpec,
 		DesiredSource: &desiredSource,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations?app_id="+app.ID, apiKey, nil, http.StatusOK)
@@ -204,12 +168,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		t.Fatalf("expected get operation to include desired source, got %+v", getResponse.Operation.DesiredSource)
 	}
 
-	if _, err := s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{
-		{Name: "billing_sync", DurationMilliseconds: 1200},
-		{Name: "post_deploy_cleanup", DurationMilliseconds: 3400},
-	}); err != nil {
-		t.Fatalf("set controller timing: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{{Name: "billing_sync", DurationMilliseconds: 1200}, {Name: "post_deploy_cleanup", DurationMilliseconds: 3400}})), "set controller timing")
 	timingRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil, http.StatusOK)
 	var timingResponse struct {
 		Operation model.Operation `json:"operation"`
@@ -227,26 +186,18 @@ func TestListOperationsAppliesServerSideFilters(t *testing.T) {
 	project := mustCreateProject(t, s, tenant.ID, "target", "")
 	otherProject := mustCreateProject(t, s, tenant.ID, "other", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	mustNoErr(t, err)
-	otherApp, err := s.CreateApp(tenant.ID, otherProject.ID, "other", "", model.AppSpec{Image: "ghcr.io/example/other", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
+	otherApp := testkit.Must(s.CreateApp(tenant.ID, otherProject.ID, "other", "", model.AppSpec{Image: "ghcr.io/example/other", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 
 	appSpec := app.Spec
-	older, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec})
-	mustNoErr(t, err)
+	older := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec}))(t)
 	replicas := 2
-	_, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas})
-	mustNoErr(t, err)
+	testkit.NoErr(t, testkit.Err(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas})))
 	otherSpec := otherApp.Spec
-	otherProjectOp, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: otherApp.ID, DesiredSpec: &otherSpec})
-	mustNoErr(t, err)
-	if _, err := s.FailOperation(otherProjectOp.ID, "not relevant"); err != nil {
-		t.Fatalf("fail other project operation: %v", err)
-	}
+	otherProjectOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: otherApp.ID, DesiredSpec: &otherSpec}))(t)
+	testkit.NoErr(t, testkit.Err(s.FailOperation(otherProjectOp.ID, "not relevant")), "fail other project operation")
 	newerSpec := app.Spec
-	newer, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &newerSpec})
-	mustNoErr(t, err)
+	newer := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &newerSpec}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	url := "/v1/operations?tenant_id=" + tenant.ID + "&project_id=" + project.ID + "&type=deploy&status=pending&limit=1"

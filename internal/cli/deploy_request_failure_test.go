@@ -43,9 +43,7 @@ func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testi
 	output := filepath.Join(t.TempDir(), "result.json")
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", backend.URL, "--token", "test-only-token", "--json", "--output-file", output, "deploy", dir, "--app", "app_example"}, &stdout, &stderr)
-	if ExitCodeForError(err) != ExitCodeSystemFault || posts != 1 {
-		t.Fatalf("exit=%v submissions=%d output=%s stderr=%s", err, posts, stdout.String(), stderr.String())
-	}
+	testkit.Requiref(t, !(ExitCodeForError(err) != ExitCodeSystemFault || posts != 1), "exit=%v submissions=%d output=%s stderr=%s", err, posts, stdout.String(), stderr.String())
 	var payload struct {
 		Result deploymentResult `json:"result"`
 	}

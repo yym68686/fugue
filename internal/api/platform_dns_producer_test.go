@@ -50,8 +50,7 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 	r := celldns.PreviousPublication(*previous)
 	add(r)
 	now := time.Now().UTC()
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: previous.Parent.ID, ArtifactKind: previous.Parent.ArtifactKind, Scope: previous.Parent.Scope, ScopeKey: previous.Parent.ScopeKey, SchemaVersion: previous.Parent.SchemaVersion, Generation: previous.Parent.Generation, GenerationSequence: previous.Parent.GenerationSequence, ContentHash: previous.Parent.ContentHash, ArtifactProvenance: previous.Parent.Provenance, VerifiedByReleaseID: r.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, keys)
-	mustNoErr(t, err)
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: previous.Parent.ID, ArtifactKind: previous.Parent.ArtifactKind, Scope: previous.Parent.Scope, ScopeKey: previous.Parent.ScopeKey, SchemaVersion: previous.Parent.SchemaVersion, Generation: previous.Parent.Generation, GenerationSequence: previous.Parent.GenerationSequence, ContentHash: previous.Parent.ContentHash, ArtifactProvenance: previous.Parent.Provenance, VerifiedByReleaseID: r.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, keys))(t)
 	state.lkgs = append(state.lkgs, lkg)
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-producer", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120,
 		DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
@@ -83,13 +82,10 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 
 func TestDNSProducerWarmsOnlyExactPersistedOutput(t *testing.T) {
 	s, _, policy, _ := dnsProducerServer(t)
-	if _, err := s.reconcilePlatformConfigurationScope(t.Context(), "platform-config-producer:cell-dns", nil); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(t.Context(), "platform-config-producer:cell-dns", nil)))
 	parent, _, found, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, policy.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), "missing fixture shadow", err)
-	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindDNSAnswerBundle)
-	mustNoErr(t, err)
+	child := testkit.Must(s.consumerAssignmentChild(parent, model.PlatformArtifactKindDNSAnswerBundle))(t)
 	policy.Generation = model.NewID("warm-dns-producer") // A fresh cache key for this validation.
 	s.warmDNSProducerPublication(t.Context(), policy, parent)
 	var sawHit, decoded bool
@@ -112,13 +108,10 @@ func TestDNSProducerRefusesUnverifiedChangedOrUnavailableSource(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			s, db, p, state := dnsProducerServer(t)
 			ctx := context.Background()
-			if _, err := s.captureDNSProducer(ctx, p); err != nil {
-				t.Fatalf("uncorrupted source must pass: %v", err)
-			}
+			testkit.NoErr(t, testkit.Err(s.captureDNSProducer(ctx, p)), "uncorrupted source must pass")
 			edit := func(query string, args ...any) {
 				t.Helper()
-				result, err := db.Exec(query, args...)
-				mustNoErr(t, err)
+				result := testkit.Must(db.Exec(query, args...))(t)
 				if n, err := result.RowsAffected(); err != nil || n != 1 {
 					t.Fatalf("expected one changed source record, got %d: %v", n, err)
 				}
@@ -166,9 +159,7 @@ func TestDNSProducerRefusesUnverifiedChangedOrUnavailableSource(t *testing.T) {
 				cancel()
 			}
 			before := convergenceStoreFacts(t, db)
-			if _, err := s.captureDNSProducer(ctx, p); err == nil {
-				t.Fatal("untrusted source accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.captureDNSProducer(ctx, p)), "untrusted source accepted")
 			if after := convergenceStoreFacts(t, db); !reflect.DeepEqual(before, after) {
 				t.Fatal("failed capture mutated source")
 			}

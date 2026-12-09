@@ -15,10 +15,7 @@ import (
 )
 
 func TestClusterInventoryDetachesNestedKubernetesAndAPIViews(t *testing.T) {
-	input := []clusterNodeSnapshot{{
-		labels: map[string]string{"role": "runtime"},
-		taints: []kubeNodeTaint{{Key: "reserved"}},
-	}}
+	input := []clusterNodeSnapshot{{labels: map[string]string{"role": "runtime"}, taints: []kubeNodeTaint{{Key: "reserved"}}}}
 	testkit.NoErr(t, json.Unmarshal([]byte(`{
 		"name":"sample", "roles":["runtime"],
 		"conditions":{"Ready":{"status":"True","last_transition_at":"2026-01-01T00:00:00Z"}},
@@ -94,8 +91,6 @@ func TestNodeInventoryUsesOnePodSnapshotAndRetainsRestrictedFallback(t *testing.
 		if forbidden {
 			want = 2
 		}
-		if selected.Load() != want {
-			t.Fatalf("redundant or missing filtered reads: %d want %d", selected.Load(), want)
-		}
+		testkit.Requiref(t, selected.Load() == want, "redundant or missing filtered reads: %d want %d", selected.Load(), want)
 	}
 }

@@ -49,8 +49,7 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			mustNoErr(t, err)
 			var child model.PlatformArtifact
 			for _, raw := range f.parent.Content["artifact_ids"].([]any) {
-				a, err := s.GetPlatformArtifact(raw.(string))
-				mustNoErr(t, err)
+				a := testkit.Must(s.GetPlatformArtifact(raw.(string)))(t)
 				if a.ArtifactKind == set.ArtifactKind {
 					child = a
 				}
@@ -96,28 +95,22 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 					bad.IssuedAt = time.Now().Add(-time.Hour)
 				}
 				seal(&bad)
-				if _, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, bad, time.Now().UTC(), s.platformArtifactSigningKeyring()); err == nil {
-					t.Fatal("invalid edge shadow accepted", mode)
-				}
+				testkit.WantErr(t, testkit.Err(s.AcceptPlatformShadowConsumerHeartbeat(claims, bad, time.Now().UTC(), s.platformArtifactSigningKeyring())), "invalid edge shadow accepted", mode)
 				preserve()
 			}
 			seal(&h)
 			out, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), s.platformArtifactSigningKeyring())
 			testkit.Require(t, !(err != nil || out.ActualGeneration != "" || out.LKGGeneration != "" || out.CandidateGeneration != child.Generation), "exact isolated member observation rejected", out, err)
 			preserve()
-			if _, err := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), s.platformArtifactSigningKeyring()); err == nil {
-				t.Fatal("shadow replay accepted")
-			}
+			testkit.WantErr(t, testkit.Err(s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), s.platformArtifactSigningKeyring())), "shadow replay accepted")
 			preserve()
 			rows, err := s.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
 			testkit.Require(t, !(err != nil || len(rows) != 1 || rows[0].Sequence != 1), "shadow latest slot/cursor invalid", err)
 			var state *storeProjection
 
-			tx, err := s.db.BeginTx(t.Context(), nil)
-			mustNoErr(t, err)
+			tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
-			state, err = s.pgReleaseSetSnapshot(t.Context(), tx, f.parent)
-			mustNoErr(t, err)
+			state = testkit.Must(s.pgReleaseSetSnapshot(t.Context(), tx, f.parent))(t)
 
 			facts := trafficCapabilityObservations(state, f.parent, child, set, time.Now().UTC())
 			found := false

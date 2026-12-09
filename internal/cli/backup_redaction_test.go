@@ -33,13 +33,12 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
+	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL,
 		"--token", "token",
 		"--json",
 		"app", "backup", "status", "demo",
-	}, &stdout, &stderr)
-	mustNoErr(t, err)
+	}, &stdout, &stderr))
 	output := stdout.String()
 	for _, leaked := range []string{envSecret, postgresSecret} {
 		testkit.Requiref(t, !strings.Contains(output, leaked), "default JSON output leaked %q: %s", leaked, output)
@@ -79,19 +78,11 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 				CommitSHA: "commit_public_123",
 			},
 			Spec: model.AppSpec{
-				Replicas:  1,
-				RuntimeID: "runtime_public_123",
-				Env: map[string]string{
-					"API_KEY": xAPIKeySecret,
-				},
-				Workspace: &model.AppWorkspaceSpec{
-					MountPath:  "/workspace",
-					ResetToken: workspaceResetSecret,
-				},
-				PersistentStorage: &model.AppPersistentStorageSpec{
-					StorageSize: "10Gi",
-					ResetToken:  storageResetSecret,
-				},
+				Replicas:          1,
+				RuntimeID:         "runtime_public_123",
+				Env:               map[string]string{"API_KEY": xAPIKeySecret},
+				Workspace:         &model.AppWorkspaceSpec{MountPath: "/workspace", ResetToken: workspaceResetSecret},
+				PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "10Gi", ResetToken: storageResetSecret},
 			},
 			Status: model.AppStatus{
 				Phase:       "deployed",
@@ -108,10 +99,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 					LastErrorMessage: `{"event":"sync.failed","authorization":"Bearer ` + bearerSecret + `","client_secret":"` + clientSecret + `"}`,
 				},
 			},
-			StoredStatus: &model.AppStatus{
-				Phase:       "deployed",
-				LastMessage: "X-API-Key: " + xAPIKeySecret,
-			},
+			StoredStatus: &model.AppStatus{Phase: "deployed", LastMessage: "X-API-Key: " + xAPIKeySecret},
 			ObservedStatus: &model.AppObservedStatus{
 				Phase:               "ready",
 				RuntimeID:           "runtime_public_123",
@@ -122,17 +110,14 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 				InvariantViolations: []string{"Password=" + passwordSecret},
 			},
 			BackingServices: []model.BackingService{{
-				ID:          "service_public_123",
-				TenantID:    "tenant_public_123",
-				ProjectID:   "project_public_123",
-				Name:        "postgres",
-				Type:        "postgres",
-				Provisioner: "cnpg",
-				Status:      "ready",
-				RuntimeStatus: &model.BackingServiceRuntimeStatus{
-					Phase:   "ready",
-					Message: "Set-Cookie: session=" + cookieSecret + "; HttpOnly",
-				},
+				ID:            "service_public_123",
+				TenantID:      "tenant_public_123",
+				ProjectID:     "project_public_123",
+				Name:          "postgres",
+				Type:          "postgres",
+				Provisioner:   "cnpg",
+				Status:        "ready",
+				RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "ready", Message: "Set-Cookie: session=" + cookieSecret + "; HttpOnly"},
 			}},
 		},
 		Policies: []model.BackupPolicy{{
@@ -157,9 +142,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 					"credential_id": "credential_record_123",
 					"callback_url":  "https://status.example/receipts/receipt_public_123",
 				},
-				Invariants: map[string]string{
-					"upload_event": "Authorization: Bearer " + bearerSecret,
-				},
+				Invariants: map[string]string{"upload_event": "Authorization: Bearer " + bearerSecret},
 			},
 		}},
 		Posture: []model.BackupPosture{{

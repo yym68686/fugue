@@ -20,8 +20,7 @@ func TestCompileRouteBindingCanonicalMaterial(t *testing.T) {
 		DeploymentGeneration: "operation-42", RequestBodyPoliciesEnvelope: `[{"name":"uploads","methods":["POST"],"paths":["/upload"],"max_bytes":1024,"timeout_seconds":30,"max_concurrent":2,"retry_after_seconds":5}]`,
 		CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	})
-	wantPolicies, err := model.ParseEdgeRequestBodyPolicies(`[{"name":"uploads","methods":["POST"],"paths":["/upload"],"max_bytes":1024,"timeout_seconds":30,"max_concurrent":2,"retry_after_seconds":5}]`)
-	testkit.NoErr(t, err)
+	wantPolicies := testkit.Must(model.ParseEdgeRequestBodyPolicies(`[{"name":"uploads","methods":["POST"],"paths":["/upload"],"max_bytes":1024,"timeout_seconds":30,"max_concurrent":2,"retry_after_seconds":5}]`))(t)
 	testkit.Requiref(t, !(binding.Hostname != "api.example.test" || binding.PathPrefix != "/v1" || binding.EdgeGroupID != "edge-group-country-us" ||
 		binding.FallbackEdgeGroupID != "edge-group-default" || binding.UpstreamURL != "http://api.internal:8080" ||
 		binding.CacheNamespace != "app-api_operation-42" || !reflect.DeepEqual(binding.RequestBodyPolicies, wantPolicies)), "unexpected canonical binding: %+v", binding)

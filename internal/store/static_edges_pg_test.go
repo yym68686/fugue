@@ -28,14 +28,10 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 	}
 	for _, statement := range postgresSchemaStatements {
 		if strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS fugue_tenants (") || strings.HasPrefix(statement, "CREATE TABLE IF NOT EXISTS fugue_projects (") || strings.Contains(statement, "fugue_static_edge_registrations") {
-			if _, err := db.Exec(statement); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err(db.Exec(statement)))
 		}
 	}
-	if _, err := db.Exec(`INSERT INTO fugue_tenants (id,name,slug,status,created_at,updated_at) VALUES ('owner','Owner','owner','active',now(),now()), ('other','Other','other','active',now(),now()); INSERT INTO fugue_projects (id,tenant_id,name,slug,description,created_at,updated_at) VALUES ('project','owner','Project','project','',now(),now()), ('foreign','other','Foreign','foreign','',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_tenants (id,name,slug,status,created_at,updated_at) VALUES ('owner','Owner','owner','active',now(),now()), ('other','Other','other','active',now(),now()); INSERT INTO fugue_projects (id,tenant_id,name,slug,description,created_at,updated_at) VALUES ('project','owner','Project','project','',now(),now()), ('foreign','other','Foreign','foreign','',now(),now())`)))
 	s := &Store{databaseURL: dsn, db: db, dbReady: true}
 	filter := StaticEdgeRegistrationFilter{TenantID: "owner"}
 	listed, err := s.ListStaticEdgeRegistrations(filter)

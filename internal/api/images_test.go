@@ -17,9 +17,8 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Image Replica Tenant")
-	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	mustNoErr(t, err)
-	updater, updaterToken, err := s.EnrollNodeUpdater(
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
+	updater, updaterToken := testkit.Must2(s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-image",
 		"https://worker-image.example.com",
@@ -29,17 +28,15 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 		"v2",
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage},
-	)
-	mustNoErr(t, err)
-	image, err := s.UpsertImage(model.Image{
+	))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{
 		TenantID:             tenant.ID,
 		AppID:                "app_1",
 		ImageRef:             "registry.fugue.internal:5000/fugue-apps/demo:git-abc",
 		CanonicalDigest:      "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		LifecycleState:       model.ImageLifecycleAvailable,
 		RequiredReplicaCount: 2,
-	})
-	mustNoErr(t, err)
+	}))(t)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
 	form := url.Values{}
@@ -51,14 +48,10 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	recorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/image-replicas/report", updaterToken, form)
 	mustStatus(t, recorder, http.StatusOK)
 
-	replicas, err := s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent})
-	mustNoErr(t, err)
+	replicas := testkit.Must(s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent}))(t)
 	testkit.Requiref(t, len(replicas) == 1, "expected one reported replica, got %+v", replicas)
-	if replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != updater.ClusterNodeName {
-		t.Fatalf("expected updater target metadata, got %+v updater=%+v", replicas[0], updater)
-	}
-	locations, err := s.ListImageLocations(model.ImageLocationFilter{ImageRef: image.ImageRef, TenantID: tenant.ID, Status: model.ImageLocationStatusPresent})
-	mustNoErr(t, err)
+	testkit.Requiref(t, !(replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != updater.ClusterNodeName), "expected updater target metadata, got %+v updater=%+v", replicas[0], updater)
+	locations := testkit.Must(s.ListImageLocations(model.ImageLocationFilter{ImageRef: image.ImageRef, TenantID: tenant.ID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Requiref(t, !(len(locations) != 1 || locations[0].CacheEndpoint != "http://worker-image.example.com:5000"), "expected compatibility image location, got %+v", locations)
 }
 
@@ -66,22 +59,13 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 	t.Parallel()
 	stateStore, server, readKey, app := setupSearchTestServer(t)
 	_, deployKey := mustCreateAPIKey(t, stateStore, app.TenantID, "replication-owner", []string{"app.read", "app.deploy"})
-	_, nodeSecret, err := stateStore.CreateNodeKey(app.TenantID, "replication-node")
-	mustNoErr(t, err)
-	updater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "replication-node", "https://replication-node.example", nil, "replication-node", "machine-replication", "v1", "v1", []string{"tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-	mustNoErr(t, err)
-	image, err := stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: "registry.example/app:build", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable})
-	mustNoErr(t, err)
+	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(app.TenantID, "replication-node"))(t)
+	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "replication-node", "https://replication-node.example", nil, "replication-node", "machine-replication", "v1", "v1", []string{"tasks", model.NodeUpdateTaskTypeReplicateAppImage}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: "registry.example/app:build", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable}))(t)
 	now := time.Now().UTC()
-	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: app.TenantID, AppID: app.ID, NodeID: "source-machine", RuntimeID: "source-runtime", ClusterNodeName: "source-node", CacheEndpoint: "http://source.example:5000", Digest: image.CanonicalDigest, Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: ptrTime(now.Add(time.Hour))}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: app.TenantID, AppID: app.ID, NodeID: "source-machine", RuntimeID: "source-runtime", ClusterNodeName: "source-node", CacheEndpoint: "http://source.example:5000", Digest: image.CanonicalDigest, Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: ptrTime(now.Add(time.Hour))})))
 	var task model.ImageReplicationTask
-	for _, selector := range []map[string]string{
-		{"target_cluster_node_name": updater.ClusterNodeName},
-		{"target_runtime_id": updater.RuntimeID},
-		{"target_node_id": updater.MachineID},
-	} {
+	for _, selector := range []map[string]string{{"target_cluster_node_name": updater.ClusterNodeName}, {"target_runtime_id": updater.RuntimeID}, {"target_node_id": updater.MachineID}} {
 		selector["image_id"] = image.ID
 		response := mustJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", deployKey, selector, http.StatusOK)
 		var body struct {
@@ -92,8 +76,7 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 		task = body.Task
 	}
 	testkit.Requiref(t, !(task.SourceReplicaID == "" || task.TargetNodeID != updater.MachineID || task.TargetRuntimeID != updater.RuntimeID || task.TargetClusterNodeName != updater.ClusterNodeName), "task identities were not resolved: %+v", task)
-	queued, err := stateStore.ListNodeUpdateTasks(app.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending)
-	mustNoErr(t, err)
+	queued := testkit.Must(stateStore.ListNodeUpdateTasks(app.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(queued) != 1 || queued[0].Type != model.NodeUpdateTaskTypeReplicateAppImage), "expected executable node task, got %+v", queued)
 	testkit.Require(t, !(queued[0].Payload["replication_task_id"] != task.ID || queued[0].Payload["digest"] != image.CanonicalDigest), "node task is not bound to this transfer and immutable digest")
 	request := map[string]string{"image_id": image.ID, "target_cluster_node_name": updater.ClusterNodeName}

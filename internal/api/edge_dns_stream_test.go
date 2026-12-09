@@ -31,8 +31,7 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 				}
 			}
 			mustNoErr(t, st.RecordEdgePerformanceSamples(samples, time.Time{}))
-			ordered, err := st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow))
-			mustNoErr(t, err)
+			ordered := testkit.Must(st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow)))(t)
 			_, decisions := legacyMaterializedDNSProfiles(ordered, nil, now.Add(-time.Minute))
 			testkit.Require(t, len(decisions) != 0, "fixture must exercise enabled routing profiles")
 			for i := range decisions {
@@ -41,8 +40,7 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 			}
 			server := &Server{store: st}
 			for _, severe := range []bool{false, true} {
-				builder, degradation, err := server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, severe)
-				mustNoErr(t, err)
+				builder, degradation := testkit.Must2(server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, severe))(t)
 				got, gotUpdates := builder.finish(decisions, now)
 				want, wantUpdates := legacyMaterializedDNSProfiles(ordered, decisions, now)
 				if severe {
@@ -65,10 +63,8 @@ func TestStreamedDNSProfilesPostgresParity(t *testing.T) {
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	samples := rolluptest.Samples(8192, now, 1)
 	st := rolluptest.PostgresStore(t, samples)
-	ordered, err := st.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-	mustNoErr(t, err)
-	builder, degraded, err := (&Server{store: st}).loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true)
-	mustNoErr(t, err)
+	ordered := testkit.Must(st.ListEdgePerformanceSamples("", now.Add(-24*time.Hour)))(t)
+	builder, degraded := testkit.Must2((&Server{store: st}).loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true))(t)
 	want, updates := legacyMaterializedDNSProfiles(ordered, nil, now)
 	edgeDNSApplySevereDegradeToCatalog(&want, ordered, now)
 	got, gotUpdates := builder.finish(nil, now)
@@ -114,13 +110,11 @@ func BenchmarkDNSProfilesPostgres(b *testing.B) {
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
 				if streamed {
-					builder, degraded, err := server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true)
-					testkit.NoErr(b, err)
+					builder, degraded := testkit.Must2(server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true))(b)
 					dnsBenchmarkSink, _ = builder.finish(nil, now)
 					edgeDNSApplySevereDegradeGroupsToCatalog(&dnsBenchmarkSink, degraded)
 				} else {
-					rows, err := st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow))
-					testkit.NoErr(b, err)
+					rows := testkit.Must(st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow)))(b)
 					dnsBenchmarkSink, _ = legacyMaterializedDNSProfiles(rows, nil, now)
 					edgeDNSApplySevereDegradeToCatalog(&dnsBenchmarkSink, rows, now)
 				}
@@ -165,10 +159,7 @@ func legacyMaterializedDNSProfiles(samples []model.EdgePerformanceSample, decisi
 		}
 	}
 
-	catalog := edgeDNSLatencyProfileCatalog{
-		Global: make(map[string]*edgeDNSLatencyProfile),
-		Scoped: make(map[string][]edgeDNSLatencyProfile),
-	}
+	catalog := edgeDNSLatencyProfileCatalog{Global: make(map[string]*edgeDNSLatencyProfile), Scoped: make(map[string][]edgeDNSLatencyProfile)}
 	updates := []model.EdgeDNSRoutingDecision{}
 	hostnames := make([]string, 0, len(byHostnameScope))
 	for hostname := range byHostnameScope {

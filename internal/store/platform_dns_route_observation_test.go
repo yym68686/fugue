@@ -24,8 +24,7 @@ func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection
 		r.VerifiedLKGGeneration = parent.Generation
 		state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, r)
 		state.PlatformReleaseLanes = append(state.PlatformReleaseLanes, model.PlatformReleaseLane{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey, ReleaseChannel: r.ReleaseChannel, ActiveReleaseID: r.ID, FencingToken: r.FencingToken, Version: 1})
-		lkg, err := buildPlatformLKGSnapshot(parent, r.ID, "sha256:"+strings.Repeat("a", 64), time.Now().UTC(), celldns.Keys())
-		mustNoErr(t, err)
+		lkg := testkit.Must(buildPlatformLKGSnapshot(parent, r.ID, "sha256:"+strings.Repeat("a", 64), time.Now().UTC(), celldns.Keys()))(t)
 		state.PlatformLKGSnapshots = append(state.PlatformLKGSnapshots, lkg)
 	}
 	for _, p := range req.CellRoutePublications {
@@ -39,30 +38,22 @@ func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection
 
 func seedDNSObservationRows(t *testing.T, s *Store, state storeProjection) {
 	t.Helper()
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	mustNoErr(t, err)
+	tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 	defer tx.Rollback()
 	for _, artifact := range state.PlatformArtifacts {
-		if _, err := pgInsertPlatformArtifact(t.Context(), tx, artifact); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifact(t.Context(), tx, artifact)))
 	}
 	for _, release := range state.PlatformArtifactReleases {
-		if _, err := pgInsertPlatformArtifactRelease(t.Context(), tx, release); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(pgInsertPlatformArtifactRelease(t.Context(), tx, release)))
 	}
 	for _, lane := range state.PlatformReleaseLanes {
-		_, err := tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_release_lanes
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), `INSERT INTO fugue_platform_release_lanes
 			(lane_key,artifact_kind,scope_key,release_channel,active_release_id,fencing_token,version,frozen,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())`, lane.LaneKey, lane.ArtifactKind, lane.ScopeKey, lane.ReleaseChannel,
-			lane.ActiveReleaseID, lane.FencingToken, lane.Version, lane.Frozen)
-		mustNoErr(t, err)
+			lane.ActiveReleaseID, lane.FencingToken, lane.Version, lane.Frozen)))
 	}
 	for _, lkg := range state.PlatformLKGSnapshots {
-		if _, err := pgUpsertPlatformLKGSnapshot(t.Context(), tx, lkg); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(pgUpsertPlatformLKGSnapshot(t.Context(), tx, lkg)))
 	}
 	mustNoErr(t, tx.Commit())
 }
@@ -104,9 +95,7 @@ func TestDNSRouteSourceObservationRejectsUnauthorizedAndTamperedState(t *testing
 			s := newStoreTestDatabase(t, "")
 			s.ConfigurePlatformArtifactSigning(celldns.Keys())
 			seedDNSObservationRows(t, s, state)
-			if _, err := s.ObserveDNSRouteSources(context.Background(), child); err == nil {
-				t.Fatal("unsafe source state returned")
-			}
+			testkit.WantErr(t, testkit.Err(s.ObserveDNSRouteSources(context.Background(), child)), "unsafe source state returned")
 		})
 	}
 }

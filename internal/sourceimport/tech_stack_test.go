@@ -19,9 +19,7 @@ func TestDetectPrimaryTechStackPrefersNextjsOverReact(t *testing.T) {
   }
 }`), 0o644), "write package.json")
 
-	if got := detectPrimaryTechStack(repoDir, "."); got != "nextjs" {
-		t.Fatalf("expected nextjs stack, got %q", got)
-	}
+	testkit.Equal(t, detectPrimaryTechStack(repoDir, "."), "nextjs", "expected nextjs stack, got")
 }
 
 func TestDetectPrimaryTechStackWalksUpFromStaticOutputDir(t *testing.T) {
@@ -37,9 +35,7 @@ func TestDetectPrimaryTechStackWalksUpFromStaticOutputDir(t *testing.T) {
   }
 }`), 0o644), "write package.json")
 
-	if got := detectPrimaryTechStack(repoDir, "dist"); got != "nextjs" {
-		t.Fatalf("expected nextjs stack from dist source dir, got %q", got)
-	}
+	testkit.Equal(t, detectPrimaryTechStack(repoDir, "dist"), "nextjs", "expected nextjs stack from dist source dir, got")
 }
 
 func TestDetectPrimaryTechStackRecognizesPythonSourceWithoutManifest(t *testing.T) {
@@ -48,7 +44,5 @@ func TestDetectPrimaryTechStackRecognizesPythonSourceWithoutManifest(t *testing.
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("print('hello')\n"), 0o644))
 
-	if got := detectPrimaryTechStack(repoDir, "."); got != "python" {
-		t.Fatalf("expected python stack, got %q", got)
-	}
+	testkit.Equal(t, detectPrimaryTechStack(repoDir, "."), "python", "expected python stack, got")
 }

@@ -95,15 +95,11 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	}
 
 	mustNoErr(t, schemamigrate.MigratePlatformRuntimeFactIndexes(ctx, dsn))
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_audit_events (id,actor_type,actor_id,action,target_type,target_id,metadata_json,created_at) SELECT $1||n::text,'bootstrap','synthetic','platform_consumer.heartbeat_accepted','platform_consumer','unrelated',jsonb_build_object('release_set_id','unrelated-'||(n/3)),NOW()+n*interval '1 second' FROM generate_series(1,100000)n`, prefix+"-bulk-"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_audit_events (id,actor_type,actor_id,action,target_type,target_id,metadata_json,created_at) SELECT $1||n::text,'bootstrap','synthetic','platform_consumer.heartbeat_accepted','platform_consumer','unrelated',jsonb_build_object('release_set_id','unrelated-'||(n/3)),NOW()+n*interval '1 second' FROM generate_series(1,100000)n`, prefix+"-bulk-")))
 	t.Cleanup(func() {
 		_, _ = s.db.Exec(`DELETE FROM fugue_audit_events WHERE left(id,length($1))=$1`, prefix+"-bulk-")
 	})
-	if _, err := s.db.Exec(`ANALYZE fugue_audit_events`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`ANALYZE fugue_audit_events`)))
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

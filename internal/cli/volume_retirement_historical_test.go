@@ -85,15 +85,8 @@ func TestHistoricalVolumeRetirementBlocksNewOwners(t *testing.T) {
 
 func TestHistoricalVolumeRetirementSelectors(t *testing.T) {
 	f := newRetirementFake(t)
-	for _, opts := range []volumeRetirementOptions{
-		{},
-		{releasedPV: "archive-pv", directory: "/var/lib/storage/archive"},
-		{directory: "/var/lib/storage/archive"},
-		{node: "storage-node"},
-	} {
-		if _, err := planSelectedVolumeRetirement(context.Background(), f.kube, f.host, opts, nil); err == nil {
-			t.Fatalf("ambiguous selectors accepted: %+v", opts)
-		}
+	for _, opts := range []volumeRetirementOptions{{}, {releasedPV: "archive-pv", directory: "/var/lib/storage/archive"}, {directory: "/var/lib/storage/archive"}, {node: "storage-node"}} {
+		testkit.WantErrf(t, testkit.Err(planSelectedVolumeRetirement(context.Background(), f.kube, f.host, opts, nil)), "ambiguous selectors accepted: %+v", opts)
 	}
 	testkit.Require(t, !retirementHasReference(map[string]any{"unrelated": ""}, "", "/var/lib/storage/archive"), "empty orphan claim matched unrelated objects")
 }

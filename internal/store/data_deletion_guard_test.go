@@ -14,13 +14,11 @@ func TestDataDeletionProtectsReferences(t *testing.T) {
 	ctx := t.Context()
 	seedStoreTestIdentity(t, s, "tenant-owner", "project-owner", "app-owner")
 	seedStoreTestIdentity(t, s, "tenant-other", "project-other", "app-other")
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_data_workspaces
+	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_data_workspaces
 	(id,tenant_id,name,slug,assets_json,created_at,updated_at)
 	VALUES ('workspace-1','tenant-owner','training','training','[]',now(),now());
 	INSERT INTO fugue_data_snapshots (id,tenant_id,workspace_id,version,manifest_digest,manifest_json,created_at)
-	VALUES ('snapshot-1','tenant-owner','workspace-1','v1','digest','{}',now())`); err != nil {
-		t.Fatal(err)
-	}
+	VALUES ('snapshot-1','tenant-owner','workspace-1','v1','digest','{}',now())`)))
 	snapshot := &model.DataSnapshot{ID: "snapshot-1", Version: "v1"}
 	cases := []struct {
 		name, seed string
@@ -54,9 +52,7 @@ func TestDataDeletionProtectsReferences(t *testing.T) {
 			mustNoErr(t, err)
 			defer tx.Rollback()
 			if c.seed != "" {
-				if _, err := tx.ExecContext(t.Context(), c.seed); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(tx.ExecContext(t.Context(), c.seed)))
 			}
 			err = guardPGDataDeletion(t.Context(), tx, "workspace-1", c.snapshot)
 			testkit.Requiref(t, !((c.blocked && !errors.Is(err, ErrConflict)) || (!c.blocked && err != nil)), "blocked=%t, got %v", c.blocked, err)

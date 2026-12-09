@@ -12,10 +12,7 @@ import (
 func TestAppendAndReadAll(t *testing.T) {
 	now := time.Date(2026, 7, 9, 10, 0, 0, 0, time.UTC)
 	expires := now.Add(time.Minute)
-	record, err := NewRecord("edge-worker", "edge-1", "serve_lkg", map[string]string{
-		"route_generation": "routegen_1",
-		"reason":           "control_plane_read_failed",
-	}, "routegen_1", &expires, now)
+	record, err := NewRecord("edge-worker", "edge-1", "serve_lkg", map[string]string{"route_generation": "routegen_1", "reason": "control_plane_read_failed"}, "routegen_1", &expires, now)
 	testkit.NoErrf(t, err, "new record: %v", err)
 	record.SafetyClass = "observe_only"
 	path := filepath.Join(t.TempDir(), "autonomy.wal")
@@ -23,9 +20,7 @@ func TestAppendAndReadAll(t *testing.T) {
 	records, err := ReadAll(path)
 	testkit.NoErrf(t, err, "read wal: %v", err)
 	testkit.Requiref(t, len(records) == 1, "expected 1 record, got %d", len(records))
-	if records[0].EvidenceHash == "" || records[0].EvidenceHash != EvidenceHash(records[0].Evidence) {
-		t.Fatalf("expected stable evidence hash, got %+v", records[0])
-	}
+	testkit.Requiref(t, !(records[0].EvidenceHash == "" || records[0].EvidenceHash != EvidenceHash(records[0].Evidence)), "expected stable evidence hash, got %+v", records[0])
 	if records[0].ExpiresAt == nil || !records[0].ExpiresAt.Equal(expires) {
 		t.Fatalf("expected expires_at, got %+v", records[0].ExpiresAt)
 	}

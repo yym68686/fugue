@@ -117,9 +117,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 			req.RuntimeSnapshot.Origins = append(slices.Clone(req.RuntimeSnapshot.Origins), origin)
 			dns := req.Intent.DNS[0]
 			dns.Hostname, dns.AppID, dns.RecordKind = peer, route.AppID, "custom-domain-target"
-			dns.Type, dns.Route = "FUGUE_ROUTE", &DNSRouteIntent{
-				Hostnames: []string{peer}, DNSApplicationIntent: *measured.Intent.DNS[0].Application,
-			}
+			dns.Type, dns.Route = "FUGUE_ROUTE", &DNSRouteIntent{Hostnames: []string{peer}, DNSApplicationIntent: *measured.Intent.DNS[0].Application}
 			dns.Application, dns.Values = nil, []string{}
 			req.Intent.DNS = append(slices.Clone(req.Intent.DNS), dns)
 			rule, fact := measured.Policy.DNSAnswerRules[0], measured.RuntimeSnapshot.DNSSelections[0]
@@ -234,9 +232,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		rule.Hostname, fact.Hostname = other, other
 		next.Policy.DNSAnswerRules = append(slices.Clone(next.Policy.DNSAnswerRules), rule)
 		next.RuntimeSnapshot.DNSSelections = append(slices.Clone(next.RuntimeSnapshot.DNSSelections), fact)
-		if _, err := Compile(next); err != nil {
-			t.Fatal("invalid complete business fixture", err)
-		}
+		testkit.NoErr(t, testkit.Err(Compile(next)), "invalid complete business fixture")
 		scoped, err := CompileHostedSuccessor(next, src, p, "prepare")
 		mustNoErr(t, err)
 		for _, v := range scoped.InputSnapshot.DNSSelections {

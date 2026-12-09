@@ -37,8 +37,7 @@ func TestLegacyInstanceUIDIsStableAndScoped(t *testing.T) {
 }
 
 func TestCopyLegacyEdgeInstancesRedactsCredentialAndIsIdempotent(t *testing.T) {
-	database, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	database, mock := testkit.Must2(sqlmock.New())(t)
 	defer database.Close()
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT n.id, n.edge_group_id, to_jsonb(n), n.last_heartbeat_at
@@ -55,8 +54,7 @@ ORDER BY n.id FOR UPDATE OF n`)).
 			jsonArgument{want: map[string]any{"id": "edge-us-1", "token_hash": ""}}, nil).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	tx, err := database.BeginTx(context.Background(), nil)
-	testkit.NoErr(t, err)
+	tx := testkit.Must(database.BeginTx(context.Background(), nil))(t)
 	testkit.NoErr(t, copyLegacyEdgeInstances(context.Background(), tx), "copyLegacyEdgeInstances")
 	testkit.NoErr(t, tx.Commit())
 	testkit.NoErr(t, mock.ExpectationsWereMet())
@@ -69,8 +67,7 @@ func TestEdgeInstanceFencingReceiptRoundTripsWithoutSecrets(t *testing.T) {
 		ActivationPhase: edgeActivationLegacyPhase, ActivationGeneration: 19,
 		InstanceUIDAlgorithm: "sha256(normalized-edge-id)-first-12-bytes", RecordedAt: time.Unix(1, 0).UTC(),
 	}
-	raw, err := json.Marshal(receipt)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(receipt))(t)
 	testkit.Require(t, string(raw) != "", "receipt JSON is empty")
 	var decoded EdgeInstanceFencingReceipt
 	testkit.NoErr(t, json.Unmarshal(raw, &decoded))
@@ -85,8 +82,7 @@ func TestEdgeInstanceFencingMigrationLive(t *testing.T) {
 	}
 	testkit.NoErr(t, MigrateEdgeInstanceFencing(context.Background(), databaseURL), "first edge-instance schema migration")
 	testkit.NoErr(t, MigrateEdgeInstanceFencing(context.Background(), databaseURL), "idempotent edge-instance schema migration")
-	database, err := sql.Open("pgx", databaseURL)
-	testkit.NoErr(t, err)
+	database := testkit.Must(sql.Open("pgx", databaseURL))(t)
 	defer database.Close()
 	var marker, receipt string
 	testkit.NoErr(t, database.QueryRow(`SELECT value FROM fugue_meta WHERE key=$1`, edgeInstanceFencingMetaKey).Scan(&marker))

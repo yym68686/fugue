@@ -72,9 +72,7 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 	}
 	testkit.Requiref(t, len(seen) == 6, "pagination omitted runs: got %d", len(seen))
 
-	changedFilter := performJSONRequest(t, server, http.MethodGet,
-		"/v1/backups/runs?limit=2&status=failed&cursor="+url.QueryEscape(firstCursor),
-		"bootstrap-secret", nil)
+	changedFilter := performJSONRequest(t, server, http.MethodGet, "/v1/backups/runs?limit=2&status=failed&cursor="+url.QueryEscape(firstCursor), "bootstrap-secret", nil)
 	mustStatus(t, changedFilter, http.StatusBadRequest)
 }
 
@@ -83,10 +81,7 @@ func TestBackupListsRejectOversizedServerPageInsteadOfSilentlyTruncating(t *test
 
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
-	for _, path := range []string{
-		"/v1/backups/runs?limit=501",
-		"/v1/backups/artifacts?limit=501",
-	} {
+	for _, path := range []string{"/v1/backups/runs?limit=501", "/v1/backups/artifacts?limit=501"} {
 		mustJSONRequest(t, server, http.MethodGet, path, "bootstrap-secret", nil, http.StatusBadRequest)
 	}
 }
@@ -98,10 +93,8 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 	base := time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
 		if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
-			ID: fmt.Sprintf("backup_artifact_page_%02d", i),
-			Target: model.BackupTarget{
-				Type: model.BackupTargetControlPlaneDatabase,
-			},
+			ID:        fmt.Sprintf("backup_artifact_page_%02d", i),
+			Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 			Kind:      model.BackupArtifactKindControlPlanePGDump,
 			Status:    model.BackupArtifactStatusActive,
 			CreatedAt: base.Add(time.Duration(i/2) * time.Minute),

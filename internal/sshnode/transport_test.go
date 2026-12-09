@@ -36,15 +36,12 @@ type authority struct {
 func newAuthority(t *testing.T) authority {
 	t.Helper()
 	dir := t.TempDir()
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	testkit.NoErr(t, err)
+	public, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "SSH test CA"},
 		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true,
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, public, private)
-	testkit.NoErr(t, err)
-	cert, err := x509.ParseCertificate(der)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, template, public, private))(t)
+	cert := testkit.Must(x509.ParseCertificate(der))(t)
 	path := filepath.Join(dir, "ca.pem")
 	writePEM(t, path, "CERTIFICATE", der)
 	return authority{dir, path, cert, private}
@@ -52,14 +49,11 @@ func newAuthority(t *testing.T) authority {
 
 func (ca authority) issue(t *testing.T, name string, serial int64, use x509.ExtKeyUsage) (Files, string) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	testkit.NoErr(t, err)
+	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	template := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Minute),
 		NotAfter: time.Now().Add(10 * time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use}}
-	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, pub, ca.key)
-	testkit.NoErr(t, err)
-	key, err := x509.MarshalPKCS8PrivateKey(priv)
-	testkit.NoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, ca.cert, pub, ca.key))(t)
+	key := testkit.Must(x509.MarshalPKCS8PrivateKey(priv))(t)
 	files := Files{ca.path, filepath.Join(ca.dir, name+".cert"), filepath.Join(ca.dir, name+".key")}
 	writePEM(t, files.Certificate, "CERTIFICATE", der)
 	writePEM(t, files.Key, "PRIVATE KEY", key)
@@ -110,27 +104,19 @@ func TestNodeAdmissionAndExistingStreamAreIndependent(t *testing.T) {
 		name   string
 		files  Files
 		target managedssh.Target
-	}{
-		{"wrong-node", gateway, target},
-		{nodeIdentity, otherGateway, target},
-		{nodeIdentity, gateway, managedssh.Target{AppID: "other"}},
-	} {
-		dial, err := Dialer(listener.Addr().String(), attempt.name, attempt.files)
-		testkit.NoErr(t, err)
+	}{{"wrong-node", gateway, target}, {nodeIdentity, otherGateway, target}, {nodeIdentity, gateway, managedssh.Target{AppID: "other"}}} {
+		dial := testkit.Must(Dialer(listener.Addr().String(), attempt.name, attempt.files))(t)
 		if conn, err := dial(ctx, ctx, attempt.target); err == nil {
 			conn.Close()
 			t.Fatal("wrong node, gateway or target authenticated")
 		}
 	}
 	testkit.Require(t, opens.Load() == 0, "unauthorized request reached the runtime")
-	stream, err := connect(ctx, ctx, target)
-	testkit.NoErr(t, err)
+	stream := testkit.Must(connect(ctx, ctx, target))(t)
 	defer stream.Close()
 	heartbeat := func(value string) {
 		t.Helper()
-		if _, err := io.WriteString(stream, value+"\n"); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(io.WriteString(stream, value+"\n")))
 		if reply, err := bufio.NewReader(stream).ReadString('\n'); err != nil || reply != value+"\n" {
 			t.Fatalf("heartbeat=%q: %v", reply, err)
 		}
@@ -160,13 +146,9 @@ func TestCRIExecIsExactAndLocal(t *testing.T) {
 	status.Labels["io.kubernetes.pod.uid"] = "otra"
 	testkit.Require(t, !(boundContainer(status, target, status.Id) || boundContainer(nil, target, status.Id)), "replacement or invalid CRI status accepted")
 	for _, raw := range []string{"http://127.0.0.1:5555/exec/fixture1", "http://[::1]:5555/exec/fixture2"} {
-		if _, err := localExecURL(raw); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(localExecURL(raw)))
 	}
 	for _, raw := range []string{"http://127.0.0.1:5555/exec/fixture1?x", "http://127.0.0.1:5555/exec/%66ixture1", "http://127.0.0.1:5555/exec/../anything", "http://localhost:5555/exec/fixture1", "http://192.0.2.1:5555/exec/fixture1", "http://x@127.0.0.1:5555/exec/fixture1"} {
-		if _, err := localExecURL(raw); err == nil {
-			t.Fatal("nonlocal or ambiguous runtime URL accepted")
-		}
+		testkit.WantErr(t, testkit.Err(localExecURL(raw)), "nonlocal or ambiguous runtime URL accepted")
 	}
 }

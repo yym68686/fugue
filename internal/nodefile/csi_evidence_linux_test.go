@@ -18,8 +18,7 @@ const csiFixtureMetadata = `{"specVolID":"volume","volumeHandle":"fixture/handle
 
 func csiMetadataFixture(t *testing.T) (string, CRIMountWitness, string) {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
-	testkit.NoErr(t, err)
+	root := testkit.Must(filepath.EvalSymlinks(t.TempDir()))(t)
 	parent := filepath.Join(root, "pods", "pod-uid", "volumes", "kubernetes.io~csi", "volume")
 	witness := CRIMountWitness{VolumeAdmission: VolumeAdmission{
 		Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid",
@@ -31,9 +30,7 @@ func csiMetadataFixture(t *testing.T) (string, CRIMountWitness, string) {
 
 func TestCSIEvidenceComparesDerivedPathAndOpaqueIdentity(t *testing.T) {
 	root, w, _ := csiMetadataFixture(t)
-	if _, err := csiPodVolumeParent(root, w); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(csiPodVolumeParent(root, w)))
 	testkit.NoErr(t, matchKubeletCSIMetadata([]byte(csiFixtureMetadata), w))
 	for _, alter := range []func(*CRIMountWitness){
 		func(q *CRIMountWitness) { q.RuntimeSource = root + "/elsewhere" },

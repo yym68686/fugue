@@ -9,10 +9,7 @@ import (
 )
 
 func TestIndependentExecutorOpenAPIContract(t *testing.T) {
-	doc, err := openapi3.NewLoader().LoadFromFile("../../contracts/entry-failover.openapi.yaml")
-	testkit.NoErr(t, err)
+	doc := testkit.Must(openapi3.NewLoader().LoadFromFile("../../contracts/entry-failover.openapi.yaml"))(t)
 	testkit.NoErr(t, doc.Validate(context.Background()))
-	if doc.Paths.Len() != 7 {
-		t.Fatalf("unexpected executor management surface: %d", doc.Paths.Len())
-	}
+	testkit.Requiref(t, doc.Paths.Len() == 7, "unexpected executor management surface: %d", doc.Paths.Len())
 }

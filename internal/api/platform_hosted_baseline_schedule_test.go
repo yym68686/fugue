@@ -12,8 +12,7 @@ import (
 func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {
 	projection, _, _, now := physicalQueryProjectionFixture(t)
 	req := platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot}
-	key, err := isolatedBaselineDigest(req, "policy", "compiler", nil)
-	mustNoErr(t, err)
+	key := testkit.Must(isolatedBaselineDigest(req, "policy", "compiler", nil))(t)
 	first := hostedCapturePlan{phase: "external", managed: []string{"managed.example.test"}, external: []string{"external.example.test"}, selected: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "full-1"}}
 	next := first
 	next.selected.ID, next.selected.ArtifactID = "release-2", "full-2"

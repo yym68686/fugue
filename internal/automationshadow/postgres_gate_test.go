@@ -38,9 +38,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	defer admin.Close()
 	exec := func(query string, args ...any) {
 		t.Helper()
-		if _, err := admin.ExecContext(ctx, query, args...); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(admin.ExecContext(ctx, query, args...)))
 	}
 	exec(gateSchema)
 	name := fmt.Sprintf("fugue_shadow_gate_%d", os.Getpid())
@@ -68,17 +66,13 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeShadow)
 
-	artifact, err := state.CreatePlatformArtifact(model.PlatformArtifact{
+	artifact := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindGatePolicyRegistry,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
 		Generation:   "shadow-gate-test",
-		Content: map[string]any{
-			"policies": []any{map[string]any{"id": "automation.app-restart", "mode": "enforced"}},
-		},
-	})
-	testkit.NoErr(t, err)
-	artifact, err = state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "gate", Pass: true}})
-	testkit.NoErr(t, err)
+		Content:      map[string]any{"policies": []any{map[string]any{"id": "automation.app-restart", "mode": "enforced"}}},
+	}))(t)
+	artifact = testkit.Must(state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "gate", Pass: true}}))(t)
 	insertShadowGateSnapshot(t, ctx, admin, keys, artifact)
 	assertUnavailable()
 	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
@@ -92,9 +86,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 		"SELECT fugue_automation_shadow.gate_policy_source_v1()",
 		"UPDATE fugue_automation_shadow.gate_policy_v1 SET valid_until = now()",
 	} {
-		if _, err := db.ExecContext(ctx, query); err == nil {
-			t.Fatalf("worker could execute %s", query)
-		}
+		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "worker could execute %s", query)
 	}
 	exec("UPDATE public.fugue_platform_lkg_snapshots SET snapshot_provenance_json = '{}'")
 	assertUnavailable()
@@ -107,18 +99,16 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 func insertShadowGateSnapshot(t *testing.T, ctx context.Context, db *sql.DB, keys bundleauth.Keyring, artifact model.PlatformArtifact) {
 	t.Helper()
 	now := time.Now().UTC()
-	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
+	lkg := testkit.Must(platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID: "lkg-gate-test", ArtifactID: artifact.ID, ArtifactKind: artifact.ArtifactKind,
 		Scope: artifact.Scope, ScopeKey: artifact.ScopeKey, SchemaVersion: artifact.SchemaVersion,
 		Generation: artifact.Generation, GenerationSequence: artifact.GenerationSequence,
 		ContentHash: artifact.ContentHash, ArtifactProvenance: artifact.Provenance,
 		VerifiedByReleaseID: "release-gate-test", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
 		CreatedAt: now, UpdatedAt: now, ExpiresAt: now.Add(time.Minute),
-	}, keys)
-	testkit.NoErr(t, err)
-	raw, err := json.Marshal(lkg)
-	testkit.NoErr(t, err)
-	_, err = db.ExecContext(ctx, `
+	}, keys))(t)
+	raw := testkit.Must(json.Marshal(lkg))(t)
+	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, `
 INSERT INTO public.fugue_platform_lkg_snapshots
     (id, artifact_id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence,
      content_hash, artifact_provenance_json, verified_by_release_id, verification_evidence_hash,
@@ -130,6 +120,5 @@ FROM jsonb_to_record($1::jsonb) AS lkg(
     id text, artifact_id text, artifact_kind text, scope_key text, scope jsonb, schema_version text,
     generation text, generation_sequence bigint, content_hash text, artifact_provenance jsonb,
     verified_by_release_id text, verification_evidence_hash text, snapshot_provenance jsonb,
-    expires_at timestamptz, created_at timestamptz, updated_at timestamptz)`, raw)
-	testkit.NoErr(t, err)
+    expires_at timestamptz, created_at timestamptz, updated_at timestamptz)`, raw)))
 }

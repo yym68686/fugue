@@ -116,10 +116,8 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 	})
 	testkit.Require(t, !(!errors.Is(err, returned) || called != 1), "prior capture did not really return", called, err)
 	server = NewServer(state, auth.New(state, ""), nil, ServerConfig{BundleSigningKey: server.bundleSigningKey, BundleSigningKeyID: server.bundleSigningKeyID})
-	if _, err := server.reconcilePlatformConfigurationWithCapture(t.Context(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
+	testkit.NoErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(t.Context(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 		t.Fatal("restarted process bypassed persisted restriction")
 		return platformIntentProjectionResponse{}, returned
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})))
 }

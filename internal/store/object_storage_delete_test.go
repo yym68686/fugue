@@ -32,9 +32,7 @@ func TestDeleteObjectStoreRetainsOtherStoresAndRequiresRevokedGrants(t *testing.
 	recs[0].Credential.Status = "revoked"
 	mustNoErr(t, s.SaveObjectStorageCredential(recs[0]))
 	mustNoErr(t, s.DeleteObjectStore(v.ID))
-	if _, err := s.GetObjectStore("two"); err != nil {
-		t.Fatal("other store removed", err)
-	}
+	testkit.NoErr(t, testkit.Err(s.GetObjectStore("two")), "other store removed")
 	if recs, err := s.ListObjectStorageCredentials("two"); err != nil || len(recs) != 1 {
 		t.Fatal("other grants removed", err)
 	}
@@ -47,8 +45,7 @@ func TestDeleteObjectStoreRetainsOtherStoresAndRequiresRevokedGrants(t *testing.
 }
 
 func TestDeleteObjectStorePostgresRollsBackCredentialRemovalOnFailure(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	mustNoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 	v, _ := json.Marshal(model.ObjectStore{ID: "one", Status: "deleting"})

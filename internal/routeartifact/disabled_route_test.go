@@ -28,8 +28,7 @@ func TestDisabledRouteRetainsPolicyAndOriginFactsWithoutServing(t *testing.T) {
 				RoutePolicy: scenario.policy, Status: scenario.intentStatus, StatusReason: scenario.intentReason,
 				Upstreams: []platformconfig.UpstreamIntent{{Role: "stable", Weight: 100, UpstreamURL: "http://weighted-origin"}},
 			}}}, Policy: platformconfig.PolicySnapshot{Generation: "disabled-policy"}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{
-				CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", ObservedAt: now,
-					Status: scenario.observed, StatusReason: scenario.reason}},
+				CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", RuntimeID: "runtime", ObservedAt: now, Status: scenario.observed, StatusReason: scenario.reason}},
 			}}
 			before, _ := json.Marshal(request)
 			compiled, err := platformconfig.Compile(request)

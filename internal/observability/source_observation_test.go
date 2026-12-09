@@ -29,8 +29,7 @@ func TestSourceObservationIsBoundedAndKeepsPendingSourcesFirst(t *testing.T) {
 		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("source-%04d", i), ObservedAt: time.Now().UTC(), Lines: 2, Outcome: "drained"})
 	}
 	p.observeLogSource(logSourceObservation{Identity: "pending", ObservedAt: time.Now().UTC(), PendingAt: time.Now().Add(-time.Minute), Outcome: "cycle_budget"})
-	v, err := p.DiagnosticSources(context.Background())
-	mustNoErr(t, err)
+	v := testkit.Must(p.DiagnosticSources(context.Background()))(t)
 	result := v.(map[string]any)
 	rows := result["sources"].([]logSourceObservation)
 	if result["source_count"] != 2048 || result["evicted_sources"] != uint64(53) || result["truncated"] != true || len(rows) != 512 || rows[0].Identity != "pending" {
@@ -52,8 +51,7 @@ func TestSourceObservationCountersAndConcurrentProjection(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	v, err := p.DiagnosticSources(context.Background())
-	mustNoErr(t, err)
+	v := testkit.Must(p.DiagnosticSources(context.Background()))(t)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
 	testkit.Requiref(t, !(row.Attempts != 400 || row.Errors != 400 || row.TotalLines != 800), "lost observations: %+v", row)
 }
@@ -64,16 +62,14 @@ func TestCursorObservationCapturesBudgetReasonWithoutLogPayload(t *testing.T) {
 		fmt.Fprintf(w, "%s private-message\n%s later\n", ts.Format(time.RFC3339Nano), ts.Add(time.Second).Format(time.RFC3339Nano))
 	}))
 	defer server.Close()
-	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	mustNoErr(t, err)
+	client := testkit.Must(kubernetes.NewForConfig(&rest.Config{Host: server.URL}))(t)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogTailLines: 1}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
 	var b atomic.Int64
 	b.Store(5)
 	c.collectCursorTarget(t.Context(), target, &b)
-	v, err := p.DiagnosticSources(context.Background())
-	mustNoErr(t, err)
+	v := testkit.Must(p.DiagnosticSources(context.Background()))(t)
 	raw, _ := json.Marshal(v)
 	testkit.Require(t, !strings.Contains(string(raw), "private-message"), "log payload leaked through metadata observation")
 	rows := v.(map[string]any)["sources"].([]logSourceObservation)
@@ -85,8 +81,7 @@ func TestSourceRecoveryRetainsLastErrorEvidence(t *testing.T) {
 	failedAt := time.Now().UTC().Add(-time.Minute)
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: failedAt, Outcome: "open_error", ErrorClass: "deadline", TotalMillis: 15000})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: time.Now().UTC(), Outcome: "drained", Lines: 1})
-	v, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	v := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
 	testkit.Requiref(t, !(row.Outcome != "drained" || row.ErrorClass != "" || row.Errors != 1 || !row.LastErrorAt.Equal(failedAt) || row.LastErrorStage != "open_error" || row.LastErrorClass != "deadline" || row.LastErrorMillis != 15000), "recovery erased or misrepresented previous failure: %+v", row)
 }
@@ -97,8 +92,7 @@ func TestSourceErrorSummarySurvivesDetailTruncation(t *testing.T) {
 		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("source-%d", i), Node: "node-a", ObservedAt: time.Now(), Outcome: "open_error", ErrorClass: "deadline", TotalMillis: int64(i)})
 	}
 	p.observeLogSource(logSourceObservation{Identity: "other", Node: "node-b", ObservedAt: time.Now(), Outcome: "scan_error", ErrorClass: "connection", TotalMillis: 9})
-	v, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	v := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	result := v.(map[string]any)
 	testkit.Require(t, result["truncated"] == true, "detail truncation was not reported")
 	summaries := result["error_summary"].([]sourceErrorSummary)
@@ -120,8 +114,7 @@ func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
 	// A late read result preserves absent membership and its failure evidence.
 	p.observeLogSource(logSourceObservation{Identity: logTargetKey(retired), ObservedAt: now, Outcome: "drained"})
 
-	value, err := p.DiagnosticSources(t.Context())
-	mustNoErr(t, err)
+	value = testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	result := value.(map[string]any)
 	rows := result["sources"].([]logSourceObservation)
 	states := map[string]string{}
@@ -293,16 +286,12 @@ func TestSameGapWideningPreservesCountAndUpdatedCoverageBounds(t *testing.T) {
 func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
-	read := &logReadTransportObservation{Phase: "rotation_inventory_before", HTTPExchange: logHTTPExchangeObservation{
-		RoundTrips: 1, Status: 404, AuditID: "11111111-1111-4111-8111-111111111111", AuditState: "present",
-	}}
+	read := &logReadTransportObservation{Phase: "rotation_inventory_before", HTTPExchange: logHTTPExchangeObservation{RoundTrips: 1, Status: 404, AuditID: "11111111-1111-4111-8111-111111111111", AuditState: "present"}}
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "rotation_recovery_error",
 		ErrorClass: "not_found", HTTPStatus: 404, LastErrorRead: read, GapEvents: 1, GapReason: "retention_window"})
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(time.Second),
-		Outcome: "node_backoff", GapEvents: 1, GapReason: "retention_window"})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(time.Second), Outcome: "node_backoff", GapEvents: 1, GapReason: "retention_window"})
 	view := func() []logGapObservation {
-		value, err := p.DiagnosticSources(t.Context())
-		mustNoErr(t, err)
+		value := testkit.Must(p.DiagnosticSources(t.Context()))(t)
 		return value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 	}
 	receipts := view()
@@ -325,8 +314,6 @@ func TestLogReadErrorMetadataIsTypedAndDoesNotDependOnBody(t *testing.T) {
 		{io.ErrUnexpectedEOF, "unexpected_eof", 0},
 	} {
 		err := fmt.Errorf("wrapped: %w", tc.err)
-		if logReadErrorClass(err) != tc.class || logReadHTTPStatus(err) != tc.status {
-			t.Fatalf("lost typed read failure: %s %d", logReadErrorClass(err), logReadHTTPStatus(err))
-		}
+		testkit.Requiref(t, !(logReadErrorClass(err) != tc.class || logReadHTTPStatus(err) != tc.status), "lost typed read failure: %s %d", logReadErrorClass(err), logReadHTTPStatus(err))
 	}
 }

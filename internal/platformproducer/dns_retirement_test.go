@@ -11,8 +11,7 @@ import (
 
 func retirementTestArtifact(t *testing.T, id, kind, generation string, sequence int64, value any) model.PlatformArtifact {
 	t.Helper()
-	raw, err := json.Marshal(value)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(value))(t)
 	artifact := model.PlatformArtifact{ID: id, ArtifactKind: kind, ScopeKey: "global", Generation: generation, GenerationSequence: sequence, ContentHash: "sha256:" + id}
 	testkit.Require(t, json.Unmarshal(raw, &artifact.Content) == nil, "fixture cannot decode")
 	return artifact

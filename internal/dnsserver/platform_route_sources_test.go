@@ -140,8 +140,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				for _, fact := range facts {
 					testkit.Require(t, !(fact.Ready && len(fact.ProbeHistory) != 1), "source projection lost original successful observation", fact.ProbeID, fact.ProbeHistory)
 				}
-				next, repeated, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, effective.routeSources, probe)
-				mustNoErr(t, err)
+				next, repeated := testkit.Must2(s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, effective.routeSources, probe))(t)
 				for _, fact := range repeated {
 					testkit.Require(t, !(fact.Ready && len(fact.ProbeHistory) != 2), "source projection did not retain distinct probe continuity", fact.ProbeID, fact.ProbeHistory)
 				}
@@ -161,11 +160,10 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				if scenario == "negative-refresh" {
 					refreshError = errors.New("authenticated negative response")
 				}
-				_, refreshed, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil,
+				_, refreshed := testkit.Must2(s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil,
 					func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 						return routeprobe.Proof{}, refreshError
-					})
-				mustNoErr(t, err)
+					}))(t)
 				for _, f := range refreshed {
 					testkit.Require(t, len(f.ProbeHistory) == 0, "failed source refresh retained recovery progress", f.ProbeID)
 					if scenario == "transient-refresh" {
@@ -200,10 +198,8 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				return
 			}
 			mustNoErr(t, err)
-			restored, _, err := s.verifiedDNSCheckpointPayload(decoded)
-			mustNoErr(t, err)
-			restarted, err := buildDNSServingState(decoded, restored, "", "dns-a", "cell-dns", nil, time.Now())
-			mustNoErr(t, err)
+			restored, _ := testkit.Must2(s.verifiedDNSCheckpointPayload(decoded))(t)
+			restarted := testkit.Must(buildDNSServingState(decoded, restored, "", "dns-a", "cell-dns", nil, time.Now()))(t)
 			testkit.Require(t, restarted.answer(question, "", time.Now()).Rcode == dns.RcodeServerFailure, "restart fabricated positive proofs")
 			deadline := record.AppliedAt.Add(time.Duration(payload.Policy.MaxStaleSeconds) * time.Second)
 			testkit.Require(t, !dnsServingReady(st, deadline.Add(time.Second)), "source context renewed checkpoint deadline")

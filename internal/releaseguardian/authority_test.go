@@ -54,13 +54,12 @@ func candidateResultFixture(candidate CandidateAuthority, now time.Time, route, 
 
 func sealedRouteRecord(t *testing.T, groupID string, epoch int64) RouteBundleRecord {
 	t.Helper()
-	record, err := (RouteBundleRecord{
+	record := testkit.Must((RouteBundleRecord{
 		GroupID: groupID, Epoch: epoch, BundleDigest: testDigest, SourceSHA: testSHA,
 		ControlImageDigest: testDigest, InventoryDigest: testDigest, ManifestDigest: testDigest,
 		HealthContractDigest: testDigest, IssuedAt: time.Unix(epoch, 0).UTC().Format(time.RFC3339Nano),
 		KeyID: "authority-key-1", Signature: testSignature,
-	}).Seal()
-	mustNoErr(t, err)
+	}).Seal())(t)
 	return record
 }
 
@@ -112,8 +111,7 @@ func TestCandidateCanaryIsImmutableCandidateBoundAndFresh(t *testing.T) {
 	candidate = bindCandidatePromotionWitness(candidate)
 	unsigned := candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy)
 	unsigned.KeyID, unsigned.Signature = "canary-key-1", testableSignaturePlaceholder
-	result, err := unsigned.Seal()
-	mustNoErr(t, err)
+	result := testkit.Must(unsigned.Seal())(t)
 	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
 	testkit.Require(t, result.Validate(now.Add(31*time.Second)) != nil, "expired candidate canary was accepted")
 	result.CandidateRecordDigest = otherDigest
@@ -136,13 +134,9 @@ func TestCandidateCanaryStoreScopesLookupAndPrunesOnlyExpiredValidResults(t *tes
 	testkit.Requiref(t, !(err != nil || store.CreateCandidateCanaryResult(ctx, result, now) != nil), "create candidate canary: result=%+v err=%v", result, err)
 	object, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateCanaryResultName(result.GroupID, result.ResultDigest), metav1.GetOptions{})
 	mustNoErr(t, err)
-	if object.Labels["fugue.pro/candidate-record"] != candidateRecordLabel(candidate.RecordDigest) {
-		t.Fatalf("candidate label=%q", object.Labels["fugue.pro/candidate-record"])
-	}
+	testkit.Requiref(t, object.Labels["fugue.pro/candidate-record"] == candidateRecordLabel(candidate.RecordDigest), "candidate label=%q", object.Labels["fugue.pro/candidate-record"])
 	object.UID, object.ResourceVersion = types.UID("candidate-canary-result"), "30"
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{})))
 	latest, err := store.LoadLatestCandidateCanaryResult(ctx, candidate, now.Add(29*time.Second))
 	testkit.Requiref(t, !(err != nil || latest.ResultDigest != result.ResultDigest), "latest result=%+v err=%v", latest, err)
 	authorizedCandidate := candidate
@@ -172,12 +166,9 @@ func TestPruneCandidateCanaryResultsRejectsNonCurrentSchema(t *testing.T) {
 		Immutable: &immutable,
 		Data:      map[string]string{"result.json": `{"apiVersion":"release.fugue.dev/v2","kind":"CandidateCanaryResult"}`},
 	})
-	store, err := NewAuthorityStore(client, "fugue-system")
-	mustNoErr(t, err)
+	store := testkit.Must(NewAuthorityStore(client, "fugue-system"))(t)
 	testkit.Require(t, store.PruneExpiredCandidateCanaryResults(ctx, "edge-pool-a", time.Unix(2_000, 0).UTC()) != nil, "non-current candidate canary schema was accepted for cleanup")
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{}); err != nil {
-		t.Fatalf("invalid candidate canary was unexpectedly removed: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{})), "invalid candidate canary was unexpectedly removed")
 }
 
 func TestCandidateCanaryReferencedByVerifiedCandidateIsNotPruned(t *testing.T) {
@@ -195,21 +186,15 @@ func TestCandidateCanaryReferencedByVerifiedCandidateIsNotPruned(t *testing.T) {
 	mustNoErr(t, err)
 	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, result, now))
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, result.ResultDigest
-	if _, _, err := store.PutCandidate(ctx, candidate, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	candidateObject, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateAuthorityName(candidate.GroupID), metav1.GetOptions{})
 	mustNoErr(t, err)
 	candidateObject.UID, candidateObject.ResourceVersion = types.UID("verified-candidate"), "40"
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{})))
 	_, uid, rv, err := store.LoadCandidate(ctx, candidate.GroupID)
 	mustNoErr(t, err)
 	mustNoErr(t, store.PruneExpiredCandidateCanaryResults(ctx, candidate.GroupID, now.Add(2*time.Minute)))
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateCanaryResultName(candidate.GroupID, result.ResultDigest), metav1.GetOptions{}); err != nil {
-		t.Fatalf("verified candidate canary was pruned: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateCanaryResultName(candidate.GroupID, result.ResultDigest), metav1.GetOptions{})), "verified candidate canary was pruned")
 	testkit.Require(t, !(uid == "" || rv == ""), "verified candidate did not receive a CAS identity")
 }
 
@@ -228,15 +213,11 @@ func TestRefreshVerifiedCandidateCanaryRequiresMissingPredecessorAndCAS(t *testi
 	mustNoErr(t, err)
 	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, oldResult, now))
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, oldResult.ResultDigest
-	if _, _, err := store.PutCandidate(ctx, candidate, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	candidateObject, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateAuthorityName(candidate.GroupID), metav1.GetOptions{})
 	mustNoErr(t, err)
 	candidateObject.UID, candidateObject.ResourceVersion = types.UID("refresh-candidate"), "50"
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{})))
 	_, uid, rv, err := store.LoadCandidate(ctx, candidate.GroupID)
 	mustNoErr(t, err)
 	mustNoErr(t, client.CoreV1().ConfigMaps("fugue-system").Delete(ctx, candidateCanaryResultName(candidate.GroupID, oldResult.ResultDigest), metav1.DeleteOptions{}))
@@ -279,12 +260,8 @@ func TestAuthorityStoreKeepsGroupsImmutableAndCASIsolated(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || loaded != candidateA || loadedUID != uid || loadedRV != rv), "load candidate=%+v uid=%s rv=%s err=%v", loaded, loadedUID, loadedRV, err)
 	verified := candidateA
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, 2, testDigest
-	if _, _, err := store.PutCandidate(ctx, verified, uid, rv); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := store.PutCandidate(ctx, verified, uid, "stale"); err == nil {
-		t.Fatal("stale candidate resourceVersion CAS was accepted")
-	}
+	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, verified, uid, rv)))
+	testkit.WantErr(t, testkit.Err2(store.PutCandidate(ctx, verified, uid, "stale")), "stale candidate resourceVersion CAS was accepted")
 	crossGroup := verified
 	crossGroup.GroupID = b.GroupID
 	if _, _, err := store.PutCandidate(ctx, crossGroup, uid, rv); err == nil || !strings.Contains(err.Error(), "not found") {
@@ -298,18 +275,14 @@ func TestCurrentAuthorityCASRequiresExactPreviousAndSlotSwitch(t *testing.T) {
 	store, err := NewAuthorityStore(client, "fugue-system")
 	mustNoErr(t, err)
 	initial := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
-	if _, _, err := store.SwitchCurrent(ctx, initial, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, initial, "", "")))
 	object, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, currentAuthorityName(initial.GroupID), metav1.GetOptions{})
 	mustNoErr(t, err)
 	object.UID, object.ResourceVersion = types.UID("current-a"), "20"
 	object, err = client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{})
 	mustNoErr(t, err)
 	next := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: initial.GroupID, CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 2}
-	if _, _, err := store.SwitchCurrent(ctx, next, object.UID, object.ResourceVersion); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, next, object.UID, object.ResourceVersion)))
 	object, err = client.CoreV1().ConfigMaps("fugue-system").Get(ctx, currentAuthorityName(initial.GroupID), metav1.GetOptions{})
 	mustNoErr(t, err)
 	loaded, loadedUID, loadedRV, err := store.LoadCurrent(ctx, initial.GroupID)
@@ -318,9 +291,7 @@ func TestCurrentAuthorityCASRequiresExactPreviousAndSlotSwitch(t *testing.T) {
 	wrongLKG.AuthorityEpoch = 3
 	wrongLKG.CurrentRecordDigest, wrongLKG.CurrentWorkerSlot = testDigest, AuthoritySlotA
 	wrongLKG.PreviousRecordDigest = strings.Replace(otherDigest, "b", "c", 1)
-	if _, _, err := store.SwitchCurrent(ctx, wrongLKG, object.UID, object.ResourceVersion); err == nil {
-		t.Fatal("authority switch with the wrong previous record was accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(store.SwitchCurrent(ctx, wrongLKG, object.UID, object.ResourceVersion)), "authority switch with the wrong previous record was accepted")
 }
 
 func TestLoadNormalizationReceiptRequiresCurrentAuthority(t *testing.T) {
@@ -359,9 +330,7 @@ func TestLoadNormalizationReceiptRequiresCurrentAuthority(t *testing.T) {
 	}, metav1.CreateOptions{})
 	mustNoErr(t, err)
 	object.UID, object.ResourceVersion = types.UID("normalization-uid"), "30"
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{})))
 	loaded, exists, err := store.LoadNormalizationReceipt(ctx, group)
 	testkit.Requiref(t, !(err != nil || !exists || loaded.ReceiptDigest != receipt.ReceiptDigest || loaded.GroupID != receipt.GroupID), "current normalization receipt was not loaded: exists=%v receipt=%+v err=%v", exists, loaded, err)
 	later := after
@@ -371,12 +340,8 @@ func TestLoadNormalizationReceiptRequiresCurrentAuthority(t *testing.T) {
 	later.PreviousFrontGeneration, later.PreviousBundleGeneration, later.PreviousWorkerSourceSHA, later.PreviousWorkerImageDigest = after.CurrentFrontGeneration, after.CurrentBundleGeneration, after.CurrentWorkerSourceSHA, after.CurrentWorkerImageDigest
 	later.AuthorityEpoch = 3
 	object.Data["authority.json"] = mustCanonicalJSON(t, later)
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := store.LoadNormalizationReceipt(ctx, group); err == nil {
-		t.Fatal("historical normalization receipt was accepted after authority advanced")
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, object, metav1.UpdateOptions{})))
+	testkit.WantErr(t, testkit.Err2(store.LoadNormalizationReceipt(ctx, group)), "historical normalization receipt was accepted after authority advanced")
 }
 
 func TestLoadedCandidateReplacementIsBounded(t *testing.T) {
@@ -385,20 +350,14 @@ func TestLoadedCandidateReplacementIsBounded(t *testing.T) {
 	store, err := NewAuthorityStore(client, "fugue-system")
 	mustNoErr(t, err)
 	oldCurrent := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotB, AuthorityEpoch: 1}
-	if _, _, err := store.SwitchCurrent(ctx, oldCurrent, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, oldCurrent, "", "")))
 	candidate := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: oldCurrent.GroupID, RecordDigest: testDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1}
 	candidate = bindCandidatePromotionWitness(candidate)
-	if _, _, err := store.PutCandidate(ctx, candidate, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	candidateObject, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateAuthorityName(oldCurrent.GroupID), metav1.GetOptions{})
 	mustNoErr(t, err)
 	candidateObject.UID, candidateObject.ResourceVersion = types.UID("candidate-import"), "20"
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{})))
 	replacement := candidate
 	replacement.RecordDigest = otherDigest
 	replacement.WorkerSlot = AuthoritySlotA
@@ -409,16 +368,11 @@ func TestLoadedCandidateReplacementIsBounded(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || loadedCandidate != replacement), "replaced candidate=%+v err=%v", loadedCandidate, err)
 	terminal := replacement
 	terminal.State, terminal.Generation, terminal.CanaryResultDigest = CandidateAuthorityVerified, 3, testDigest
-	terminalUID, terminalRV, err := store.PutCandidate(ctx, terminal, replacedUID, replacedRV)
-	mustNoErr(t, err)
-	if _, _, err := store.ReplaceLoadedCandidate(ctx, candidate, terminalUID, terminalRV); err == nil {
-		t.Fatal("terminal candidate was replaceable by importer")
-	}
+	terminalUID, terminalRV := testkit.Must2(store.PutCandidate(ctx, terminal, replacedUID, replacedRV))(t)
+	testkit.WantErr(t, testkit.Err2(store.ReplaceLoadedCandidate(ctx, candidate, terminalUID, terminalRV)), "terminal candidate was replaceable by importer")
 	settledReplacement := candidate
 	settledReplacement.RecordDigest, settledReplacement.WorkerSlot, settledReplacement.Generation = testDigest, AuthoritySlotB, terminal.Generation+1
-	if _, _, err := store.ReplaceSettledCandidate(ctx, settledReplacement, terminalUID, terminalRV); err != nil {
-		t.Fatalf("settled terminal candidate was not replaceable: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err2(store.ReplaceSettledCandidate(ctx, settledReplacement, terminalUID, terminalRV)), "settled terminal candidate was not replaceable")
 }
 
 func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *testing.T) {
@@ -464,9 +418,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, transitionActivatedJournalName(candidate.GroupID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatal("activated journal remained after terminal delete")
 	}
-	if _, err := client.CoreV1().ConfigMaps(namespace).Create(ctx, repair, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("repair could not claim the settled group: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(namespace).Create(ctx, repair, metav1.CreateOptions{})), "repair could not claim the settled group")
 	testkit.Require(t, store.CreateTransitionJournal(ctx, prepared) != nil, "ordinary transition overwrote the repair claim")
 	if err := RequireNoFrontRepair(ctx, client, namespace, candidate.GroupID); !errors.Is(err, ErrFrontRepairInProgress) {
 		t.Fatalf("ordinary writer did not see the repair claim: %v", err)
@@ -495,9 +447,7 @@ func TestExpiredCanaryReferencedByActiveJournalIsNotPruned(t *testing.T) {
 	testkit.Require(t, !(err != nil || store.CreateTransitionJournal(ctx, journal) != nil), err)
 	mustNoErr(t, store.PruneExpiredCandidateCanaryResults(ctx, candidate.GroupID, now.Add(time.Minute)))
 	name := candidateCanaryResultName(candidate.GroupID, result.ResultDigest)
-	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{}); err != nil {
-		t.Fatalf("journal canary was pruned: %v", err)
-	}
+	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{})), "journal canary was pruned")
 	mustNoErr(t, store.DeleteTransitionJournal(ctx, journal))
 	mustNoErr(t, store.PruneExpiredCandidateCanaryResults(ctx, candidate.GroupID, now.Add(time.Minute)))
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {

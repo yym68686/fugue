@@ -31,31 +31,21 @@ func TestVerifyDeliveryAuthenticatesBeforeLeasePublication(t *testing.T) {
 	input, _ := json.Marshal(map[string]any{"verify_key": hex.EncodeToString(pub), "envelope": json.RawMessage(envelope)})
 	verified, err := verifyDelivery(bytes.NewReader(input), now)
 	testkit.Requiref(t, !(err != nil || verified.Policy.Generation != 4 || len(verified.PayloadSHA256) != 64), "a current verified off lease was not bound to its hash: %v", err)
-	if _, err := verifyDelivery(bytes.NewReader(input), now.Add(time.Minute+time.Second)); err == nil {
-		t.Fatal("delivery accepted a lease with under two minutes remaining")
-	}
+	testkit.WantErr(t, testkit.Err(verifyDelivery(bytes.NewReader(input), now.Add(time.Minute+time.Second))), "delivery accepted a lease with under two minutes remaining")
 	input, _ = json.Marshal(map[string]any{"verify_key": hex.EncodeToString(make([]byte, ed25519.PublicKeySize)), "envelope": json.RawMessage(envelope)})
-	if _, err := verifyDelivery(bytes.NewReader(input), now); err == nil {
-		t.Fatal("delivery accepted a lease signed outside the pinned epoch")
-	}
+	testkit.WantErr(t, testkit.Err(verifyDelivery(bytes.NewReader(input), now)), "delivery accepted a lease signed outside the pinned epoch")
 }
 
 func TestReadSigningKeyFileRejectsLoosePermissionsAndLinks(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "private.pem")
 	testkit.NoErr(t, os.WriteFile(name, []byte("dummy"), 0600))
-	if _, err := readFile(name, 64, true); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(readFile(name, 64, true)))
 	alias := filepath.Join(dir, "alias.pem")
 	testkit.NoErr(t, os.Symlink(name, alias))
-	if _, err := readFile(alias, 64, true); err == nil {
-		t.Fatal("signing key reader accepted a symbolic link")
-	}
+	testkit.WantErr(t, testkit.Err(readFile(alias, 64, true)), "signing key reader accepted a symbolic link")
 	testkit.NoErr(t, os.Chmod(name, 0640))
-	if _, err := readFile(name, 64, true); err == nil {
-		t.Fatal("signing key reader accepted group read access")
-	}
+	testkit.WantErr(t, testkit.Err(readFile(name, 64, true)), "signing key reader accepted group read access")
 }
 
 func TestIssueBindsBothExactStableRoutes(t *testing.T) {

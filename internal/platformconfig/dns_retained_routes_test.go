@@ -25,12 +25,8 @@ func TestDNSRetainedRoutesCompileWithoutWorkerPublications(t *testing.T) {
 	before, _ := platformconfig.Digest(r.PreviousTrafficPublication)
 	c := celldns.Compile(t, r)
 	testkit.Require(t, !(!reflect.DeepEqual(c.ReleaseSet.ArtifactKinds, []string{model.PlatformArtifactKindDNSAnswerBundle}) || len(c.ReleaseSet.ConsumerTopology.EdgeNodeIDs) != 0), "DNS-only configuration acquired Worker membership")
-	if _, err := cellpublication.VerifyDNSArtifact(c.DNSArtifact, celldns.Keys()); err != nil {
-		t.Fatal(err)
-	}
-	if err := platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, c.DNSArtifact, "dns-a"); err != nil {
-		t.Fatal("independent publication changed existing DNS behavior", err)
-	}
+	testkit.NoErr(t, testkit.Err(cellpublication.VerifyDNSArtifact(c.DNSArtifact, celldns.Keys())))
+	testkit.NoErr(t, platformconfig.ValidateDNSAuthorityHandoff(r.PreviousTrafficPublication.DNS, c.DNSArtifact, "dns-a"), "independent publication changed existing DNS behavior")
 	after, _ := platformconfig.Digest(r.PreviousTrafficPublication)
 	testkit.Require(t, before == after, "compilation mutated retained route/TLS authority")
 	deps, err := platformconfig.DNSRouteDependencies(c.DNSArtifact)
@@ -60,9 +56,7 @@ func TestDNSRetainedRoutesRejectAuthorityOrConstraintExpansion(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := retainedDNSRequest(t)
 			mutate(&r)
-			if _, err := platformconfig.Compile(r); err == nil {
-				t.Fatal("invalid independent DNS authority accepted")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(r)), "invalid independent DNS authority accepted")
 		})
 	}
 }

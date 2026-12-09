@@ -25,23 +25,14 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 	t.Cleanup(func() { _ = stateStore.db.Close() })
 
 	t.Run("available peer is locked through legacy demotion", func(t *testing.T) {
-		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(
-			t,
-			stateStore,
-			" AVAILABLE ",
-		)
+		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(t, stateStore, " AVAILABLE ")
 		defer deletePostgresImagePair(t, stateStore, legacyID, peerID)
 
-		updated, err := stateStore.DemoteLegacyImageIfAvailableCanonicalPeer(legacyID, "", imageRef, digest)
-		mustNoErr(t, err)
+		updated := testkit.Must(stateStore.DemoteLegacyImageIfAvailableCanonicalPeer(legacyID, "", imageRef, digest))(t)
 		testkit.Requiref(t, !(updated.CanonicalDigest != "" || updated.LifecycleState != model.ImageLifecycleLost), "demoted legacy image = %+v", updated)
 	})
 
-	for _, lifecycle := range []string{
-		model.ImageLifecycleLost,
-		model.ImageLifecycleDeleting,
-		model.ImageLifecycleDeleted,
-	} {
+	for _, lifecycle := range []string{model.ImageLifecycleLost, model.ImageLifecycleDeleting, model.ImageLifecycleDeleted} {
 		lifecycle := lifecycle
 		t.Run("non-serving peer "+lifecycle+" is rejected", func(t *testing.T) {
 			legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(t, stateStore, lifecycle)
@@ -55,32 +46,22 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 	}
 
 	t.Run("concurrent peer loss serializes before legacy demotion", func(t *testing.T) {
-		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(
-			t,
-			stateStore,
-			model.ImageLifecycleAvailable,
-		)
+		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(t, stateStore, model.ImageLifecycleAvailable)
 		defer deletePostgresImagePair(t, stateStore, legacyID, peerID)
 		demotionApplicationName := "fugue_image_demote_" + model.NewID("before")
-		demotionStore := newPostgresIntegrationStoreWithApplicationName(
-			t,
-			databaseURL,
-			demotionApplicationName,
-		)
+		demotionStore := newPostgresIntegrationStoreWithApplicationName(t, databaseURL, demotionApplicationName)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		tx, err := stateStore.db.BeginTx(ctx, nil)
 		mustNoErr(t, err)
 		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `
+		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `
 UPDATE fugue_images
 SET lifecycle_state = $2,
 	updated_at = $3
 WHERE id = $1
-`, peerID, model.ImageLifecycleLost, time.Now().UTC()); err != nil {
-			t.Fatalf("stage peer loss: %v", err)
-		}
+`, peerID, model.ImageLifecycleLost, time.Now().UTC())), "stage peer loss")
 
 		type demotionResult struct {
 			image model.Image
@@ -102,9 +83,7 @@ WHERE id = $1
 
 		select {
 		case result := <-resultCh:
-			if !errors.Is(result.err, ErrConflict) {
-				t.Fatalf("demotion after peer loss = image=%+v err=%v, want conflict", result.image, result.err)
-			}
+			testkit.Requiref(t, errors.Is(result.err, ErrConflict), "demotion after peer loss = image=%+v err=%v, want conflict", result.image, result.err)
 		case <-ctx.Done():
 			t.Fatalf("wait for serialized demotion: %v", ctx.Err())
 		}
@@ -113,24 +92,12 @@ WHERE id = $1
 	})
 
 	t.Run("demotion peer lock serializes a later lifecycle update", func(t *testing.T) {
-		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(
-			t,
-			stateStore,
-			model.ImageLifecycleAvailable,
-		)
+		legacyID, peerID, imageRef, digest := seedPostgresLegacyImagePair(t, stateStore, model.ImageLifecycleAvailable)
 		defer deletePostgresImagePair(t, stateStore, legacyID, peerID)
 		demotionApplicationName := "fugue_image_demote_" + model.NewID("after")
-		demotionStore := newPostgresIntegrationStoreWithApplicationName(
-			t,
-			databaseURL,
-			demotionApplicationName,
-		)
+		demotionStore := newPostgresIntegrationStoreWithApplicationName(t, databaseURL, demotionApplicationName)
 		updateApplicationName := "fugue_image_update_" + model.NewID("after")
-		updateStore := newPostgresIntegrationStoreWithApplicationName(
-			t,
-			databaseURL,
-			updateApplicationName,
-		)
+		updateStore := newPostgresIntegrationStoreWithApplicationName(t, databaseURL, updateApplicationName)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
@@ -138,11 +105,7 @@ WHERE id = $1
 		mustNoErr(t, err)
 		defer legacyBlocker.Rollback()
 		var lockedLegacyID string
-		testkit.NoErr(t, legacyBlocker.QueryRowContext(
-			ctx,
-			`SELECT id FROM fugue_images WHERE id = $1 FOR UPDATE`,
-			legacyID,
-		).Scan(&lockedLegacyID), "lock legacy image")
+		testkit.NoErr(t, legacyBlocker.QueryRowContext(ctx, `SELECT id FROM fugue_images WHERE id = $1 FOR UPDATE`, legacyID).Scan(&lockedLegacyID), "lock legacy image")
 
 		type demotionResult struct {
 			image model.Image
@@ -229,7 +192,7 @@ func waitForPostgresLockWait(
 	defer ticker.Stop()
 	for {
 		var waiting bool
-		err := observer.db.QueryRowContext(ctx, `
+		testkit.NoErr(t, observer.db.QueryRowContext(ctx, `
 SELECT EXISTS (
 	SELECT 1
 	FROM pg_stat_activity
@@ -238,19 +201,13 @@ SELECT EXISTS (
 	  AND wait_event_type = 'Lock'
 	  AND POSITION($2 IN query) > 0
 )
-`, applicationName, queryFragment).Scan(&waiting)
-		mustNoErr(t, err)
+`, applicationName, queryFragment).Scan(&waiting))
 		if waiting {
 			return
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf(
-				"Postgres connection %q did not enter a %q lock wait: %v",
-				applicationName,
-				queryFragment,
-				ctx.Err(),
-			)
+			t.Fatalf("Postgres connection %q did not enter a %q lock wait: %v", applicationName, queryFragment, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -268,26 +225,20 @@ func seedPostgresLegacyImagePair(
 	imageRef = "registry.fugue.internal:5000/fugue-apps/" + suffix + ":current"
 	digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	now := time.Now().UTC()
-	if _, err := stateStore.db.ExecContext(context.Background(), `
+	testkit.NoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `
 INSERT INTO fugue_images (
 	id, tenant_id, app_id, image_ref, canonical_digest, lifecycle_state, created_at, updated_at
 )
 VALUES
 	($1, NULL, '', $3, '', $5, $7, $7),
 	($2, NULL, '', $3, $4, $6, $7, $7)
-`, legacyID, peerID, imageRef, digest, model.ImageLifecycleAvailable, peerLifecycle, now); err != nil {
-		t.Fatalf("seed Postgres image pair: %v", err)
-	}
+`, legacyID, peerID, imageRef, digest, model.ImageLifecycleAvailable, peerLifecycle, now)), "seed Postgres image pair")
 	return legacyID, peerID, imageRef, digest
 }
 
 func deletePostgresImagePair(t *testing.T, stateStore *Store, legacyID, peerID string) {
 	t.Helper()
-	if _, err := stateStore.db.ExecContext(
-		context.Background(),
-		`DELETE FROM fugue_images WHERE id = ANY($1::text[])`,
-		[]string{legacyID, peerID},
-	); err != nil {
+	if _, err := stateStore.db.ExecContext(context.Background(), `DELETE FROM fugue_images WHERE id = ANY($1::text[])`, []string{legacyID, peerID}); err != nil {
 		t.Errorf("delete Postgres image pair: %v", err)
 	}
 }
@@ -295,10 +246,6 @@ func deletePostgresImagePair(t *testing.T, stateStore *Store, legacyID, peerID s
 func assertPostgresImageLifecycle(t *testing.T, stateStore *Store, imageID, want string) {
 	t.Helper()
 	var got string
-	testkit.NoErr(t, stateStore.db.QueryRowContext(
-		context.Background(),
-		`SELECT lifecycle_state FROM fugue_images WHERE id = $1`,
-		imageID,
-	).Scan(&got), "read Postgres image lifecycle")
+	testkit.NoErr(t, stateStore.db.QueryRowContext(context.Background(), `SELECT lifecycle_state FROM fugue_images WHERE id = $1`, imageID).Scan(&got), "read Postgres image lifecycle")
 	testkit.Requiref(t, got == want, "image %s lifecycle = %q, want %q", imageID, got, want)
 }

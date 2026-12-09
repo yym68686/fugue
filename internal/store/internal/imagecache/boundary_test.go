@@ -27,7 +27,7 @@ func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 		"UpsertImageCachePrunePlanSummary": "internal/controller/image_cache_orphan_cleanup.go",
 	}
 	for _, tree := range []string{"internal", "cmd"} {
-		if err := filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
+		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
@@ -74,8 +74,6 @@ func TestImageCacheSnapshotAndPlanSQLStayWithTheirRepository(t *testing.T) {
 				testkit.Checkf(t, !bytes.Contains(data, []byte(table)), "%s: access to %s must stay with the image-cache repository or existing schema migrations", relative, table)
 			}
 			return nil
-		}); err != nil {
-			t.Fatal(err)
-		}
+		}))
 	}
 }

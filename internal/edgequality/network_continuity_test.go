@@ -125,12 +125,9 @@ func TestContinuityRetainsOriginalOrderTimeAcrossSerializationAndFreshCaptures(t
 	}
 	snapshot.PreviousSelection = selection
 	snapshot.Candidates[0].RouteProofVerified = false
-	receipt, err := Capture(snapshot)
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(snapshot))(t)
 	binding := DNSBinding{ReceiptID: "current-dns-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: snapshot.Hostname, Scope: snapshot.Scope, CurrentEdgeID: "edge-a", ObservedAt: snapshot.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
-	if _, err := CompileSelection(receipt, binding, snapshot.CapturedAt); err == nil {
-		t.Fatal("retention bypassed a missing current route/TLS proof")
-	}
+	testkit.WantErr(t, testkit.Err(CompileSelection(receipt, binding, snapshot.CapturedAt)), "retention bypassed a missing current route/TLS proof")
 }
 
 func timePointer(at time.Time) *time.Time { return &at }

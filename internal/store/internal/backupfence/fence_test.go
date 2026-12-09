@@ -24,12 +24,10 @@ func TestRecoveryRequiresBothFencesInTheCallerTransaction(t *testing.T) {
 		{name: "legacy API owns idle attempt", handoffHeld: true, attemptHeld: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
-			testkit.NoErr(t, err)
+			db, mock := testkit.Must2(sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual)))(t)
 			defer db.Close()
 			mock.ExpectBegin()
-			tx, err := db.BeginTx(t.Context(), nil)
-			testkit.NoErr(t, err)
+			tx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
 			mock.ExpectQuery(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`).
 				WithArgs("backup-execution/owner/v1").WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(test.handoffHeld))

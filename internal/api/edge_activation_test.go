@@ -16,14 +16,10 @@ import (
 func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testing.T) {
 	t.Parallel()
 	storeState, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	if _, _, err := storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, TLSStatus: model.EdgeTLSStatusReady}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, TLSStatus: model.EdgeTLSStatusReady})))
 	instance := model.EdgeNodeInstance{EdgeID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: "release-b", Node: model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Status: model.EdgeHealthHealthy, Healthy: true, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "route-b", CaddyRouteCount: 2}}
 	for index := 0; index < 2; index++ {
-		if _, err := storeState.UpdateEdgeInstanceHeartbeat(instance); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 	}
 
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/activation", "", nil, http.StatusUnauthorized)

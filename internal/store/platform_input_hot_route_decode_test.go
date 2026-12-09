@@ -27,8 +27,7 @@ func assertHotRouteDecodeEquivalent(t testing.TB, a model.PlatformArtifact, cont
 	clone := func() model.PlatformArtifact {
 		out := a
 		if a.Content != nil {
-			raw, err := json.Marshal(a.Content)
-			mustNoErr(t, err)
+			raw := testkit.Must(json.Marshal(a.Content))(t)
 			out.Content = nil
 			mustNoErr(t, json.Unmarshal(raw, &out.Content))
 		}
@@ -50,8 +49,7 @@ func assertHotRouteDecodeEquivalent(t testing.TB, a model.PlatformArtifact, cont
 func TestHotRouteDecodeMatchesFullObject(t *testing.T) {
 	req, _, _ := celldns.SourceAuthorizedRequest(t, false)
 	a := req.CellRoutePublications[0].Route
-	metadata, err := json.Marshal(a.Metadata)
-	mustNoErr(t, err)
+	metadata := testkit.Must(json.Marshal(a.Metadata))(t)
 	cases := []string{
 		`null`, `{}`, `[]`, `42`, `{"lineage":null}`, `{"lineage":{}}`, `{"lineage":[]}`,
 		`{"Lineage":{"input_snapshot_digest":"bad"}}`,
@@ -112,8 +110,7 @@ func TestHotRouteDecodePreservesConfigurationRuntimePolicyBinding(t *testing.T) 
 		}
 		testkit.Require(t, !(!seen[compiled.Lineage.RuntimeInputDigest] || !seen[compiled.Lineage.InputSnapshotDigest]), "retention decoder dropped original provenance", node)
 		for _, source := range []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact} {
-			want := inputarchive.HotReference{Kind: "generation", ID: source.Generation,
-				ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
+			want := inputarchive.HotReference{Kind: "generation", ID: source.Generation, ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
 			found := false
 			for _, ref := range node.References {
 				found = found || ref == want
@@ -163,9 +160,7 @@ func BenchmarkHotRouteDecode(b *testing.B) {
 						if candidate {
 							decode = decodeCompilerInputHotBatchArtifact
 						}
-						if _, err := decode(a, raw, metadata, int64(len(raw))); err != nil {
-							b.Fatal(err)
-						}
+						testkit.NoErr(b, testkit.Err(decode(a, raw, metadata, int64(len(raw)))))
 					}
 				})
 			}
@@ -193,9 +188,7 @@ func BenchmarkHotRouteDecodeLargeString(b *testing.B) {
 				if candidate {
 					decode = decodeCompilerInputHotBatchArtifact
 				}
-				if _, err := decode(a, raw, metadata, int64(len(raw))); err != nil {
-					b.Fatal(err)
-				}
+				testkit.NoErr(b, testkit.Err(decode(a, raw, metadata, int64(len(raw)))))
 			}
 		})
 	}
@@ -230,9 +223,7 @@ func BenchmarkHotRouteBorrowedViews(b *testing.B) {
 					if !previous {
 						decode = decodeCompilerInputHotBatchArtifact
 					}
-					if _, err := decode(a, raw, metadata, int64(len(raw))); err != nil {
-						b.Fatal(err)
-					}
+					testkit.NoErr(b, testkit.Err(decode(a, raw, metadata, int64(len(raw)))))
 				}
 			})
 		}

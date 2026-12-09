@@ -37,9 +37,7 @@ func fleetDefaultFixture(t *testing.T) (platformIntentProjectionResponse, platfo
 		projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{
 			NodeID: authority, Hostname: host, Type: "A", TTLSeconds: 60, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &order,
 		})
-		projection.RuntimeSnapshot.DNSSelections = append(projection.RuntimeSnapshot.DNSSelections, platformconfig.DNSSelectionObservation{
-			NodeID: authority, Hostname: host, Type: "A", Candidates: slices.Clone(candidates), ObservedAt: now, Reason: "bootstrap",
-		})
+		projection.RuntimeSnapshot.DNSSelections = append(projection.RuntimeSnapshot.DNSSelections, platformconfig.DNSSelectionObservation{NodeID: authority, Hostname: host, Type: "A", Candidates: slices.Clone(candidates), ObservedAt: now, Reason: "bootstrap"})
 		ready := map[edgequality.PassiveEndpoint]time.Time{}
 		for _, row := range rank.Ranks {
 			ready[row.Edge] = now.Add(time.Minute)
@@ -86,9 +84,7 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 			case "other rollout hostname":
 				policy.DynamicQuality.FleetDefaultHosts = []string{"other.example.test"}
 			case "fixed override":
-				policy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{{
-					NodeID: initial.NodeID, Hostname: initial.Hostname, Type: initial.Type, Order: *initial.PhysicalOrder,
-				}}
+				policy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{{NodeID: initial.NodeID, Hostname: initial.Hostname, Type: initial.Type, Order: *initial.PhysicalOrder}}
 			case "domain evidence":
 				states[initial.Hostname] = "measured"
 			}

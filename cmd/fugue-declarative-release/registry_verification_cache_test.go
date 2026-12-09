@@ -36,9 +36,7 @@ print(json.dumps({'image':image,'index_digest':'sha256:'+'b'*64,'manifest_digest
 		t.Fatal("immutable successful evidence was fetched again", err, count())
 	}
 	for i := 0; i < 2; i++ {
-		if _, err = cluster.verifyRuntimeArtifact(context.Background(), image, strings.Repeat("e", 40)); err == nil {
-			t.Fatal("different revision inherited cached trust")
-		}
+		testkit.WantErr(t, testkit.Err(cluster.verifyRuntimeArtifact(context.Background(), image, strings.Repeat("e", 40))), "different revision inherited cached trust")
 	}
 	testkit.Require(t, count() == 3, "failed verification was cached")
 	if _, err = cluster.verifyRuntimeArtifact(context.Background(), strings.Replace(image, "example/edge", "example/other", 1), revision); err != nil || count() != 4 {

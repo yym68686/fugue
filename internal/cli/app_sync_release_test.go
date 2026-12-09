@@ -77,9 +77,7 @@ func TestRollbackSubmitsInventoryDigestAndSpecPreconditions(t *testing.T) {
 		case "/v1/apps":
 			_ = json.NewEncoder(w).Encode(map[string]any{"apps": []model.App{{ID: "app_test", Name: "fixture"}}})
 		case "/v1/apps/app_test/images":
-			_ = json.NewEncoder(w).Encode(appImageInventoryResponse{DesiredSpecHash: hash, Versions: []appImageVersion{
-				{ImageRef: image, Digest: digest, RedeploySupported: true},
-			}})
+			_ = json.NewEncoder(w).Encode(appImageInventoryResponse{DesiredSpecHash: hash, Versions: []appImageVersion{{ImageRef: image, Digest: digest, RedeploySupported: true}}})
 		case "/v1/apps/app_test/images/redeploy":
 			posts++
 			var req map[string]string

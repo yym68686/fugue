@@ -52,8 +52,7 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 				default:
 					continue
 				}
-				data, err := json.Marshal(object)
-				mustNoErr(t, err)
+				data := testkit.Must(json.Marshal(object))(t)
 				mustNoErr(t, json.Unmarshal(data, out))
 			}
 			testkit.Requiref(t, !(service.Name == "" || live.Name != name), "missing canonical workload: %q, %q", live.Name, service.Name)
@@ -77,21 +76,16 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 			client := &kubeClient{baseURL: srv.URL, client: srv.Client()}
 			got, err := s.storageUnmountFenceEpoch(ctx, client, app, live)
 			testkit.Requiref(t, !(err != nil || got != epoch), "expected current fence %q, got %q: %v", epoch, got, err)
-			desired, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, got)
-			mustNoErr(t, err)
+			desired := testkit.Must(s.renderStorageUnmountDeployment(candidate, scheduling, live, got))(t)
 			podLabels := objectStringMapValue(nestedObjectValue(desired, "spec", "template", "metadata", "labels"))
 			testkit.Requiref(t, podLabels[runtime.FugueLabelFenceEpoch] == epoch, "Pod fence label did not match the lease")
 			mustNoErr(t, verifyStorageUnmountServices(ctx, client, ns, service.Name, podLabels))
 			if epoch != "" {
-				if _, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, ""); err == nil {
-					t.Fatal("a candidate without the fence matched the live deployment")
-				}
+				testkit.WantErr(t, testkit.Err(s.renderStorageUnmountDeployment(candidate, scheduling, live, "")), "a candidate without the fence matched the live deployment")
 			}
 			drifted := live.DeepCopy()
 			drifted.Spec.Template.Labels[runtime.FugueLabelFenceEpoch] = "8"
-			if _, err := s.storageUnmountFenceEpoch(ctx, client, app, *drifted); err == nil {
-				t.Fatal("accepted a deployment with a stale or unexpected fence label")
-			}
+			testkit.WantErr(t, testkit.Err(s.storageUnmountFenceEpoch(ctx, client, app, *drifted)), "accepted a deployment with a stale or unexpected fence label")
 		})
 	}
 }
@@ -99,8 +93,7 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 func TestStorageUnmountTrafficProofRequiresExactReadyIdentities(t *testing.T) {
 	const ns = "test-tenant"
 	makePod := func(name, ip string) *corev1.Pod {
-		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: types.UID(name + "-uid")},
-			Status: corev1.PodStatus{PodIP: ip}}
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name, UID: types.UID(name + "-uid")}, Status: corev1.PodStatus{PodIP: ip}}
 	}
 	old, candidate := makePod("old", "10.0.0.1"), makePod("candidate", "10.0.0.2")
 	for _, scenario := range []string{"ready", "only-source", "stale-uid", "wrong-address", "unready", "terminating", "unexpected"} {
@@ -136,16 +129,12 @@ func TestStorageUnmountCandidateMustActuallyExcludeTheRemovedMount(t *testing.T)
 	mount := model.AppPersistentStorageMount{Kind: "directory", Path: "/data"}
 	spec := &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{mount}}
 	pod := &corev1.Pod{Spec: corev1.PodSpec{
-		Volumes: []corev1.Volume{{Name: "persistent", VolumeSource: corev1.VolumeSource{
-			PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "original"},
-		}}},
-		Containers: []corev1.Container{{Name: "app", VolumeMounts: []corev1.VolumeMount{{Name: "persistent",
-			MountPath: mount.Path, SubPath: model.AppPersistentStorageMountSubPath(mount)}}}},
+		Volumes:    []corev1.Volume{{Name: "persistent", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "original"}}}},
+		Containers: []corev1.Container{{Name: "app", VolumeMounts: []corev1.VolumeMount{{Name: "persistent", MountPath: mount.Path, SubPath: model.AppPersistentStorageMountSubPath(mount)}}}},
 	}}
 	testkit.Require(t, storageUnmountPodMountsMatch(pod, "original", spec, "/config"), "correct mount layout was rejected")
 	wrongPath := pod.DeepCopy()
-	wrongPath.Spec.Containers = append(wrongPath.Spec.Containers, corev1.Container{Name: "unexpected-sidecar",
-		VolumeMounts: []corev1.VolumeMount{{Name: "different-volume", MountPath: "/config"}}})
+	wrongPath.Spec.Containers = append(wrongPath.Spec.Containers, corev1.Container{Name: "unexpected-sidecar", VolumeMounts: []corev1.VolumeMount{{Name: "different-volume", MountPath: "/config"}}})
 	wrongVolume := pod.DeepCopy()
 	wrongVolume.Spec.Volumes[0].PersistentVolumeClaim.ClaimName = "replacement"
 	wrongSubpath := pod.DeepCopy()

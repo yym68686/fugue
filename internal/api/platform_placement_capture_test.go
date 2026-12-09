@@ -37,15 +37,12 @@ func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
 			testkit.Requiref(t, !(err != nil || batch.Succeeded != 1), "legacy Edge Control compile: %+v %v", batch, err)
 			head, found, err := ledger.Head(context.Background(), group)
 			testkit.Requiref(t, !(err != nil || !found || head.Bundle == nil || len(head.Bundle.Routes) != 1), "legacy bundle unavailable: %+v %v", head, err)
-			actualDigest, err := routeproof.Digest(head.Bundle.Routes[0])
-			mustNoErr(t, err)
-			policy, err := platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{MinimumHealthyEdges: 1, MaxStaleSeconds: 60}, []model.EdgeRoutePolicy{routePolicy}, []model.AppTrafficPolicy{traffic}, "policy-a")
-			mustNoErr(t, err)
+			actualDigest := testkit.Must(routeproof.Digest(head.Bundle.Routes[0]))(t)
+			policy := testkit.Must(platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{MinimumHealthyEdges: 1, MaxStaleSeconds: 60}, []model.EdgeRoutePolicy{routePolicy}, []model.AppTrafficPolicy{traffic}, "policy-a"))(t)
 			streaming := true
 			r := platformIntentProjectionResponse{SourceGeneration: "draft-a", CapturedAt: now, Policy: policy, Intent: platformconfig.NormalizePlatformIntent(platformconfig.PlatformIntent{Generation: "intent-a", Routes: []platformconfig.RouteIntent{{Hostname: host, PathPrefix: "/", Kind: binding.RouteKind, AppID: binding.AppID, TenantID: binding.TenantID, RuntimeID: binding.RuntimeID, UpstreamURL: binding.UpstreamURL, UpstreamKind: binding.UpstreamKind, UpstreamScope: binding.UpstreamScope, ServicePort: binding.ServicePort, TLSPolicy: binding.TLSPolicy, RoutePolicy: binding.RoutePolicy, Enabled: true, Streaming: &streaming}}, DNS: []platformconfig.DNSIntent{{Hostname: host, Type: "FUGUE_APP", AppID: binding.AppID, TenantID: binding.TenantID, Values: []string{binding.AppID}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}})}
 			r.RuntimeSnapshot = platformconfig.RuntimeSnapshot{CapturedAt: &r.CapturedAt, Releases: []platformconfig.ReleaseObservation{{ID: release.ID, AppID: release.AppID, TenantID: release.TenantID, RuntimeID: release.RuntimeID, UpstreamURL: release.UpstreamURL, DeploymentGeneration: release.ResolvedImageRef, Status: model.EdgeRouteStatusActive, ObservedAt: now}}}
-			_, projected, err := placementHostnameRoutes(r, host)
-			mustNoErr(t, err)
+			_, projected := testkit.Must2(placementHostnameRoutes(r, host))(t)
 			digest, _ := routeproof.Digest(routebinding.FromIntent(projected[0], group))
 			if digest != actualDigest {
 				t.Fatalf("compiled release projection differs from actual legacy Edge Control output: projected=%+v actual=%+v", projected[0], head.Bundle.Routes[0])
@@ -232,8 +229,7 @@ func TestPlacementCaptureNeverRenewsBadEvidence(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, nodes, probe := placementCaptureFixture(t)
-			p, err := probeWithDeadline(probe, "/", nodes[0].PublicIPv4)
-			mustNoErr(t, err)
+			p := testkit.Must(probeWithDeadline(probe, "/", nodes[0].PublicIPv4))(t)
 			change(&nodes[0], &p)
 			captureDNSPlacementFacts(context.Background(), &r, nodes, func(context.Context, string, string, string, string) (placementRouteProof, error) { return p, nil })
 			testkit.Require(t, !(len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0), "invalid evidence captured", r.RuntimeSnapshot.DNSPlacements)
@@ -344,8 +340,7 @@ func TestPlacementCaptureRunsBeyondLegacyProbeLimitWithBoundedConcurrency(t *tes
 		record.Hostname = host
 		r.Intent.DNS = append(r.Intent.DNS, record)
 	}
-	_, projected, err := placementHostnameRoutes(r, "app-000.example.test")
-	mustNoErr(t, err)
+	_, projected := testkit.Must2(placementHostnameRoutes(r, "app-000.example.test"))(t)
 	byPath := map[string]model.EdgeRouteBinding{}
 	for _, route := range projected {
 		byPath[route.PathPrefix] = routebinding.FromIntent(route, nodes[0].EdgeGroupID)

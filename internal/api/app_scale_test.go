@@ -27,16 +27,10 @@ func TestScaleAppIfMatchGuardsCommittedSpec(t *testing.T) {
 		server.Handler().ServeHTTP(rec, req)
 		return rec
 	}
-	if got := request(`"` + strings.Repeat("0", 64) + `"`).Code; got != http.StatusPreconditionFailed {
-		t.Fatalf("stale If-Match status = %d, want 412", got)
-	}
-	if got := request("bad").Code; got != http.StatusBadRequest {
-		t.Fatalf("invalid If-Match status = %d, want 400", got)
-	}
+	testkit.Equal(t, request(`"`+strings.Repeat("0", 64)+`"`).Code, http.StatusPreconditionFailed, "stale If-Match status")
+	testkit.Equal(t, request("bad").Code, http.StatusBadRequest, "invalid If-Match status")
 	hash := model.AppSpecSHA256(app.Spec)
-	if got := request(`"` + hash + `"`).Code; got != http.StatusAccepted {
-		t.Fatalf("valid If-Match status = %d, want 202", got)
-	}
+	testkit.Equal(t, request(`"`+hash+`"`).Code, http.StatusAccepted, "valid If-Match status")
 }
 
 func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
@@ -45,9 +39,7 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 	s, server, _, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
 	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
-		"replicas": 2,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 2})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -59,9 +51,7 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 	if got := response.Operation.DesiredSpec.Image; got != recoveredImage {
 		t.Fatalf("expected recovered image %q, got %q", recoveredImage, got)
 	}
-	if got := response.Operation.DesiredSpec.Replicas; got != 2 {
-		t.Fatalf("expected recovered replicas 2, got %d", got)
-	}
+	testkit.Equal(t, response.Operation.DesiredSpec.Replicas, 2, "expected recovered replicas 2, got")
 	testkit.Require(t, response.Operation.DesiredSource != nil, "expected recovered scale operation to include desired source")
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected recovered resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
@@ -71,17 +61,10 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 	t.Parallel()
 
-	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	})
+	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
-		"replicas": 3,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 3})
 	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
@@ -104,20 +87,10 @@ func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *t
 	tenant := mustCreateTenant(t, s, "Unrecoverable Import Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:     model.AppSourceTypeDockerImage,
-		ImageRef: "ghcr.io/example/demo:1.2.3",
-	}, model.AppRoute{})
-	mustNoErr(t, err)
+	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:1.2.3"}, model.AppRoute{}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "scaler", []string{"app.scale"})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
-		"replicas": 1,
-	})
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 1})
 	mustStatus(t, recorder, http.StatusBadRequest)
 }

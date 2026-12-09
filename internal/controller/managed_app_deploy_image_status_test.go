@@ -43,11 +43,7 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:    &http.Client{Transport: transport},
-		baseURL:   "http://kube.test",
-		namespace: managed.Metadata.Namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
 
 	if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original image guard error, got %v", err)
@@ -78,9 +74,8 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 		response *http.Response
 	}{
 		{
-			name: "deployment missing",
-			response: deployImageBlockedTestResponse(http.StatusNotFound,
-				`{"kind":"Status","status":"Failure","reason":"NotFound","code":404}`),
+			name:     "deployment missing",
+			response: deployImageBlockedTestResponse(http.StatusNotFound, `{"kind":"Status","status":"Failure","reason":"NotFound","code":404}`),
 		},
 		{
 			name: "deployment unready",
@@ -97,9 +92,8 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 			}`),
 		},
 		{
-			name: "deployment read error",
-			response: deployImageBlockedTestResponse(http.StatusInternalServerError,
-				`{"kind":"Status","status":"Failure","reason":"InternalError","code":500}`),
+			name:     "deployment read error",
+			response: deployImageBlockedTestResponse(http.StatusInternalServerError, `{"kind":"Status","status":"Failure","reason":"InternalError","code":500}`),
 		},
 	}
 
@@ -113,12 +107,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 			managed.Status.Phase = runtime.ManagedAppPhaseError
 			managed.Status.Message = cause.Error()
 			managed.Status.ReadyReplicas = 1
-			managed.Status.Conditions = []runtime.ManagedAppCondition{{
-				Type:    managedAppDeployImageBlockedConditionType,
-				Status:  "True",
-				Reason:  "PreflightFailed",
-				Message: cause.Error(),
-			}}
+			managed.Status.Conditions = []runtime.ManagedAppCondition{{Type: managedAppDeployImageBlockedConditionType, Status: "True", Reason: "PreflightFailed", Message: cause.Error()}}
 
 			patchCount := 0
 			var patched runtime.ManagedAppStatus
@@ -139,11 +128,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 					return nil, nil
 				}
 			})
-			client := &kubeClient{
-				client:    &http.Client{Transport: transport},
-				baseURL:   "http://kube.test",
-				namespace: managed.Metadata.Namespace,
-			}
+			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
 
 			if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 				t.Fatalf("expected original image guard error, got %v", err)
@@ -167,12 +152,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.Message = cause.Error()
 	managed.Status.ReadyReplicas = 1
-	managed.Status.Conditions = []runtime.ManagedAppCondition{{
-		Type:    managedAppDeployImageBlockedConditionType,
-		Status:  "True",
-		Reason:  "PreflightFailed",
-		Message: cause.Error(),
-	}}
+	managed.Status.Conditions = []runtime.ManagedAppCondition{{Type: managedAppDeployImageBlockedConditionType, Status: "True", Reason: "PreflightFailed", Message: cause.Error()}}
 
 	var patched runtime.ManagedAppStatus
 	patchCount := 0
@@ -203,11 +183,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 			return nil, nil
 		}
 	})
-	client := &kubeClient{
-		client:    &http.Client{Transport: transport},
-		baseURL:   "http://kube.test",
-		namespace: managed.Metadata.Namespace,
-	}
+	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
 	inspections := 0
 	svc := &Service{
 		Renderer:                      runtime.Renderer{},
@@ -238,19 +214,14 @@ func deployImageBlockedTestApp() model.App {
 		ID:       "app_image_guard",
 		TenantID: "tenant_image_guard",
 		Name:     "image-guard",
-		Spec: model.AppSpec{
-			Image:     "registry.example/image-guard:v1",
-			Replicas:  1,
-			RuntimeID: "runtime_managed_shared",
-		},
+		Spec:     model.AppSpec{Image: "registry.example/image-guard:v1", Replicas: 1, RuntimeID: "runtime_managed_shared"},
 	}
 }
 
 func deployImageBlockedTestManagedApp(t *testing.T, app model.App) runtime.ManagedAppObject {
 	t.Helper()
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
-	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	mustNoErr(t, err)
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedMap))(t)
 	managed.Metadata.Generation = 4
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:                   runtime.ManagedAppPhaseReady,
@@ -263,10 +234,7 @@ func deployImageBlockedTestManagedApp(t *testing.T, app model.App) runtime.Manag
 		CurrentReleaseReadyAt:   "2026-07-29T03:00:05Z",
 		PendingReleaseKey:       "release-pending",
 		PendingReleaseStartedAt: "2026-07-29T03:59:00Z",
-		BackingServices: []runtime.ManagedBackingServiceStatus{{
-			ServiceID:      "service-db",
-			ReadyInstances: 1,
-		}},
+		BackingServices:         []runtime.ManagedBackingServiceStatus{{ServiceID: "service-db", ReadyInstances: 1}},
 	}
 	return managed
 }
@@ -290,11 +258,7 @@ func readyDeployImageBlockedTestDeploymentJSON() string {
 }
 
 func deployImageBlockedTestResponse(statusCode int, body string) *http.Response {
-	return &http.Response{
-		StatusCode: statusCode,
-		Body:       io.NopCloser(strings.NewReader(body)),
-		Header:     make(http.Header),
-	}
+	return &http.Response{StatusCode: statusCode, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
 }
 
 func managedAppConditionTrue(conditions []runtime.ManagedAppCondition, conditionType string) bool {

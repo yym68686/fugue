@@ -21,23 +21,17 @@ func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *test
 		{ID: "edge-silent", EdgeGroupID: "group-a", Healthy: false, Status: model.EdgeHealthUnknown, LastHeartbeatAt: &stale, LastSeenAt: &stale},
 	}
 	for _, node := range nodes {
-		if _, _, err := state.CreateEdgeNodeToken(node); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err2(state.CreateEdgeNodeToken(node)))
 	}
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "membership-release", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "generation", ScopeKey: "global", Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: nodes}})
 	mustNoErr(t, err)
-	if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 	claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Component: "edge-worker", NodeID: "edge-current", ScopeKey: "global", ArtifactKinds: []string{set.ArtifactKind}}
 	heartbeat, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: 1, GenerationSequence: 1, FencingToken: 1, IssuedAt: now, Nonce: strings.Repeat("a", 32), ProtocolVersion: "v1", SchemaVersion: "v1", ActualGeneration: "generation", LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed"})
 	mustNoErr(t, err)
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
 	mustNoErr(t, err)
-	if _, err = state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-state/convergence?release_set_id="+set.ReleaseSetID, admin, nil)
 	if response.Code != 200 {
 		t.Fatal(response.Body.String())

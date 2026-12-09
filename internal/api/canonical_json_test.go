@@ -40,10 +40,8 @@ func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) 
 		dec := json.NewDecoder(bytes.NewReader([]byte(s)))
 		dec.UseNumber()
 		mustNoErr(t, dec.Decode(&generic))
-		wantBytes, err := json.Marshal(generic)
-		mustNoErr(t, err)
-		gotBytes, err := canonicalizeJSONBytes([]byte(s))
-		mustNoErr(t, err)
+		wantBytes := testkit.Must(json.Marshal(generic))(t)
+		gotBytes := testkit.Must(canonicalizeJSONBytes([]byte(s)))(t)
 		testkit.Requiref(t, bytes.Equal(gotBytes, wantBytes), "sample %s mismatch:\ngot:  %s\nwant: %s", s, string(gotBytes), string(wantBytes))
 	}
 }

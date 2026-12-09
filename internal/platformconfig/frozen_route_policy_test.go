@@ -36,9 +36,7 @@ func TestFrozenRoutePolicyDecodesOnceAcrossConcurrentHostnames(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if calls.Load() != 1 {
-		t.Fatalf("complete policy decoded %d times, want 1", calls.Load())
-	}
+	testkit.Requiref(t, calls.Load() == 1, "complete policy decoded %d times, want 1", calls.Load())
 }
 
 func TestFrozenRoutePolicyMatchesOrdinaryValidationAndErrorOrder(t *testing.T) {
@@ -95,29 +93,22 @@ func TestFrozenRoutePolicyOwnsSnapshotAndRejectsMixedPolicy(t *testing.T) {
 	policy.MinimumHealthyEdges = 3
 	first, err := project(artifact)
 	testkit.Require(t, !(err != nil || first.Routes[0].MinHealthyEdgeNodes != 2), "original policy was not detached", first, err)
-	if _, err := NewFrozenPolicyRouteProjector(policy)(artifact); err == nil {
-		t.Fatal("new invalid policy reused prior validation")
-	}
+	testkit.WantErr(t, testkit.Err(NewFrozenPolicyRouteProjector(policy)(artifact)), "new invalid policy reused prior validation")
 	first.Routes[0].Hostname = "changed.example.test"
 	second, err := project(artifact)
 	testkit.Require(t, !(err != nil || second.Routes[0].Hostname != "app.example.test"), "returned route aliases subsequent result", second, err)
 	artifact.Content["policy"] = nil
-	if _, err := project(artifact); err == nil {
-		t.Fatal("artifact policy silently overridden")
-	}
+	testkit.WantErr(t, testkit.Err(project(artifact)), "artifact policy silently overridden")
 }
 
 func TestFrozenRoutePolicySnapshotsCustomJSONOnce(t *testing.T) {
 	artifact, policy := frozenRouteFixture()
-	raw, err := json.Marshal(policy)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(policy))(t)
 	project := NewFrozenPolicyRouteProjector(json.RawMessage(raw))
 	for i := range raw {
 		raw[i] = ' '
 	}
-	if _, err := project(artifact); err != nil {
-		t.Fatal("mutable raw input changed captured policy", err)
-	}
+	testkit.NoErr(t, testkit.Err(project(artifact)), "mutable raw input changed captured policy")
 }
 
 type policyChangingRouteJSON struct {
@@ -158,10 +149,7 @@ func TestOrdinaryRouteProjectionPreservesPolicyLookupAfterRouteEncoding(t *testi
 
 func TestFrozenRoutePolicyRejectsPolicyAddedDuringRouteEncoding(t *testing.T) {
 	artifact, policy := frozenRouteFixture()
-	raw, err := json.Marshal(artifact.Content["routes"])
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(artifact.Content["routes"]))(t)
 	artifact.Content["routes"] = policyChangingRouteJSON{content: artifact.Content, policy: policy, raw: raw}
-	if _, err := NewFrozenPolicyRouteProjector(policy)(artifact); err == nil {
-		t.Fatal("custom route encoder introduced a second policy")
-	}
+	testkit.WantErr(t, testkit.Err(NewFrozenPolicyRouteProjector(policy)(artifact)), "custom route encoder introduced a second policy")
 }

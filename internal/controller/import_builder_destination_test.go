@@ -53,9 +53,7 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 				case "/apis/batch/v1/namespaces/platform/jobs/build-1":
 					_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "job-current", "labels": labels}, "status": map[string]int{"succeeded": 1}})
 				case "/api/v1/namespaces/platform/pods":
-					if r.URL.Query().Get("labelSelector") != "job-name=build-1" {
-						t.Error("unscoped pod query")
-					}
+					testkit.Check(t, r.URL.Query().Get("labelSelector") == "job-name=build-1", "unscoped pod query")
 					_ = json.NewEncoder(w).Encode(map[string]any{"items": pods})
 				default:
 					t.Errorf("unexpected request: %s", r.URL)
@@ -94,8 +92,7 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 			}
 			mustNoErr(t, err)
 			testkit.Requiref(t, !(!verified || len(images) != 1 || images[0].CanonicalDigest != digest), "missing verified image identity: %+v", images)
-			replicas, err := state.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true})
-			mustNoErr(t, err)
+			replicas := testkit.Must(state.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true}))(t)
 			testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent), "replica not attributed to actual successful builder: %+v", replicas)
 		})
 	}

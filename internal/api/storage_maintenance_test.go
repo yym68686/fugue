@@ -35,11 +35,9 @@ func TestStorageMaintenanceRequiresAdminAndPersistsPreview(t *testing.T) {
 	}
 	jobs, err := db.ListStorageMaintenanceJobs()
 	testkit.Requiref(t, !(err != nil || len(jobs) != 1 || jobs[0].Execute || jobs[0].Status != "queued"), "jobs %+v %v", jobs, err)
-	if err := db.WithAPIStorageMaintenance(t.Context(), func(queue store.APIStorageMaintenanceQueue, _ bool) error {
+	testkit.NoErr(t, db.WithAPIStorageMaintenance(t.Context(), func(queue store.APIStorageMaintenanceQueue, _ bool) error {
 		result, err := s.storageMaintenanceExecutor(queue).Run(t.Context(), model.StorageMaintenanceJob{Kind: "retention"})
 		testkit.Requiref(t, !(err != nil || result["preview"] != true), "preview %+v %v", result, err)
 		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	}))
 }

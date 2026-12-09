@@ -15,13 +15,9 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
 	active := healthyEdgeTestInstance("edge-us", "edge-group-country-us", model.EdgeSlotB, "active-pod", "release-active")
-	if _, _, err := s.UpdateEdgeHeartbeat(active.Node); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(active.Node)))
 	for index := 0; index < 2; index++ {
-		if _, err := s.UpdateEdgeInstanceHeartbeat(active); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(active)))
 	}
 	state, _ := s.GetEdgeActivationState()
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
@@ -34,9 +30,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	inactive.Node.Healthy = false
 	inactive.Node.Status = model.EdgeHealthUnhealthy
 	inactive.FailureClass = model.EdgeInstanceFailureSignatureInvalid
-	if _, err := s.UpdateEdgeInstanceHeartbeat(inactive); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(inactive)))
 	target := model.EdgeRemediationTarget{EdgeID: inactive.EdgeID, EdgeGroupID: inactive.EdgeGroupID, Slot: inactive.Slot, InstanceUID: inactive.InstanceUID, ReleaseEpoch: inactive.ReleaseEpoch, DaemonSetName: "fugue-edge-a", DaemonSetUID: "daemonset-a", DaemonSetVersion: "42", FailureClass: inactive.FailureClass}
 	prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 	state, err := s.AdvanceEdgeRemediation(prepare)
@@ -70,9 +64,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 
 	active.Node.Healthy = false
 	active.Node.Status = model.EdgeHealthUnhealthy
-	if _, err := s.UpdateEdgeInstanceHeartbeat(active); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(active)))
 	state, _ = s.GetEdgeActivationState()
 	next := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	if _, err := s.AdvanceEdgeRemediation(next); !errors.Is(err, ErrEdgeInstanceFencingNotReady) {

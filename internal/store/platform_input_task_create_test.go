@@ -22,10 +22,8 @@ func taskCreateAdmin() model.Principal {
 func taskCreateFixture(t *testing.T) *Store {
 	t.Helper()
 	s, _, _ := inputActivationFixture(t, 1)
-	if _, err := s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,capabilities_json,created_at,updated_at)
- VALUES('create-updater','active','neutral','neutral','["refresh-desired-state","diagnose-node","restart-k3s-agent"]',now(),now())`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,capabilities_json,created_at,updated_at)
+ VALUES('create-updater','active','neutral','neutral','["refresh-desired-state","diagnose-node","restart-k3s-agent"]',now(),now())`)))
 	return s
 }
 
@@ -56,13 +54,9 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 					"legacy":   `UPDATE fugue_platform_input_manifests SET storage_location='legacy'`,
 				}[failure]
 				if query != "" {
-					if _, err := s.db.Exec(query); err != nil {
-						t.Fatal(err)
-					}
+					testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 				}
-				if _, err := s.db.Exec(`DROP TABLE fugue_platform_input_chunks`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`DROP TABLE fugue_platform_input_chunks`)))
 				task, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "create-updater", "", "", taskType, payload)
 				if failure == "artifact" {
 					testkit.Require(t, !(!errors.Is(err, ErrConflict) || task.ID != ""), "unprepared dependency accepted", task, err)
@@ -76,14 +70,10 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 				var pinKey, digest string
 				var token int64
 				mustNoErr(t, s.db.QueryRow(`SELECT pin_key,content_hash,token FROM fugue_platform_input_local_pins LIMIT 1`).Scan(&pinKey, &digest, &token))
-				if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pinKey, Digest: digest, ExpectedToken: token, Release: true, Apply: true}); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pinKey, Digest: digest, ExpectedToken: token, Release: true, Apply: true})))
 				proof, err := s.prepareCompilerInputActivation(t.Context(), nodeTaskActivationRoots(task.ID))
 				testkit.Require(t, !(err != nil || len(proof.inputs) != 1), "new task did not retain its complete input closure", proof, err)
-				if _, err := s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
-					t.Fatal("pending metadata proof bypassed execution pin requirement")
-				}
+				testkit.WantErr(t, testkit.Err(s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID)), "pending metadata proof bypassed execution pin requirement")
 				if mode == "implicit" {
 					again, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "create-updater", "", "", taskType, payload)
 					testkit.Require(t, !(err != nil || again.ID != task.ID), "pending task deduplication changed", again, err)
@@ -110,9 +100,7 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 			case "insert":
 				insertTaskConfigurationLKG(t, s, "activation-root")
 			case "aba":
-				if _, err := s.db.Exec(`DELETE FROM fugue_platform_lkg_snapshots`); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_lkg_snapshots`)))
 				insertTaskConfigurationLKG(t, s, "activation-root")
 			case "keyring":
 				s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("revoked", "revoked", "", "", nil))
@@ -128,9 +116,7 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 					"capability":    `UPDATE fugue_node_updaters SET capabilities_json='["diagnose-node"]'`,
 					"target-delete": `DELETE FROM fugue_node_updaters`,
 				}[change]
-				if _, err := s.db.Exec(q); err != nil {
-					t.Fatal(err)
-				}
+				testkit.NoErr(t, testkit.Err(s.db.Exec(q)))
 			}
 			created, err := s.pgCreatePreparedNodeUpdateTask(t.Context(), taskCreateAdmin(), proof)
 			if change == "payload-alias" {
@@ -146,9 +132,7 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 func TestTaskCreatePostgresMaintenanceAndBootstrapCompatibility(t *testing.T) {
 	s := taskCreateFixture(t)
 	for _, query := range []string{`DROP TABLE fugue_platform_input_archive_control`, `DROP TABLE fugue_platform_input_local_pins`, `DROP TABLE fugue_platform_lkg_snapshots`} {
-		if _, err := s.db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
+		testkit.NoErr(t, testkit.Err(s.db.Exec(query)))
 	}
 	s.ConfigurePlatformArtifactSigning(bundleauth.Keyring{})
 	if task, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "create-updater", "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"targets_json": `[]`}); err != nil || task.Status != "pending" {
@@ -172,14 +156,10 @@ func TestTaskCreatePostgresRejectsMalformedAndOversizedPayload(t *testing.T) {
 
 func TestTaskCreatePostgresColdQueueThenPrepareThenClaim(t *testing.T) {
 	s, objects, backend, c := coldTaskAdmissionFixture(t)
-	if _, err := s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["diagnose-node"]'; DELETE FROM fugue_node_update_tasks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_node_updaters SET capabilities_json='["diagnose-node"]'; DELETE FROM fugue_node_update_tasks`)))
 	task, err := s.CreateNodeUpdateTask(taskCreateAdmin(), "admission-updater", "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"artifact_id": "activation-root"})
 	testkit.Require(t, !(err != nil || task.Status != "pending"), "cold task cannot establish protected pending root", task, err)
-	if _, err := s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
-		t.Fatal("cold task executed before restoration")
-	}
+	testkit.WantErr(t, testkit.Err(s.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID)), "cold task executed before restoration")
 	c.TaskID, c.ExpectedPlanSHA256, c.OperationKey = task.ID, "", "create-cold-prepare"
 	preview, err := s.prepareNodeTaskInputs(t.Context(), c, false, objects, backend)
 	mustNoErr(t, err)
@@ -195,10 +175,8 @@ func TestTaskCreatePostgresProspectiveProofCannotActivate(t *testing.T) {
 	s := taskCreateFixture(t)
 	task := model.NodeUpdateTask{ID: "prospective", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeDiagnoseNode,
 		Status: "pending", Payload: map[string]string{"artifact_id": "activation-root"}}
-	proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
-	mustNoErr(t, err)
-	_, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-	mustNoErr(t, err)
+	proof := testkit.Must(s.prepareNodeTaskCreateAdmission(t.Context(), task))(t)
+	_, pins := testkit.Must2(s.prepareCompilerInputActivationPins(t.Context(), proof))(t)
 	called := false
 	if err := s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error {
 		called = true
@@ -206,8 +184,7 @@ func TestTaskCreatePostgresProspectiveProofCannotActivate(t *testing.T) {
 	}); !errors.Is(err, ErrInvalidInput) || called {
 		t.Fatal("pending-only proof became execution authority", err, called)
 	}
-	proof, err = s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{Source: "test", ID: "neutral", Reference: inputarchive.HotReference{Kind: "artifact", ID: "activation-root"}}})
-	mustNoErr(t, err)
+	proof = testkit.Must(s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{Source: "test", ID: "neutral", Reference: inputarchive.HotReference{Kind: "artifact", ID: "activation-root"}}}))(t)
 	if err := s.withPreparedCompilerInputTaskCreation(t.Context(), proof, func(context.Context, *sql.Tx) error {
 		called = true
 		return nil
@@ -279,17 +256,13 @@ func TestTaskCreatePostgresSelectorAndRevocationHoldThroughCommit(t *testing.T) 
 func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 	s := taskCreateFixture(t)
 	insertTaskConfigurationLKG(t, s, "activation-root")
-	if _, err := s.db.Exec(`INSERT INTO fugue_tenants(id,name,slug,status,created_at,updated_at) VALUES('create-tenant','Neutral','neutral','active',now(),now());
- UPDATE fugue_node_updaters SET tenant_id='create-tenant'; DELETE FROM fugue_platform_input_local_pins; DROP TABLE fugue_platform_input_chunks`); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec(`INSERT INTO fugue_tenants(id,name,slug,status,created_at,updated_at) VALUES('create-tenant','Neutral','neutral','active',now(),now());
+ UPDATE fugue_node_updaters SET tenant_id='create-tenant'; DELETE FROM fugue_platform_input_local_pins; DROP TABLE fugue_platform_input_chunks`)))
 	var schema string
 	mustNoErr(t, s.db.QueryRow(`SELECT current_schema()`).Scan(&schema))
 	role := quotePostgresIntegrationIdentifier(t, "create_role_"+schema)
 	password := postgresFixturePassword()
-	if _, err := s.db.Exec("CREATE ROLE " + role + " LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '" + password + "'"); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec("CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'")))
 	t.Cleanup(func() {
 		for _, q := range []string{"DROP OWNED BY " + role, "DROP ROLE " + role} {
 			if _, err := s.db.Exec(q); err != nil {
@@ -297,10 +270,8 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 			}
 		}
 	})
-	if _, err := s.db.Exec("GRANT USAGE ON SCHEMA " + quotePostgresIntegrationIdentifier(t, schema) + " TO " + role +
-		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA " + quotePostgresIntegrationIdentifier(t, schema) + " TO " + role); err != nil {
-		t.Fatal(err)
-	}
+	testkit.NoErr(t, testkit.Err(s.db.Exec("GRANT USAGE ON SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role+
+		"; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA "+quotePostgresIntegrationIdentifier(t, schema)+" TO "+role)))
 	u, err := url.Parse(s.databaseURL)
 	mustNoErr(t, err)
 	u.User = url.UserPassword("create_role_"+schema, password)
@@ -318,7 +289,5 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 	principal.TenantID = "create-tenant"
 	task, err := ordinary.CreateNodeUpdateTask(principal, "create-updater", "", "", model.NodeUpdateTaskTypeRefreshDesiredState, nil)
 	testkit.Require(t, !(err != nil || task.TenantID != principal.TenantID || task.Status != "pending"), "ordinary-role cold pending create failed", task, err)
-	if _, err := ordinary.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID); err == nil {
-		t.Fatal("ordinary-role create bypassed pin requirement")
-	}
+	testkit.WantErr(t, testkit.Err(ordinary.ClaimNodeUpdateTask(task.ID, task.NodeUpdaterID)), "ordinary-role create bypassed pin requirement")
 }

@@ -16,17 +16,11 @@ func TestIndependentBackingServiceRecoveryRequiresAdminAndExactIntent(t *testing
 	tenant := mustCreateTenant(t, s, "recovery-tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
 	project := mustCreateProject(t, s, tenant.ID, "project", "")
-	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "example.test/worker:v1", RuntimeID: source.ID, Replicas: 1})
-	mustNoErr(t, err)
-	service, err := s.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: source.ID, StorageSize: "2Gi", StorageClassName: "source-local", Database: "test", User: "test", Password: "secret", Instances: 2, SynchronousReplicas: 1, FailoverTargetRuntimeID: target.ID}})
-	mustNoErr(t, err)
-	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
-		t.Fatal(err)
-	}
+	source, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	target, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "example.test/worker:v1", RuntimeID: source.ID, Replicas: 1}))(t)
+	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: source.ID, StorageSize: "2Gi", StorageClassName: "source-local", Database: "test", User: "test", Password: "secret", Instances: 2, SynchronousReplicas: 1, FailoverTargetRuntimeID: target.ID}}))(t)
+	testkit.NoErr(t, testkit.Err(s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil)))
 	_, key := mustCreateAPIKey(t, s, tenant.ID, "app-writer", []string{"app.write"})
 	server := NewServer(s, auth.New(s, "bootstrap-test"), nil, ServerConfig{})
 	path := "/v1/backing-services/" + service.ID + "/recover"

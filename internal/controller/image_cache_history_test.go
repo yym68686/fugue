@@ -29,9 +29,7 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			mustNoErr(t, err)
 			op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: tc.ref}, DesiredSpec: &model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: tc.ref, Replicas: 1}})
 			mustNoErr(t, err)
-			if _, _, err := s.ClaimNextPendingOperation(); err != nil {
-				t.Fatal(err)
-			}
+			testkit.NoErr(t, testkit.Err2(s.ClaimNextPendingOperation()))
 			if tc.status == model.OperationStatusCompleted {
 				_, err = s.CompleteManagedOperation(op.ID, "manifest", "complete")
 			} else {
