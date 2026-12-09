@@ -3,7 +3,6 @@ package snapshotnative
 import (
 	"bytes"
 	"fmt"
-	"fugue/internal/testkit"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -29,37 +28,61 @@ func TestPinnedNativeFoldRetainsDataWithinWholeChildBudget(t *testing.T) {
 	create := func(name string, writes map[int64]byte) {
 		t.Helper()
 		f, err := os.Create(name)
-		testkit.Require(t, err == nil, err)
-		defer f.Close()
-		testkit.NoErr(t, f.Truncate(size))
-		for offset, value := range writes {
-			testkit.NoErr(t, testkit.Err(f.WriteAt(bytes.Repeat([]byte{value}, block), offset)))
+		if err != nil {
+			t.Fatal(err)
 		}
-		testkit.NoErr(t, f.Sync())
+		defer f.Close()
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		for offset, value := range writes {
+			if _, err := f.WriteAt(bytes.Repeat([]byte{value}, block), offset); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
 	}
 	allocated := func(name string) int64 {
 		t.Helper()
 		info, err := os.Stat(name)
-		testkit.Require(t, err == nil, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		return info.Sys().(*syscall.Stat_t).Blocks * 512
 	}
 	create(parent, map[int64]byte{0: 1, block * 2: 2})
 	create(child, map[int64]byte{block * 2: 3, block * 4: 4})
 	before, bound := allocated(parent), allocated(child)
-	testkit.NoErr(t, sparse.FoldFile(child, parent, progress{}))
+	if err := sparse.FoldFile(child, parent, progress{}); err != nil {
+		t.Fatal(err)
+	}
 	if growth := allocated(parent) - before; growth > bound+1<<20 {
 		t.Fatalf("allocation growth %d exceeded whole-child budget %d", growth, bound)
 	}
-	testkit.NoErr(t, os.Remove(child))
-	testkit.NoErr(t, os.Link(parent, child))
-	testkit.NoErr(t, os.Remove(parent))
+	if err := os.Remove(child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(parent, child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(parent); err != nil {
+		t.Fatal(err)
+	}
 	f, err := os.Open(child)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer f.Close()
 	for offset, value := range map[int64]byte{0: 1, block: 0, block * 2: 3, block * 4: 4, size - block: 0} {
 		got := make([]byte, block)
-		testkit.NoErr(t, testkit.Err(f.ReadAt(got, offset)))
-		testkit.Requiref(t, bytes.Equal(got, bytes.Repeat([]byte{value}, block)), "retained view changed at %d", offset)
+		if _, err := f.ReadAt(got, offset); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, bytes.Repeat([]byte{value}, block)) {
+			t.Fatalf("retained view changed at %d", offset)
+		}
 	}
 }
 
@@ -85,17 +108,27 @@ func TestFifteenNativeFoldsPreserveProtectedAndNewestViews(t *testing.T) {
 			layers[i].data[(i*7)%blocks] = 0
 		}
 		f, err := os.Create(layers[i].path)
-		testkit.Require(t, err == nil, err)
-		testkit.NoErr(t, f.Truncate(block*blocks))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate(block * blocks); err != nil {
+			t.Fatal(err)
+		}
 		for offset, value := range layers[i].data {
-			testkit.NoErr(t, testkit.Err(f.WriteAt(bytes.Repeat([]byte{value}, block), int64(offset*block))))
+			if _, err := f.WriteAt(bytes.Repeat([]byte{value}, block), int64(offset*block)); err != nil {
+				t.Fatal(err)
+			}
 			expected[offset] = value
 		}
-		testkit.NoErr(t, f.Sync())
+		if err := f.Sync(); err != nil {
+			t.Fatal(err)
+		}
 		f.Close()
 	}
 	protected, err := os.ReadFile(layers[0].path)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for len(layers) > 2 {
 		// Re-evaluate cost after every topology change, not a cached ordering.
 		selected, cost := 1, blocks+1
@@ -105,10 +138,18 @@ func TestFifteenNativeFoldsPreserveProtectedAndNewestViews(t *testing.T) {
 			}
 		}
 		parent, child := layers[selected], layers[selected+1]
-		testkit.NoErr(t, sparse.FoldFile(child.path, parent.path, progress{}))
-		testkit.NoErr(t, os.Remove(child.path))
-		testkit.NoErr(t, os.Link(parent.path, child.path))
-		testkit.NoErr(t, os.Remove(parent.path))
+		if err := sparse.FoldFile(child.path, parent.path, progress{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(child.path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(parent.path, child.path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(parent.path); err != nil {
+			t.Fatal(err)
+		}
 		merged := map[int]byte{}
 		for offset, value := range parent.data {
 			merged[offset] = value
@@ -120,14 +161,20 @@ func TestFifteenNativeFoldsPreserveProtectedAndNewestViews(t *testing.T) {
 		layers = append(layers[:selected], layers[selected+1:]...)
 	}
 	current, err := os.ReadFile(layers[0].path)
-	testkit.Requiref(t, !(err != nil || !bytes.Equal(current, protected)), "protected snapshot changed: %v", err)
+	if err != nil || !bytes.Equal(current, protected) {
+		t.Fatalf("protected snapshot changed: %v", err)
+	}
 	newest, err := os.ReadFile(layers[1].path)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for offset, value := range expected {
 		view := protected[offset*block : (offset+1)*block]
 		if _, present := layers[1].data[offset]; present {
 			view = newest[offset*block : (offset+1)*block]
 		}
-		testkit.Requiref(t, bytes.Equal(view, bytes.Repeat([]byte{value}, block)), "newest view changed at block %d", offset)
+		if !bytes.Equal(view, bytes.Repeat([]byte{value}, block)) {
+			t.Fatalf("newest view changed at block %d", offset)
+		}
 	}
 }

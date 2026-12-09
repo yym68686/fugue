@@ -10,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"fugue/internal/testkit"
 	"io"
 	"math/big"
 	"net"
@@ -45,22 +44,36 @@ func TestFiniteGraceDoesNotProveSafeBinaryHandoff(t *testing.T) {
 	if value := os.Getenv("FUGUE_HANDOFF_TEST_GRACE"); value != "" {
 		var err error
 		grace, err = time.ParseDuration(value)
-		testkit.Require(t, !(err != nil || grace < 100*time.Millisecond || grace > 125*time.Second), "fixture grace must be between 100ms and 125s")
+		if err != nil || grace < 100*time.Millisecond || grace > 125*time.Second {
+			t.Fatal("fixture grace must be between 100ms and 125s")
+		}
 	}
 	root, err := os.MkdirTemp("/tmp", "fugue-handoff-")
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer os.RemoveAll(root)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated-fixture"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	privateDER, err := x509.MarshalPKCS8PrivateKey(key)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	certFile, keyFile := filepath.Join(root, "tls.crt"), filepath.Join(root, "tls.key")
-	testkit.NoErr(t, os.WriteFile(certFile, certPEM, 0600))
-	testkit.NoErr(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}), 0600))
+	if err = os.WriteFile(certFile, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ready" {
 			w.WriteHeader(204)
@@ -73,7 +86,9 @@ func TestFiniteGraceDoesNotProveSafeBinaryHandoff(t *testing.T) {
 	}))
 	defer backend.Close()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	address := listener.Addr().String()
 	listener.Close()
 	adminSocket := filepath.Join(root, "admin.sock")
@@ -91,15 +106,21 @@ func TestFiniteGraceDoesNotProveSafeBinaryHandoff(t *testing.T) {
 	}
 	raw, _ := json.Marshal(config)
 	configFile := filepath.Join(root, "caddy.json")
-	testkit.NoErr(t, os.WriteFile(configFile, raw, 0600))
+	if err = os.WriteFile(configFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	executable, err := os.Executable()
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), grace+20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestCaddyHandoffChild$")
 	cmd.Env = append(os.Environ(), "FUGUE_HANDOFF_CHILD_CONFIG="+configFile)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	testkit.NoErr(t, cmd.Start())
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }() // synthetic child only
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(certPEM)
@@ -115,10 +136,14 @@ func TestFiniteGraceDoesNotProveSafeBinaryHandoff(t *testing.T) {
 		resp, e := ready.Get("https://" + address + "/ready")
 		if e == nil {
 			resp.Body.Close()
-			testkit.Require(t, resp.StatusCode == 204, resp.StatusCode)
+			if resp.StatusCode != 204 {
+				t.Fatal(resp.StatusCode)
+			}
 			break
 		}
-		testkit.Require(t, !(time.Now().After(deadline)), "isolated Caddy readiness failed")
+		if time.Now().After(deadline) {
+			t.Fatal("isolated Caddy readiness failed")
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	type result struct {
@@ -130,9 +155,13 @@ func TestFiniteGraceDoesNotProveSafeBinaryHandoff(t *testing.T) {
 	responses := make([]*http.Response, 0, 2)
 	for index, client := range clients {
 		resp, e := client.Get("https://" + address + "/hold")
-		testkit.Require(t, e == nil, e)
+		if e != nil {
+			t.Fatal(e)
+		}
 		defer resp.Body.Close()
-		testkit.Require(t, resp.ProtoMajor == index+2, "fixture negotiated the wrong protocol", resp.Proto)
+		if resp.ProtoMajor != index+2 {
+			t.Fatal("fixture negotiated the wrong protocol", resp.Proto)
+		}
 		prefix := make([]byte, 6)
 		if _, e = io.ReadFull(resp.Body, prefix); e != nil || string(prefix) != "ready\n" {
 			t.Fatal("fixture stream did not start")

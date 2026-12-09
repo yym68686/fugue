@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fugue/internal/testkit"
 	"io"
 	"net"
 	"net/http"
@@ -20,13 +19,17 @@ import (
 // in for the external client and IPv4 loopback for internal proxy peers.
 func TestForwardedClientIPAcrossInternalProxyHops(t *testing.T) {
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewEncoder(w).Encode(map[string]string{"xff": r.Header.Get("X-Forwarded-For")})
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"xff": r.Header.Get("X-Forwarded-For"),
+		})
 	}))
 	defer backend.Close()
 	reserve := func(network, address string) string {
 		t.Helper()
 		listener, err := net.Listen(network, address)
-		testkit.Require(t, err == nil, err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer listener.Close()
 		return listener.Addr().String()
 	}
@@ -37,7 +40,10 @@ func TestForwardedClientIPAcrossInternalProxyHops(t *testing.T) {
 		result := map[string]any{
 			"listen": []string{address}, "protocols": []string{"h1"},
 			"automatic_https": map[string]bool{"disable": true},
-			"routes":          []any{map[string]any{"handle": []any{map[string]any{"handler": "reverse_proxy", "flush_interval": -1, "upstreams": []any{map[string]any{"dial": upstream}}}}}},
+			"routes": []any{map[string]any{"handle": []any{map[string]any{
+				"handler": "reverse_proxy", "flush_interval": -1,
+				"upstreams": []any{map[string]any{"dial": upstream}},
+			}}}},
 		}
 		if trusted {
 			result["trusted_proxies"] = map[string]any{"source": "static", "ranges": []string{"127.0.0.1/32"}}
@@ -73,26 +79,38 @@ func TestForwardedClientIPAcrossInternalProxyHops(t *testing.T) {
 				},
 			}
 			raw, err := json.Marshal(config)
-			testkit.Require(t, err == nil, err)
-			testkit.NoErr(t, caddy.Load(raw, true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := caddy.Load(raw, true); err != nil {
+				t.Fatal(err)
+			}
 			for _, forged := range []bool{false, true} {
 				request, err := http.NewRequest(http.MethodGet, "http://"+entry+"/identity", nil)
-				testkit.Require(t, err == nil, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				if forged {
 					request.Header.Add("X-Forwarded-For", "198.51.100.77")
 					request.Header.Add("X-Forwarded-For", "203.0.113.88")
 					request.Header.Set("X-Real-IP", "198.51.100.77")
 				}
 				response, err := client.Do(request)
-				testkit.Require(t, err == nil, err)
+				if err != nil {
+					t.Fatal(err)
+				}
 				body, err := io.ReadAll(response.Body)
 				response.Body.Close()
 				if err != nil || response.StatusCode != http.StatusOK {
 					t.Fatalf("proxy request failed: status=%d err=%v", response.StatusCode, err)
 				}
 				var headers map[string]string
-				testkit.NoErr(t, json.Unmarshal(body, &headers))
-				testkit.Requiref(t, headers["xff"] == test.want, "forged=%t got XFF %q, want %q", forged, headers["xff"], test.want)
+				if err := json.Unmarshal(body, &headers); err != nil {
+					t.Fatal(err)
+				}
+				if headers["xff"] != test.want {
+					t.Fatalf("forged=%t got XFF %q, want %q", forged, headers["xff"], test.want)
+				}
 			}
 		})
 	}

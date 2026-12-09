@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
-	"fugue/internal/testkit"
 	"io"
 	"math/big"
 	"net"
@@ -50,19 +49,31 @@ func TestReloadRetainsHTTP2AndHTTP3TerminalObservations(t *testing.T) {
 func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, observe bool) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "fugue-handoff-")
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer os.RemoveAll(root)
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "isolated-fixture"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	privateDER, err := x509.MarshalPKCS8PrivateKey(key)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	certFile, keyFile := filepath.Join(root, "tls.crt"), filepath.Join(root, "tls.key")
-	testkit.NoErr(t, os.WriteFile(certFile, certPEM, 0600))
-	testkit.NoErr(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}), 0600))
+	if err = os.WriteFile(certFile, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}), 0600); err != nil {
+		t.Fatal(err)
+	}
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/ready" {
@@ -80,7 +91,9 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	}))
 	defer backend.Close()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	address := listener.Addr().String()
 	listener.Close()
 	adminSocket := filepath.Join(root, "admin.sock")
@@ -106,15 +119,21 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	}
 	raw, _ := json.Marshal(config)
 	configFile := filepath.Join(root, "caddy.json")
-	testkit.NoErr(t, os.WriteFile(configFile, raw, 0600))
+	if err = os.WriteFile(configFile, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	executable, err := os.Executable()
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), grace+20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestCaddyHandoffChild$")
 	cmd.Env = append(os.Environ(), "FUGUE_HANDOFF_CHILD_CONFIG="+configFile)
 	cmd.Stdout, cmd.Stderr = io.Discard, io.Discard
-	testkit.NoErr(t, cmd.Start())
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }() // synthetic child only
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(certPEM)
@@ -130,10 +149,14 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 		resp, e := ready.Get("https://" + address + "/ready")
 		if e == nil {
 			resp.Body.Close()
-			testkit.Require(t, resp.StatusCode == 204, resp.StatusCode)
+			if resp.StatusCode != 204 {
+				t.Fatal(resp.StatusCode)
+			}
 			break
 		}
-		testkit.Require(t, !(time.Now().After(deadline)), "isolated Caddy readiness failed")
+		if time.Now().After(deadline) {
+			t.Fatal("isolated Caddy readiness failed")
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	type result struct {
@@ -145,9 +168,13 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	responses := make([]*http.Response, 0, 2)
 	for index, client := range clients {
 		resp, e := client.Get("https://" + address + "/hold")
-		testkit.Require(t, e == nil, e)
+		if e != nil {
+			t.Fatal(e)
+		}
 		defer resp.Body.Close()
-		testkit.Require(t, resp.ProtoMajor == index+2, "fixture negotiated the wrong protocol", resp.Proto)
+		if resp.ProtoMajor != index+2 {
+			t.Fatal("fixture negotiated the wrong protocol", resp.Proto)
+		}
 		prefix := make([]byte, 6)
 		if _, e = io.ReadFull(resp.Body, prefix); e != nil || string(prefix) != "ready\n" {
 			t.Fatal("fixture stream did not start")
@@ -175,10 +202,14 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/load", bytes.NewReader(reloadRaw))
 	request.Header.Set("Content-Type", "application/json")
 	reloaded, err := (&http.Client{Transport: adminTransport}).Do(request)
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, _ = io.Copy(io.Discard, reloaded.Body)
 	reloaded.Body.Close()
-	testkit.Require(t, reloaded.StatusCode == 200, "reload rejected", reloaded.StatusCode)
+	if reloaded.StatusCode != 200 {
+		t.Fatal("reload rejected", reloaded.StatusCode)
+	}
 	// The old HTTP/2 transport still owns a streaming connection. GOAWAY is
 	// asynchronous, so an immediate pooled request may legitimately race onto
 	// that previous generation. Probe the replacement listener with a fresh
@@ -186,9 +217,13 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	newGenerationTransport := &http2.Transport{TLSClientConfig: tlsConfig.Clone()}
 	defer newGenerationTransport.CloseIdleConnections()
 	probe, err := (&http.Client{Transport: newGenerationTransport, Timeout: time.Second}).Get("https://" + address + "/ready")
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	probe.Body.Close()
-	testkit.Require(t, !(probe.StatusCode != 204 || probe.Header.Get("X-Fixture-Generation") != "two"), "new requests did not use new configuration")
+	if probe.StatusCode != 204 || probe.Header.Get("X-Fixture-Generation") != "two" {
+		t.Fatal("new requests did not use new configuration")
+	}
 	if completeWithinGrace {
 		select {
 		case got := <-finished:
@@ -235,7 +270,9 @@ func testReloadGrace(t *testing.T, grace time.Duration, completeWithinGrace, obs
 	close(release)
 	select {
 	case got := <-finished:
-		testkit.Requiref(t, !(got.protocol != 2 || got.err != nil), "HTTP/2 did not finish naturally after reload: %+v", got)
+		if got.protocol != 2 || got.err != nil {
+			t.Fatalf("HTTP/2 did not finish naturally after reload: %+v", got)
+		}
 		t.Logf("existing HTTP/2 completed naturally after %s; child still retained", got.elapsed)
 	case <-ctx.Done():
 		t.Fatal("HTTP/2 did not finish after synthetic release")

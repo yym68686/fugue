@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	o "fugue/internal/staticedgeobserve"
-	"fugue/internal/testkit"
 	"github.com/caddyserver/caddy/v2"
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	"io"
@@ -25,7 +24,9 @@ func TestForwardAttemptsJoinWithoutLeakingCarrierToApplication(t *testing.T) {
 	origin.Hop = "origin"
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		err := origin.ServeHTTP(w, r, caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			testkit.Check(t, r.Header.Get(o.CorrelationHeader) == "", "internal carrier leaked to application")
+			if r.Header.Get(o.CorrelationHeader) != "" {
+				t.Error("internal carrier leaked to application")
+			}
 			b, e := io.ReadAll(r.Body)
 			if e != nil {
 				return e
@@ -34,7 +35,9 @@ func TestForwardAttemptsJoinWithoutLeakingCarrierToApplication(t *testing.T) {
 			_, e = w.Write(b)
 			return e
 		}))
-		testkit.Check(t, err == nil, err)
+		if err != nil {
+			t.Error(err)
+		}
 	}))
 	defer backend.Close()
 	ctx, cancel := caddy.NewContext(caddy.Context{Context: context.Background()})
@@ -59,20 +62,28 @@ func TestForwardAttemptsJoinWithoutLeakingCarrierToApplication(t *testing.T) {
 			_, e = io.Copy(w, resp.Body)
 			return e
 		}))
-		testkit.Check(t, e == nil, e)
+		if e != nil {
+			t.Error(e)
+		}
 	}))
 	defer front.Close()
 	resp, e := http.Post(front.URL, "application/octet-stream", strings.NewReader("safe-fixture"))
-	testkit.Require(t, e == nil, e)
+	if e != nil {
+		t.Fatal(e)
+	}
 	body, e := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	testkit.Require(t, !(e != nil || string(body) != "safe-fixture"), string(body), e)
+	if e != nil || string(body) != "safe-fixture" {
+		t.Fatal(string(body), e)
+	}
 	id := resp.Header.Get("X-Fugue-Observation-ID")
 	var result o.Result
 	until := time.Now().Add(3 * time.Second)
 	for time.Now().Before(until) {
 		result, e = store.Query(o.Query{RequestID: id, Since: time.Now().Add(-time.Minute), Until: time.Now(), Limit: 10})
-		testkit.Require(t, e == nil, e)
+		if e != nil {
+			t.Fatal(e)
+		}
 		if len(result.Records) == 3 {
 			break
 		}
@@ -82,16 +93,22 @@ func TestForwardAttemptsJoinWithoutLeakingCarrierToApplication(t *testing.T) {
 		t.Fatalf("want ingress, attempt, origin; got %d", len(result.Records))
 	}
 	chain := o.Join([]o.Result{result})
-	testkit.Requiref(t, len(chain.Links) == 2, "missing authenticated chain: %+v", chain)
+	if len(chain.Links) != 2 {
+		t.Fatalf("missing authenticated chain: %+v", chain)
+	}
 	var attempt o.Record
 	for _, r := range result.Records {
 		if r.Hop == "forward_attempt" {
 			attempt = r
 		}
 	}
-	testkit.Require(t, !(!attempt.Coverage.HTTPTrace || attempt.Body.Bytes != 12 || attempt.ParentSpanID == ""), attempt)
+	if !attempt.Coverage.HTTPTrace || attempt.Body.Bytes != 12 || attempt.ParentSpanID == "" {
+		t.Fatal(attempt)
+	}
 	data, _ := json.Marshal(result)
-	testkit.Require(t, !(strings.Contains(string(data), "safe-fixture")), "body leaked")
+	if strings.Contains(string(data), "safe-fixture") {
+		t.Fatal("body leaked")
+	}
 }
 
 func TestObservedTransportPreservesHTTPUpgradeDuplex(t *testing.T) {
@@ -120,17 +137,23 @@ func TestObservedTransportPreservesHTTPUpgradeDuplex(t *testing.T) {
 	}
 	defer transport.Cleanup()
 	workers, err := h.acquireWorkers()
-	testkit.Require(t, err == nil, err)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer h.releaseWorkers(workers)
 	parent := o.New(o.Record{NodeID: "edge-a", ProcessID: processID, RequestID: o.ID(), Hop: "entry", Protocol: "HTTP/1.1", Build: "fixture", ConfigDigest: "fixture", Correlation: "entry"}, workers.sink)
 	req, _ := http.NewRequestWithContext(context.WithValue(context.Background(), attemptContextKey{}, attemptContext{handler: h, workers: workers, parent: parent}), http.MethodGet, backend.URL, nil)
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "fixture")
 	resp, e := transport.RoundTrip(req)
-	testkit.Require(t, e == nil, e)
+	if e != nil {
+		t.Fatal(e)
+	}
 	defer resp.Body.Close()
 	duplex, ok := resp.Body.(io.ReadWriteCloser)
-	testkit.Require(t, !(!ok || resp.StatusCode != 101), "HTTP upgrade lost duplex interface")
+	if !ok || resp.StatusCode != 101 {
+		t.Fatal("HTTP upgrade lost duplex interface")
+	}
 	if _, e = duplex.Write([]byte("ping")); e != nil {
 		t.Fatal(e)
 	}
