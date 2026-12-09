@@ -33,6 +33,16 @@ KUBELET_DROP_END = "      # END Fugue kubelet direct cutover\n"
 KUBELET_DEDUP_BEGIN = "      # BEGIN Fugue kubelet direct dedup\n"
 KUBELET_DEDUP_END = "      # END Fugue kubelet direct dedup\n"
 KUBELET_ALLOWLIST_REGEX = "kubelet_.*|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines"
+NODE_HEALTH_DROP_BEGIN = "      # BEGIN Fugue unhealthy node proxy drop\n"
+NODE_HEALTH_DROP_END = "      # END Fugue unhealthy node proxy drop\n"
+NODE_HEALTH_DROP_RULES = (
+    "      - source_labels: [__meta_kubernetes_node_condition_ready]\n"
+    "        regex: \"true\"\n"
+    "        action: keep\n"
+    "      - source_labels: [__meta_kubernetes_node_label_fugue_io_node_health]\n"
+    "        regex: \"blocked\"\n"
+    "        action: drop\n"
+)
 
 
 def compare_recent_proxy_series(proxy, legacy, direct):
@@ -242,6 +252,44 @@ def kubelet_proxy_selection(config, drop_nodes, dedup_nodes):
     return config[:match.start()] + job + config[end:]
 
 
+def drop_unready_or_blocked_nodes(policy):
+    enabled = policy.get("dropUnreadyOrBlockedNodes", False)
+    if type(enabled) is not bool:
+        raise ValueError("dropUnreadyOrBlockedNodes must be boolean")
+    return enabled
+
+
+def node_proxy_health_selection(config, enabled):
+    for job_name, proxy_suffix in (
+        (KUBELET_PROXY_JOB, "/proxy/metrics"),
+        (CADVISOR_PROXY_JOB, "/proxy/metrics/cadvisor"),
+    ):
+        matches = list(re.finditer(rf"(?m)^  - job_name: {re.escape(job_name)}[ 	]*$", config))
+        if not matches:
+            if enabled:
+                raise ValueError(f"expected exactly one chart-owned {job_name} job")
+            continue
+        if len(matches) != 1:
+            raise ValueError(f"expected exactly one chart-owned {job_name} job")
+        match = matches[0]
+        following = re.search(r"(?m)^(?:  - job_name:|[a-z_]+:)", config[match.end():])
+        end = match.end() + following.start() if following else len(config)
+        job = config[match.start():end]
+        starts, ends = job.count(NODE_HEALTH_DROP_BEGIN), job.count(NODE_HEALTH_DROP_END)
+        if starts != ends or starts > 1 or (starts and job.index(NODE_HEALTH_DROP_BEGIN) > job.index(NODE_HEALTH_DROP_END)):
+            raise ValueError(f"ambiguous managed unhealthy node drop block in {job_name}")
+        if starts:
+            job = job[:job.index(NODE_HEALTH_DROP_BEGIN)] + job[job.index(NODE_HEALTH_DROP_END) + len(NODE_HEALTH_DROP_END):]
+        if enabled:
+            header = "    relabel_configs:\n"
+            if job.count(header) != 1 or not re.search(rf"(?m)^        replacement: /api/v1/nodes/\$1{re.escape(proxy_suffix)}$", job):
+                raise ValueError(f"{job_name} predecessor is not the expected node proxy")
+            gate = NODE_HEALTH_DROP_BEGIN + NODE_HEALTH_DROP_RULES + NODE_HEALTH_DROP_END
+            job = job.replace(header, header + gate, 1)
+        config = config[:match.start()] + job + config[end:]
+    return config
+
+
 def traffic_rules(policy):
     enabled = policy.get('trafficPublicationAlerts', False)
     if type(enabled) is not bool:
@@ -407,7 +455,8 @@ def project(config, policy):
     new = managed_rule_path(new, TRAFFIC_RULE_PATH, traffic_rules(policy))
     new = cadvisor_proxy_selection(new, cadvisor_direct_nodes(policy))
     drop_nodes, dedup_nodes = kubelet_direct_nodes(policy)
-    return kubelet_proxy_selection(new, drop_nodes, dedup_nodes)
+    new = kubelet_proxy_selection(new, drop_nodes, dedup_nodes)
+    return node_proxy_health_selection(new, drop_unready_or_blocked_nodes(policy))
 
 
 def query_prometheus(proxy, expression):

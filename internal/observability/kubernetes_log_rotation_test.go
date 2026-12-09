@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"log"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -347,6 +348,29 @@ func TestRotationGapDeduplicationDoesNotHideANewBoundaryOrWiderInterval(t *testi
 	if got := p.kubernetesLogCursorGaps.Load(); got != 2 || p.sourceObservations["source"].GapEvents != 2 {
 		t.Fatal("new boundary gap was hidden", got)
 	}
+}
+
+func TestRotationGapWarningRateLimitedAcrossAdvancingBoundaries(t *testing.T) {
+	var buf bytes.Buffer
+	p := NewPipeline(Config{}, log.New(&buf, "", 0))
+	c := newKubernetesLogCollectorWithClient(p, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+	c.clock = func() time.Time { return now }
+	cur := kubernetesLogCursor{Time: now.Add(-time.Minute)}
+
+	var row logSourceObservation
+	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
+	testkit.Require(t, strings.Count(buf.String(), "cursor boundary") == 1, "initial rotation gap should log once", buf.String())
+
+	now = now.Add(2 * time.Minute)
+	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
+	testkit.Require(t, p.kubernetesLogCursorGaps.Load() == 2, "gap counter should still increment")
+	testkit.Require(t, strings.Count(buf.String(), "cursor boundary") == 1, "repeated rotation gap within repeat interval should be suppressed", buf.String())
+
+	now = now.Add(kubernetesLogWarningRepeatInterval)
+	c.observeRotationGap(&cur, &row, now.Add(-time.Minute), now, "source")
+	testkit.Require(t, p.kubernetesLogCursorGaps.Load() == 3, "gap counter should continue incrementing")
+	testkit.Require(t, strings.Count(buf.String(), "cursor boundary") == 2, "rotation gap past repeat interval should emit reminder", buf.String())
 }
 
 func TestRotationDirectoryIgnoresForeignPathsAndRestarts(t *testing.T) {

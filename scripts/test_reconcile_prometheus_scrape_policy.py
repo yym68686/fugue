@@ -8,6 +8,7 @@ from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffi
 from scripts.reconcile_prometheus_scrape_policy import CADVISOR_DROP_BEGIN, CADVISOR_PROXY_JOB, cadvisor_direct_nodes, cadvisor_proxy_selection, restore_failed_cadvisor_cutover, verify_cadvisor_direct_cutover
 from scripts.reconcile_prometheus_scrape_policy import previous_cadvisor_selection
 from scripts.reconcile_prometheus_scrape_policy import KUBELET_DEDUP_BEGIN, KUBELET_DROP_BEGIN, KUBELET_PROXY_JOB, kubelet_direct_nodes, kubelet_proxy_selection, previous_kubelet_dedup_selection, previous_kubelet_selection, restore_failed_cutover, verify_kubelet_direct_cutover
+from scripts.reconcile_prometheus_scrape_policy import NODE_HEALTH_DROP_BEGIN, drop_unready_or_blocked_nodes, node_proxy_health_selection
 
 
 class ScrapePolicyTest(unittest.TestCase):
@@ -397,6 +398,31 @@ scrape_configs:
         with patch(scope + "run", side_effect=[json.dumps(live), ""]) as run:
             restore_failed_cutover(["kubectl"], {"configMap": "fixture"}, predecessor, candidate, [], {}, {"pod": {"worker.one"}})
             self.assertEqual(json.loads(run.call_args.args[1])[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "5"})
+
+
+    def test_node_proxy_health_drop_is_idempotent_reversible_and_validated(self):
+        original = (
+            "scrape_configs:\n"
+            "  - job_name: fugue-kubernetes-nodes\n"
+            "    relabel_configs:\n"
+            "      - target_label: __metrics_path__\n"
+            "        replacement: /api/v1/nodes/$1/proxy/metrics\n"
+            "  - job_name: fugue-kubernetes-cadvisor\n"
+            "    relabel_configs:\n"
+            "      - target_label: __metrics_path__\n"
+            "        replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor\n"
+            "  - job_name: unrelated\n"
+        )
+        self.assertFalse(drop_unready_or_blocked_nodes({}))
+        self.assertTrue(drop_unready_or_blocked_nodes({"dropUnreadyOrBlockedNodes": True}))
+        with self.assertRaisesRegex(ValueError, "boolean"):
+            drop_unready_or_blocked_nodes({"dropUnreadyOrBlockedNodes": "true"})
+        enabled = node_proxy_health_selection(original, True)
+        self.assertEqual(enabled.count(NODE_HEALTH_DROP_BEGIN), 2)
+        self.assertIn("__meta_kubernetes_node_condition_ready", enabled)
+        self.assertIn("__meta_kubernetes_node_label_fugue_io_node_health", enabled)
+        self.assertEqual(node_proxy_health_selection(enabled, True), enabled)
+        self.assertEqual(node_proxy_health_selection(enabled, False), original)
 
 
 if __name__ == "__main__":

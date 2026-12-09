@@ -38,8 +38,9 @@ type kubernetesLogCursor struct {
 	RecoveryUnproven      bool
 	RetentionGapSince     time.Time
 	RetentionGapThrough   time.Time
-	RotationGapBoundary   time.Time
-	RotationGapUpperBound time.Time
+	RotationGapBoundary     time.Time
+	RotationGapUpperBound   time.Time
+	LastRotationGapWarnedAt time.Time
 }
 
 func logTargetFinishedAt(t kubernetesLogTarget) time.Time {
@@ -595,7 +596,11 @@ func (c *kubernetesLogCollector) observeRotationGap(cur *kubernetesLogCursor, ob
 		cur.RotationGapBoundary, cur.RotationGapUpperBound = lower, upper
 		c.pipeline.kubernetesLogCursorGaps.Add(1)
 		observation.GapEvents++
-		c.pipeline.recordError(fmt.Errorf("retained Kubernetes logs no longer contain cursor boundary source=%s", key))
+		now := c.logNow()
+		if cur.LastRotationGapWarnedAt.IsZero() || now.Sub(cur.LastRotationGapWarnedAt) >= kubernetesLogWarningRepeatInterval {
+			cur.LastRotationGapWarnedAt = now
+			c.pipeline.recordError(fmt.Errorf("retained Kubernetes logs no longer contain cursor boundary source=%s", key))
+		}
 	}
 	cur.RotationGapUpperBound = maxLogTime(cur.RotationGapUpperBound, upper)
 	observation.GapReason, observation.GapLowerBound, observation.GapUpperBound = "rotation_boundary_missing", lower, cur.RotationGapUpperBound
