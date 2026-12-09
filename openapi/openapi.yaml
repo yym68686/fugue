@@ -1024,8 +1024,11 @@ paths:
         releases return 503 so Edge Control retains its current serving artifact.
         This serving endpoint never reads mutable business tables or standalone
         route LKGs to synthesize configuration. Shadow releases never select
-        serving content. Group projections retain traffic_release provenance;
-        signatures include cache policies. Cache references resolve
+        serving content. Group projections retain traffic_release provenance.
+        The ETag binds the route generation for existing clients. A matching
+        generation does not suppress the response because a new publication
+        may select the same route generation with different release provenance.
+        Signatures include cache policies. Cache references resolve
         case-insensitively to the declared policy ID; disabled cache policies
         are not materialized as active bindings.
       tags: [Edge]

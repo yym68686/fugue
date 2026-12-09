@@ -517,9 +517,14 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCached(apps []model.App, 
 }
 
 func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps []model.App, runtimeByID map[string]model.Runtime) ([]model.App, map[string]managedAppObservationProvenance) {
+	return s.overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(apps, runtimeByID, time.Now().UTC())
+}
+
+func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(apps []model.App, runtimeByID map[string]model.Runtime, now time.Time) ([]model.App, map[string]managedAppObservationProvenance) {
 	if len(apps) == 0 {
 		return apps, nil
 	}
+	now = now.UTC()
 	cached, ok, expired := s.managedAppStatusCache.GetObservedList()
 	if ok {
 		if expired {
@@ -529,7 +534,7 @@ func (s *Server) overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps
 		// runtime observation that is still inside the publication freshness SLA.
 		// Marking that short refresh window stale makes edge routes flap on every
 		// cache cycle even though the underlying evidence has not aged out.
-		fresh := appobservation.TimestampFresh(cached.RefreshedAt, time.Now().UTC())
+		fresh := appobservation.TimestampFresh(cached.RefreshedAt, now)
 		return s.applyManagedAppListObservation(apps, cached, runtimeByID, fresh, ""), managedAppListObservationProvenance(apps, cached, expired, fresh)
 	}
 	s.refreshManagedAppStatusesAsync()

@@ -62,10 +62,7 @@ func (s *Server) handleEdgeRouteIntents(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Set("X-Fugue-Route-Intent-Source", "traffic-release")
 		w.Header().Set("X-Fugue-Route-Intent-Generation", snapshot.Generation)
-		if edgeRouteBundleETagMatches(r.Header.Get("If-None-Match"), snapshot.Generation) {
-			w.WriteHeader(http.StatusNotModified)
-			return
-		}
+		// A promotion can change the release binding without changing the route generation.
 		httpx.WriteJSON(w, http.StatusOK, snapshot)
 		return
 	}
@@ -143,10 +140,14 @@ func (s *Server) deriveEdgeRouteIntentSnapshotWithCapture(ctx context.Context, s
 	var provenanceByAppID map[string]managedAppObservationProvenance
 	if collectRuntime {
 		runtimeNodeLabelsByID = s.edgeRouteRuntimeNodeLabels(ctx)
-		apps, provenanceByAppID = s.overlayManagedAppStatusesForEdgeRoutesCachedWithProvenance(apps, runtimeByID)
+	}
+	// Every route in this snapshot evaluates the same observation at the same time.
+	evaluatedAt := time.Now().UTC()
+	if collectRuntime {
+		apps, provenanceByAppID = s.overlayManagedAppStatusesForEdgeRoutesCachedWithProvenanceAt(apps, runtimeByID, evaluatedAt)
 	}
 	compileBinding := func(app model.App, hostname, path string, port int, kind, tls string, created, updated time.Time) model.EdgeRouteBinding {
-		input := s.edgeRouteBindingInputWithCapture(ctx, app, hostname, path, port, kind, tls, created, updated, runtimeByID, runtimeNodeLabelsByID, collectRuntime)
+		input := s.edgeRouteBindingInputWithCaptureAt(ctx, app, hostname, path, port, kind, tls, created, updated, runtimeByID, runtimeNodeLabelsByID, collectRuntime, evaluatedAt)
 		return trafficepoch.CompileRouteBinding(input)
 	}
 	if capture != nil {

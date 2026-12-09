@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -167,6 +168,17 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	})
 	testkit.Require(t, !(err != nil || !found || observed.TrafficRelease == nil || observed.TrafficRelease.ReleaseID != full.ID || readsDuringPromotion < 6), "publication change returned stale source or did not revalidate", err, observed, readsDuringPromotion)
 	assertSource(full)
+	// A gray->full promotion shares snapshot.Generation; If-None-Match matching
+	// that generation must not return 304 and hide the updated TrafficRelease.
+	condReq := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test-a", nil)
+	condReq.Header.Set("Authorization", "Bearer "+token)
+	condReq.Header.Set("If-None-Match", edgeRouteBundleETag(compiled.RouteArtifact.Generation))
+	condRec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(condRec, condReq)
+	testkit.Requiref(t, condRec.Code == http.StatusOK, "expected 200 for traffic-release snapshot with matching generation ETag, got %d body=%s", condRec.Code, condRec.Body.String())
+	var condSnapshot model.EdgeRouteIntentSnapshot
+	mustDecodeJSON(t, condRec, &condSnapshot)
+	testkit.Requiref(t, condSnapshot.TrafficRelease != nil && condSnapshot.TrafficRelease.ReleaseID == full.ID && condSnapshot.TrafficRelease.ReleaseChannel == "full", "expected full TrafficRelease on conditional GET, got %+v", condSnapshot.TrafficRelease)
 	compiled = compile("next-candidate", "next.example.test")
 	_, newGray, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: "new-canary"}, principal)
 	mustNoErr(t, err)

@@ -1,16 +1,22 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"fugue/internal/model"
 	"fugue/internal/platformcontrol"
+	"fugue/internal/runtime"
 	"fugue/internal/testkit"
 )
 
@@ -306,4 +312,159 @@ func TestEdgeRouteBundleETagMatchesAndFormat(t *testing.T) {
 	testkit.Require(t, !edgeRouteBundleETagMatches("*", gen), "expected wildcard ETag not to match exact generation")
 	testkit.Require(t, !edgeRouteBundleETagMatches("\"different\"", gen), "expected mismatched ETag not to match")
 	testkit.Require(t, !edgeRouteBundleETagMatches("", gen), "expected empty If-None-Match not to match")
+}
+
+type staticEdgeRouteIntentSource struct {
+	apps     []model.App
+	domains  []model.AppDomain
+	runtimes []model.Runtime
+}
+
+func (s staticEdgeRouteIntentSource) EdgeRoutePolicyTime() (time.Time, error) {
+	return time.Time{}, nil
+}
+func (s staticEdgeRouteIntentSource) ListAppsMetadata(string, bool) ([]model.App, error) {
+	return append([]model.App(nil), s.apps...), nil
+}
+func (s staticEdgeRouteIntentSource) ListVerifiedAppDomains() ([]model.AppDomain, error) {
+	return append([]model.AppDomain(nil), s.domains...), nil
+}
+func (s staticEdgeRouteIntentSource) ListProjectRouteTables(string, bool) ([]model.ProjectRouteTable, error) {
+	return nil, nil
+}
+func (s staticEdgeRouteIntentSource) ListRuntimes(string, bool) ([]model.Runtime, error) {
+	return append([]model.Runtime(nil), s.runtimes...), nil
+}
+func (s staticEdgeRouteIntentSource) ListEdgeRoutePolicies() ([]model.EdgeRoutePolicy, error) {
+	return nil, nil
+}
+func (s staticEdgeRouteIntentSource) ListAppReleases(model.AppReleaseFilter) ([]model.AppRelease, error) {
+	return nil, nil
+}
+func (s staticEdgeRouteIntentSource) ListAppTrafficPolicies(string, bool) ([]model.AppTrafficPolicy, error) {
+	return nil, nil
+}
+
+type delayDNSResolver struct {
+	delay time.Duration
+}
+
+func (r delayDNSResolver) LookupIPAddr(ctx context.Context, _ string) ([]net.IPAddr, error) {
+	if r.delay > 0 {
+		select {
+		case <-time.After(r.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return []net.IPAddr{{IP: net.ParseIP("127.0.0.1")}}, nil
+}
+
+func (r delayDNSResolver) LookupCNAME(context.Context, string) (string, error) { return "", nil }
+func (r delayDNSResolver) LookupTXT(context.Context, string) ([]string, error) { return nil, nil }
+
+func TestDeriveEdgeRouteIntentSnapshotPinsEvaluationTimeAcrossRoutes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, verifyRouteIntentSnapshotEvaluationTime)
+}
+
+func verifyRouteIntentSnapshotEvaluationTime(t *testing.T) {
+	app := model.App{
+		ID:       "app_pinned_eval",
+		TenantID: "tenant_eval",
+		Name:     "frontend",
+		Route:    &model.AppRoute{Hostname: "frontend.example.test", ServicePort: 3000},
+		Spec:     model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/frontend:v1", Ports: []int{3000}},
+		Status:   model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+	}
+	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
+	managed.Metadata.Generation = 1
+	managed.Status = runtime.ManagedAppStatus{
+		Phase:              runtime.ManagedAppPhaseReady,
+		DesiredReplicas:    1,
+		ReadyReplicas:      1,
+		ObservedGeneration: 1,
+		Message:            "deployment ready (1/1 replicas)",
+	}
+	present := true
+	physical := 1
+	// Set RefreshedAt so that it is fresh when snapshot derivation starts,
+	// and crosses the 60s freshness window during DNS lookups between platform and domain routes.
+	refreshedAt := time.Now().UTC().Add(-59850 * time.Millisecond)
+	server := &Server{
+		log:                   log.New(io.Discard, "", 0),
+		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Minute),
+		dnsResolver:           delayDNSResolver{delay: 250 * time.Millisecond},
+	}
+	server.managedAppStatusCache.SetList(managedAppStatusListData{
+		Items: map[string]runtime.ManagedAppObject{app.ID: managed},
+		Evidence: map[string]managedAppRuntimeEvidence{
+			app.ID: {
+				NamespacePresent:        &present,
+				ServicePresent:          &present,
+				EndpointPresent:         &present,
+				EndpointReady:           &present,
+				PhysicalReplicas:        &physical,
+				ServingReplicas:         &physical,
+				PhysicalDesiredReplicas: &physical,
+				ImagePresent:            &present,
+				ImageRef:                app.Spec.Image,
+			},
+		},
+		OK:          true,
+		ClusterID:   "cluster-eval-uid",
+		RefreshedAt: refreshedAt,
+		ExpiresAt:   time.Now().UTC().Add(time.Minute),
+	})
+	source := staticEdgeRouteIntentSource{
+		apps: []model.App{app},
+		domains: []model.AppDomain{
+			{AppID: app.ID, TenantID: app.TenantID, Hostname: "example.test", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady},
+			{AppID: app.ID, TenantID: app.TenantID, Hostname: "www.example.test", Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady},
+		},
+		runtimes: []model.Runtime{{ID: model.DefaultManagedRuntimeID, Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive}},
+	}
+	domainsConfig := applicationDomainConfig{AppBaseDomain: "example.test"}
+	snapshot, err := server.deriveEdgeRouteIntentSnapshotWithCapture(context.Background(), source, nil, nil, domainsConfig, true)
+	testkit.NoErr(t, err, "derive snapshot")
+	if time.Since(refreshedAt) <= time.Minute {
+		t.Fatal("snapshot did not straddle the observation expiry")
+	}
+	testkit.Requiref(t, len(snapshot.Routes) == 3, "expected 3 routes, got %d", len(snapshot.Routes))
+	for _, route := range snapshot.Routes {
+		testkit.Requiref(t, route.OriginStatus == model.EdgeRouteStatusActive, "route %s split status=%q reason=%q", route.Hostname, route.OriginStatus, route.OriginStatusReason)
+	}
+}
+
+func TestEdgeRouteStatusStaleObservationReportsStaleReason(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 8, 12, 40, 27, 0, time.UTC)
+	ready := 1
+	present := true
+	app := model.App{
+		ID:     "app_stale_reason",
+		Spec:   model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/app:v1", Ports: []int{3000}},
+		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
+		ObservedStatus: &model.AppObservedStatus{
+			Phase:                "deployed",
+			Fresh:                true,
+			ObservedAt:           now.Add(-65 * time.Second),
+			ClusterID:            "cluster-uid",
+			Generation:           1,
+			ObservedGeneration:   1,
+			EvidenceSource:       runtime.AppObservationSourceKubernetesAPI,
+			ReadyReplicas:        &ready,
+			RuntimeObjectPresent: &present,
+			NamespacePresent:     &present,
+			ServicePresent:       &present,
+			EndpointPresent:      &present,
+			EndpointReady:        &present,
+			PhysicalReplicas:     &ready,
+			ImagePresent:         &present,
+			Message:              "deployment ready (1/1 replicas)",
+		},
+	}
+	status, reason := edgeRouteStatusAt(app, model.DefaultManagedRuntimeID, true, now)
+	testkit.Requiref(t, status == model.EdgeRouteStatusUnavailable, "expected unavailable for stale observation, got %q", status)
+	testkit.Requiref(t, reason == "runtime observation is stale", "expected explicit stale reason instead of healthy message, got %q", reason)
 }

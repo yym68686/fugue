@@ -79,10 +79,14 @@ func (s *Server) edgeRouteBindingInput(ctx context.Context, app model.App, hostn
 }
 
 func (s *Server) edgeRouteBindingInputWithCapture(ctx context.Context, app model.App, hostname, pathPrefix string, servicePort int, routeKind, tlsPolicy string, createdAt, updatedAt time.Time, runtimeByID map[string]model.Runtime, runtimeNodeLabelsByID map[string]map[string]string, collectRuntime bool) trafficepoch.RouteBindingInput {
+	return s.edgeRouteBindingInputWithCaptureAt(ctx, app, hostname, pathPrefix, servicePort, routeKind, tlsPolicy, createdAt, updatedAt, runtimeByID, runtimeNodeLabelsByID, collectRuntime, time.Now().UTC())
+}
+
+func (s *Server) edgeRouteBindingInputWithCaptureAt(ctx context.Context, app model.App, hostname, pathPrefix string, servicePort int, routeKind, tlsPolicy string, createdAt, updatedAt time.Time, runtimeByID map[string]model.Runtime, runtimeNodeLabelsByID map[string]map[string]string, collectRuntime bool, now time.Time) trafficepoch.RouteBindingInput {
 	runtimeID := appproxy.RuntimeID(app)
 	runtimeObj, runtimeFound := runtimeByID[runtimeID]
 	edgeGroupID := derivedEdgeGroupIDForRuntime(runtimeObj, runtimeFound, runtimeNodeLabelsByID[runtimeID])
-	status, reason := edgeRouteStatus(app, runtimeID, runtimeFound)
+	status, reason := edgeRouteStatusAt(app, runtimeID, runtimeFound, now)
 	if servicePort <= 0 {
 		servicePort = edgeServicePortForApp(app)
 	}
@@ -187,6 +191,11 @@ func (s *Server) edgeRouteUpstreamWithCapture(ctx context.Context, app model.App
 }
 
 func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string, string) {
+	return edgeRouteStatusAt(app, runtimeID, runtimeFound, time.Now().UTC())
+}
+
+func edgeRouteStatusAt(app model.App, runtimeID string, runtimeFound bool, now time.Time) (string, string) {
+	now = now.UTC()
 	// An authoritative runtime absence belongs to observed state and must win
 	// over a desired replica count of zero. Otherwise Edge would relabel the
 	// shared calculator's unavailable result as merely disabled.
@@ -210,18 +219,18 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 		return model.EdgeRouteStatusUnavailable, "app source exposes a non-HTTP service protocol"
 	default:
 		if observed := app.ObservedStatus; observed != nil {
-			if edgeRouteServingDuringRollout(app, time.Now().UTC()) {
+			if edgeRouteServingDuringRollout(app, now) {
 				return model.EdgeRouteStatusActive, "deployment progressing; verified serving endpoints remain available"
 			}
-			if observed.Phase != "unknown" && !appobservation.StatusFresh(observed, time.Now().UTC()) {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "runtime observation is stale")
+			if observed.Phase != "unknown" && !appobservation.StatusFresh(observed, now) {
+				return model.EdgeRouteStatusUnavailable, "runtime observation is stale"
 			}
 			// A stale envelope must never be advertised as a healthy deployed
 			// route. The only availability-preserving exception is the explicit
 			// unknown/LKG branch below, which is guarded by the durable failed-op
 			// check and does not claim a fresh deployment.
 			if observed.Phase == "deployed" && (!observed.Fresh || strings.TrimSpace(observed.ClusterID) == "" || observed.Generation <= 0 || observed.ObservedGeneration < observed.Generation) {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "deployed status lacks fresh cluster/generation evidence")
+				return model.EdgeRouteStatusUnavailable, "deployed status lacks fresh cluster/generation evidence"
 			}
 			if len(observed.InvariantViolations) > 0 {
 				return model.EdgeRouteStatusUnavailable, "runtime invariant violation: " + strings.Join(observed.InvariantViolations, ", ")
@@ -273,8 +282,8 @@ func edgeRouteStatus(app model.App, runtimeID string, runtimeFound bool) (string
 			if observed.ReadyReplicas != nil && *observed.ReadyReplicas < app.Spec.Replicas {
 				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, appproxy.UnavailableMessage(app))
 			}
-			if observed.Phase == "deployed" && !appobservation.ReadyForServing(app, time.Now().UTC()) {
-				return model.EdgeRouteStatusUnavailable, firstNonEmpty(observed.Message, "deployed status lacks complete serving evidence")
+			if observed.Phase == "deployed" && !appobservation.ReadyForServing(app, now) {
+				return model.EdgeRouteStatusUnavailable, "deployed status lacks complete serving evidence"
 			}
 			return model.EdgeRouteStatusActive, ""
 		}
