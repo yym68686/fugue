@@ -11,6 +11,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func verifyManagedSSHRouteProjection(test *testing.T, stateStore *Store, owner model.App) {
@@ -204,9 +205,7 @@ func verifyManagedSSHRouteProjection(test *testing.T, stateStore *Store, owner m
 	if err := stateStore.SaveManagedSSHControl(rolledBack.Revision, retiring); err != nil {
 		test.Fatal(err)
 	}
-	if _, err := stateStore.RollbackManagedSSH(app.TenantID, app.ID, retiring.Revision, intent.Generation, retiringSlot.Artifact.Digest, identity.Fingerprint, binding.ID, binding.LegacyRouteDigest, "reviewer", retiringSlot.ID); err == nil {
-		test.Fatal("retiring slot was eligible for rollback")
-	}
+	testkit.WantErr(test, testkit.Err(stateStore.RollbackManagedSSH(app.TenantID, app.ID, retiring.Revision, intent.Generation, retiringSlot.Artifact.Digest, identity.Fingerprint, binding.ID, binding.LegacyRouteDigest, "reviewer", retiringSlot.ID)), "retiring slot was eligible for rollback")
 	dropped := retiring
 	dropped.Draining = nil
 	dropped.Revision++

@@ -10,7 +10,6 @@ import (
 
 func TestBuildExpectedConsumerSetIsDeterministicAndScoped(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
 	edgeUS := model.EdgeNode{ID: "edge-us-1", EdgeGroupID: "edge-group-us", Country: "us", Region: "us-west", Status: model.EdgeHealthHealthy}
 	edgeDE := model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-de", Country: "de", Region: "eu-central", Status: model.EdgeHealthHealthy}
@@ -46,7 +45,6 @@ func TestProjectExpectedConsumerSetToTopologyDropsRemovedNodesWithoutMutatingSet
 
 func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 1, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
@@ -55,18 +53,15 @@ func TestEvaluateConsumerConvergenceRequiresAllExpectedConsumers(t *testing.T) {
 		PreparedAt:   now,
 		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-1", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}, {ID: "edge-2", EdgeGroupID: "edge-group-1", Status: model.EdgeHealthHealthy}}},
 	})
-
 	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now.Add(20*time.Second)), passingConsumer(set.Consumers[1], now.Add(20*time.Second))}
 	status := EvaluateConsumerConvergence(set, observed, now.Add(30*time.Second))
 	testkit.Requiref(t, !(!status.Pass || status.State != model.InvariantEvidenceStatePass || status.RequiredPassing != 2 || status.RequiredObserved != 2), "expected complete convergence, got %+v", status)
-
 	status = EvaluateConsumerConvergence(set, observed[:1], now.Add(30*time.Second))
 	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateUnknown || status.RequiredObserved != 1), "missing required consumer must be unknown and blocking, got %+v", status)
 }
 
 func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 1, 30, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
@@ -76,19 +71,16 @@ func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 		Topology:     ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-cardinality-1", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}, {ID: "edge-cardinality-2", EdgeGroupID: "edge-group-cardinality", Status: model.EdgeHealthHealthy}}},
 	})
 	observed := []model.PlatformConsumerInstance{passingConsumer(set.Consumers[0], now), passingConsumer(set.Consumers[1], now)}
-
 	t.Run("missing required heartbeat", func(t *testing.T) {
 		status := EvaluateConsumerConvergence(set, observed[:1], now)
 		testkit.Requiref(t, !(status.Pass || status.RequiredObserved != 1 || status.RequiredExpected != 2), "missing required heartbeat must block expansion: %+v", status)
 	})
-
 	t.Run("expected cardinality metadata mismatch", func(t *testing.T) {
 		inconsistent := set
 		inconsistent.RequiredCardinality++
 		status := EvaluateConsumerConvergence(inconsistent, observed, now)
 		testkit.Requiref(t, !(status.Pass || status.RequiredPassing == status.RequiredExpected), "inconsistent ExpectedConsumerSet cardinality must block expansion: %+v", status)
 	})
-
 	t.Run("unexpected consumer", func(t *testing.T) {
 		unexpected := passingConsumer(set.Consumers[0], now)
 		unexpected.ConsumerID = "unexpected-edge-worker"
@@ -99,12 +91,10 @@ func TestEvaluateConsumerConvergenceBlocksCardinalityMismatch(t *testing.T) {
 
 func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 2, 0, 0, 0, time.UTC)
 	emptySet := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "dns-gen-2", PreparedAt: now})
 	emptyStatus := EvaluateConsumerConvergence(emptySet, nil, now)
 	testkit.Requiref(t, !(emptyStatus.Pass || emptyStatus.State != model.InvariantEvidenceStateUnknown), "zero expected consumers for a consumer-backed artifact must not pass: %+v", emptyStatus)
-
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
 		ScopeKey:     "global",
@@ -115,7 +105,6 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 	stale := passingConsumer(set.Consumers[0], now.Add(-5*time.Minute))
 	status := EvaluateConsumerConvergence(set, []model.PlatformConsumerInstance{stale}, now)
 	testkit.Requiref(t, !(status.Pass || status.State != model.InvariantEvidenceStateStale), "stale heartbeat must not pass: %+v", status)
-
 	empty := passingConsumer(set.Consumers[0], now)
 	empty.DesiredGeneration = ""
 	empty.ApplyStatus = ""
@@ -126,7 +115,6 @@ func TestEvaluateConsumerConvergenceRejectsZeroConsumerStaleAndEmptyEvidence(t *
 
 func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindNodeDesiredState,
@@ -146,7 +134,6 @@ func TestEvaluateConsumerConvergenceRejectsDriftIdentityAndExpiredLKG(t *testing
 
 func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 3, 30, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindNodeGuardianPolicy,
@@ -160,7 +147,6 @@ func TestNodeGuardianPolicyUsesDedicatedGuardianIdentity(t *testing.T) {
 
 func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 4, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindRuntimePlacementPlan,
@@ -184,7 +170,6 @@ func TestEvaluateConsumerConvergenceSupportsExplicitNNMinusOneCompatibility(t *t
 
 func TestOptionalOfflineConsumerDoesNotBlockRequiredConsumer(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 5, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ArtifactKind: model.PlatformArtifactKindRuntimeContinuityPlan,

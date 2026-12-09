@@ -12,11 +12,9 @@ import (
 
 func TestSelectWeightedEdgeRouteUpstreamIsSticky(t *testing.T) {
 	t.Parallel()
-
 	route := weightedReleaseTestRoute()
 	req := httptest.NewRequest(http.MethodGet, "https://demo.fugue.pro/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer sk_test")
-
 	selectedA, upstreamA := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "trace_a", "edge_req_a")
 	selectedB, upstreamB := selectWeightedEdgeRouteUpstream(req, route, "demo.fugue.pro", "trace_b", "edge_req_b")
 	testkit.Requiref(t, !(upstreamA.ReleaseID == "" || upstreamA.ReleaseID != upstreamB.ReleaseID), "expected sticky release selection, got %q and %q", upstreamA.ReleaseID, upstreamB.ReleaseID)
@@ -25,7 +23,6 @@ func TestSelectWeightedEdgeRouteUpstreamIsSticky(t *testing.T) {
 
 func TestSelectWeightedEdgeRouteUpstreamDistribution(t *testing.T) {
 	t.Parallel()
-
 	route := weightedReleaseTestRoute()
 	counts := map[string]int{}
 	for i := 0; i < 1000; i++ {
@@ -39,7 +36,6 @@ func TestSelectWeightedEdgeRouteUpstreamDistribution(t *testing.T) {
 
 func TestSelectWeightedEdgeRouteUpstreamDoesNotPinAnonymousTrafficToClientIP(t *testing.T) {
 	t.Parallel()
-
 	route := weightedReleaseTestRoute()
 	route.Upstreams[0].Weight = 50
 	route.Upstreams[1].Weight = 50

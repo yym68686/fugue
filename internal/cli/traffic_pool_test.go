@@ -22,7 +22,6 @@ func TestTrafficPoolMTLSIsIndependentOfFugueAPI(t *testing.T) {
 	t.Setenv("FUGUE_API_URL", api.URL)
 	t.Setenv("FUGUE_API_KEY", "unusable")
 	t.Setenv("FUGUE_CONTEXT_FILE", filepath.Join(t.TempDir(), "missing.json"))
-
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, grant, err := credentials.Authorize(r); err != nil || grant != "operator" {
 			http.Error(w, "denied", http.StatusForbidden)
@@ -34,11 +33,9 @@ func TestTrafficPoolMTLSIsIndependentOfFugueAPI(t *testing.T) {
 	server.TLS = credentials.Config()
 	server.StartTLS()
 	defer server.Close()
-
 	contextFile := filepath.Join(t.TempDir(), "contexts.json")
 	t.Setenv("FUGUE_TRAFFIC_POOL_CONTEXT_FILE", contextFile)
-	cfg := trafficPoolContext{Name: "sample", Endpoint: server.URL, ServerName: edge.ServerName,
-		CA: edge.CAFile, ClientCert: edge.ClientCert, ClientKey: edge.ClientKey}
+	cfg := trafficPoolContext{Name: "sample", Endpoint: server.URL, ServerName: edge.ServerName, CA: edge.CAFile, ClientCert: edge.ClientCert, ClientKey: edge.ClientKey}
 	mustNoErr(t, (trafficPoolContexts{SchemaVersion: 1, Active: cfg.Name, Contexts: []trafficPoolContext{cfg}}).save())
 	var out, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--json", "traffic-pool", "status"}, &out, &stderr))

@@ -38,10 +38,7 @@ func TestAppVersionCandidateRejoinsSplitInput(t *testing.T) {
 func TestAppVersionEvidenceDeadlineKeepsOldestRetainedObservation(t *testing.T) {
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	change := TrafficPolicyConstraint{AppID: "app", TenantID: "tenant"}
-	input := RuntimeSnapshot{CapturedAt: &at, Releases: []ReleaseObservation{
-		{AppID: "app", TenantID: "tenant", ObservedAt: at.Add(-55 * time.Second)},
-		{AppID: "other", TenantID: "tenant", ObservedAt: at.Add(-10 * time.Second)},
-	}, DNSSelections: []DNSSelectionObservation{{ObservedAt: at.Add(-20 * time.Second)}}}
+	input := RuntimeSnapshot{CapturedAt: &at, Releases: []ReleaseObservation{{AppID: "app", TenantID: "tenant", ObservedAt: at.Add(-55 * time.Second)}, {AppID: "other", TenantID: "tenant", ObservedAt: at.Add(-10 * time.Second)}}, DNSSelections: []DNSSelectionObservation{{ObservedAt: at.Add(-20 * time.Second)}}}
 	policy := PolicySnapshot{MaxStaleSeconds: 60}
 	if got := AppVersionEvidenceDeadline(input, policy, change, at.Add(time.Minute)); !got.Equal(at.Add(40 * time.Second)) {
 		t.Fatalf("inherited DNS observation was renewed: %v", got)
@@ -73,8 +70,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	newPolicy.StableReleaseID = "new"
 	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{stable}
 	at := *req.RuntimeSnapshot.CapturedAt
-	old := ReleaseObservation{ID: "old", TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive,
-		UpstreamURL: "http://old:8080", DeploymentGeneration: "old-image", ObservedAt: at}
+	old := ReleaseObservation{ID: "old", TenantID: route.TenantID, AppID: route.AppID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://old:8080", DeploymentGeneration: "old-image", ObservedAt: at}
 	next := old
 	next.ID, next.UpstreamURL, next.DeploymentGeneration = "new", "http://new:8080", "new-image"
 	req.RuntimeSnapshot.Releases = []ReleaseObservation{old}
@@ -108,8 +104,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || len(withHold.InputSnapshot.HostedAddressReservations) != 1), "fixture has no preserved address: %v", err)
 	base, pin = bind(&withHold, "held", 2)
 	intent := NormalizePlatformIntent(req.Intent)
-	source = HostedAddressSource{Publication: pin, Prior: base, PriorIntent: intent, PriorHolds: hold, EffectiveHolds: hold,
-		Inherited: withHold.InputSnapshot.HostedAddressReservations, Authority: HostedProposalAuthority{ExpiresAt: at.Add(time.Minute)}}
+	source = HostedAddressSource{Publication: pin, Prior: base, PriorIntent: intent, PriorHolds: hold, EffectiveHolds: hold, Inherited: withHold.InputSnapshot.HostedAddressReservations, Authority: HostedProposalAuthority{ExpiresAt: at.Add(time.Minute)}}
 	req.Intent.Routes[0].DeploymentGeneration = "new-image"
 	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{newPolicy}
 	req.RuntimeSnapshot.Releases = []ReleaseObservation{next}

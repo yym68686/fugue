@@ -205,7 +205,6 @@ func seedMembershipGray(t *testing.T, f reconfigurationFixture, failed, frozen b
 		r.VerificationState = model.PlatformArtifactVerificationStateFailed
 	}
 	r.FencingToken = 1
-
 	ctx := context.Background()
 	tx, e := f.s.db.BeginTx(ctx, nil)
 	testkit.Require(t, e == nil, e)
@@ -222,6 +221,5 @@ func seedMembershipGray(t *testing.T, f reconfigurationFixture, failed, frozen b
 	if err == nil {
 		err = tx.Commit()
 	}
-
 	mustNoErr(t, err)
 }

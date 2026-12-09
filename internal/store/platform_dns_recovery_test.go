@@ -20,7 +20,6 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 	testkit.Require(t, !(err != nil || lkg == nil || lkg.ArtifactID != parent.ID), "positive recovery baseline missing", err)
 	guard := &platformProducerReleaseGuard{Phase: "rollback", BaselineArtifactID: parent.ID}
 	var state *storeProjection
-
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`, platformconfig.GlobalScopeKey)))
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)
@@ -33,7 +32,6 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 	if _, err := s.pgRollbackReleaseSetSnapshot(context.Background(), tx, parent, "full", now, lkg, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("unguarded rollback bypassed current source", err)
 	}
-
 	check := func(checkpoint *model.PlatformLKGSnapshot, authority *platformProducerReleaseGuard) error {
 		return validateVerifiedTrafficRecoveryAdmissionObserved(t.Context(), state, parent, "full", "", celldns.Keys(), now, checkpoint, authority)
 	}

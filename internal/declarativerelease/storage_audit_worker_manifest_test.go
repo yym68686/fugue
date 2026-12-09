@@ -26,7 +26,6 @@ func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
 	testkit.Require(t, !(stringField(key, "name") != "fugue-storage-audit-worker-database" || stringField(key, "key") != "database-url"), "storage audit must not reuse the API database credential")
 	sec := apiTLSObject(t, container, "securityContext")
 	testkit.Require(t, !(sec["allowPrivilegeEscalation"] != false || sec["readOnlyRootFilesystem"] != true), "storage audit must be non-privileged with a read-only root")
-
 	raw = testkit.Must(os.ReadFile("../../deploy/environments/production/observability/scrape-policy.json"))(t)
 	var policy struct {
 		Jobs []struct {

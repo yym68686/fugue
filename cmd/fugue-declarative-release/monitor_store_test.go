@@ -153,8 +153,7 @@ func monitorBundleFixtureBetween(t *testing.T, sha1, sha2, digest1, digest2 stri
 		release.Delivery = &declarativerelease.Delivery{Writer: "guardian", Group: "global", DependencyService: "api"}
 	}
 	plan := declarativerelease.Plan{APIVersion: declarativerelease.IntentAPIVersion, Kind: "ProductionReleasePlan", BaseSHA: sha1, HeadSHA: sha2, Releases: []declarativerelease.PlanRelease{release}}
-	planRaw, err := declarativerelease.CanonicalJSON(plan)
-	testkit.NoErr(t, err)
+	planRaw := testkit.Must(declarativerelease.CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestBytesForMonitorTest(planRaw)
 	verification := declarativerelease.RegistryVerification{
 		Image: "ghcr.io/example/fugue-api@" + digest2, IndexDigest: digest2,
@@ -162,18 +161,15 @@ func monitorBundleFixtureBetween(t *testing.T, sha1, sha2, digest1, digest2 stri
 		OCIRevision: sha2, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10,
 	}
-	artifact, err := declarativerelease.MaterializeArtifactReceipt(plan, "api", verification)
-	testkit.NoErr(t, err)
+	artifact := testkit.Must(declarativerelease.MaterializeArtifactReceipt(plan, "api", verification))(t)
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api:old","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	previousManifest := manifest
 	if len(previous) > 0 {
 		previousManifest = previous[0]
 	}
-	rendered, err := declarativerelease.RenderManifests(plan, "api", artifact, bytes.NewReader(manifest), bytes.NewReader(previousManifest))
-	testkit.NoErr(t, err)
+	rendered := testkit.Must(declarativerelease.RenderManifests(plan, "api", artifact, bytes.NewReader(manifest), bytes.NewReader(previousManifest)))(t)
 	if len(previous) > 0 {
-		rendered, err = declarativerelease.BindGuardianLKG(plan, "api", rendered, previous[0])
-		testkit.NoErr(t, err)
+		rendered = testkit.Must(declarativerelease.BindGuardianLKG(plan, "api", rendered, previous[0]))(t)
 	}
 	lkg := monitorObservation(sha1, "ghcr.io/example/fugue-api@"+digest1, "10")
 	forward := monitorObservation(sha2, artifact.ImmutableRef, "11")

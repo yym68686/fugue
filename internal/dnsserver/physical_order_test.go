@@ -12,9 +12,7 @@ import (
 
 func declaredOrderTestRecord() model.EdgeDNSRecord {
 	record := physicalSelectionTestRecord(time.Now())
-	record.AnswerPolicy = model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder,
-		HealthRequired: true, RouteReadyRequired: true,
-		PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b", "edge-a"}}}
+	record.AnswerPolicy = model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, HealthRequired: true, RouteReadyRequired: true, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b", "edge-a"}}}
 	return record
 }
 

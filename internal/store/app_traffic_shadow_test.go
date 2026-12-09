@@ -20,10 +20,7 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	mustNoErr(t, err)
 	createRelease := func(version string) model.AppRelease {
 		t.Helper()
-		release := testkit.Must(s.CreateAppRelease(model.AppRelease{
-			TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing,
-			UpstreamURL: "http://" + version, ResolvedImageRef: "registry.example/image:" + version,
-		}))(t)
+		release := testkit.Must(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, UpstreamURL: "http://" + version, ResolvedImageRef: "registry.example/image:" + version}))(t)
 		return release
 	}
 	first, second := createRelease("old"), createRelease("new")

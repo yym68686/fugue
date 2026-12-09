@@ -11,7 +11,6 @@ import (
 
 func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	app.Spec.Env = map[string]string{
 		model.AppEdgeRequestBodyPoliciesEnv: `[{
@@ -39,7 +38,6 @@ func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T)
 		map[string]model.Runtime{runtimeObj.ID: runtimeObj},
 		nil,
 	)
-
 	testkit.Requiref(t, binding.Status == model.EdgeRouteStatusActive, "expected valid policy route to stay active, got %+v", binding)
 	testkit.Requiref(t, len(binding.RequestBodyPolicies) == 1, "expected request body policy in signed route material, got %+v", binding.RequestBodyPolicies)
 	policy := binding.RequestBodyPolicies[0]
@@ -48,7 +46,6 @@ func TestDeriveEdgeRouteBindingCarriesAppScopedRequestBodyPolicies(t *testing.T)
 
 func TestDeriveEdgeRouteBindingFailsInvalidOptInPolicyClosed(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	app.Spec.Env = map[string]string{model.AppEdgeRequestBodyPoliciesEnv: `[{"name":"unsafe"}]`}
 	app.Spec.Replicas = 1
@@ -66,7 +63,6 @@ func TestDeriveEdgeRouteBindingFailsInvalidOptInPolicyClosed(t *testing.T) {
 		map[string]model.Runtime{runtimeObj.ID: runtimeObj},
 		nil,
 	)
-
 	testkit.Requiref(t, !(binding.Status != model.EdgeRouteStatusUnavailable || binding.UpstreamURL != ""), "expected invalid opt-in policy to fail route closed, got %+v", binding)
 	testkit.Requiref(t, binding.StatusReason == "invalid app edge request body policy", "unexpected invalid policy reason %q", binding.StatusReason)
 }

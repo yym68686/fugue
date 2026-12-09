@@ -24,11 +24,9 @@ func seedPartialRepair(t *testing.T) (string, ActivationRepairCASRequest, Activa
 	prior := apply(ActivationOperationInit, 0, "a", "a", 0, now)
 	current := apply(ActivationOperationPromote, 1, "a", "b", 0, now.Add(time.Second))
 	identity := func(state ActivationState) ActivationRepairRelease {
-		return ActivationRepairRelease{Slot: state.ActiveSlot, BundleGeneration: state.BundleGeneration,
-			WorkerSourceCommit: state.WorkerSourceCommit, WorkerImageDigest: state.WorkerImageDigest}
+		return ActivationRepairRelease{Slot: state.ActiveSlot, BundleGeneration: state.BundleGeneration, WorkerSourceCommit: state.WorkerSourceCommit, WorkerImageDigest: state.WorkerImageDigest}
 	}
-	return path, ActivationRepairCASRequest{JournalDigest: "sha256:" + strings.Repeat("c", 64), CommittedGeneration: 2,
-		Committed: identity(current), Previous: identity(prior), Expected: current}, current, now.Add(2 * time.Second)
+	return path, ActivationRepairCASRequest{JournalDigest: "sha256:" + strings.Repeat("c", 64), CommittedGeneration: 2, Committed: identity(current), Previous: identity(prior), Expected: current}, current, now.Add(2 * time.Second)
 }
 
 func applyTestRepairAt(path string, request ActivationRepairCASRequest, at time.Time) (ActivationReceipt, error) {
@@ -43,16 +41,12 @@ func TestActivationRepairRecordsSameTargetOnKeptAndRolledBackMembers(t *testing.
 	rolledBack, err := ApplyActivationCAS(rolledBackPath, rollback, now)
 	testkit.NoErr(t, err)
 	repair.Expected = rolledBack.Current
-	if _, err := applyTestRepairAt(rolledBackPath, repair, now); err == nil {
-		t.Fatal("divergent node switched before preparation")
-	}
+	testkit.WantErr(t, testkit.Err(applyTestRepairAt(rolledBackPath, repair, now)), "divergent node switched before preparation")
 	prepare := repairFixtureActivationRequest(ActivationOperationPromote, 3, "a", "b", "bundle-b", 0)
 	prepare.WorkerSourceCommit, prepare.WorkerImageDigest = repair.Committed.WorkerSourceCommit, repair.Committed.WorkerImageDigest
 	p, err := PreparePublication(rolledBackPath, prepare, now)
 	testkit.NoErr(t, err)
-	if _, err := applyTestRepairAt(rolledBackPath, repair, p.ExpiresAt.Add(-5*time.Second)); err == nil {
-		t.Fatal("expired or near-expiry preparation was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(applyTestRepairAt(rolledBackPath, repair, p.ExpiresAt.Add(-5*time.Second))), "expired or near-expiry preparation was accepted")
 	read, _, err := ReadActivationState(rolledBackPath)
 	testkit.Requiref(t, !(err != nil || read != rolledBack.Current), "failed repair changed the file: %+v, error=%v", read, err)
 	kept, err := applyTestRepairAt(stablePath, stable, now)
@@ -86,9 +80,7 @@ func TestActivationRepairCASMatchesCompletePredecessorAndFencesConcurrentWriters
 	}
 	incorrect = input
 	incorrect.Committed.BundleGeneration = "unproven-bundle"
-	if _, err := applyTestRepairAt(path, incorrect, now); err == nil {
-		t.Fatal("same-slot repair would change the serving bundle")
-	}
+	testkit.WantErr(t, testkit.Err(applyTestRepairAt(path, incorrect, now)), "same-slot repair would change the serving bundle")
 	got, _, err := ReadActivationState(path)
 	testkit.Requiref(t, !(err != nil || got != current), "rejected update reached disk: %+v, error=%v", got, err)
 	const writers = 8
@@ -121,9 +113,7 @@ func TestActivationRepairDeadlineSurvivesContentionAndDelayBeforeReplace(t *test
 	}
 	testkit.NoErr(t, lock.Close())
 	for _, deadline := range []time.Time{now, now.Add(time.Minute)} {
-		if _, err := applyActivationRepairCAS(path, request, deadline, func() time.Time { return now }); err == nil {
-			t.Fatal("invalid write deadline was accepted")
-		}
+		testkit.WantErr(t, testkit.Err(applyActivationRepairCAS(path, request, deadline, func() time.Time { return now })), "invalid write deadline was accepted")
 	}
 	deadline := now.Add(5 * time.Second)
 	calls := 0
@@ -145,9 +135,7 @@ func TestActivationRepairPreparationHasBoundedExactLocalWrite(t *testing.T) {
 	path, request, _, now := seedPartialRepair(t)
 	deadline := now.Add(5 * time.Second)
 	clock := func() time.Time { return now }
-	if _, err := prepareActivationRepairPublication(path, request, deadline, clock); err == nil {
-		t.Fatal("prepared a serving Worker")
-	}
+	testkit.WantErr(t, testkit.Err(prepareActivationRepairPublication(path, request, deadline, clock)), "prepared a serving Worker")
 	rollback := repairFixtureActivationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2)
 	rollback.WorkerSourceCommit, rollback.WorkerImageDigest = request.Previous.WorkerSourceCommit, request.Previous.WorkerImageDigest
 	phase, err := ApplyActivationCAS(path, rollback, now)

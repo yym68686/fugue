@@ -17,7 +17,6 @@ func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) 
 	liveSpec := live["spec"].(map[string]any)
 	liveSpec["strategy"] = map[string]any{"type": "Recreate"}
 	svc := agentTestLiveGuardService(t, live, true)
-
 	prepared := testkit.Must(svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current))(t)
 	testkit.Require(t, agentDeploymentStrategyIsSafe(agentRenderedDeployment(prepared, svc.Renderer)), "expected the prepared external deployment to use a safe RollingUpdate")
 }
@@ -32,7 +31,6 @@ func TestAgentLiveGuardRefusesUnknownReleaseIdentity(t *testing.T) {
 	svc := agentTestLiveGuardService(t, live, true)
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
-
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, desired)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "matches neither current nor desired")), "unknown live identity must fail closed, got %v", err)
 }
@@ -41,7 +39,6 @@ func TestAgentLiveGuardRefusesPreviouslyServingMissingDeployment(t *testing.T) {
 	current := agentZeroDowntimeTestApp("")
 	current.Spec.PersistentStorage = nil
 	svc := agentTestLiveGuardService(t, nil, false)
-
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "live deployment is missing")), "a missing deployment for a previously serving app must fail closed, got %v", err)
 }
@@ -52,7 +49,6 @@ func TestAgentLiveGuardRefusesWorkspaceRWOReplacementBeforeApply(t *testing.T) {
 	svc := agentTestLiveGuardService(t, live, true)
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
-
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, desired)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "workspace RWO replacement must fail closed, got %v", err)
 }
@@ -64,13 +60,7 @@ func TestAgentLiveGuardRefusesReleaseKeyIgnoredDrainTemplateDrift(t *testing.T) 
 	template := live["spec"].(map[string]any)["template"].(map[string]any)
 	metadata := template["metadata"].(map[string]any)
 	annotations := metadata["annotations"].(map[string]string)
-	for _, key := range []string{
-		"fugue.io/drain-mode",
-		"fugue.io/drain-timeout-seconds",
-		"fugue.io/drain-quiet-period-seconds",
-		"fugue.io/drain-agent-port",
-		"fugue.io/termination-grace-min-seconds",
-	} {
+	for _, key := range []string{"fugue.io/drain-mode", "fugue.io/drain-timeout-seconds", "fugue.io/drain-quiet-period-seconds", "fugue.io/drain-agent-port", "fugue.io/termination-grace-min-seconds"} {
 		delete(annotations, key)
 	}
 	templateSpec := template["spec"].(map[string]any)
@@ -87,7 +77,6 @@ func TestAgentLiveGuardRefusesReleaseKeyIgnoredDrainTemplateDrift(t *testing.T) 
 	}
 	templateSpec["containers"] = containers
 	svc := agentTestLiveGuardService(t, live, true)
-
 	_, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "release-key-ignored drain drift must fail closed on an external local-RWO runtime, got %v", err)
 }
@@ -97,7 +86,6 @@ func TestAgentLiveGuardDoesNotMistakeJSONNumericTypesForDrainTemplateDrift(t *te
 	current.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	live := agentTestLiveDeployment(t, current, Renderer{})
 	svc := agentTestLiveGuardService(t, live, true)
-
 	prepared := testkit.Must(svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == current.Spec.RolloutIntent, "expected rollout intent %q to be preserved, got %q", current.Spec.RolloutIntent, prepared.Spec.RolloutIntent)
 }
@@ -106,7 +94,6 @@ func TestAgentZeroDowntimeRolloutRefusesServingWorkspaceRWOReplacement(t *testin
 	current := agentZeroDowntimeTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
-
 	_, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "expected serving workspace RWO rollout to fail closed, got %v", err)
 }
@@ -116,7 +103,6 @@ func TestAgentZeroDowntimeRolloutPreparesServingStatelessReplacement(t *testing.
 	current.Spec.PersistentStorage = nil
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
-
 	prepared := testkit.Must(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired))(t)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected transient online restart intent, got %q", prepared.Spec.RolloutIntent)
 	deployment := agentRenderedDeployment(prepared, Renderer{})
@@ -127,7 +113,6 @@ func TestAgentZeroDowntimeRolloutAllowsInitialWorkspaceDeployment(t *testing.T) 
 	current := agentZeroDowntimeTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	current.Status = model.AppStatus{Phase: "deploying"}
 	desired := current
-
 	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial deployment must not be blocked by an absent live service")
 }
 
@@ -136,7 +121,6 @@ func TestAgentZeroDowntimeRolloutRefusesInitialUnsupportedMultiReplicaStorage(t 
 	current.Status = model.AppStatus{Phase: "deploying"}
 	desired := current
 	desired.Spec.Replicas = 2
-
 	testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial unsupported multi-replica storage must fail closed")
 }
 
@@ -144,7 +128,6 @@ func TestAgentZeroDowntimeRolloutRefusesUnsupportedScaleUp(t *testing.T) {
 	current := agentZeroDowntimeTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	desired := current
 	desired.Spec.Replicas = 2
-
 	_, err := agentZeroDowntimeRollout(model.OperationTypeScale, current, desired)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not support same-node online dual mount")), "expected unsupported storage scale-up to fail closed, got %v", err)
 }
@@ -153,7 +136,6 @@ func TestAgentZeroDowntimeRolloutAllowsExplicitScaleToZero(t *testing.T) {
 	current := agentZeroDowntimeTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	desired := current
 	desired.Spec.Replicas = 0
-
 	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeScale, current, desired)), "explicit scale-to-zero maintenance action must remain available")
 }
 
@@ -163,7 +145,6 @@ func TestAgentZeroDowntimeRolloutRefusesServingRWOWithoutNodeProof(t *testing.T)
 			current := agentZeroDowntimeTestApp(storageClass)
 			desired := current
 			desired.Spec.Env = map[string]string{"MODE": "new"}
-
 			testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "external agent must not claim an RWO rollout safe without same-node proof")
 		})
 	}
@@ -176,7 +157,6 @@ func TestAgentZeroDowntimeRolloutTreatsDeployedPhaseAsLiveEvidence(t *testing.T)
 	current.Status.Phase = "deployed"
 	desired := current
 	desired.Spec.Env = map[string]string{"MODE": "new"}
-
 	testkit.WantErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "stale status projections for a deployed app must fail closed")
 }
 
@@ -185,7 +165,6 @@ func TestAgentZeroDowntimeRolloutAllowsInitialFailureRecovery(t *testing.T) {
 	current.Status = model.AppStatus{Phase: "failed"}
 	desired := current
 	desired.Spec.Image = "ghcr.io/example/demo:fixed"
-
 	testkit.NoErr(t, testkit.Err(agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)), "initial failed deployment must remain repairable")
 }
 
@@ -195,14 +174,8 @@ func agentZeroDowntimeTestApp(storageClass string) model.App {
 		TenantID:  "tenant_demo",
 		ProjectID: "project_demo",
 		Name:      "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			Env:       map[string]string{"MODE": "old"},
-		},
-		Status: model.AppStatus{CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"},
+		Spec:      model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo", Env: map[string]string{"MODE": "old"}},
+		Status:    model.AppStatus{CurrentReplicas: 1, CurrentRuntimeID: "runtime_demo"},
 	}
 	if storageClass != "" {
 		app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
@@ -221,14 +194,7 @@ func agentTestLiveDeployment(t *testing.T, app model.App, renderer Renderer) map
 	metadata["generation"] = 1
 	spec := deployment["spec"].(map[string]any)
 	spec["replicas"] = app.Spec.Replicas
-	deployment["status"] = map[string]any{
-		"observedGeneration":  1,
-		"replicas":            app.Spec.Replicas,
-		"updatedReplicas":     app.Spec.Replicas,
-		"readyReplicas":       app.Spec.Replicas,
-		"availableReplicas":   app.Spec.Replicas,
-		"unavailableReplicas": 0,
-	}
+	deployment["status"] = map[string]any{"observedGeneration": 1, "replicas": app.Spec.Replicas, "updatedReplicas": app.Spec.Replicas, "readyReplicas": app.Spec.Replicas, "availableReplicas": app.Spec.Replicas, "unavailableReplicas": 0}
 	return deployment
 }
 

@@ -14,11 +14,9 @@ import (
 
 func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		appID     = "app_123"
 		tenantID  = "tenant_123"
@@ -36,21 +34,16 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_a",
 		Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536},
 	}}
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE owner_app_id = \$1.*AND type = \$2`).
 		WithArgs(appID, model.BackingServiceTypePostgres).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",
-		}))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}))
 	mock.ExpectQuery(`(?s)FROM fugue_service_bindings AS b.*JOIN fugue_backing_services AS s.*WHERE b.app_id = \$1.*AND s.type = \$2.*LIMIT 1`).
 		WithArgs(appID, model.BackingServiceTypePostgres, model.BackingServiceStatusDeleted).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(serviceID))
 	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",
-		}).AddRow(serviceID, tenantID, projectID, nil, "demo-db", "", model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, currentRaw, nil, nil, now, now))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(serviceID, tenantID, projectID, nil, "demo-db", "", model.BackingServiceTypePostgres, model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, currentRaw, nil, nil, now, now))
 	mock.ExpectExec(`(?s)UPDATE fugue_backing_services`).
 		WithArgs(serviceID, tenantID, projectID, nil, "demo-db", "", model.BackingServiceTypePostgres,
 			model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive,
@@ -69,7 +62,6 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 	mock.ExpectExec(`(?s)UPDATE fugue_service_bindings`).
 		WithArgs("binding_123", tenantID, appID, serviceID, "postgres", sqlmock.AnyArg(), now, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
 	tx := testkit.Must(db.Begin())(t)
 	mustNoErr(t, s.pgApplyDesiredSpecBackingServicesTx(context.Background(), tx, &app, desired))
 	mock.ExpectRollback()

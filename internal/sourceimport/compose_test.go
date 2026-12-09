@@ -38,19 +38,10 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
       - db
 `, password, composeFixturePostgresURL("demo", password, "db", "demo"))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
-
-	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
-		RepoOwner:      "example",
-		RepoName:       "demo",
-		RepoDir:        repoDir,
-		Branch:         "main",
-		CommitSHA:      "abcdef123456",
-		DefaultAppName: "demo",
-	}))(t)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoOwner: "example", RepoName: "demo", RepoDir: repoDir, Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yml", "unexpected compose path: %q", stack.ComposePath)
 	testkit.Requiref(t, len(stack.Warnings) == 0, "expected no warnings, got %v", stack.Warnings)
 	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
-
 	var apiService, dbService, webService ComposeService
 	for _, service := range stack.Services {
 		switch service.Name {
@@ -62,16 +53,13 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 			webService = service
 		}
 	}
-
 	testkit.Requiref(t, webService.Kind == ComposeServiceKindApp, "expected web to be an app, got %q", webService.Kind)
 	testkit.Requiref(t, !(webService.BuildStrategy != "dockerfile" || webService.DockerfilePath != "Dockerfile" || webService.BuildContextDir != "."), "unexpected web build inputs: %+v", webService)
 	testkit.Requiref(t, !(!webService.Published || webService.InternalPort != 3000), "unexpected web exposure: %+v", webService)
-
 	testkit.Requiref(t, apiService.Kind == ComposeServiceKindApp, "expected api to be an app, got %q", apiService.Kind)
 	testkit.Requiref(t, !(apiService.DockerfilePath != "apps/api/Dockerfile" || apiService.BuildContextDir != "apps/api"), "unexpected api build inputs: %+v", apiService)
 	testkit.Requiref(t, apiService.InternalPort == 8000, "expected api port 8000, got %d", apiService.InternalPort)
 	testkit.Requiref(t, !(len(apiService.DependsOn) != 1 || apiService.DependsOn[0] != "db"), "unexpected api depends_on: %v", apiService.DependsOn)
-
 	testkit.Requiref(t, dbService.Kind == ComposeServiceKindPostgres, "expected db to be postgres, got %q", dbService.Kind)
 	testkit.Requiref(t, dbService.Image == "postgres:17.6-alpine", "unexpected db image: %q", dbService.Image)
 	testkit.Requiref(t, dbService.Environment["POSTGRES_DB"] == "demo", "unexpected db env: %v", dbService.Environment)
@@ -104,19 +92,10 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
       - "23000:3000"
 `, database, password, composeFixturePostgresURL("demo", password, "postgres", database))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
-
-	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
-		RepoOwner:      "ding113",
-		RepoName:       "claude-code-hub",
-		RepoDir:        repoDir,
-		Branch:         "main",
-		CommitSHA:      "abcdef123456",
-		DefaultAppName: "claude-code-hub",
-	}))(t)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoOwner: "ding113", RepoName: "claude-code-hub", RepoDir: repoDir, Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "claude-code-hub"}))(t)
 	testkit.Requiref(t, stack.ComposePath == "docker-compose.yaml", "unexpected compose path: %q", stack.ComposePath)
 	testkit.Requiref(t, len(stack.Warnings) == 2, "expected warnings for app and redis image services, got %v", stack.Warnings)
 	testkit.Requiref(t, len(stack.Services) == 3, "expected 3 services, got %d", len(stack.Services))
-
 	var appService, redisService, postgresService ComposeService
 	for _, service := range stack.Services {
 		switch service.Name {
@@ -128,17 +107,14 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 			postgresService = service
 		}
 	}
-
 	testkit.Requiref(t, appService.Kind == ComposeServiceKindApp, "expected app to be importable, got %q", appService.Kind)
 	testkit.Requiref(t, appService.Image == "ghcr.io/ding113/claude-code-hub:latest", "unexpected app image: %q", appService.Image)
 	testkit.Requiref(t, !(!appService.Published || appService.InternalPort != 3000), "unexpected app exposure: %+v", appService)
 	testkit.Requiref(t, !(len(appService.DependsOn) != 2 || appService.DependsOn[0] != "postgres" || appService.DependsOn[1] != "redis"), "unexpected app depends_on: %v", appService.DependsOn)
-
 	testkit.Requiref(t, redisService.Kind == ComposeServiceKindApp, "expected redis to be importable as app, got %q", redisService.Kind)
 	testkit.Requiref(t, !(redisService.ServiceType != ServiceTypeRedis || !redisService.BackingService), "expected redis to be classified as mirrored redis backing service, got %+v", redisService)
 	testkit.Requiref(t, redisService.Image == "redis:7-alpine", "unexpected redis image: %q", redisService.Image)
 	testkit.Requiref(t, !(redisService.Published || redisService.InternalPort != 6379), "unexpected redis exposure: %+v", redisService)
-
 	testkit.Requiref(t, postgresService.Kind == ComposeServiceKindPostgres, "expected postgres to stay managed, got %q", postgresService.Kind)
 }
 
@@ -167,7 +143,6 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
       - ./data:/home/data
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
-
 	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
 	service := stack.Services[0]
@@ -222,10 +197,8 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
       - "23000:3000"
 `, user, password, database, user, password, database)
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
-
 	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 2, "expected 2 services, got %d", len(stack.Services))
-
 	var appService, postgresService ComposeService
 	for _, service := range stack.Services {
 		switch service.Name {
@@ -235,11 +208,9 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 			postgresService = service
 		}
 	}
-
 	testkit.Requiref(t, !(len(appService.EnvFiles) != 1 || appService.EnvFiles[0] != ".env"), "unexpected app env files: %#v", appService.EnvFiles)
 	testkit.Requiref(t, appService.Environment["DSN"] == composeFixturePostgresURL(user, password, "postgres", database), "unexpected app DSN: %#v", appService.Environment)
 	testkit.Requiref(t, hasComposeInference(appService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected app env_file warning, got %#v", appService.InferenceReport)
-
 	testkit.Requiref(t, !(len(postgresService.EnvFiles) != 1 || postgresService.EnvFiles[0] != ".env"), "unexpected postgres env files: %#v", postgresService.EnvFiles)
 	testkit.Requiref(t, postgresService.Environment["POSTGRES_PASSWORD"] == password, "unexpected postgres env: %#v", postgresService.Environment)
 	testkit.Requiref(t, hasComposeInference(postgresService.InferenceReport, InferenceLevelWarning, "env_file", ".env"), "expected postgres env_file warning, got %#v", postgresService.InferenceReport)
@@ -261,10 +232,8 @@ func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T)
       SHARED: inline
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
-
 	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
-
 	service := stack.Services[0]
 	testkit.Requiref(t, !(len(service.EnvFiles) != 2 || service.EnvFiles[0] != ".env" || service.EnvFiles[1] != "env/app.env"), "unexpected env files: %#v", service.EnvFiles)
 	testkit.Requiref(t, !(service.Environment["FROM_FILE"] != "true" || service.Environment["SHARED"] != "inline"), "unexpected environment: %#v", service.Environment)
@@ -282,41 +251,27 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
       - ./Dockerfile:/workspace/Dockerfile
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
-
-	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{
-		RepoOwner:      "example",
-		RepoName:       "demo",
-		RepoDir:        repoDir,
-		Branch:         "main",
-		CommitSHA:      "abcdef123456",
-		DefaultAppName: "demo",
-	}))(t)
+	stack := testkit.Must(inspectComposeStackFromRepo(clonedGitHubRepo{RepoOwner: "example", RepoName: "demo", RepoDir: repoDir, Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"}))(t)
 	testkit.Requiref(t, len(stack.Services) == 1, "expected 1 service, got %d", len(stack.Services))
-
 	service := stack.Services[0]
 	if service.PersistentStorage == nil || len(service.PersistentStorage.Mounts) != 3 {
 		t.Fatalf("expected inferred persistent storage mounts, got %+v", service.PersistentStorage)
 	}
-
 	fileMount := service.PersistentStorage.Mounts[0]
 	testkit.Requiref(t, !(fileMount.Kind != model.AppPersistentStorageMountKindFile || fileMount.Path != "/home/api.yaml"), "unexpected inferred file mount: %+v", fileMount)
 	testkit.Requiref(t, fileMount.SeedContent == "", "expected missing file mount to be empty, got %q", fileMount.SeedContent)
 	testkit.Requiref(t, fileMount.Mode == defaultComposePersistentFileMode, "expected missing file mount mode %o, got %o", defaultComposePersistentFileMode, fileMount.Mode)
-
 	dirMount := service.PersistentStorage.Mounts[1]
 	testkit.Requiref(t, !(dirMount.Kind != model.AppPersistentStorageMountKindDirectory || dirMount.Path != "/home/data"), "unexpected inferred directory mount: %+v", dirMount)
 	testkit.Requiref(t, dirMount.Mode == defaultComposePersistentDirectoryMode, "expected missing directory mount mode %o, got %o", defaultComposePersistentDirectoryMode, dirMount.Mode)
-
 	extensionlessFileMount := service.PersistentStorage.Mounts[2]
 	testkit.Requiref(t, !(extensionlessFileMount.Kind != model.AppPersistentStorageMountKindFile || extensionlessFileMount.Path != "/workspace/Dockerfile"), "unexpected inferred extensionless file mount: %+v", extensionlessFileMount)
 	testkit.Requiref(t, len(service.PersistentStorageSeedFiles) == 2, "expected editable seed files for the missing file mounts, got %+v", service.PersistentStorageSeedFiles)
 	testkit.Requiref(t, !(service.PersistentStorageSeedFiles[0].Path != "/home/api.yaml" || service.PersistentStorageSeedFiles[0].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[0].SeedContent != ""), "unexpected first editable seed file: %+v", service.PersistentStorageSeedFiles[0])
 	testkit.Requiref(t, !(service.PersistentStorageSeedFiles[1].Path != "/workspace/Dockerfile" || service.PersistentStorageSeedFiles[1].Mode != defaultComposePersistentFileMode || service.PersistentStorageSeedFiles[1].SeedContent != ""), "unexpected second editable seed file: %+v", service.PersistentStorageSeedFiles[1])
-
 	for _, field := range service.IgnoredFields {
 		testkit.Requiref(t, field != "volumes", "expected inferred bind mounts not to remain in ignored fields, got %#v", service.IgnoredFields)
 	}
-
 	reportMessages := make([]string, 0, len(service.InferenceReport))
 	for _, inference := range service.InferenceReport {
 		reportMessages = append(reportMessages, inference.Message)

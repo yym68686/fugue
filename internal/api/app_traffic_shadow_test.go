@@ -27,8 +27,7 @@ func TestAppTrafficShadowProposalPreservesExactSignedRevision(t *testing.T) {
 func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 	now := time.Now().UTC()
 	app := model.App{ID: "app", TenantID: "tenant", Status: model.AppStatus{LastOperationID: "deploy-next"}}
-	policy := model.AppTrafficPolicy{ID: "policy", AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeCanary,
-		StableReleaseID: "old", CandidateReleaseID: "new", StableWeight: 70, CandidateWeight: 30}
+	policy := model.AppTrafficPolicy{ID: "policy", AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeCanary, StableReleaseID: "old", CandidateReleaseID: "new", StableWeight: 70, CandidateWeight: 30}
 	prior := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{
 		AppID: app.ID, TenantID: app.TenantID, Hostname: "app.example.test", PathPrefix: "/api", Enabled: true,
 		RoutePolicy: model.EdgeRoutePolicyEnabled, CachePolicyID: "assets", CacheNamespace: "app_deploy-old",

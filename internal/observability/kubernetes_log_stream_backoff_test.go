@@ -125,8 +125,7 @@ func TestCursorHalfOpenProbeWaitsForBodyAndDistinguishesCancellation(t *testing.
 		cancel      bool
 		wantFailure uint32
 		wantErrors  uint64
-	}{{"success", io.EOF, false, 0, 0}, {"transport_failure", io.ErrUnexpectedEOF, false, 3, 1},
-		{"source_failure", bufio.ErrTooLong, false, 0, 1}, {"parent_canceled", context.DeadlineExceeded, true, 2, 0}} {
+	}{{"success", io.EOF, false, 0, 0}, {"transport_failure", io.ErrUnexpectedEOF, false, 3, 1}, {"source_failure", bufio.ErrTooLong, false, 0, 1}, {"parent_canceled", context.DeadlineExceeded, true, 2, 0}} {
 		t.Run(test.name, func(t *testing.T) {
 			now := time.Now().UTC()
 			parent, cancel := context.WithCancel(t.Context())

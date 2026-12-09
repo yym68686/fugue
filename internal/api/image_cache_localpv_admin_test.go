@@ -17,14 +17,12 @@ import (
 
 func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Image Cache Admin Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	updaterToken := enrollImageCacheTestUpdater(t, server, nodeSecret)
-
 	old := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
 		"endpoint":             "http://worker-1:5000",
@@ -45,10 +43,8 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 		}},
 	})
 	mustStatus(t, report, http.StatusOK)
-
 	forbidden := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory", updaterToken, nil)
 	mustStatus(t, forbidden, http.StatusForbidden)
-
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
@@ -61,7 +57,6 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 		inventoryResponse.Manifests[0].ReferencedManifests[0] != "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" {
 		t.Fatalf("manifest graph edges were not persisted: %+v", inventoryResponse.Manifests[0])
 	}
-
 	planRequest := performJSONRequest(t, server, http.MethodPost, "/v1/admin/image-cache/prune-plan", adminSecret, map[string]any{"cluster_node_name": "worker-1", "mode": "dry-run", "max_delete_bytes": 100})
 	mustStatus(t, planRequest, http.StatusCreated)
 	var planResponse struct {
@@ -79,7 +74,6 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 
 func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCandidates(t *testing.T) {
 	t.Parallel()
-
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Graph Evidence Tenant")
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
@@ -101,7 +95,6 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 		}},
 	})
 	mustStatus(t, report, http.StatusOK)
-
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)
 	var response struct {
@@ -123,7 +116,6 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 	if refs, ok := manifest["referenced_manifests"].([]any); ok && len(refs) > 0 {
 		t.Fatalf("incomplete graph retained referenced manifests: %+v", manifest)
 	}
-
 	planRequest := performJSONRequest(t, server, http.MethodPost, "/v1/admin/image-cache/prune-plan", adminSecret, map[string]any{"cluster_node_name": "worker-1", "mode": "dry-run"})
 	mustStatus(t, planRequest, http.StatusCreated)
 	var planResponse struct {
@@ -135,7 +127,6 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 
 func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 	t.Parallel()
-
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Unreferenced Blob Tenant")
 	modified := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
@@ -159,7 +150,6 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 		},
 	})
 	mustStatus(t, report, http.StatusOK)
-
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
@@ -169,7 +159,6 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 	testkit.Requiref(t, len(inventoryResponse.Nodes) == 1, "expected one node, got %+v", inventoryResponse.Nodes)
 	node := inventoryResponse.Nodes[0]
 	testkit.Requiref(t, !(node.UnreferencedBlobCount != 2 || node.UnreferencedBlobBytes != 579 || len(node.UnreferencedBlobs) != 2), "unreferenced blob totals should come from blob list once, got %+v", node)
-
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var planResponse struct {
@@ -181,7 +170,6 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 
 func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T) {
 	t.Parallel()
-
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Pressure Accounting Tenant")
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, map[string]any{
 		"endpoint":     "http://worker-1:5000",
@@ -189,7 +177,6 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 		"disk":         map[string]any{"total_bytes": 1_000, "free_bytes": 100, "used_percent": 70},
 	})
 	mustStatus(t, report, http.StatusOK)
-
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
@@ -197,7 +184,6 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 	}
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	testkit.Requiref(t, !(len(inventoryResponse.Nodes) != 1 || inventoryResponse.Nodes[0].FilesystemUsedPercent != 90), "expected corrected 90%% filesystem usage, got %+v", inventoryResponse.Nodes)
-
 	plan := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, plan, http.StatusOK)
 	var planResponse struct {
@@ -209,12 +195,10 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 
 func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Empty Storage Admin Tenant")
 	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-
 	imageInventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=missing-node", adminSecret, nil)
 	mustStatus(t, imageInventory, http.StatusOK)
 	var imageResponse struct {
@@ -223,7 +207,6 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 	}
 	mustDecodeJSON(t, imageInventory, &imageResponse)
 	testkit.Requiref(t, !(imageResponse.Nodes == nil || imageResponse.Manifests == nil || len(imageResponse.Nodes) != 0 || len(imageResponse.Manifests) != 0), "expected empty arrays, got %+v", imageResponse)
-
 	localPVInventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=missing-node", adminSecret, nil)
 	mustStatus(t, localPVInventory, http.StatusOK)
 	var localPVResponse struct {
@@ -235,14 +218,12 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 
 func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "LocalPV Admin Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	updaterToken := enrollImageCacheTestUpdater(t, server, nodeSecret)
-
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/localpv/inventory", updaterToken, map[string]any{
 		"inventory": map[string]any{
 			"cluster_node_name":    "worker-1",
@@ -260,7 +241,6 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 		},
 	})
 	mustStatus(t, report, http.StatusOK)
-
 	list := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, list, http.StatusOK)
 	var response struct {
@@ -268,7 +248,6 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 	}
 	mustDecodeJSON(t, list, &response)
 	testkit.Requiref(t, !(len(response.Inventories) != 1 || response.Inventories[0].SafeToDecommission || response.Inventories[0].BoundPVCount != 1), "expected unsafe LocalPV inventory, got %+v", response.Inventories)
-
 	testkit.NoErr(t, testkit.Err(stateStore.LocalPVInventoryReporter().Report(model.LocalPVInventory{
 		NodeID:          "machine-stale",
 		ClusterNodeName: "worker-stale",
@@ -291,19 +270,12 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 
 func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 	t.Parallel()
-
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Stale Replica API Tenant")
 	tenants, err := stateStore.ListTenants()
 	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
 	digest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	reportImageCacheTestManifest(t, server, updaterToken, digest)
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenants[0].ID,
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenants[0].ID, AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
@@ -314,7 +286,6 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 		ClusterNodeName: "worker-1",
 		Status:          model.ImageReplicaStatusStale,
 	})), "upsert stale replica")
-
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
@@ -326,7 +297,6 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 
 func TestImageCachePrunePlanProtectsDigestWorkloadRefAPI(t *testing.T) {
 	t.Parallel()
-
 	digest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	protected := imageCacheProtectedSet{
 		availableRefs:        map[string]struct{}{},
@@ -360,7 +330,6 @@ func TestImageCachePrunePlanProtectsDigestWorkloadRefAPI(t *testing.T) {
 
 func TestImageCachePrunePlanDoesNotProtectSameRepoHistoryWithCurrentTagAPI(t *testing.T) {
 	t.Parallel()
-
 	currentDigest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	oldDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	protected := imageCacheProtectedSet{
@@ -395,7 +364,6 @@ func TestImageCachePrunePlanDoesNotProtectSameRepoHistoryWithCurrentTagAPI(t *te
 
 func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 	t.Parallel()
-
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Deleted Generation API Tenant")
 	tenants, err := stateStore.ListTenants()
 	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
@@ -408,7 +376,6 @@ func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 		CanonicalDigest: digest,
 		LifecycleState:  model.ImageLifecycleDeleted,
 	})), "upsert deleted image")
-
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
@@ -420,7 +387,6 @@ func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 
 func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *testing.T) {
 	t.Parallel()
-
 	stateStore, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Active App Deleting Generation API Tenant")
 	tenants, err := stateStore.ListTenants()
 	testkit.Requiref(t, !(err != nil || len(tenants) != 1), "list tenants: tenants=%+v err=%v", tenants, err)
@@ -443,7 +409,6 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 		LifecycleState:  model.ImageLifecycleDeleting,
 	})), "upsert deleting image")
 	reportImageCacheTestManifest(t, server, updaterToken, oldDigest)
-
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
@@ -455,17 +420,9 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 
 func TestImageCachePrunePlanProtectsAliasesSharingDigestAPI(t *testing.T) {
 	t.Parallel()
-
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	candidates := protectImageCacheSharedDigestAliases([]model.ImageCachePruneCandidate{
-		{
-			Repo:                "fugue-apps/demo",
-			Target:              "current",
-			Digest:              digest,
-			Protected:           true,
-			SkipReason:          "current_workload",
-			MatchedWorkloadRefs: []string{"registry.fugue.internal:5000/fugue-apps/demo:current"},
-		},
+		{Repo: "fugue-apps/demo", Target: "current", Digest: digest, Protected: true, SkipReason: "current_workload", MatchedWorkloadRefs: []string{"registry.fugue.internal:5000/fugue-apps/demo:current"}},
 		{Repo: "fugue-apps/demo", Target: digest, Digest: digest, Reason: "missing_control_plane_image"},
 	})
 	testkit.Requiref(t, !(len(candidates) != 2 || !candidates[1].Protected || candidates[1].SkipReason != "shared_digest_protected_alias" || candidates[1].Reason != ""), "expected digest alias protection, got %+v", candidates)
@@ -476,26 +433,16 @@ func TestImageCachePrunePlanProtectsAliasesSharingDigestAPI(t *testing.T) {
 
 func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testing.T) {
 	t.Parallel()
-
 	_, adminSecret, updaterToken, server := newImageCacheAdminAPITest(t, "Image Cache Chunked Snapshot Tenant")
 	firstObserved := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
 	secondObserved := time.Now().UTC().Format(time.RFC3339Nano)
 	oldCreated := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339)
-
 	report := func(body map[string]any) {
 		t.Helper()
 		mustJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, body, http.StatusOK)
 	}
 	manifest := func(target, digest string) map[string]any {
-		return map[string]any{
-			"repo":                "fugue-apps/demo",
-			"target":              target,
-			"digest":              digest,
-			"manifest_size_bytes": 50,
-			"total_blob_bytes":    500,
-			"created_at_observed": oldCreated,
-			"present":             true,
-		}
+		return map[string]any{"repo": "fugue-apps/demo", "target": target, "digest": digest, "manifest_size_bytes": 50, "total_blob_bytes": 500, "created_at_observed": oldCreated, "present": true}
 	}
 	base := func(observedAt string, total, chunkIndex, chunkCount int, manifests []map[string]any) map[string]any {
 		return map[string]any{
@@ -509,14 +456,12 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 			"manifests":            manifests,
 		}
 	}
-
 	report(base(firstObserved, 3, 0, 1, []map[string]any{
 		manifest("keep-a", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
 		manifest("keep-b", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
 		manifest("gone", "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
 	}))
 	report(base(secondObserved, 2, 0, 2, []map[string]any{manifest("keep-a", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")}))
-
 	var inventoryResponse struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
@@ -525,7 +470,6 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 	mustStatus(t, inventory, http.StatusOK)
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	testkit.Requiref(t, len(inventoryResponse.Manifests) == 3, "first chunk should not mark old manifests absent: %+v", inventoryResponse.Manifests)
-
 	report(base(secondObserved, 2, 1, 2, []map[string]any{manifest("keep-b", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")}))
 	inventory = performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
 	mustStatus(t, inventory, http.StatusOK)

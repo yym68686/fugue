@@ -14,10 +14,7 @@ func TestLogAdmissionObservationReportsExactCapacityBranchWithoutChangingAdmissi
 	for _, tc := range []struct {
 		name string
 		cfg  Config
-	}{
-		{"ordinary_slots", Config{Enabled: true, QueueSize: 10, MemoryLimitBytes: 1 << 20}},
-		{"queued_bytes", Config{Enabled: true, QueueSize: 100, MemoryLimitBytes: 4096}},
-	} {
+	}{{"ordinary_slots", Config{Enabled: true, QueueSize: 10, MemoryLimitBytes: 1 << 20}}, {"queued_bytes", Config{Enabled: true, QueueSize: 100, MemoryLimitBytes: 4096}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			observed, plain := NewPipeline(tc.cfg, nil), NewPipeline(tc.cfg, nil)
 			event := Event{Timestamp: time.Unix(100, 0), Kind: EventKindLog, Source: "synthetic-source", Message: strings.Repeat("private-record", 30)}

@@ -71,7 +71,6 @@ func (s *legacyDNSPublisherFixture) runEdgeDNSArtifactController(ctx context.Con
 		publication, decisionCount, err = s.rebuildEdgeDNSArtifacts(ctx, now)
 	}
 	duration := time.Since(started)
-
 	s.edgeDNSArtifactMu.Lock()
 	if !acquired {
 		s.edgeDNSArtifactSkippedCount++
@@ -102,7 +101,6 @@ func (s *legacyDNSPublisherFixture) runEdgeDNSArtifactController(ctx context.Con
 		s.edgeDNSArtifactLastSuccess = time.Now().UTC()
 	}
 	s.edgeDNSArtifactMu.Unlock()
-
 	if err != nil {
 		if s.log != nil {
 			s.log.Printf("edge dns artifact controller failed: artifacts=%d snapshots=%d projections=%d route_compilations=%d immutable_writes=%d shadow_active=%d verified_lkg=%d full_active=%d verification_deferred=%d decisions=%d duration=%s err=%v", publication.Artifacts, publication.SourceSnapshots, publication.NodeProjections, publication.RouteCompilations, publication.ImmutableWrites, publication.ShadowActive, publication.VerifiedLKG, publication.FullActive, publication.VerificationDeferred, decisionCount, duration, err)
@@ -145,7 +143,6 @@ func (s *legacyDNSPublisherFixture) publishEdgeDNSBundleArtifacts(ctx context.Co
 		}
 		return nodes[i].ID < nodes[j].ID
 	})
-
 	type publicationTarget struct {
 		node    model.DNSNode
 		options edgeDNSBundleOptions
@@ -413,12 +410,7 @@ func (s *Server) verifyObservedEdgeDNSArtifactRelease(artifact model.PlatformArt
 		return false, nil
 	}
 	rollbackCompatible := true
-	evidenceRefs := []string{
-		"dns-heartbeat:" + strings.TrimSpace(node.ID) + ":" + heartbeatAt.UTC().Format(time.RFC3339Nano),
-		"dns-envelope:" + strings.TrimSpace(projected.Bundle.Generation),
-		"platform-artifact:" + artifact.ID,
-		"platform-release:" + release.ID,
-	}
+	evidenceRefs := []string{"dns-heartbeat:" + strings.TrimSpace(node.ID) + ":" + heartbeatAt.UTC().Format(time.RFC3339Nano), "dns-envelope:" + strings.TrimSpace(projected.Bundle.Generation), "platform-artifact:" + artifact.ID, "platform-release:" + release.ID}
 	if lkg != nil {
 		rollbackArtifact, err := s.store.GetPlatformArtifact(lkg.ArtifactID)
 		if err != nil {
@@ -518,7 +510,6 @@ func (s *legacyDNSPublisherFixture) writeEdgeDNSArtifactMetrics(w io.Writer) {
 	handlerLookupErrorCount := s.edgeDNSArtifactHandlerLookupErrorCount
 	handlerImmutableFullCount := s.edgeDNSArtifactHandlerFullCount
 	s.edgeDNSArtifactMu.Unlock()
-
 	observability.WriteCounterMetric(w, "fugue_edge_dns_artifact_runs_total", "Total edge DNS artifact controller runs.", nil, float64(runCount))
 	observability.WriteCounterMetric(w, "fugue_edge_dns_artifact_skipped_total", "Total edge DNS artifact controller lock skips.", nil, float64(skippedCount))
 	observability.WriteCounterMetric(w, "fugue_edge_dns_artifact_errors_total", "Total edge DNS artifact controller errors.", nil, float64(errorCount))

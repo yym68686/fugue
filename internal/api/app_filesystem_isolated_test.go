@@ -38,7 +38,6 @@ func (f *fakeIsolatedFilesystemExecutor) ExecuteIsolatedFilesystem(ctx context.C
 
 func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	t.Parallel()
-
 	st, server, apiKey, app := setupAppFilesystemTestServer(t, true)
 	pod := kubePodInfo{}
 	pod.Metadata.Name = "demo-pod"
@@ -46,11 +45,9 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	pod.Metadata.CreationTimestamp = time.Now().UTC()
 	pod.Status.Phase = "Running"
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
-
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-
 	execFake := &fakeIsolatedFilesystemExecutor{
 		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
 			testkit.Requiref(t, op.ContainerName == runtime.AppWorkspaceContainerName, "expected sidecar %q, got %q", runtime.AppWorkspaceContainerName, op.ContainerName)
@@ -84,7 +81,6 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 		},
 	}
 	server.isolatedFilesystem = execFake
-
 	// 1. Tree omits symlinks and returns business root.
 	res := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree", apiKey, nil, http.StatusOK)
 	var treeBody struct {
@@ -95,10 +91,8 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	}
 	mustDecodeJSON(t, res, &treeBody)
 	testkit.Requiref(t, !(treeBody.Pod != "demo-pod" || treeBody.Path != "/workspace" || treeBody.WorkspaceRoot != "/workspace" || len(treeBody.Entries) != 2), "unexpected tree response: %+v", treeBody)
-
 	// 2. Read regular file succeeds.
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/hello.txt", apiKey, nil, http.StatusOK)
-
 	// 3. Rejects protected runtime, secret, and reserved platform paths before calling helper.
 	callsBefore := len(execFake.calls)
 	for _, blocked := range []string{"/proc/1/environ", "/run/secrets/token", "/workspace/.fugue-workspace-state/meta"} {
@@ -108,10 +102,8 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, len(execFake.calls) == callsBefore, "blocked paths should not invoke helper; got %d extra calls", len(execFake.calls)-callsBefore)
-
 	// 4. Helper-detected symlink/protected path maps to 403.
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/escape", apiKey, nil, http.StatusForbidden)
-
 	// 5. Write, mkdir, delete succeed and emit correlated audit records.
 	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/filesystem/file", apiKey, map[string]any{
 		"path":          "/workspace/notes/new.txt",
@@ -124,12 +116,9 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 	reqID := res.Header().Get("X-Request-ID")
 	events, err := st.ListAuditEventsByRequest(app.TenantID, false, 10, app.ProjectID, reqID)
 	testkit.Requiref(t, !(err != nil || len(events) != 2), "expected 2 audit events (started+succeeded), got %+v err=%v", events, err)
-
 	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/filesystem/directory", apiKey, map[string]any{"path": "/workspace/sub", "parents": true, "mode": 0o755})
 	mustStatus(t, res, http.StatusCreated)
-
 	res = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/sub&recursive=true", apiKey, nil, http.StatusOK)
-
 	// 6. Lost mutation acknowledgement returns non-retryable 409 filesystem_outcome_unknown.
 	execFake.fn = func(_ context.Context, _ isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
 		return workspacefs.HelperResponse{}, nil, filesystemOutcomeUnknown{cause: errors.New("stream reset")}
@@ -142,31 +131,23 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 
 func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "isolated-fs-workload")
 	tenant := mustCreateTenant(t, s, "Workload FS Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "Project A", "")
 	gateway, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{
-		Image:     "ghcr.io/example/gateway:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:   model.AppPersistentStorageModeDedicatedPVC,
-			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-		},
+		Image:             "ghcr.io/example/gateway:latest",
+		Replicas:          1,
+		RuntimeID:         "runtime_managed_shared",
+		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
 	})
 	mustNoErr(t, err)
 	sibling, err := s.CreateApp(tenant.ID, project.ID, "sibling", "", model.AppSpec{
-		Image:     "ghcr.io/example/sibling:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:   model.AppPersistentStorageModeDedicatedPVC,
-			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-		},
+		Image:             "ghcr.io/example/sibling:latest",
+		Replicas:          1,
+		RuntimeID:         "runtime_managed_shared",
+		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
 	})
 	mustNoErr(t, err)
-
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
 	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
@@ -189,9 +170,7 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 			}
 		},
 	}
-
 	managerToken := setAndIssueWorkloadToken(t, server, gateway, workloadidentity.ModeChildManager)
-
 	// Create a directly managed child app.
 	importRes := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", managerToken, map[string]any{
 		"image_ref":          "ghcr.io/example/session:1.0",
@@ -207,7 +186,6 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	mustDecodeJSON(t, importRes, &imported)
 	child := imported.App
 	childToken := setAndIssueWorkloadToken(t, server, child, workloadidentity.ModeSelf)
-
 	// Child manager can read & write its directly created child's business storage.
 	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+child.ID+"/filesystem/tree?path=/workspace", managerToken, nil); res.Code != http.StatusOK {
 		t.Fatalf("child manager tree on child failed: %d %s", res.Code, res.Body.String())
@@ -215,14 +193,12 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	if res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+child.ID+"/filesystem/file", managerToken, map[string]any{"path": "/workspace/a.txt", "content": "hi"}); res.Code != http.StatusOK {
 		t.Fatalf("child manager write on child failed: %d %s", res.Code, res.Body.String())
 	}
-
 	// Child manager MUST be denied on same-project sibling (403 + audit).
 	sibRes := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+sibling.ID+"/filesystem/tree?path=/data", managerToken, nil, http.StatusForbidden)
 	sibReqID := sibRes.Header().Get("X-Request-ID")
 	testkit.Require(t, validAuditRequestID(sibReqID), "sibling denial missing X-Request-ID")
 	sibEvents, err := s.ListAuditEventsByRequest(tenant.ID, false, 10, project.ID, sibReqID)
 	testkit.Requiref(t, !(err != nil || len(sibEvents) != 1 || sibEvents[0].Metadata["outcome"] != "denied" || sibEvents[0].TargetID != sibling.ID), "sibling denial not audited: %+v err=%v", sibEvents, err)
-
 	// Self workload can read own business storage, cannot mutate, and cannot access gateway or sibling.
 	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+child.ID+"/filesystem/file?path=/workspace/a.txt", childToken, nil); res.Code != http.StatusOK {
 		t.Fatalf("self read on own storage failed: %d %s", res.Code, res.Body.String())
@@ -236,7 +212,6 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+sibling.ID+"/filesystem/tree?path=/data", childToken, nil); res.Code != http.StatusForbidden {
 		t.Fatalf("child must not read sibling files, got %d", res.Code)
 	}
-
 	// Workload token on a stateless app fails closed with 503 (never falls back to container rootfs).
 	stateless := testkit.Must(s.CreateApp(tenant.ID, project.ID, "stateless", "", model.AppSpec{Image: "ghcr.io/example/stateless:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	statelessToken := setAndIssueWorkloadToken(t, server, stateless, workloadidentity.ModeSelf)
@@ -255,10 +230,8 @@ func TestParseIsolatedFilesystemOutput(t *testing.T) {
 
 func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
 	t.Parallel()
-
 	helperBytes := []byte("ELF-STATIC-HELPER-BYTES")
 	reqHeader := []byte(`{"operation":"read","root_path":"/workspace","relative_path":"a.txt","max_bytes":10}` + "\n")
-
 	resp, body, err := runIsolatedFilesystemHelperStream(
 		context.Background(),
 		"demo-pod",
@@ -296,7 +269,6 @@ func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
 
 func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	t.Parallel()
-
 	st, server, apiKey, wsApp := setupAppFilesystemTestServer(t, true)
 	server.auth = auth.New(st, "signing-secret")
 	server.auth.WorkloadIdentitySigningKey = "signing-secret"
@@ -307,7 +279,6 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 		Ports:     []int{8080},
 		Files:     []model.AppFile{{Path: "/app/secret.key", Content: "top-secret", Secret: true}},
 	}))(t)
-
 	pod := kubePodInfo{}
 	pod.Metadata.Name = "service-pod-1"
 	pod.Metadata.UID = "pod-uid-dual"
@@ -321,20 +292,15 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
 		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
 	}
-
 	isolatedFake := &fakeIsolatedFilesystemExecutor{
 		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
 			if op.Request.Operation == workspacefs.OpTree {
-				return workspacefs.HelperResponse{
-					OK:      true,
-					Entries: []workspacefs.TreeEntry{{Name: "data.txt", Relative: "data.txt", Kind: "file", Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC()}},
-				}, nil, nil
+				return workspacefs.HelperResponse{OK: true, Entries: []workspacefs.TreeEntry{{Name: "data.txt", Relative: "data.txt", Kind: "file", Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC()}}}, nil, nil
 			}
 			return workspacefs.HelperResponse{OK: true, Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC(), ContentLen: 4}, []byte("data"), nil
 		},
 	}
 	server.isolatedFilesystem = isolatedFake
-
 	mainExec := &fakeFilesystemExecRunner{
 		outputs: [][]byte{
 			[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 4096, 0o755, time.Unix(1700000000, 0).UTC(), true) + "\n" +
@@ -347,12 +313,10 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 		},
 	}
 	server.filesystemExecRunner = mainExec
-
 	// 1. Tenant/admin on stateless app lists /, reads, writes, mkdirs, deletes via main container.
 	res := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil, http.StatusOK)
 	testkit.Requiref(t, len(isolatedFake.calls) == 0, "stateless app tree should not invoke workspace helper, got %d calls", len(isolatedFake.calls))
 	testkit.Requiref(t, !(len(mainExec.calls) != 1 || mainExec.calls[0].container != statelessApp.Name), "expected main container exec for stateless tree, got %+v", mainExec.calls)
-
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path=/app/config.json", apiKey, nil)
 	testkit.Requiref(t, !(res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "service-body")), "stateless read status=%d body=%s", res.Code, res.Body.String())
 	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+statelessApp.ID+"/filesystem/file", apiKey, map[string]any{"path": "/tmp/note.txt", "content": "hello"})
@@ -360,14 +324,12 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+statelessApp.ID+"/filesystem/directory", apiKey, map[string]any{"path": "/tmp/sub", "parents": true})
 	mustStatus(t, res, http.StatusCreated)
 	res = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+statelessApp.ID+"/filesystem?path=/tmp/sub&recursive=true", apiKey, nil, http.StatusOK)
-
 	// 2. Tenant/admin on stateless app is blocked from /proc, /var/run/secrets, and secret:true files.
 	mainCallsBefore := len(mainExec.calls)
 	for _, protected := range []string{"/proc/1/environ", "/var/run/secrets/kubernetes.io/serviceaccount/token", "/app/secret.key"} {
 		res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path="+url.QueryEscape(protected), apiKey, nil, http.StatusForbidden)
 	}
 	testkit.Requiref(t, len(mainExec.calls) == mainCallsBefore, "protected paths must not invoke main container exec")
-
 	// 3. Tenant/admin on persistent-workspace app uses isolated helper for default root & /workspace,
 	// and main container exec for explicit container-rootfs paths outside /workspace.
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/tree", apiKey, nil)
@@ -377,18 +339,15 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/app/live.txt", apiKey, nil)
 	testkit.Requiref(t, !(res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file")), "expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
 	testkit.Requiref(t, len(isolatedFake.calls) == 1, "explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))
-
 	// 4. Workload credential NEVER falls back to main container exec:
 	// sibling app -> 403, own container rootfs -> 403, stateless own app -> 503.
 	wsToken := setAndIssueWorkloadToken(t, server, wsApp, workloadidentity.ModeSelf)
 	statelessToken := setAndIssueWorkloadToken(t, server, statelessApp, workloadidentity.ModeSelf)
-
 	mainCallsBefore = len(mainExec.calls)
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree", wsToken, nil, http.StatusForbidden)
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/etc/passwd", wsToken, nil, http.StatusForbidden)
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree", statelessToken, nil, http.StatusServiceUnavailable)
 	testkit.Requiref(t, len(mainExec.calls) == mainCallsBefore, "workload credentials must never invoke main container exec")
-
 	// 5. Missing POSIX shell (distroless/scratch image) maps to 422 instead of 500.
 	mainExec.errs = []error{errors.New(`OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH`)}
 	res = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil, http.StatusUnprocessableEntity)
@@ -396,7 +355,6 @@ func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
 
 func TestFilesystemNoLinksGuardBusyBoxCompatibility(t *testing.T) {
 	t.Parallel()
-
 	dir := t.TempDir()
 	realDir, err := filepath.EvalSymlinks(dir)
 	mustNoErr(t, err)
@@ -404,7 +362,6 @@ func TestFilesystemNoLinksGuardBusyBoxCompatibility(t *testing.T) {
 	mustNoErr(t, os.WriteFile(filePath, []byte("hi"), 0o644))
 	linkPath := filepath.Join(realDir, "link.txt")
 	mustNoErr(t, os.Symlink(filePath, linkPath))
-
 	// Simulate BusyBox where `realpath -e -- /path` fails with unrecognized option `-e`
 	// and `realpath -- /path` also fails, while `readlink -f /path` succeeds.
 	binDir := filepath.Join(realDir, "bin")
@@ -413,7 +370,6 @@ func TestFilesystemNoLinksGuardBusyBoxCompatibility(t *testing.T) {
 	mustNoErr(t, err)
 	busyboxRealpath := "#!/bin/sh\nfor arg do\n  case \"$arg\" in -*) exit 1 ;; esac\ndone\nexec " + realRealpath + " \"$@\"\n"
 	mustNoErr(t, os.WriteFile(filepath.Join(binDir, "realpath"), []byte(busyboxRealpath), 0o755))
-
 	runGuard := func(target string) (int, string) {
 		cmd := exec.Command("sh", "-c", "set -eu\n"+filesystemNoLinksGuard()+"printf OK", "sh", target)
 		cmd.Env = []string{"PATH=" + binDir + ":/usr/bin:/bin"}
@@ -427,7 +383,6 @@ func TestFilesystemNoLinksGuardBusyBoxCompatibility(t *testing.T) {
 		}
 		return 0, string(out)
 	}
-
 	if code, out := runGuard(filePath); code != 0 || out != "OK" {
 		t.Fatalf("expected regular file to pass BusyBox guard, got code=%d out=%q", code, out)
 	}

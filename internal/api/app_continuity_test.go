@@ -13,27 +13,19 @@ import (
 
 func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		RuntimeID: sourceRuntime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret"},
-	}))(t)
-
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", Password: "secret"}}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
 		"app_failover":      map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
 		"database_failover": map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -52,31 +44,22 @@ func TestPatchAppContinuityQueuesDeploy(t *testing.T) {
 
 func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppSafeZeroDowntimePublicEnabled: true})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
 		"zero_downtime": map[string]any{
 			"enabled":  true,
 			"mode":     model.AppZeroDowntimeModeSafe,
 			"strategy": model.AppZeroDowntimeStrategyStableCandidate,
-			"canary": map[string]any{
-				"enabled":                 true,
-				"initial_weight":          1,
-				"max_weight":              100,
-				"step_weights":            []int{1, 5, 25, 50, 100},
-				"min_observation_seconds": 60,
-			},
+			"canary":   map[string]any{"enabled": true, "initial_weight": 1, "max_weight": 100, "step_weights": []int{1, 5, 25, 50, 100}, "min_observation_seconds": 60},
 		},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		ZeroDowntime          *model.AppZeroDowntimePolicy `json:"zero_downtime"`
 		ZeroDowntimeEffective bool                         `json:"zero_downtime_effective"`
@@ -99,14 +82,12 @@ func TestPatchAppContinuityZeroDowntimeQueuesDeployWithoutDatabaseFailover(t *te
 
 func TestPatchAppContinuitySafeZeroDowntimeRequiresPublicFlagForTenant(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, safeZeroDowntimeContinuityPatch(), http.StatusForbidden)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "not open"), "expected public rollout gate message, got %s", recorder.Body.String())
@@ -114,20 +95,17 @@ func TestPatchAppContinuitySafeZeroDowntimeRequiresPublicFlagForTenant(t *testin
 
 func TestPatchAppContinuitySafeZeroDowntimeAllowsPlatformAdminDuringPrivateRollout(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "runtime-a", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
-
 	server := NewServer(s, auth.New(s, "bootstrap-secret"), nil, ServerConfig{})
 	mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", "bootstrap-secret", safeZeroDowntimeContinuityPatch(), http.StatusAccepted)
 }
 
 func TestPatchAppContinuityReturnsAlreadyCurrent(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -141,7 +119,6 @@ func TestPatchAppContinuityReturnsAlreadyCurrent(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", FailoverTargetRuntimeID: targetRuntime.ID},
 		Failover:  &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{
 		"app_failover":      map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID},
@@ -155,7 +132,6 @@ func TestPatchAppContinuityReturnsAlreadyCurrent(t *testing.T) {
 
 func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalance(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -166,19 +142,11 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                "demo",
-			Password:                "secret",
-			FailoverTargetRuntimeID: targetRuntime.ID,
-			Instances:               2,
-			SynchronousReplicas:     1,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", FailoverTargetRuntimeID: targetRuntime.ID, Instances: 2, SynchronousReplicas: 1},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": false}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -196,7 +164,6 @@ func TestPatchAppContinuityDisableDatabaseFailoverQueuesPendingPlacementRebalanc
 
 func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlacement(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -206,18 +173,11 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                         "demo",
-			Password:                         "secret",
-			Instances:                        1,
-			PrimaryPlacementPendingRebalance: true,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", Instances: 1, PrimaryPlacementPendingRebalance: true},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": false, "rebalance_now": true}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -233,7 +193,6 @@ func TestPatchAppContinuityDisableDatabaseFailoverRebalanceNowClearsPendingPlace
 
 func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacement(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Continuity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -246,11 +205,9 @@ func TestPatchAppContinuityEnableDatabaseFailoverRebalanceNowClearsPendingPlacem
 		Replicas:  1,
 		Postgres:  &model.AppPostgresSpec{Database: "demo", Password: "secret", PrimaryPlacementPendingRebalance: true},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", apiKey, map[string]any{"database_failover": map[string]any{"enabled": true, "target_runtime_id": targetRuntime.ID, "rebalance_now": true}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -270,13 +227,7 @@ func safeZeroDowntimeContinuityPatch() map[string]any {
 			"enabled":  true,
 			"mode":     model.AppZeroDowntimeModeSafe,
 			"strategy": model.AppZeroDowntimeStrategyStableCandidate,
-			"canary": map[string]any{
-				"enabled":                 true,
-				"initial_weight":          1,
-				"max_weight":              100,
-				"step_weights":            []int{1, 5, 25, 50, 100},
-				"min_observation_seconds": 60,
-			},
+			"canary":   map[string]any{"enabled": true, "initial_weight": 1, "max_weight": 100, "step_weights": []int{1, 5, 25, 50, 100}, "min_observation_seconds": 60},
 		},
 	}
 }

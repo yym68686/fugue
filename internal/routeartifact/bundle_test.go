@@ -56,8 +56,7 @@ func TestMaterializedCandidateMatchesRealGroupCompiler(t *testing.T) {
 		testkit.Requiref(t, reflect.DeepEqual(bundle.CachePolicies, head.Bundle.CachePolicies), "cache policies differ for %s", group)
 		want := map[string]string{}
 		for _, route := range head.Bundle.Routes {
-			want[route.Hostname+route.PathPrefix], err = routeproof.Digest(route)
-			testkit.NoErr(t, err)
+			want[route.Hostname+route.PathPrefix] = testkit.Must(routeproof.Digest(route))(t)
 		}
 		for _, route := range bundle.Routes {
 			got, err := routeproof.Digest(route)

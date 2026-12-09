@@ -11,7 +11,6 @@ import (
 
 func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 	t.Parallel()
-
 	definitions := InvariantDefinitions()
 	testkit.Requiref(t, len(definitions) >= 30, "expected a broad invariant registry, got %d definitions", len(definitions))
 	byID := map[string]model.InvariantDefinition{}
@@ -70,7 +69,6 @@ func TestInvariantRegistryCoversSafetyKernelAndActionBindings(t *testing.T) {
 
 func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 	t.Parallel()
-
 	contracts := AutomaticActionContracts()
 	testkit.Requiref(t, len(contracts) >= 10, "expected all platform automatic actions to have contracts, got %d", len(contracts))
 	seen := map[string]struct{}{}
@@ -92,7 +90,6 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 		testkit.Requiref(t, !(!contract.RequiresAudit || !contract.RequiresIdempotencyKey), "action contract %s must require audit and idempotency", contract.ID)
 		testkit.Requiref(t, !(len(contract.AllowedModes) == 0 || stringInSlice(model.GatePolicyModeDisabled, contract.AllowedModes)), "action contract %s has unsafe allowed modes: %+v", contract.ID, contract.AllowedModes)
 	}
-
 	appRestart, ok := AutomaticActionContractByID(ActionContractAppRestart)
 	testkit.Require(t, ok, "app restart action contract is missing")
 	testkit.Requiref(t, !(appRestart.ActionType != "restart_app" ||
@@ -111,7 +108,6 @@ func TestAutomaticActionContractsAreBoundedAndAuditable(t *testing.T) {
 
 func TestConsumerAndLKGInventoriesCoverPlatformArtifactKinds(t *testing.T) {
 	t.Parallel()
-
 	consumers := ConsumerContracts()
 	testkit.Requiref(t, len(consumers) == 6, "expected six platform consumer contracts, got %d", len(consumers))
 	components := map[string]struct{}{}

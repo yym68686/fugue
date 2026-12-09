@@ -20,10 +20,7 @@ func TestApplyImageCacheManifestGraphIsLockedAndIdempotent(t *testing.T) {
 		name     string
 		existing *sqlmock.Rows
 		apply    bool
-	}{
-		{name: "missing", existing: sqlmock.NewRows([]string{"data_type", "is_nullable"}), apply: true},
-		{name: "exact", existing: imageCacheManifestGraphRows()},
-	} {
+	}{{name: "missing", existing: sqlmock.NewRows([]string{"data_type", "is_nullable"}), apply: true}, {name: "exact", existing: imageCacheManifestGraphRows()}} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, mock := testkit.Must2(sqlmock.New())(t)
 			defer database.Close()

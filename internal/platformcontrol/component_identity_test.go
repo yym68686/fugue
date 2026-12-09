@@ -13,22 +13,14 @@ import (
 
 func TestPlatformComponentIdentitySupportsSigningKeyRotation(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
-	keyring := PlatformComponentIdentityKeyring{
-		ActiveKeyID: "identity-key-2",
-		Keys:        map[string]string{"identity-key-1": "old-signing-secret", "identity-key-2": "current-signing-secret"},
-	}
+	keyring := PlatformComponentIdentityKeyring{ActiveKeyID: "identity-key-2", Keys: map[string]string{"identity-key-1": "old-signing-secret", "identity-key-2": "current-signing-secret"}}
 	token, err := IssuePlatformComponentIdentity(keyring, platformComponentTestClaims(), now, 5*time.Minute)
 	testkit.NoErrf(t, err, "issue component identity: %v", err)
 	claims, err := ParsePlatformComponentIdentity(keyring, token, now.Add(time.Minute))
 	testkit.NoErrf(t, err, "parse component identity: %v", err)
 	testkit.Requiref(t, !(claims.Component != model.PlatformConsumerComponentEdgeWorker || claims.NodeID != "edge-node-1"), "unexpected parsed claims: %+v", claims)
-
-	rotated := PlatformComponentIdentityKeyring{
-		ActiveKeyID: "identity-key-3",
-		Keys:        map[string]string{"identity-key-2": "current-signing-secret", "identity-key-3": "next-signing-secret"},
-	}
+	rotated := PlatformComponentIdentityKeyring{ActiveKeyID: "identity-key-3", Keys: map[string]string{"identity-key-2": "current-signing-secret", "identity-key-3": "next-signing-secret"}}
 	testkit.NoErr(t, testkit.Err(ParsePlatformComponentIdentity(rotated, token, now.Add(2*time.Minute))), "retained verification key must validate an in-flight token")
 	delete(rotated.Keys, "identity-key-2")
 	if _, err := ParsePlatformComponentIdentity(rotated, token, now.Add(2*time.Minute)); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
@@ -38,7 +30,6 @@ func TestPlatformComponentIdentitySupportsSigningKeyRotation(t *testing.T) {
 
 func TestPlatformComponentIdentityAllowsRouteIntentWithoutConvergenceArtifact(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 3, 2, 0, 0, 0, time.UTC)
 	claims := PlatformComponentIdentityClaims{
 		CredentialID:  "edge-control-route-intent-reader",
@@ -57,17 +48,14 @@ func TestPlatformComponentIdentityAllowsRouteIntentWithoutConvergenceArtifact(t 
 
 func TestDerivePlatformComponentIdentityKeyringSupportsRotationAndRevocation(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 9, 0, 0, 0, time.UTC)
 	keyring := DerivePlatformComponentIdentityKeyring("active-bundle-secret", "bundle-key-2", "previous-bundle-secret", "bundle-key-1", nil)
 	testkit.Requiref(t, !(keyring.ActiveKeyID != "bundle-key-2" ||
 		keyring.Keys["bundle-key-2"] == "active-bundle-secret" ||
 		keyring.Keys["bundle-key-1"] == "previous-bundle-secret"), "component keyring must use domain-separated derived keys: %+v", keyring)
-
 	oldToken, err := IssuePlatformComponentIdentity(PlatformComponentIdentityKeyring{ActiveKeyID: "bundle-key-1", Keys: map[string]string{"bundle-key-1": keyring.Keys["bundle-key-1"]}}, platformComponentTestClaims(), now, 5*time.Minute)
 	testkit.NoErrf(t, err, "issue token with previous key: %v", err)
 	testkit.NoErr(t, testkit.Err(ParsePlatformComponentIdentity(keyring, oldToken, now.Add(time.Minute))), "rotation overlap must accept the previous derived key")
-
 	revoked := DerivePlatformComponentIdentityKeyring("active-bundle-secret", "bundle-key-2", "previous-bundle-secret", "bundle-key-1", []string{"bundle-key-1"})
 	if _, ok := revoked.Keys["bundle-key-1"]; ok {
 		t.Fatal("revoked key must not remain in the component keyring")
@@ -75,7 +63,6 @@ func TestDerivePlatformComponentIdentityKeyringSupportsRotationAndRevocation(t *
 	if _, err := ParsePlatformComponentIdentity(revoked, oldToken, now.Add(time.Minute)); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
 		t.Fatalf("revoked component signing key must reject in-flight tokens, got %v", err)
 	}
-
 	activeRevoked := DerivePlatformComponentIdentityKeyring("active-bundle-secret", "bundle-key-2", "", "", []string{"bundle-key-2"})
 	testkit.Requiref(t, activeRevoked.ActiveKeyID == "", "revoked active key must disable token issuance: %+v", activeRevoked)
 	if _, err := IssuePlatformComponentIdentity(activeRevoked, platformComponentTestClaims(), now, time.Minute); !errors.Is(err, ErrPlatformComponentIdentityInvalid) {
@@ -85,7 +72,6 @@ func TestDerivePlatformComponentIdentityKeyringSupportsRotationAndRevocation(t *
 
 func TestPlatformComponentIdentityRejectsExpiredAndTamperedTokens(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	keyring := platformComponentTestKeyring()
 	token, err := IssuePlatformComponentIdentity(keyring, platformComponentTestClaims(), now, time.Minute)
@@ -105,7 +91,6 @@ func TestPlatformComponentIdentityRejectsExpiredAndTamperedTokens(t *testing.T) 
 
 func TestBindPlatformConsumerHeartbeatUsesCredentialClaims(t *testing.T) {
 	t.Parallel()
-
 	claims := platformComponentTestClaims()
 	claims.Version = platformComponentIdentityVersion
 	claims.TokenID = "token-1"
@@ -117,12 +102,7 @@ func TestBindPlatformConsumerHeartbeatUsesCredentialClaims(t *testing.T) {
 		bound.Component != model.PlatformConsumerComponentEdgeWorker ||
 		bound.NodeID != "edge-node-1" ||
 		bound.ScopeKey != "global"), "heartbeat was not bound to credential claims: %+v", bound)
-
-	_, err = BindPlatformConsumerHeartbeat(claims, PlatformConsumerHeartbeatEnvelope{
-		Component:    model.PlatformConsumerComponentDNSServer,
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		ScopeKey:     "global",
-	})
+	_, err = BindPlatformConsumerHeartbeat(claims, PlatformConsumerHeartbeatEnvelope{Component: model.PlatformConsumerComponentDNSServer, ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global"})
 	testkit.Requiref(t, errors.Is(err, ErrPlatformConsumerHeartbeatImpersonation), "cross-component claim must be rejected, got %v", err)
 	_, err = BindPlatformConsumerHeartbeat(claims, PlatformConsumerHeartbeatEnvelope{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global"})
 	testkit.Requiref(t, errors.Is(err, ErrPlatformConsumerHeartbeatImpersonation), "unsupported artifact claim must be rejected, got %v", err)
@@ -130,7 +110,6 @@ func TestBindPlatformConsumerHeartbeatUsesCredentialClaims(t *testing.T) {
 
 func TestBindPlatformConsumerHeartbeatToExpectedSetDerivesServerOwnedFields(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 9, 30, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: "release-set-1",
@@ -158,7 +137,6 @@ func TestBindPlatformConsumerHeartbeatToExpectedSetDerivesServerOwnedFields(t *t
 
 func TestBindPlatformConsumerHeartbeatToExpectedSetRejectsMismatchAndImpersonation(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 9, 45, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: "release-set-1",
@@ -173,7 +151,6 @@ func TestBindPlatformConsumerHeartbeatToExpectedSetRejectsMismatchAndImpersonati
 	claims.TokenID = "token-1"
 	claims.IssuedAtUnix = now.Add(-time.Minute).Unix()
 	claims.ExpiresAtUnix = now.Add(time.Minute).Unix()
-
 	for _, test := range []struct {
 		name      string
 		heartbeat PlatformConsumerHeartbeatEnvelope
@@ -190,7 +167,6 @@ func TestBindPlatformConsumerHeartbeatToExpectedSetRejectsMismatchAndImpersonati
 			}
 		})
 	}
-
 	otherClaims := claims
 	otherClaims.NodeID = "edge-node-2"
 	if _, err := BindPlatformConsumerHeartbeatToExpectedSet(otherClaims, set, PlatformConsumerHeartbeatEnvelope{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy}); !errors.Is(err, ErrPlatformConsumerHeartbeatImpersonation) {
@@ -200,12 +176,10 @@ func TestBindPlatformConsumerHeartbeatToExpectedSetRejectsMismatchAndImpersonati
 
 func TestValidatePlatformConsumerHeartbeatRejectsReplayAndRollback(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	heartbeat := validPlatformConsumerHeartbeat(t, now)
 	testkit.NoErr(t, ValidatePlatformConsumerHeartbeat(heartbeat, nil, now, PlatformConsumerHeartbeatValidationPolicy{}), "validate initial heartbeat")
 	previous := AdvancePlatformConsumerHeartbeatCursor(nil, heartbeat, 4)
-
 	tests := []struct {
 		name    string
 		mutate  func(*PlatformConsumerHeartbeatEnvelope)
@@ -259,7 +233,6 @@ func TestValidatePlatformConsumerHeartbeatRejectsReplayAndRollback(t *testing.T)
 
 func TestValidatePlatformConsumerHeartbeatRejectsBadTimeAndEvidence(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name    string
@@ -319,7 +292,6 @@ func TestValidatePlatformConsumerHeartbeatRejectsBadTimeAndEvidence(t *testing.T
 
 func TestVerifyTrustedPlatformConsumerHeartbeatProducesVerifiedServerOwnedInstance(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 10, 0, 0, 0, time.UTC)
 	set := mustBuildExpectedConsumerSet(t, ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: "release-set-1",
@@ -350,7 +322,6 @@ func TestVerifyTrustedPlatformConsumerHeartbeatProducesVerifiedServerOwnedInstan
 	})
 	testkit.NoErrf(t, err, "bind heartbeat: %v", err)
 	heartbeat.EvidenceHash = mustPlatformConsumerHeartbeatHash(t, heartbeat)
-
 	consumer, cursor, err := VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, PlatformConsumerHeartbeatValidationPolicy{})
 	testkit.NoErrf(t, err, "verify trusted heartbeat: %v", err)
 	testkit.Requiref(t, !(!consumer.IdentityVerified || consumer.CredentialID != "credential-1" || consumer.TokenID != "token-1" ||
@@ -359,7 +330,6 @@ func TestVerifyTrustedPlatformConsumerHeartbeatProducesVerifiedServerOwnedInstan
 		consumer.LastHeartbeatAt != now || consumer.IssuedAt == nil || !consumer.IssuedAt.Equal(now.Add(-time.Second))), "unexpected verified consumer instance: %+v", consumer)
 	testkit.Requiref(t, !(cursor.Sequence != 12 || cursor.GenerationSequence != 42 || cursor.FencingToken != 8 ||
 		len(cursor.RecentNonces) != 1 || cursor.RecentNonces[0] != "nonce-value-0001"), "unexpected trusted heartbeat cursor: %+v", cursor)
-
 	replayed := heartbeat
 	replayed.Sequence++
 	replayed.EvidenceHash = mustPlatformConsumerHeartbeatHash(t, replayed)
@@ -370,16 +340,13 @@ func TestVerifyTrustedPlatformConsumerHeartbeatProducesVerifiedServerOwnedInstan
 
 func TestPlatformConsumerHeartbeatCursorFromInstanceFailsClosedForCorruptVerifiedState(t *testing.T) {
 	t.Parallel()
-
 	if cursor, err := PlatformConsumerHeartbeatCursorFromInstance(model.PlatformConsumerInstance{IdentityVerified: false, Sequence: 99}); err != nil || cursor != nil {
 		t.Fatalf("legacy unverified heartbeat must not become a trusted cursor: cursor=%+v err=%v", cursor, err)
 	}
-
 	corrupt := model.PlatformConsumerInstance{IdentityVerified: true, Sequence: 99}
 	if cursor, err := PlatformConsumerHeartbeatCursorFromInstance(corrupt); !errors.Is(err, ErrPlatformConsumerHeartbeatInvalid) || cursor != nil {
 		t.Fatalf("corrupt verified heartbeat must fail closed: cursor=%+v err=%v", cursor, err)
 	}
-
 	now := time.Date(2026, 7, 10, 10, 30, 0, 0, time.UTC)
 	issuedAt := now.Add(-time.Second)
 	verified := model.PlatformConsumerInstance{
@@ -411,13 +378,7 @@ func platformComponentTestKeyring() PlatformComponentIdentityKeyring {
 }
 
 func platformComponentTestClaims() PlatformComponentIdentityClaims {
-	return PlatformComponentIdentityClaims{
-		CredentialID:  "credential-1",
-		Component:     model.PlatformConsumerComponentEdgeWorker,
-		NodeID:        "edge-node-1",
-		ScopeKey:      "global",
-		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
-	}
+	return PlatformComponentIdentityClaims{CredentialID: "credential-1", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "edge-node-1", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy}}
 }
 
 func validPlatformConsumerHeartbeat(t *testing.T, now time.Time) PlatformConsumerHeartbeatEnvelope {

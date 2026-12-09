@@ -15,19 +15,15 @@ func TestEdgeInstanceFencingIncidentSequence(t *testing.T) {
 	t.Parallel()
 	s := newEdgeInstanceTestStore(t)
 	createEdgeInstanceControl(t, s, "edge-de-1", "edge-group-country-de")
-
 	putEdgeTestEpoch(t, s, "edge-group-country-de", model.EdgeSlotA, "release-a", 1, 1)
 	heartbeatEdgeInstanceTwice(t, s, healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotA, "pod-a", "release-a"))
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-a", true)
-
 	// B may become healthy before the control plane switches the central fence.
 	// It must remain ineligible while A is the exact active epoch.
 	heartbeatEdgeInstanceTwice(t, s, healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b", "release-b"))
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-a", true)
-
 	putEdgeTestEpoch(t, s, "edge-group-country-de", model.EdgeSlotB, "release-b", 2, 1)
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-b", true)
-
 	// The incident's late inactive-A unhealthy heartbeats cannot overwrite B.
 	lateA := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotA, "pod-a", "release-a")
 	lateA.Node.Healthy = false
@@ -38,13 +34,11 @@ func TestEdgeInstanceFencingIncidentSequence(t *testing.T) {
 		}
 	}
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-b", true)
-
 	// A stale B release cannot move the central fence, even with a higher
 	// heartbeat timestamp or a caller claiming healthy.
 	staleB := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b-old", "release-b-old")
 	heartbeatEdgeInstanceTwice(t, s, staleB)
 	assertOnlyActiveEdge(t, s, "edge-group-country-de", "release-b", true)
-
 	currentB := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b", "release-b")
 	currentB.Node.Healthy = false
 	currentB.Node.Status = model.EdgeHealthUnhealthy
@@ -77,7 +71,6 @@ func TestEdgeInstanceConcurrentReplicasCannotOverwriteActiveEpoch(t *testing.T) 
 	s := newEdgeInstanceTestStore(t)
 	createEdgeInstanceControl(t, s, "edge-shared-1", "edge-group-country-us")
 	putEdgeTestEpoch(t, s, "edge-group-country-us", model.EdgeSlotB, "release-b", 2, 1)
-
 	var wg sync.WaitGroup
 	start := make(chan struct{})
 	for i := 0; i < 32; i++ {
@@ -126,7 +119,6 @@ func TestEdgeInstanceCrashReopenAndFenceRollover(t *testing.T) {
 	a.Node.Healthy = false
 	a.Node.Status = model.EdgeHealthUnhealthy
 	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(a)), "first transient failure before restart")
-
 	reopened := newStoreTestDatabase(t, path)
 	assertOnlyActiveEdge(t, reopened, "edge-group-country-us", "release-a", true)
 	testkit.NoErr(t, testkit.Err(reopened.UpdateEdgeInstanceHeartbeat(a)), "second transient failure after restart")
@@ -183,7 +175,6 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 		}
 	}
 	mustNoErr(t, s.Init())
-
 	state := testkit.Must(s.GetEdgeActivationState())(t)
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	activeInstances := []model.EdgeNodeInstance{
@@ -200,7 +191,6 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 	}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-mixed-inventory")
-
 	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes(""))(t)
 	testkit.Requiref(t, len(nodes) == len(activeInstances), "expected only active epoch nodes, got %+v", nodes)
 	for _, node := range nodes {
@@ -222,11 +212,7 @@ func createEdgeInstanceControl(t *testing.T, s *Store, edgeID, groupID string) {
 func healthyEdgeTestInstance(edgeID, groupID, slot, uid, epoch string) model.EdgeNodeInstance {
 	return model.EdgeNodeInstance{
 		EdgeID: edgeID, EdgeGroupID: groupID, Slot: slot, InstanceUID: uid, ReleaseEpoch: epoch,
-		Node: model.EdgeNode{
-			ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true,
-			RouteBundleVersion: "routegen-current", ServingGeneration: "routegen-current", CaddyRouteCount: 1,
-			TLSStatus: model.EdgeTLSStatusReady,
-		},
+		Node: model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen-current", ServingGeneration: "routegen-current", CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady},
 	}
 }
 
@@ -269,7 +255,6 @@ func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base)))
 	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base.Add(time.Second))))
 	putEdgeTestEpoch(t, s, old.EdgeGroupID, old.Slot, old.ReleaseEpoch, 1, 1)
-
 	replacement := healthyEdgeTestInstance(old.EdgeID, old.EdgeGroupID, old.Slot, "pod-new", old.ReleaseEpoch)
 	replacement.Node.RouteBundleVersion = "route-new"
 	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(2*time.Second))))
@@ -281,7 +266,6 @@ func TestEdgeInstanceSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(old, base.Add(4*time.Second))))
 	nodes, _, err = s.ListActiveEdgeNodes(old.EdgeGroupID)
 	testkit.Requiref(t, !(err != nil || len(nodes) != 1 || nodes[0].RouteBundleVersion != "route-new"), "late old UID retook authority: nodes=%+v err=%v", nodes, err)
-
 	replacement.Node.Healthy = false
 	replacement.Node.Status = model.EdgeHealthUnhealthy
 	testkit.NoErr(t, testkit.Err(s.updateEdgeInstanceHeartbeatAt(replacement, base.Add(5*time.Second))))

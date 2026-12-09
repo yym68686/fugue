@@ -234,10 +234,7 @@ func BenchmarkReleaseOwnerCapture(b *testing.B) {
 		name := fmt.Sprintf("revision-%d", i)
 		raw, _ := json.Marshal(map[string]any{
 			"metadata": map[string]any{"namespace": "tenant-example", "name": name, "uid": name + "-uid"},
-			"spec": map[string]any{"template": map[string]any{
-				"metadata": map[string]any{"labels": map[string]string{"app": "example"}},
-				"spec":     map[string]any{"syntheticIgnoredContent": strings.Repeat("x", 8192)},
-			}},
+			"spec":     map[string]any{"template": map[string]any{"metadata": map[string]any{"labels": map[string]string{"app": "example"}}, "spec": map[string]any{"syntheticIgnoredContent": strings.Repeat("x", 8192)}}},
 		})
 		owners["/apis/apps/v1/namespaces/tenant-example/replicasets/"+name] = string(raw)
 		allOwners = append(allOwners, raw)

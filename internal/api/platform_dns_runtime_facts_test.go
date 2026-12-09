@@ -227,9 +227,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			if status := s.evaluateLiveConsumerConvergence(context.Background(), selectedSet, consumers, binding); status.Pass || status.RequiredPassing != 0 {
 				t.Fatal("unselected authority retained convergence", status)
 			}
-			if _, err := s.readPlatformDNSRuntimeFacts(context.Background(), f.claims.NodeID); err == nil {
-				t.Fatal("no selected backend reused retained receipt")
-			}
+			testkit.WantErr(t, testkit.Err(s.readPlatformDNSRuntimeFacts(context.Background(), f.claims.NodeID)), "no selected backend reused retained receipt")
 			rows := captureReceipts(t, s)
 			var foundSourceRejection, foundSelectorRejection, foundTruncation bool
 			refusals := 0

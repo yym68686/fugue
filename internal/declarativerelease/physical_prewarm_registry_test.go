@@ -99,11 +99,7 @@ func assertBoundedProductionPhysicalPrewarm(t *testing.T, component, trustFile s
 	}
 	authoritySuffix, ok := strings.CutPrefix(name, "edge-control-")
 	testkit.Require(t, !(!ok || authoritySuffix == ""), "missing route authority identity")
-	secrets := map[string]string{
-		"reader":     "fugue-edge-worker-reader-" + authoritySuffix,
-		"verifier":   "fugue-edge-control-signing-" + authoritySuffix,
-		"static-tls": "fugue-app-wildcard-tls",
-	}
+	secrets := map[string]string{"reader": "fugue-edge-worker-reader-" + authoritySuffix, "verifier": "fugue-edge-control-signing-" + authoritySuffix, "static-tls": "fugue-app-wildcard-tls"}
 	for _, v := range p.Volumes {
 		switch {
 		case v.HostPath != nil:

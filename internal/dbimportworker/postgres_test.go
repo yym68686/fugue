@@ -376,7 +376,6 @@ FROM public.fugue_app_database_import_jobs WHERE id='ready'`).Scan(&readyStatus,
 	checkJob("ready", "pending", "", false)
 	checkWorker(claimSQL, "", "queued", "unsafe-retry")
 	checkWorker(touchSQL, "false", "fresh", "recovered-lease", false)
-
 	testkit.NoErr(t, runAs("fixture_old_api", `INSERT INTO public.fugue_app_database_import_jobs
 	    (id,status,tenant_id,app_id,source_upload_id) VALUES ('prepare-error','pending','tenant','fixture-app','upload'),
 	    ('success','pending','tenant','fixture-app','upload'),('execute-error','pending','tenant','fixture-app','upload'),

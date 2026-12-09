@@ -17,7 +17,6 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 	defer func() {
 		deployWaitPollInterval = previousPollInterval
 	}()
-
 	attempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/operations/op_123" {
@@ -31,9 +30,7 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 		_, _ = w.Write([]byte(`{"operation":{"id":"op_123","tenant_id":"tenant_123","app_id":"app_123","type":"deploy","status":"completed","execution_mode":"managed","requested_by_type":"api-key","requested_by_id":"key_123","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-
 	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, ReadRetryCount: -1, RequestTimeout: 5 * time.Second}))(t)
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cli := newCLI(&stdout, &stderr)

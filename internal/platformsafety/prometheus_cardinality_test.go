@@ -14,19 +14,9 @@ func TestProductionPrometheusSurfacesExcludeHighCardinalityIdentity(t *testing.T
 	pipeline := readFunctionSource(t, "../../internal/observability/pipeline.go", "func (p *Pipeline) PrometheusMetrics(")
 	prometheus := readTextFile(t, "../../deploy/helm/fugue/templates/observability-prometheus-configmap.yaml")
 	alertmanager := readTextFile(t, "../../deploy/helm/fugue/templates/observability-alertmanager-configmap.yaml")
-	surfaces := map[string]string{
-		"edge worker exposition": worker,
-		"edge front exposition":  front,
-		"telemetry exposition":   pipeline,
-		"prometheus rules":       prometheus,
-		"alertmanager routing":   alertmanager,
-	}
+	surfaces := map[string]string{"edge worker exposition": worker, "edge front exposition": front, "telemetry exposition": pipeline, "prometheus rules": prometheus, "alertmanager routing": alertmanager}
 	for name, source := range surfaces {
-		for _, forbidden := range []string{
-			"tenant_id", "project_id", "app_id", "edge_id", "edge_group_id", "node_host",
-			"hostname", "path_prefix", "route_kind", "client_country", "client_region", "client_asn",
-			"bundle_version", "decision_id",
-		} {
+		for _, forbidden := range []string{"tenant_id", "project_id", "app_id", "edge_id", "edge_group_id", "node_host", "hostname", "path_prefix", "route_kind", "client_country", "client_region", "client_asn", "bundle_version", "decision_id"} {
 			testkit.Requiref(t, !strings.Contains(source, forbidden), "%s retained forbidden high-cardinality Prometheus identity %q", name, forbidden)
 		}
 	}

@@ -12,14 +12,8 @@ import (
 func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 	current := kubeResourceRequirements{Requests: map[string]string{"cpu": "100m", "memory": "1024Mi"}, Limits: map[string]string{"cpu": "200m", "memory": "1536Mi"}}
 	target := kubeResourceRequirements{Requests: map[string]string{"cpu": "300m", "memory": "768Mi"}, Limits: map[string]string{"cpu": "500m", "memory": "1024Mi"}}
-
 	stages := testkit.Must(planManagedPostgresResizeStages(current, target))(t)
-	wantNames := []string{
-		managedPostgresResizeStageLimitUpscale,
-		managedPostgresResizeStageRequestUpscale,
-		managedPostgresResizeStageRequestDownscale,
-		managedPostgresResizeStageLimitDownscale,
-	}
+	wantNames := []string{managedPostgresResizeStageLimitUpscale, managedPostgresResizeStageRequestUpscale, managedPostgresResizeStageRequestDownscale, managedPostgresResizeStageLimitDownscale}
 	testkit.Requiref(t, len(stages) == len(wantNames), "expected %d stages, got %+v", len(wantNames), stages)
 	wantChanges := []string{"limits.cpu", "requests.cpu", "requests.memory", "limits.memory"}
 	for index, wantName := range wantNames {
@@ -73,7 +67,6 @@ func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
 	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, observation))
-
 	tests := []struct {
 		name   string
 		mutate func(*kubeCloudNativePGCluster, *managedPostgresResizeObservation)
@@ -110,7 +103,6 @@ func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T
 func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGeneration(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
-
 	accepted := observation
 	accepted.Generation++
 	accepted.ResourceVersion = "201"
@@ -122,7 +114,6 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, accepted); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
 		t.Fatalf("expected terminal validation to reject observedGeneration lag, got %v", err)
 	}
-
 	converged := accepted
 	converged.ObservedGeneration = converged.Generation
 	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, converged))
@@ -136,7 +127,6 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline := testkit.Must(captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation))(t)
-
 	jumped := observation
 	jumped.Generation += 2
 	jumped.ObservedGeneration = jumped.Generation
@@ -144,7 +134,6 @@ func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *
 		t.Fatalf("expected multi-generation jump to fail closed, got %v", err)
 	}
 	testkit.Requiref(t, baseline.PodGeneration == observation.Generation, "failed generation advance mutated baseline to %d", baseline.PodGeneration)
-
 	drifted := observation
 	drifted.Generation++
 	drifted.ObservedGeneration = drifted.Generation
@@ -166,7 +155,6 @@ func managedPostgresResizeInvariantFixture(t *testing.T) (kubeCloudNativePGClust
 	cluster.Status.CurrentPrimary = "demo-postgres-1"
 	cluster.Status.TargetPrimary = "demo-postgres-1"
 	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: "Ready", Status: "True"}}
-
 	observation := managedPostgresResizeObservation{
 		Namespace:          "tenant-demo",
 		PodName:            "demo-postgres-1",
@@ -175,13 +163,7 @@ func managedPostgresResizeInvariantFixture(t *testing.T) (kubeCloudNativePGClust
 		Generation:         3,
 		ObservedGeneration: 3,
 		Labels:             map[string]string{cloudNativePGClusterLabel: "demo-postgres", cloudNativePGLegacyRoleLabel: "primary", cloudNativePGInstanceRoleLabel: "primary"},
-		OwnerReferences: []kubeResizeOwnerReference{{
-			APIVersion: "postgresql.cnpg.io/v1",
-			Kind:       "Cluster",
-			Name:       "demo-postgres",
-			UID:        "cluster-uid",
-			Controller: &controller,
-		}},
+		OwnerReferences:    []kubeResizeOwnerReference{{APIVersion: "postgresql.cnpg.io/v1", Kind: "Cluster", Name: "demo-postgres", UID: "cluster-uid", Controller: &controller}},
 		NodeName:           "node-a",
 		Phase:              "Running",
 		PodReady:           true,

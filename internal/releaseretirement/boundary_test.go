@@ -26,11 +26,7 @@ func TestReleaseRetirementDoesNotImportApplicationComposition(t *testing.T) {
 
 func TestOnlyControllerCompositionAcquiresReleaseRetirementWritePort(t *testing.T) {
 	root := filepath.Join("..", "..")
-	allowed := map[string]bool{
-		"internal/controller/managed_app_reconciler.go":         true,
-		"internal/controller/safe_rollout.go":                   true,
-		"internal/controller/safe_rollout_historical_retire.go": true,
-	}
+	allowed := map[string]bool{"internal/controller/managed_app_reconciler.go": true, "internal/controller/safe_rollout.go": true, "internal/controller/safe_rollout_historical_retire.go": true}
 	const method = "AppReleaseRetirement"
 	for _, dir := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {

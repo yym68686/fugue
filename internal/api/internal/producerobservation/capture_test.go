@@ -267,9 +267,7 @@ func TestCaptureParticipantJoinPreservesOccupiedWorkAndNoCancellation(t *testing
 					if err := finish(t.Context()); (err != nil) != failedFinish {
 						t.Errorf("finish: %v", err)
 					}
-					if err := finish(t.Context()); err == nil {
-						t.Error("completion handle was consumed twice")
-					}
+					testkit.CheckWantErr(t, finish(t.Context()), "completion handle was consumed twice")
 				})
 			}
 			wg.Wait()

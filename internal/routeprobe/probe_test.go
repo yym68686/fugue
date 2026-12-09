@@ -42,10 +42,7 @@ func TestParseResponseAppTrafficProofIsOptionalButStrict(t *testing.T) {
 	now := time.Now().UTC()
 	nonce := "0123456789abcdef0123456789abcdef"
 	digest := "sha256:" + strings.Repeat("a", 64)
-	for name, values := range map[string][]string{
-		"legacy": nil, "valid": {digest}, "empty": {""}, "duplicate": {digest, digest},
-		"malformed": {"sha256:aa"}, "uppercase": {"sha256:" + strings.Repeat("A", 64)}, "whitespace": {digest + " "},
-	} {
+	for name, values := range map[string][]string{"legacy": nil, "valid": {digest}, "empty": {""}, "duplicate": {digest, digest}, "malformed": {"sha256:aa"}, "uppercase": {"sha256:" + strings.Repeat("A", 64)}, "whitespace": {digest + " "}} {
 		t.Run(name, func(t *testing.T) {
 			h := http.Header{}
 			for key, value := range map[string]string{routeproof.NonceHeader: nonce, routeproof.DigestHeader: digest, routeproof.VersionHeader: "bundle", routeproof.ExpiryHeader: now.Add(time.Minute).Format(time.RFC3339Nano), routeproof.EdgeHeader: "edge", routeproof.GroupHeader: "group", "Cache-Control": "no-store"} {

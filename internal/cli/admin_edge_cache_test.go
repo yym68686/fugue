@@ -14,7 +14,6 @@ import (
 
 func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 	t.Parallel()
-
 	var count atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/_next/static/chunks/app.js"), "unexpected request %s %s", r.Method, r.URL.Path)
@@ -31,18 +30,9 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 	defer server.Close()
 	parsedServerURL := testkit.Must(url.Parse(server.URL))(t)
 	targetURL := "http://asset.example.com:" + parsedServerURL.Port() + "/_next/static/chunks/app.js"
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"admin", "edge", "cache-check",
-		targetURL,
-		"--edge-ip", "127.0.0.1",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "admin", "edge", "cache-check", targetURL, "--edge-ip", "127.0.0.1"}, &stdout, &stderr))
 	var report edgeCacheCheckReport
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &report))
 	testkit.Requiref(t, report.Pass, "expected cache check to pass, got %+v", report)

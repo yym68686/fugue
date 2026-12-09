@@ -27,10 +27,7 @@ func TestParseCandidateCanaryProbesIsExactAndLoadsIndependentKey(t *testing.T) {
 	directory := t.TempDir()
 	keyPath := filepath.Join(directory, "canary-key")
 	testkit.NoErr(t, os.WriteFile(keyPath, []byte("independent-candidate-canary-signing-key-material"), 0o600))
-	value := strings.Join([]string{
-		"edge-pool-a", "192.0.2.1:18443", "192.0.2.1:28443", "canary.fugue.pro", "/route-canary",
-		"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "10", "candidate-canary-v1", keyPath,
-	}, ",")
+	value := strings.Join([]string{"edge-pool-a", "192.0.2.1:18443", "192.0.2.1:28443", "canary.fugue.pro", "/route-canary", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "10", "candidate-canary-v1", keyPath}, ",")
 	probes := testkit.Must(parseCandidateCanaryProbes(value))(t)
 	testkit.Requiref(t, !(len(probes) != 1 || probes[0].GroupID != "edge-pool-a" || probes[0].Interval != 10*time.Second ||
 		probes[0].SlotAddresses[releaseguardian.AuthoritySlotA] != "192.0.2.1:18443" || len(probes[0].SigningMaterial) < 32), "candidate canary config is not exact: %+v", probes)
@@ -41,11 +38,7 @@ func TestParseCandidateCanaryProbesRejectsSelectorAndSharedAddress(t *testing.T)
 	keyPath := filepath.Join(directory, "canary-key")
 	testkit.NoErr(t, os.WriteFile(keyPath, []byte("independent-candidate-canary-signing-key-material"), 0o600))
 	base := "edge-pool-a,192.0.2.1:18443,192.0.2.1:28443,canary.fugue.pro,/route-canary,sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,10,candidate-canary-v1," + keyPath
-	for _, value := range []string{
-		strings.Replace(base, "/route-canary", "/route-canary?slot=b", 1),
-		strings.Replace(base, "192.0.2.1:28443", "192.0.2.1:18443", 1),
-		strings.Replace(base, ",10,", ",30,", 1),
-	} {
+	for _, value := range []string{strings.Replace(base, "/route-canary", "/route-canary?slot=b", 1), strings.Replace(base, "192.0.2.1:28443", "192.0.2.1:18443", 1), strings.Replace(base, ",10,", ",30,", 1)} {
 		testkit.WantErrf(t, testkit.Err(parseCandidateCanaryProbes(value)), "invalid candidate selector was accepted: %s", value)
 	}
 }
@@ -68,7 +61,6 @@ func TestCandidateWorkerCohortBindsExactReadySlotRelease(t *testing.T) {
 	cohort, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate)
 	testkit.Requiref(t, !(err != nil || cohort.Validate() != nil || cohort.GroupID != candidate.GroupID || cohort.WorkerSlot != candidate.WorkerSlot ||
 		cohort.WorkerSourceSHA != strings.Repeat("d", 40) || cohort.WorkerImageDigest != "sha256:"+strings.Repeat("c", 64) || len(cohort.Instances) != 1), "candidate cohort=%+v err=%v", cohort, err)
-
 	mixed := candidateWorkerPod("worker-b-2", "edge-node-b", "pod-uid-worker-b-2", string(candidate.WorkerSlot), strings.Repeat("e", 40), image)
 	testkit.NoErr(t, testkit.Err(client.CoreV1().Pods("fugue-system").Create(context.Background(), mixed, metav1.CreateOptions{})))
 	if _, err := observeCandidateWorkerCohort(context.Background(), client, "fugue-system", candidate); err == nil || !strings.Contains(err.Error(), "mixed") {
@@ -129,7 +121,6 @@ func TestCandidateCanaryReissuesMissingVerifiedEvidence(t *testing.T) {
 		GroupID: group, CurrentRecordDigest: "sha256:" + strings.Repeat("9", 64), CurrentWorkerSlot: releaseguardian.AuthoritySlotA, AuthorityEpoch: 7}
 	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, current, "", "")))
 	setMutableAuthorityFixture(t, client, "fugue-current-authority-"+group, "current-uid", "20")
-
 	previousObserver := observeCandidateRouteForCanary
 	defer func() { observeCandidateRouteForCanary = previousObserver }()
 	observeCandidateRouteForCanary = func(_ context.Context, probe candidateCanaryProbe, binding releaseguardian.CandidateAuthority, slot releaseguardian.AuthoritySlot) releaseguardian.CandidateRouteSample {
@@ -142,8 +133,7 @@ func TestCandidateCanaryReissuesMissingVerifiedEvidence(t *testing.T) {
 		}
 		return sample
 	}
-	probe := candidateCanaryProbe{GroupID: group, Interval: 10 * time.Second, ExpectedBodyDigest: "sha256:" + strings.Repeat("7", 64),
-		KeyID: "candidate-canary-v1", SigningMaterial: []byte("candidate-canary-test-signing-material-32-bytes")}
+	probe := candidateCanaryProbe{GroupID: group, Interval: 10 * time.Second, ExpectedBodyDigest: "sha256:" + strings.Repeat("7", 64), KeyID: "candidate-canary-v1", SigningMaterial: []byte("candidate-canary-test-signing-material-32-bytes")}
 	testkit.NoErr(t, candidateCanaryOnce(ctx, store, client, "fugue-system", probe), "reissue missing verified canary")
 	refreshed, _, _, err := store.LoadCandidate(ctx, group)
 	testkit.Requiref(t, !(err != nil || refreshed.State != releaseguardian.CandidateAuthorityVerified || refreshed.Generation != verified.Generation+1 ||
@@ -156,8 +146,7 @@ func candidateWorkerPod(name, node, uid, slot, source, image string) *corev1.Pod
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", UID: types.UID(uid), Labels: map[string]string{"fugue.io/edge-group-id": "edge-pool-a", "fugue.io/edge-slot": slot, "fugue.io/edge-control-client": "true"}, Annotations: map[string]string{"fugue.pro/source-commit": source}},
 		Spec:       corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{Name: "edge", Image: image}}},
-		Status: corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: image}}},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "edge", Ready: true, ImageID: image}}},
 	}
 }
 
@@ -230,15 +219,12 @@ func TestCandidateCanaryLoopBacksOffAndDeduplicatesWorkerGroupModeErrors(t *test
 		runCandidateCanaryOnce = origRun
 		logCandidateCanaryError = origLog
 	})
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-
 	var logged []string
 	logCandidateCanaryError = func(group string, err error) {
 		logged = append(logged, group+": "+err.Error())
 	}
-
 	step := 0
 	runCandidateCanaryOnce = func(context.Context, *releaseguardian.AuthorityStore, kubernetes.Interface, string, candidateCanaryProbe) error {
 		step++
@@ -254,11 +240,9 @@ func TestCandidateCanaryLoopBacksOffAndDeduplicatesWorkerGroupModeErrors(t *test
 			return nil
 		}
 	}
-
 	start := time.Now()
 	runCandidateCanaryLoop(ctx, nil, nil, "fugue-system", candidateCanaryProbe{GroupID: "edge-group-country-de", Interval: 5 * time.Millisecond}, 40*time.Millisecond)
 	elapsed := time.Since(start)
-
 	testkit.Requiref(t, step == 5, "expected 5 loop iterations before cancel, got %d", step)
 	// Steps 1, 2, and 4 each wait 40ms backoff (~120ms total).
 	testkit.Requiref(t, elapsed >= 100*time.Millisecond, "expected worker group backoff to delay retries, elapsed=%v", elapsed)

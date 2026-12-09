@@ -32,8 +32,7 @@ func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
 			w := dnsQueryFailureWitness{Schema: "fugue.dns-query-failure/v1", ObservedAt: now, View: view, Plan: plan, Policy: policy, Materialized: records[0], Error: cause.Error()}
 			encode := func() []byte {
 				w.Digest = ""
-				w.Digest, err = platformconfig.Digest(w)
-				mustNoErr(t, err)
+				w.Digest = testkit.Must(platformconfig.Digest(w))(t)
 				raw := testkit.Must(json.Marshal(w))(t)
 				return raw
 			}

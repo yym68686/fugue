@@ -80,7 +80,6 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	request.Header.Set("Content-Type", "application/json")
 	handler.ServeHTTP(recorder, request)
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "promotion status=%d body=%s", recorder.Code, recorder.Body.String())
-
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
 	mustNoErr(t, err)
 	inventory.Sequence++
@@ -130,7 +129,6 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	afterAudits, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || afterAudits.LedgerHead.Sequence != canaryAuthoritySequence+2 ||
 		afterAudits.Published.Digest != current.Published.Digest), "audit tail changed publication: authority=%+v err=%v", afterAudits, err)
-
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x75}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
@@ -211,7 +209,6 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	now := time.Date(2026, 8, 13, 9, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, signer, canaried, current := groupPromotionFixture(t, groupID, now)
-
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
 	mustNoErr(t, err)
 	inventory.Sequence++
@@ -235,7 +232,6 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	testkit.Requiref(t, !(err != nil || !exists || latest.Epoch <= canaried.Epoch || latest.Record.RecordDigest == canaried.Record.RecordDigest), "candidate pointer did not advance: latest=%+v exists=%v err=%v", latest, exists, err)
 	retained, exists, err := store.ReadGroupCandidateByEpoch(ctx, groupID, canaried.Epoch)
 	testkit.Requiref(t, !(err != nil || !exists || retained.Record.RecordDigest != canaried.Record.RecordDigest), "canaried epoch was not retained: retained=%+v exists=%v err=%v", retained, exists, err)
-
 	keyDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x74}, 32)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)

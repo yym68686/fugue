@@ -84,9 +84,7 @@ func TestProvisionMaterialStopsBeforeWrongClusterOrOrphanedTrust(t *testing.T) {
 		t.Fatal("a declaration for another cluster accessed material")
 	}
 	name := materialComponent + "-" + spec.version
-	if _, err := core.ConfigMaps(materialNamespace).Create(t.Context(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: materialNamespace}}, metav1.CreateOptions{}); err != nil {
-		t.Fatal("fixture setup failed")
-	}
+	testkit.NoErr(t, testkit.Err(core.ConfigMaps(materialNamespace).Create(t.Context(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: materialNamespace}}, metav1.CreateOptions{})), "fixture setup failed")
 	kube.ClearActions()
 	if err := provisionMaterial(t.Context(), core, spec, now, true); err != errMaterial {
 		t.Fatal("replaced trust under an existing name")

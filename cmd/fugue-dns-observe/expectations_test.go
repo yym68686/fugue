@@ -100,13 +100,9 @@ func TestExpectationsKeepAuthoritativeScopesSeparateAndRecursiveUnionExplicit(t 
 		evaluate(answer, request, query, &result)
 		testkit.Require(t, result.Passed == recursive, "server policy boundary lost", result)
 	}
-	if _, _, _, err := expectedIntent(config, config.Queries[0], config.Servers[0], false, now.Add(2*time.Minute)); err == nil {
-		t.Fatal("expired expectations used")
-	}
+	testkit.WantErr(t, testkit.Err3(expectedIntent(config, config.Queries[0], config.Servers[0], false, now.Add(2*time.Minute))), "expired expectations used")
 	config.Expectations = nil
-	if _, _, _, err := expectedIntent(config, config.Queries[0], config.Servers[0], false, now); err == nil {
-		t.Fatal("missing expectations used")
-	}
+	testkit.WantErr(t, testkit.Err3(expectedIntent(config, config.Queries[0], config.Servers[0], false, now)), "missing expectations used")
 }
 
 func TestRecoveredAuthorizedAddressPassesWithoutLearningUnexpectedAnswers(t *testing.T) {
@@ -114,8 +110,7 @@ func TestRecoveredAuthorizedAddressPassesWithoutLearningUnexpectedAnswers(t *tes
 	expected.Servers[0].Policy.Records[0].Allowed = append(expected.Servers[0].Policy.Records[0].Allowed, "192.0.2.2")
 	config.Expectations = &expected
 	before, _ := json.Marshal(expected)
-	query, _, _, err := expectedIntent(config, config.Queries[0], config.Servers[0], false, now)
-	testkit.NoErr(t, err)
+	query, _, _ := testkit.Must3(expectedIntent(config, config.Queries[0], config.Servers[0], false, now))(t)
 	request := new(dns.Msg)
 	request.SetQuestion("app.example.test.", dns.TypeA)
 	request.RecursionDesired = false

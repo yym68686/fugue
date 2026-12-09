@@ -25,11 +25,7 @@ func TestNewAuthorityRuntimeIsExplicitAndGroupScoped(t *testing.T) {
 func TestNewAuthorityRuntimeRejectsAmbiguousOrMissingKeys(t *testing.T) {
 	store := testkit.Must(releaseguardian.NewAuthorityStore(fake.NewSimpleClientset(), "fugue-system"))(t)
 	missing := filepath.Join(t.TempDir(), "missing.key")
-	for _, value := range []string{
-		"edge-pool-a,candidate-canary-v1," + missing,
-		"edge-pool-a,candidate-canary-v1,relative.key",
-		"edge-pool-a,candidate-canary-v1," + missing + ";edge-pool-a,candidate-canary-v2," + missing,
-	} {
+	for _, value := range []string{"edge-pool-a,candidate-canary-v1," + missing, "edge-pool-a,candidate-canary-v1,relative.key", "edge-pool-a,candidate-canary-v1," + missing + ";edge-pool-a,candidate-canary-v2," + missing} {
 		if runtime, err := newAuthorityRuntime(store, value); err == nil || runtime != nil {
 			t.Fatalf("invalid authority configuration was accepted: %q", value)
 		}

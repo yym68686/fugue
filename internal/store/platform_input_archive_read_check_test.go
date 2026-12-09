@@ -25,10 +25,7 @@ func (o *archiveReadCheckObjects) Put(context.Context, string, []byte) error {
 
 func TestArchiveReadCheckRejectsMissingBudgetBeforeDatabaseAccess(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	for _, options := range []CompilerInputArchiveReadCheckOptions{
-		{Digest: digest}, {Digest: "invalid", MaxRawBytes: 1},
-		{Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputarchive.MaxInputBytes + 1},
-	} {
+	for _, options := range []CompilerInputArchiveReadCheckOptions{{Digest: digest}, {Digest: "invalid", MaxRawBytes: 1}, {Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputarchive.MaxInputBytes + 1}} {
 		report, err := RunCompilerInputArchiveReadCheck(t.Context(), "invalid", options)
 		testkit.Require(t, !(!errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly), "invalid read-check intent attempted database access or granted authority", report, err)
 	}

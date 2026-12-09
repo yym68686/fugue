@@ -91,9 +91,7 @@ func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
 	const ns = "fugue-system"
 	store, _ := NewAuthorityStore(client, ns)
 	j := nodeWorkerFenceFixture(t)
-	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest,
-		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: "sha256:" + strings.Repeat("2", 64),
-		TransportDigest: "sha256:" + strings.Repeat("3", 64), Scope: NodeWorkerScopeLocal}
+	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest, SourceCommit: strings.Repeat("1", 40), DeclarationDigest: "sha256:" + strings.Repeat("2", 64), TransportDigest: "sha256:" + strings.Repeat("3", 64), Scope: NodeWorkerScopeLocal}
 	fence, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
 	testkit.Requiref(t, !(err != nil || fence.PlanDigest == ""), "claim lacks plan binding: %+v %v", fence, err)
 	restart, _ := NewAuthorityStore(client, ns)
@@ -118,9 +116,8 @@ func TestNodeWorkerFenceRejectsActivatedGroupTransitionAndMalformedProjection(t 
 	store, _ := NewAuthorityStore(client, ns)
 	testkit.WantErr(t, testkit.Err(store.ClaimNodeWorker(ctx, j)), "node writer proceeded while ordinary activated journal was still present")
 	cm := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: FrontRepairFenceName(j.Recipient.Group),
-			Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": nodeWorkerJournalKind}},
-		Data: map[string]string{"journal.json": "{invalid}"},
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: FrontRepairFenceName(j.Recipient.Group), Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": nodeWorkerJournalKind}},
+		Data:       map[string]string{"journal.json": "{invalid}"},
 	}
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps(ns).Create(ctx, cm, metav1.CreateOptions{})))
 	if _, found, err := store.LoadNodeWorker(ctx, j.Recipient.Group); found || err == nil {

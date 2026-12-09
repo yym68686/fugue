@@ -23,11 +23,9 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {
 	value := time.Date(2026, time.March, 24, 12, 34, 56, 123456789, time.UTC)
-
 	formatted := formatKubeTimestamp(value)
 	expected := "2026-03-24T12:34:56.123456Z"
 	testkit.Requiref(t, formatted == expected, "expected %q, got %q", expected, formatted)
-
 	parsed := testkit.Must(time.Parse("2006-01-02T15:04:05.000000Z07:00", formatted))(t)
 	if !parsed.UTC().Equal(time.Date(2026, time.March, 24, 12, 34, 56, 123456000, time.UTC)) {
 		t.Fatalf("unexpected parsed time: %s", parsed.UTC().Format(time.RFC3339Nano))
@@ -62,7 +60,6 @@ func TestGetPodIPReadsStatusPodIP(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":{"podIP":"10.42.6.74"}}`))
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-a"}
 	ip, found := testkit.Must2(client.getPodIP(context.Background(), "tenant-a", "target"))(t)
 	testkit.Require(t, found, "expected pod to be found")
@@ -71,12 +68,10 @@ func TestGetPodIPReadsStatusPodIP(t *testing.T) {
 
 func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodPatch, "unexpected request method %s", r.Method)
 		testkit.Requiref(t, r.URL.Path == "/apis/fugue.pro/v1alpha1/namespaces/tenant-a/managedapps/app-demo/status", "unexpected request path %s", r.URL.Path)
 		testkit.Equal(t, r.Header.Get("Content-Type"), "application/merge-patch+json", "unexpected content type")
-
 		var body map[string]any
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 		status, ok := body["status"].(map[string]any)
@@ -101,24 +96,17 @@ func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-a"}
 	mustNoErr(t, client.patchManagedAppStatus(context.Background(), "tenant-a", "app-demo", runtime.ManagedAppStatus{}))
 }
 
 func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
 	t.Parallel()
-
 	object := map[string]any{
 		"apiVersion": runtime.ManagedAppAPIVersion,
 		"kind":       runtime.ManagedAppKind,
 		"metadata":   map[string]any{"name": "app-demo", "namespace": "tenant-demo"},
-		"spec": map[string]any{
-			"appID":    "app_demo",
-			"tenantID": "tenant_demo",
-			"name":     "demo",
-			"appSpec":  map[string]any{"image": "registry.example/demo:current", "replicas": float64(1)},
-		},
+		"spec":       map[string]any{"appID": "app_demo", "tenantID": "tenant_demo", "name": "demo", "appSpec": map[string]any{"image": "registry.example/demo:current", "replicas": float64(1)}},
 	}
 	var getCount int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +118,6 @@ func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(object)
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-demo"}
 	mustNoErr(t, client.applyObjects(context.Background(), []map[string]any{object}))
 	mustNoErr(t, client.replaceObjectSpec(context.Background(), object))
@@ -139,7 +126,6 @@ func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
 
 func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
 	t.Parallel()
-
 	desired := map[string]any{
 		"apiVersion": runtime.ManagedAppAPIVersion,
 		"kind":       runtime.ManagedAppKind,
@@ -157,14 +143,12 @@ func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
 	}))
 	defer server.Close()
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-demo"}
-
 	_, skip := testkit.Must2(client.shouldSkipApply(withSkipExistingCloudNativePGWrites(context.Background()), managedAppAPIPath("tenant-demo", "app-demo"), desired))(t)
 	testkit.Require(t, !skip, "CloudNativePG write hold must not suppress a ManagedApp spec change")
 }
 
 func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 	t.Parallel()
-
 	entered := make(chan string, 2)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -174,7 +158,6 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 		})
 	}
 	defer closeRelease()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.Method == http.MethodPatch, "unexpected request method %s", r.Method)
 		switch r.URL.Path {
@@ -192,25 +175,16 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
-	client := &kubeClient{
-		client:           server.Client(),
-		baseURL:          server.URL,
-		bearerToken:      "token",
-		namespace:        "tenant-demo",
-		applyConcurrency: 2,
-	}
+	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-demo", applyConcurrency: 2}
 	objects := []map[string]any{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "tenant-demo"}},
 		{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "one", "namespace": "tenant-demo"}},
 		{"apiVersion": "v1", "kind": "Secret", "metadata": map[string]any{"name": "two", "namespace": "tenant-demo"}},
 	}
-
 	done := make(chan error, 1)
 	go func() {
 		done <- client.applyObjects(context.Background(), objects)
 	}()
-
 	for range 2 {
 		select {
 		case <-entered:
@@ -220,13 +194,11 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 		}
 	}
 	closeRelease()
-
 	mustNoErr(t, <-done)
 }
 
 func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 	t.Parallel()
-
 	var payload map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		testkit.Requiref(t, !(req.Method != http.MethodPatch || req.URL.Path != "/apis/apps/v1/namespaces/tenant-demo/deployments/app-demo"), "unexpected request %s %s", req.Method, req.URL.Path)
@@ -235,12 +207,7 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 		return okJSONResponse(`{}`), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	object := map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": "app-demo", "namespace": "tenant-demo"},
-		"spec":       map[string]any{"replicas": 1, "strategy": map[string]any{"type": "Recreate"}},
-	}
+	object := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "app-demo", "namespace": "tenant-demo"}, "spec": map[string]any{"replicas": 1, "strategy": map[string]any{"type": "Recreate"}}}
 	mustNoErr(t, client.applyObject(context.Background(), object, nil))
 	strategy, ok := payload["spec"].(map[string]any)["strategy"].(map[string]any)
 	testkit.Requiref(t, ok, "expected strategy in apply payload: %#v", payload)
@@ -251,7 +218,6 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 
 func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 	t.Parallel()
-
 	roleApplied := false
 	var requests []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -272,14 +238,7 @@ func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
-	client := &kubeClient{
-		client:           server.Client(),
-		baseURL:          server.URL,
-		bearerToken:      "token",
-		namespace:        "tenant-demo",
-		applyConcurrency: 2,
-	}
+	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "token", namespace: "tenant-demo", applyConcurrency: 2}
 	objects := []map[string]any{
 		{
 			"apiVersion": "rbac.authorization.k8s.io/v1",
@@ -295,18 +254,13 @@ func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 			"rules":      []map[string]any{{"apiGroups": []string{""}, "resources": []string{"events"}, "verbs": []string{"create", "patch", "update"}}},
 		},
 	}
-
 	mustNoErr(t, client.applyObjects(context.Background(), objects))
-	expected := []string{
-		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/app-demo-drain-events",
-		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/rolebindings/app-demo-drain-events",
-	}
+	expected := []string{"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/app-demo-drain-events", "/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/rolebindings/app-demo-drain-events"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
 }
 
 func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 	t.Parallel()
-
 	var patch []map[string]any
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -333,23 +287,13 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	objects := []map[string]any{
 		{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "tenant-demo"}},
-		{
-			"apiVersion": "postgresql.cnpg.io/v1",
-			"kind":       "Cluster",
-			"metadata":   map[string]any{"name": "demo-postgres"},
-			"spec":       map[string]any{"instances": 1, "minSyncReplicas": 0, "maxSyncReplicas": 0},
-		},
+		{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": map[string]any{"name": "demo-postgres"}, "spec": map[string]any{"instances": 1, "minSyncReplicas": 0, "maxSyncReplicas": 0}},
 	}
-
 	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
-	expectedRequests := []string{
-		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-	}
+	expectedRequests := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expectedRequests, "\n"), "expected request sequence %v, got %v", expectedRequests, requests)
 	testkit.Requiref(t, len(patch) == 1, "expected one patch operation, got %#v", patch)
 	testkit.Requiref(t, !(patch[0]["op"] != "replace" || patch[0]["path"] != "/spec"), "expected replace /spec patch, got %#v", patch)
@@ -364,7 +308,6 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 
 func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -395,7 +338,6 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 			Header: make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	obj := map[string]any{
 		"apiVersion": "postgresql.cnpg.io/v1",
@@ -410,14 +352,11 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 			"resources":       map[string]any{"requests": map[string]string{"cpu": "500m", "memory": "1024Mi"}, "limits": map[string]string{"cpu": "500m", "memory": "1024Mi"}},
 			"affinity": map[string]any{
 				"nodeAffinity": map[string]any{
-					"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
-						"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{"runtime-demo"}}}}},
-					},
+					"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{"runtime-demo"}}}}}},
 				},
 			},
 		},
 	}
-
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
@@ -428,7 +367,6 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 
 func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -454,7 +392,6 @@ func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 			Header: make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	objects := []map[string]any{{
 		"apiVersion": "postgresql.cnpg.io/v1",
@@ -469,14 +406,11 @@ func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 			"resources":       map[string]any{"requests": map[string]string{"cpu": "500m", "memory": "1024Mi"}, "limits": map[string]string{"cpu": "500m", "memory": "1024Mi"}},
 			"affinity": map[string]any{
 				"nodeAffinity": map[string]any{
-					"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
-						"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{"runtime-demo"}}}}},
-					},
+					"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": "fugue.io/runtime-id", "operator": "In", "values": []string{"runtime-demo"}}}}}},
 				},
 			},
 		},
 	}}
-
 	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
@@ -487,7 +421,6 @@ func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 
 func TestApplyObjectSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -505,15 +438,8 @@ func TestApplyObjectSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *te
 			Header: make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{
-		"apiVersion": "postgresql.cnpg.io/v1",
-		"kind":       "Cluster",
-		"metadata":   map[string]any{"name": "demo-postgres"},
-		"spec":       map[string]any{"instances": 2},
-	}
-
+	obj := map[string]any{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": map[string]any{"name": "demo-postgres"}, "spec": map[string]any{"instances": 2}}
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.applyObject(ctx, obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
@@ -525,7 +451,6 @@ func TestApplyObjectSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *te
 
 func TestReplaceObjectSpecsByKindSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -543,15 +468,8 @@ func TestReplaceObjectSpecsByKindSkipsExistingCloudNativePGClusterWhenContextReq
 			Header: make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	objects := []map[string]any{{
-		"apiVersion": "postgresql.cnpg.io/v1",
-		"kind":       "Cluster",
-		"metadata":   map[string]any{"name": "demo-postgres"},
-		"spec":       map[string]any{"instances": 2},
-	}}
-
+	objects := []map[string]any{{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": map[string]any{"name": "demo-postgres"}, "spec": map[string]any{"instances": 2}}}
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.replaceObjectSpecsByKind(ctx, objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
@@ -563,7 +481,6 @@ func TestReplaceObjectSpecsByKindSkipsExistingCloudNativePGClusterWhenContextReq
 
 func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesAreSkipped(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	var patch map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -598,7 +515,6 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 		}
 		return nil, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	objects := []map[string]any{{
 		"apiVersion": "postgresql.cnpg.io/v1",
@@ -623,15 +539,10 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 			},
 		},
 	}}
-
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, reconcileCloudNativePGManagedRoles(ctx, client, "tenant-demo", objects))
-	expected := []string{
-		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-	}
+	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expected, "\n"), "expected request sequence %v, got %v", expected, requests)
-
 	spec := patch["spec"].(map[string]any)
 	managed := spec["managed"].(map[string]any)
 	roles := managed["roles"].([]any)
@@ -655,7 +566,6 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 
 func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t *testing.T) {
 	t.Parallel()
-
 	var patch []map[string]any
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -680,7 +590,6 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	objects := []map[string]any{{
 		"apiVersion": "postgresql.cnpg.io/v1",
@@ -688,12 +597,8 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 		"metadata":   map[string]any{"name": "demo-postgres"},
 		"spec":       map[string]any{"instances": 1, "minSyncReplicas": 0, "maxSyncReplicas": 0, "storage": map[string]any{"size": "1Gi"}},
 	}}
-
 	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
-	expectedRequests := []string{
-		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-	}
+	expectedRequests := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, strings.Join(requests, "\n") == strings.Join(expectedRequests, "\n"), "expected request sequence %v, got %v", expectedRequests, requests)
 	testkit.Requiref(t, len(patch) == 1, "expected one patch operation, got %#v", patch)
 	if spec, _ := patch[0]["value"].(map[string]any); spec["imageName"] != "postgres:18" {
@@ -706,7 +611,6 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 
 func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -724,16 +628,10 @@ func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
 	obj := map[string]any{"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": map[string]any{"name": "demo-postgres"}}
-
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
-
-	expected := []string{
-		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
-	}
+	expected := []string{"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres", "PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	testkit.Requiref(t, len(requests) == len(expected), "expected request sequence %v, got %v", expected, requests)
 	for i, want := range expected {
 		testkit.Requiref(t, requests[i] == want, "expected request %d to be %q, got %q", i, want, requests[i])
@@ -742,7 +640,6 @@ func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 
 func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -764,13 +661,9 @@ func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T)
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-
 	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo"}}
-
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
-
 	expected := []string{
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo",
 		"DELETE /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo",
@@ -785,7 +678,6 @@ func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T)
 
 func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -796,14 +688,8 @@ func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testi
 			Header:     make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}},
-	}
-
+	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}}}
 	err := client.applyObject(context.Background(), obj, nil)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refusing deployment delete/recreate")), "expected zero-downtime recreate refusal, got %v", err)
 	testkit.Requiref(t, len(requests) == 1, "expected no destructive follow-up requests, got %v", requests)
@@ -811,7 +697,6 @@ func TestApplyObjectRefusesDeploymentRecreateWhenZeroDowntimeIsRequired(t *testi
 
 func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		requests = append(requests, req.Method+" "+req.URL.Path)
@@ -822,14 +707,8 @@ func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *
 			Header:     make(http.Header),
 		}, nil
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-	obj := map[string]any{
-		"apiVersion": "apps/v1",
-		"kind":       "Deployment",
-		"metadata":   map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}},
-	}
-
+	obj := map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": "sample-api-demo", "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}}}
 	err := client.applyObject(context.Background(), obj, nil)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "refusing destructive deployment volume repair")), "expected zero-downtime volume repair refusal, got %v", err)
 	testkit.Requiref(t, len(requests) == 1, "expected no destructive follow-up requests, got %v", requests)
@@ -837,7 +716,6 @@ func TestApplyObjectRefusesDestructiveVolumeRepairWhenZeroDowntimeIsRequired(t *
 
 func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T) {
 	t.Parallel()
-
 	var requests []string
 	var cleanupPatch []map[string]string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -891,22 +769,14 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "tenant-demo"}
-
 	obj := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
 		"metadata":   map[string]any{"name": "demo"},
-		"spec": map[string]any{
-			"template": map[string]any{
-				"spec": map[string]any{"containers": []map[string]any{{"name": "demo", "volumeMounts": []map[string]any{}}}, "volumes": []map[string]any{}},
-			},
-		},
+		"spec":       map[string]any{"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "demo", "volumeMounts": []map[string]any{}}}, "volumes": []map[string]any{}}}},
 	}
-
 	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
-
 	expectedRequests := []string{
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo",
 		"GET /apis/apps/v1/namespaces/tenant-demo/deployments/demo",
@@ -917,7 +787,6 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 	for i, want := range expectedRequests {
 		testkit.Requiref(t, requests[i] == want, "expected request %d to be %q, got %q", i, want, requests[i])
 	}
-
 	expectedPatch := []map[string]string{
 		{"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/2"},
 		{"op": "remove", "path": "/spec/template/spec/containers/0/volumeMounts/0"},
@@ -933,21 +802,12 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 
 func TestDeploymentPlatformEnvDriftRemoveOpsPrunesOnlyManagedPlatformEnv(t *testing.T) {
 	t.Parallel()
-
 	desired := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
 		"spec": map[string]any{
 			"template": map[string]any{
-				"spec": map[string]any{
-					"containers": []map[string]any{
-						{
-							"name": "app",
-							"env":  []map[string]any{{"name": "FUGUE_APP_ID", "value": "app_current"}, {"name": "ARGUS_KEEP", "value": "keep"}, {"name": "USER_HOTFIX", "value": "desired"}},
-						},
-						{"name": "sidecar"},
-					},
-				},
+				"spec": map[string]any{"containers": []map[string]any{{"name": "app", "env": []map[string]any{{"name": "FUGUE_APP_ID", "value": "app_current"}, {"name": "ARGUS_KEEP", "value": "keep"}, {"name": "USER_HOTFIX", "value": "desired"}}}, {"name": "sidecar"}}},
 			},
 		},
 	}
@@ -958,15 +818,7 @@ func TestDeploymentPlatformEnvDriftRemoveOpsPrunesOnlyManagedPlatformEnv(t *test
 			"template": map[string]any{
 				"spec": map[string]any{
 					"containers": []map[string]any{
-						{
-							"name": "app",
-							"env": []map[string]any{
-								{"name": "FUGUE_APP_ID", "value": "app_current"},
-								{"name": "ARGUS_FUGUE_RUNTIME_IMAGE", "value": "old"},
-								{"name": "USER_HOTFIX", "value": "live"},
-								{"name": "ARGUS_KEEP", "value": "keep"},
-							},
-						},
+						{"name": "app", "env": []map[string]any{{"name": "FUGUE_APP_ID", "value": "app_current"}, {"name": "ARGUS_FUGUE_RUNTIME_IMAGE", "value": "old"}, {"name": "USER_HOTFIX", "value": "live"}, {"name": "ARGUS_KEEP", "value": "keep"}}},
 						{"name": "sidecar", "env": []map[string]any{{"name": "FUGUE_SIDE", "value": "old"}, {"name": "USER_SIDE", "value": "keep"}}},
 						{"name": "externally-added", "env": []map[string]any{{"name": "FUGUE_EXTERNAL", "value": "keep"}}},
 					},
@@ -974,7 +826,6 @@ func TestDeploymentPlatformEnvDriftRemoveOpsPrunesOnlyManagedPlatformEnv(t *test
 			},
 		},
 	}
-
 	ops := deploymentPlatformEnvDriftRemoveOps(desired, live)
 	expected := []map[string]string{{"op": "remove", "path": "/spec/template/spec/containers/0/env/1"}, {"op": "remove", "path": "/spec/template/spec/containers/1/env/0"}}
 	testkit.Requiref(t, len(ops) == len(expected), "expected env drift patch %#v, got %#v", expected, ops)
@@ -985,7 +836,6 @@ func TestDeploymentPlatformEnvDriftRemoveOpsPrunesOnlyManagedPlatformEnv(t *test
 
 func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name    string
 		apiPath string
@@ -1013,11 +863,9 @@ func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 			},
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			client := &kubeClient{
 				client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 					if req.Method != http.MethodGet || req.URL.Path != tt.apiPath {
@@ -1034,7 +882,6 @@ func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 				bearerToken: "token",
 				namespace:   "tenant-demo",
 			}
-
 			names := testkit.Must(tt.call(context.Background(), client))(t)
 			testkit.Requiref(t, len(names) == 0, "expected no resources, got %v", names)
 		})
@@ -1043,7 +890,6 @@ func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 
 func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -1056,10 +902,7 @@ func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 			if !strings.Contains(r.URL.Query().Get("fieldSelector"), "involvedObject.name=pod-a") || !strings.Contains(r.URL.Query().Get("fieldSelector"), "involvedObject.kind=Pod") {
 				t.Fatalf("unexpected event field selector: %s", r.URL.RawQuery)
 			}
-			_ = json.NewEncoder(w).Encode(kubeEventList{Items: []kubeEvent{
-				{Reason: "BackOff", Message: "later", LastTimestamp: "2026-07-03T02:00:00Z"},
-				{Reason: "FailedScheduling", Message: "earlier", LastTimestamp: "2026-07-03T01:00:00Z"},
-			}})
+			_ = json.NewEncoder(w).Encode(kubeEventList{Items: []kubeEvent{{Reason: "BackOff", Message: "later", LastTimestamp: "2026-07-03T02:00:00Z"}, {Reason: "FailedScheduling", Message: "earlier", LastTimestamp: "2026-07-03T01:00:00Z"}}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -1075,7 +918,6 @@ func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 
 func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T) {
 	t.Parallel()
-
 	raw := `{
 		"metadata": {
 			"namespace": "tenant-a",
@@ -1131,14 +973,11 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 			}]
 		}
 	}`
-
 	var pod kubePod
 	mustNoErr(t, json.Unmarshal([]byte(raw), &pod))
-
 	testkit.Requiref(t, pod.ObservedUID == "pod-uid-123", "expected trimmed ObservedUID, got %q", pod.ObservedUID)
 	testkit.Requiref(t, !(pod.ObservedStartTime.IsZero() || !pod.ObservedStartTime.Equal(time.Date(2026, time.July, 23, 9, 41, 0, 0, time.UTC))), "unexpected ObservedStartTime: %v", pod.ObservedStartTime)
 	testkit.Requiref(t, !(len(pod.ObservedOwnerReferences) != 2 || !pod.ObservedOwnerReferences[0].Controller || pod.ObservedOwnerReferences[1].Controller), "unexpected ObservedOwnerReferences: %+v", pod.ObservedOwnerReferences)
-
 	rs := pod.ObservedResizeState
 	testkit.Require(t, rs != nil, "expected ObservedResizeState to be populated")
 	testkit.Requiref(t, !(rs.Metadata.Namespace != "tenant-a" || rs.Metadata.ResourceVersion != "456" || rs.Metadata.Generation != 7), "unexpected resize metadata: %+v", rs.Metadata)

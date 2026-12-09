@@ -28,9 +28,7 @@ func TestMatchedSampleDeficitNeverBypassesFailuresOrFinalPromotion(t *testing.T)
 		t.Run(scenario, func(t *testing.T) {
 			cohorts := map[string]any{"mode": "matched_latency_cohorts", "matched_candidate_requests": 0.0}
 			comparison := map[string]any{"latency_cohorts_evaluated": true, "latency_comparison": cohorts}
-			gate := model.AppReleaseGateResult{Status: model.AppReleaseGateStatusFail,
-				Metrics:  map[string]any{"request_count": 35.0, "comparison": comparison},
-				Failures: []string{"matched latency cohort request count 0 is below minimum 20"}}
+			gate := model.AppReleaseGateResult{Status: model.AppReleaseGateStatusFail, Metrics: map[string]any{"request_count": 35.0, "comparison": comparison}, Failures: []string{"matched latency cohort request count 0 is below minimum 20"}}
 			switch scenario {
 			case "absolute_error":
 				gate.Failures = append(gate.Failures, "5xx rate 0.1000 exceeds 0.0100")

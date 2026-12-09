@@ -74,9 +74,7 @@ func TestDNSConsumerTopologyRejectsAmbiguousOwnership(t *testing.T) {
 		{{ID: "a", PhysicalNodeID: "b"}, {ID: "zone", PhysicalNodeID: "a"}},
 	} {
 		req := ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "dns-generation", Topology: ExpectedConsumerTopology{DNSNodes: nodes}}
-		if _, err := BuildExpectedConsumerSet(req); err == nil {
-			t.Fatal("ambiguous physical DNS identity accepted")
-		}
+		testkit.WantErr(t, testkit.Err(BuildExpectedConsumerSet(req)), "ambiguous physical DNS identity accepted")
 		projected := ProjectExpectedConsumerSetToTopology(model.PlatformExpectedConsumerSet{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, RequiresConsumers: true}, req.Topology)
 		if status := EvaluateConsumerConvergence(projected, nil, time.Now()); status.Pass || status.State != model.InvariantEvidenceStateUnknown {
 			t.Fatal("ambiguous topology was reported as verified", status)
@@ -116,9 +114,7 @@ func TestDNSAuthoritiesSharePhysicalNodeWithoutSharingReceipts(t *testing.T) {
 				continue
 			}
 			testkit.Require(t, !ExpectedConsumerIdentityMatches(expected, claims), "identity crossed authority")
-			if _, err := BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: expected.ConsumerID}); err == nil {
-				t.Fatal("foreign authority receipt accepted")
-			}
+			testkit.WantErr(t, testkit.Err(BindPlatformConsumerHeartbeatToExpectedSet(claims, set, PlatformConsumerHeartbeatEnvelope{ConsumerID: expected.ConsumerID})), "foreign authority receipt accepted")
 		}
 	}
 	projected := ProjectExpectedConsumerSetToTopology(set, ExpectedConsumerTopology{DNSNodes: nodes[2:4]})
@@ -143,10 +139,7 @@ func TestDNSAuthoritiesSharePhysicalNodeWithoutSharingReceipts(t *testing.T) {
 }
 
 func TestDNSAuthorityAliasesCannotMoveBetweenCells(t *testing.T) {
-	topology := ExpectedConsumerTopology{DNSNodes: []model.DNSNode{
-		{ID: "shared-zone-alias", PhysicalNodeID: "node-a", EdgeGroupID: "cell-a"},
-		{ID: "shared-zone-alias", PhysicalNodeID: "node-b", EdgeGroupID: "cell-b"},
-	}}
+	topology := ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: "shared-zone-alias", PhysicalNodeID: "node-a", EdgeGroupID: "cell-a"}, {ID: "shared-zone-alias", PhysicalNodeID: "node-b", EdgeGroupID: "cell-b"}}}
 	req := ExpectedConsumerSetBuildRequest{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "generation", PreparedAt: time.Now().UTC(), Topology: topology}
 	set := mustBuildExpectedConsumerSet(t, req)
 	for i := range set.Consumers {
@@ -161,15 +154,9 @@ func TestDNSAuthorityAliasesCannotMoveBetweenCells(t *testing.T) {
 	set.Consumers[0].ConsumerID = "dns-server:cell-b:shared-zone-alias"
 	projected = ProjectExpectedConsumerSetToTopology(set, topology)
 	testkit.Require(t, !(len(projected.Consumers) != 1 || projected.Consumers[0].AuthorityID != "cell-b"), "alias projection repaired a forged authority identity", projected)
-	for _, nodes := range [][]model.DNSNode{
-		{{ID: "node-a", EdgeGroupID: "cell-A"}},
-		{{ID: "other:node", EdgeGroupID: "cell-a"}},
-		{{ID: "alias", PhysicalNodeID: "node-a", EdgeGroupID: "cell-a"}, {ID: "alias", PhysicalNodeID: "node-b", EdgeGroupID: "cell-a"}},
-	} {
+	for _, nodes := range [][]model.DNSNode{{{ID: "node-a", EdgeGroupID: "cell-A"}}, {{ID: "other:node", EdgeGroupID: "cell-a"}}, {{ID: "alias", PhysicalNodeID: "node-a", EdgeGroupID: "cell-a"}, {ID: "alias", PhysicalNodeID: "node-b", EdgeGroupID: "cell-a"}}} {
 		req.Topology.DNSNodes = nodes
-		if _, err := BuildExpectedConsumerSet(req); err == nil {
-			t.Fatal("invalid scoped ownership accepted", nodes)
-		}
+		testkit.WantErr(t, testkit.Err(BuildExpectedConsumerSet(req)), "invalid scoped ownership accepted", nodes)
 	}
 }
 
@@ -179,8 +166,6 @@ func TestScopedDNSIdentityRequiresPodCredential(t *testing.T) {
 	claims.ArtifactKinds = []string{model.PlatformArtifactKindDNSAnswerBundle}
 	for _, credential := range []string{"shared-secret", "kubernetes:namespace:account", "kubernetes::account:pod", "kubernetes:namespace::pod", "kubernetes:namespace:account:", "kubernetes:namespace:account:pod:other"} {
 		claims.CredentialID = credential
-		if _, err := IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, time.Now(), time.Minute); err == nil {
-			t.Fatal("non-Pod-bound scoped DNS identity issued", credential)
-		}
+		testkit.WantErr(t, testkit.Err(IssuePlatformComponentIdentity(platformComponentTestKeyring(), claims, time.Now(), time.Minute)), "non-Pod-bound scoped DNS identity issued", credential)
 	}
 }

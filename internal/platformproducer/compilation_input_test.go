@@ -47,9 +47,7 @@ func TestCompilationFingerprintPreservesProducerEncoding(t *testing.T) {
 
 func TestBindCompilationInputDoesNotMutateSharedCapture(t *testing.T) {
 	const authority, source = "policy-release", "source-digest"
-	policy := Policy{InputSource: "business-static-intent", TargetScope: "global",
-		StaticIntentArtifactID: "static-id", StaticIntentDigest: "static-digest",
-		DNSPolicyArtifactID: "dns-id", DNSPolicyDigest: "dns-digest"}
+	policy := Policy{InputSource: "business-static-intent", TargetScope: "global", StaticIntentArtifactID: "static-id", StaticIntentDigest: "static-digest", DNSPolicyArtifactID: "dns-id", DNSPolicyDigest: "dns-digest"}
 	captured := platformconfig.CompileRequest{
 		Intent:          platformconfig.PlatformIntent{Scope: "global"},
 		Policy:          platformconfig.PolicySnapshot{Scope: "global"},

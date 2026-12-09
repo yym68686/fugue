@@ -23,10 +23,7 @@ func (f providerReadTransport) RoundTrip(r *http.Request) (*http.Response, error
 func TestObserveBindingUsesOnlyGetAndRejectsStaleResult(t *testing.T) {
 	binding := model.AppMailBinding{AppID: "sample", TenantID: "tenant", ProjectID: "project", Hostname: "sample.apps.example.test", Generation: 2, State: "active"}
 	token := strings.Repeat("t", 32)
-	p := NewProvider(providerConfigFixture{model.App{
-		Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"},
-		Spec:  model.AppSpec{Env: map[string]string{"FUGUE_MAIL_SERVICE_TOKEN": token}},
-	}})
+	p := NewProvider(providerConfigFixture{model.App{Route: &model.AppRoute{Hostname: "mail.example.test", PublicURL: "https://mail.example.test"}, Spec: model.AppSpec{Env: map[string]string{"FUGUE_MAIL_SERVICE_TOKEN": token}}}})
 	for _, generation := range []uint64{2, 1} {
 		p.transport = providerReadTransport(func(r *http.Request) (*http.Response, error) {
 			body, err := io.ReadAll(r.Body)

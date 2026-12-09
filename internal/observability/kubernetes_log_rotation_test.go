@@ -144,10 +144,7 @@ func TestRotationCompressionKeepsTransportErrorsDistinct(t *testing.T) {
 		name, class string
 		reader      io.Reader
 		cause       error
-	}{
-		{"invalid_header", "rotation_compression_invalid", strings.NewReader("invalid gzip header"), gzip.ErrHeader},
-		{"transport", "deadline", rotationErrorReader{context.DeadlineExceeded}, context.DeadlineExceeded},
-	} {
+	}{{"invalid_header", "rotation_compression_invalid", strings.NewReader("invalid gzip header"), gzip.ErrHeader}, {"transport", "deadline", rotationErrorReader{context.DeadlineExceeded}, context.DeadlineExceeded}} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &rotationLogReader{
 				files:   []rotationLogFile{{"0.log.20260101-000001", "0.log.20260101-000001.gz"}, {"0.log", "0.log"}},

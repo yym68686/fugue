@@ -11,16 +11,9 @@ import (
 
 func TestReadinessUsesExactControlAndEpochIdentity(t *testing.T) {
 	now := time.Now().UTC()
-	state := model.EdgeActivationState{
-		Schema: model.EdgeActivationSchemaV1, Phase: model.EdgeActivationPhaseActive,
-		RouteAuthority: model.EdgeRouteAuthorityActiveEpoch, Generation: 3,
-		CreatedAt: now, UpdatedAt: now,
-	}
+	state := model.EdgeActivationState{Schema: model.EdgeActivationSchemaV1, Phase: model.EdgeActivationPhaseActive, RouteAuthority: model.EdgeRouteAuthorityActiveEpoch, Generation: 3, CreatedAt: now, UpdatedAt: now}
 	control := model.EdgeNode{ID: "edge-one", EdgeGroupID: "group-one", Status: model.EdgeHealthHealthy}
-	row := model.EdgeNodeInstance{
-		EdgeID: control.ID, EdgeGroupID: control.EdgeGroupID, Slot: model.EdgeSlotA,
-		InstanceUID: "one", ReleaseEpoch: "epoch-one", Node: control,
-	}
+	row := model.EdgeNodeInstance{EdgeID: control.ID, EdgeGroupID: control.EdgeGroupID, Slot: model.EdgeSlotA, InstanceUID: "one", ReleaseEpoch: "epoch-one", Node: control}
 	epoch := model.EdgeActiveEpoch{EdgeGroupID: row.EdgeGroupID, Slot: row.Slot, ReleaseEpoch: row.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}
 	testkit.NoErr(t, VerifyReadiness([]model.EdgeNodeInstance{row}, []model.EdgeActiveEpoch{epoch}, []model.EdgeNode{control}, state))
 	moved := control

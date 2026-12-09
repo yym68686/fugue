@@ -77,9 +77,7 @@ func testProducerContinuousServing(t *testing.T, address string) {
 					if _, _, _, _, err := f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := f.release(); err == nil {
-						t.Fatal("superseded continuous request replayed")
-					}
+					testkit.WantErr(t, testkit.Err(f.release()), "superseded continuous request replayed")
 				}
 				if scenario == "continuous predecessor" {
 					f.old = f.next
@@ -89,9 +87,7 @@ func testProducerContinuousServing(t *testing.T, address string) {
 					other.Generation = "another-continuous"
 					f.next = f.save(t, other)
 					f.bindKey(t)
-					if _, err := f.release(); err == nil {
-						t.Fatal("operation accepted an already continuous predecessor")
-					}
+					testkit.WantErr(t, testkit.Err(f.release()), "operation accepted an already continuous predecessor")
 				}
 			} else if err == nil {
 				t.Fatal("continuous operation changed unrelated serving policy")

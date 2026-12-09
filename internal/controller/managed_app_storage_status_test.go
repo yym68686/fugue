@@ -16,13 +16,11 @@ import (
 
 func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *testing.T) {
 	t.Parallel()
-
 	const (
 		namespace   = "fg-tenant-demo"
 		managedName = "app-demo"
 	)
 	cause := errors.New("postgres PVC reports resize error")
-
 	tests := []struct {
 		name           string
 		deploymentJSON string
@@ -73,11 +71,9 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 			wantReady: 0,
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			var patched runtime.ManagedAppStatus
 			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch {
@@ -100,13 +96,8 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 			managed := runtime.ManagedAppObject{
 				Metadata: runtime.ManagedAppMeta{Name: managedName, Namespace: namespace, Generation: 4},
 				Spec:     runtime.ManagedAppSpec{AppID: app.ID, TenantID: app.TenantID, Name: app.Name, AppSpec: app.Spec},
-				Status: runtime.ManagedAppStatus{
-					CurrentReleaseKey:       "release-previous",
-					CurrentReleaseStartedAt: "2026-07-27T12:00:00Z",
-					CurrentReleaseReadyAt:   "2026-07-27T12:01:00Z",
-				},
+				Status:   runtime.ManagedAppStatus{CurrentReleaseKey: "release-previous", CurrentReleaseStartedAt: "2026-07-27T12:00:00Z", CurrentReleaseReadyAt: "2026-07-27T12:01:00Z"},
 			}
-
 			err := patchManagedAppStorageExpansionErrorStatus(context.Background(), client, namespace, managed, app, cause)
 			testkit.Requiref(t, errors.Is(err, cause), "expected original cause, got %v", err)
 			testkit.Requiref(t, patched.Phase == runtime.ManagedAppPhaseError, "expected error phase, got %q", patched.Phase)
@@ -120,7 +111,6 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 
 func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConverged(t *testing.T) {
 	t.Parallel()
-
 	const (
 		namespace   = "fg-tenant-demo"
 		clusterName = "demo-postgres"
@@ -148,7 +138,6 @@ func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConve
 		}
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	testkit.NoErr(t, (&Service{}).prepareManagedPostgresInPlaceStorageExpansion(
 		context.Background(),

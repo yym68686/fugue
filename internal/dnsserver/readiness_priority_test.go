@@ -190,8 +190,7 @@ func TestDNSReadinessProbesRankedFallbackDuringPartialSweep(t *testing.T) {
 		DNSReceiptID: "receipt", EvidenceDigest: digest, LoadedDigest: digest, PolicyDigest: digest,
 	}
 	plan.Records[0].MinimumHealthyEdges = 1
-	background := platformconfig.DNSReadinessProbe{ID: "background", EdgeID: "edge-b", EdgeGroupID: "edge-group-b",
-		Address: "9.9.9.9", Hostname: "other.example.test", Path: "/", RouteDigest: digest}
+	background := platformconfig.DNSReadinessProbe{ID: "background", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Address: "9.9.9.9", Hostname: "other.example.test", Path: "/", RouteDigest: digest}
 	plan.Probes = append([]platformconfig.DNSReadinessProbe{background}, plan.Probes...)
 	priority := dnsProbePriorities(dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}}, view.NodeID, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -206,8 +205,7 @@ func TestDNSReadinessProbesRankedFallbackDuringPartialSweep(t *testing.T) {
 		for _, p := range plan.Probes[1:] {
 			if p.EdgeID == "edge-b" && p.Hostname == host && p.Path == path && p.Address == address {
 				now := time.Now().UTC()
-				return routeprobe.Proof{Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, Digest: p.RouteDigest,
-					CheckedAt: now, ValidUntil: now.Add(30 * time.Second)}, nil
+				return routeprobe.Proof{Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, Digest: p.RouteDigest, CheckedAt: now, ValidUntil: now.Add(30 * time.Second)}, nil
 			}
 		}
 		return routeprobe.Proof{}, errors.New("unreachable or unrelated")
@@ -365,10 +363,7 @@ func TestDNSReadinessReservesPriorityForAvailabilityAndRankedCandidates(t *testi
 }
 
 func TestDNSProbePreferencesPreserveExpiryAgingAndConnectionBackoff(t *testing.T) {
-	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{
-		{ID: "other", Hostname: "other.example.test", Address: "192.0.2.1", Path: "/"},
-		{ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1", Path: "/"},
-	}}
+	plan := &platformconfig.DNSReadinessPlan{Probes: []platformconfig.DNSReadinessProbe{{ID: "other", Hostname: "other.example.test", Address: "192.0.2.1", Path: "/"}, {ID: "primary", Hostname: "primary.example.test", Address: "192.0.2.1", Path: "/"}}}
 	policy := &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, MaxConcurrency: 1}
 	for _, scenario := range []string{"expiry", "aged", "backoff"} {
 		t.Run(scenario, func(t *testing.T) {

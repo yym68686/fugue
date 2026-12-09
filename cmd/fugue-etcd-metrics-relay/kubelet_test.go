@@ -58,11 +58,7 @@ func TestWorkerCADvisorPreservesLargeScrapeWithoutRemovingBounds(t *testing.T) {
 		limit  int64
 		size   int
 		status int
-	}{
-		{"control-rejects-large", controlCADvisorLimit, 9 << 20, http.StatusBadGateway},
-		{"worker-preserves-large", workerCADvisorLimit, 9 << 20, http.StatusOK},
-		{"worker-rejects-oversize", workerCADvisorLimit, workerCADvisorLimit + 1, http.StatusBadGateway},
-	} {
+	}{{"control-rejects-large", controlCADvisorLimit, 9 << 20, http.StatusBadGateway}, {"worker-preserves-large", workerCADvisorLimit, 9 << 20, http.StatusOK}, {"worker-rejects-oversize", workerCADvisorLimit, workerCADvisorLimit + 1, http.StatusBadGateway}} {
 		t.Run(test.name, func(t *testing.T) {
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				testkit.Check(t, r.URL.Path == "/metrics/cadvisor", "unexpected upstream path")
@@ -94,11 +90,7 @@ func TestWorkerMetricsCompressionIsNegotiatedWithoutChangingSamples(t *testing.T
 		worker bool
 		accept string
 		want   bool
-	}{
-		{true, "gzip", true}, {true, "zstd, gzip; q=0.9", true},
-		{true, "gzip;q=0, identity", false}, {true, "gzip;q=not-a-number", false},
-		{true, "identity", false}, {false, "gzip", false},
-	} {
+	}{{true, "gzip", true}, {true, "zstd, gzip; q=0.9", true}, {true, "gzip;q=0, identity", false}, {true, "gzip;q=not-a-number", false}, {true, "identity", false}, {false, "gzip", false}} {
 		r := httptest.NewRequest("GET", "/kubelet-cadvisor", nil)
 		r.Header.Set("Accept-Encoding", c.accept)
 		w := httptest.NewRecorder()

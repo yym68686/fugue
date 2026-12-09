@@ -189,8 +189,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 		t.Fatalf("project: %q, %v", got, err)
 	}
 	effect := tlsissuance.Effect{Writer: tlsissuance.WorkerWriter, Policy: policy, Domain: domain, Attempt: "worker-attempt"}
-	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: strings.Repeat("a", 43),
-		TTL: 30, Owner: policy.IssuerID, CreatedBy: "tls-issuer", ExpiresAt: now.Add(10 * time.Minute)}
+	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: strings.Repeat("a", 43), TTL: 30, Owner: policy.IssuerID, CreatedBy: "tls-issuer", ExpiresAt: now.Add(10 * time.Minute)}
 	proof, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
 	testkit.Requiref(t, !(err != nil || !strings.HasPrefix(proof.ID, "dnsacme_")), "present proof: %q, %v", proof.ID, err)
 	newer, err := replacement.PresentIssuerDNSChallenge(ctx, challenge, effect)
@@ -200,8 +199,7 @@ VALUES ('tls_app','tls_tenant','tls_project','tls-app','{}','{}',clock_timestamp
 	}
 	testkit.NoErr(t, testkit.Err(replacement.RemoveIssuerDNSChallenge(ctx, newer, effect)))
 	end := now.Add(90 * 24 * time.Hour)
-	cert := model.EdgeTLSCertificate{Hostname: host, AppID: app, TenantID: tenant, CertificatePEM: "fixture-chain",
-		PrivateKeyPEM: "fixture-key", CertificateSHA256: "fixture-sha", NotAfter: &end}
+	cert := model.EdgeTLSCertificate{Hostname: host, AppID: app, TenantID: tenant, CertificatePEM: "fixture-chain", PrivateKeyPEM: "fixture-key", CertificateSHA256: "fixture-sha", NotAfter: &end}
 	if _, err := replacement.PublishIssuedAppDomainCertificate(ctx, cert, project, "foreign-fingerprint", effect); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("wrong CAS allowed: %v", err)
 	}

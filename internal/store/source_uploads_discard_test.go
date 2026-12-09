@@ -10,7 +10,6 @@ import (
 
 func TestDiscardNewSourceUploadRequiresExactCapabilityAndRefusesReferences(t *testing.T) {
 	t.Parallel()
-
 	stateStore, app, _, upload := appDatabaseImportLifecycleFixture(t)
 	for _, testCase := range []struct {
 		name  string
@@ -42,7 +41,6 @@ func TestDiscardNewSourceUploadRequiresExactCapabilityAndRefusesReferences(t *te
 			}
 		})
 	}
-
 	testkit.NoErr(t, testkit.Err(stateStore.CreateAppDatabaseImportJob(appDatabaseImportLifecycleJob(app, upload))), "create upload reference")
 	if err := stateStore.DiscardNewSourceUpload(upload); !errors.Is(err, ErrConflict) {
 		t.Fatalf("DiscardNewSourceUpload referenced error = %v, want conflict", err)

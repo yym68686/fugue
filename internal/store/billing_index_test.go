@@ -10,26 +10,12 @@ import (
 
 func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	consumerTenantID := "tenant_consumer"
 	ownerTenantID := "tenant_owner"
-
-	offer := testkit.Must(normalizeRuntimePublicOffer(model.RuntimePublicOffer{
-		ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20},
-		ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent,
-	}))(t)
-
-	publicRuntime := model.Runtime{
-		ID:          "runtime_public",
-		TenantID:    ownerTenantID,
-		Name:        "public-runtime",
-		Type:        model.RuntimeTypeManagedOwned,
-		AccessMode:  model.RuntimeAccessModePublic,
-		PublicOffer: &offer,
-	}
+	offer := testkit.Must(normalizeRuntimePublicOffer(model.RuntimePublicOffer{ReferenceBundle: model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}, ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent}))(t)
+	publicRuntime := model.Runtime{ID: "runtime_public", TenantID: ownerTenantID, Name: "public-runtime", Type: model.RuntimeTypeManagedOwned, AccessMode: model.RuntimeAccessModePublic, PublicOffer: &offer}
 	managedRuntime := model.Runtime{ID: model.DefaultManagedRuntimeID, Name: "managed-shared", Type: model.RuntimeTypeManagedShared}
-
 	publicResources := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}
 	publicApp := model.App{
 		ID:        "app_public",
@@ -38,7 +24,6 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		Status:    model.AppStatus{CurrentRuntimeID: publicRuntime.ID, CurrentReplicas: 2},
 		CreatedAt: now,
 	}
-
 	managedResources := model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
 	managedApp := model.App{
 		ID:        "app_managed",
@@ -47,7 +32,6 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		Status:    model.AppStatus{CurrentRuntimeID: model.DefaultManagedRuntimeID, CurrentReplicas: 1},
 		CreatedAt: now.Add(time.Second),
 	}
-
 	serviceResources := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 256}
 	service := model.BackingService{
 		ID:          "svc_postgres",
@@ -59,7 +43,6 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Resources: &serviceResources, StorageSize: "2Gi"}},
 		CreatedAt:   now,
 	}
-
 	state := &storeProjection{
 		Runtimes:        []model.Runtime{managedRuntime, publicRuntime},
 		Apps:            []model.App{publicApp, managedApp},
@@ -78,13 +61,10 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		CreatedAt:         now,
 		UpdatedAt:         now,
 	}
-
 	index := newBillingStateIndex(state)
 	summary := buildTenantBillingSummaryWithIndex(state, index, record)
-
 	wantCommitted := addResourceSpec(appEffectiveResources(managedApp.Spec), backingServiceResources(service))
 	testkit.Requiref(t, summary.ManagedCommitted == wantCommitted, "expected duplicate bindings to count service once, want %+v got %+v", wantCommitted, summary.ManagedCommitted)
-
 	publicUsage := multiplyResourceSpec(appEffectiveResources(publicApp.Spec), int64(publicApp.Status.CurrentReplicas))
 	wantPublicHourly := publicRuntimeOfferHourlyRateMicroCents(offer, publicUsage)
 	wantHourly := billingHourlyRateMicroCents(record) + wantPublicHourly

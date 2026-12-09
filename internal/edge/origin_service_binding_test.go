@@ -43,8 +43,7 @@ func vipTestRoute(ip string, port int, now time.Time) model.EdgeRouteBinding {
 }
 
 func vipTestConfig() RouteBundleSourceConfig {
-	return RouteBundleSourceConfig{OriginBindingMode: edgeOriginBindingDirect, OriginClusterID: "fixture-cluster", OriginDirectTargets: "tenant/app",
-		OriginDispatchProofKey: "disposable origin proof key for tests"}
+	return RouteBundleSourceConfig{OriginBindingMode: edgeOriginBindingDirect, OriginClusterID: "fixture-cluster", OriginDirectTargets: "tenant/app", OriginDispatchProofKey: "disposable origin proof key for tests"}
 }
 
 func TestOriginVIPProxyKeepsHostAndDoesNotReplayPOST(t *testing.T) {
@@ -119,11 +118,7 @@ func TestOriginVIPBadOrOldBindingNeverDials(t *testing.T) {
 		release string
 		at      time.Time
 		err     error
-	}{
-		{route, "other", now, originbinding.ErrMissing},
-		{route, "stable", now.Add(5 * time.Minute), originbinding.ErrExpired},
-		{foreign, "stable", now, originbinding.ErrInvalid},
-	} {
+	}{{route, "other", now, originbinding.ErrMissing}, {route, "stable", now.Add(5 * time.Minute), originbinding.ErrExpired}, {foreign, "stable", now, originbinding.ErrInvalid}} {
 		if _, direct, err := s.originServiceDial(check.route, check.release, check.at); !direct || !errors.Is(err, check.err) {
 			t.Fatalf("invalid binding allowed fallback: direct=%t, err=%v", direct, err)
 		}

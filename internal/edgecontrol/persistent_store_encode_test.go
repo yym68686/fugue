@@ -31,14 +31,11 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 			},
 		},
 	}
-
 	gotState := state
 	gotBytes := testkit.Must(encodePersistentGroupStateWithDigest(&gotState))(t)
-
 	wantState := state
 	wantState.Digest = persistentGroupStateDigest(wantState)
 	wantBytes := testkit.Must(json.Marshal(wantState))(t)
-
 	testkit.Requiref(t, gotState.Digest == wantState.Digest, "digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)
 	testkit.Requiref(t, bytes.Equal(gotBytes, wantBytes), "encoded bytes differ:\ngot:  %s\nwant: %s", string(gotBytes), string(wantBytes))
 }

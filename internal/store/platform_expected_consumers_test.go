@@ -71,21 +71,17 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 
 func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T) {
 	t.Parallel()
-
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
 	set := expectedConsumerSetFixture(t, 1)
 	created := testkit.Must(s.CreatePlatformExpectedConsumerSet(set))(t)
 	testkit.Requiref(t, !(created.ScopeKey != "global" || created.Scope.Key != "global" || len(created.Consumers) != 1), "unexpected normalized expected consumer set: %+v", created)
-
 	created.Consumers[0].AcceptedProtocolVersions[0] = "mutated"
 	got := testkit.Must(s.GetPlatformExpectedConsumerSet(set.ID))(t)
 	testkit.Requiref(t, got.Consumers[0].AcceptedProtocolVersions[0] == model.PlatformConsumerProtocolVersionV1, "stored expected consumer set was mutated through returned data: %+v", got.Consumers[0])
-
 	reopened := newStoreTestDatabase(t, path)
 	listed := testkit.Must(reopened.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: set.ReleaseSetID, ArtifactKind: set.ArtifactKind, ScopeKey: "GLOBAL"}))(t)
 	testkit.Requiref(t, !(len(listed) != 1 || !reflect.DeepEqual(listed[0], got)), "unexpected persisted expected consumer sets: %+v", listed)
-
 	if _, err := reopened.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected duplicate expected consumer set id to conflict, got %v", err)
 	}
@@ -98,7 +94,6 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 
 func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	set := expectedConsumerSetFixture(t, 1)
 	set.RequiredCardinality++

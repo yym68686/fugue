@@ -11,7 +11,6 @@ import (
 
 func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 	t.Parallel()
-
 	var createRequest createHostedDNSZoneClientRequest
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer admin-token", "unexpected api auth header")
@@ -29,7 +28,6 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-
 	webServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/admin/workspaces/resolve" {
 			t.Fatalf("unexpected web request %s %s", r.Method, r.URL.String())
@@ -39,19 +37,9 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		_, _ = w.Write([]byte(`{"email":"user@example.com","workspace":{"tenantId":"tenant_acct","tenantName":"User workspace","defaultProjectId":"project_default","defaultProjectName":"default"}}`))
 	}))
 	defer webServer.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", apiServer.URL,
-		"--web-base-url", webServer.URL,
-		"--token", "admin-token",
-		"--account", "user@example.com",
-		"--project", "codex2",
-		"--json",
-		"dns", "zone", "add", "example.com",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--web-base-url", webServer.URL, "--token", "admin-token", "--account", "user@example.com", "--project", "codex2", "--json", "dns", "zone", "add", "example.com"}, &stdout, &stderr))
 	testkit.Requiref(t, createRequest.ZoneName == "example.com", "expected zone name example.com, got %+v", createRequest)
 	testkit.Requiref(t, createRequest.TenantID == "tenant_acct", "expected resolved tenant id, got %+v", createRequest)
 	testkit.Requiref(t, createRequest.ProjectID == "project_target", "expected resolved project id, got %+v", createRequest)

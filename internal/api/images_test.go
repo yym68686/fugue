@@ -14,7 +14,6 @@ import (
 
 func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Image Replica Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -37,7 +36,6 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 		LifecycleState:       model.ImageLifecycleAvailable,
 		RequiredReplicaCount: 2,
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
 	form := url.Values{}
 	form.Set("image_id", image.ID)
@@ -47,7 +45,6 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	form.Set("cache_endpoint", "http://worker-image.example.com:5000")
 	recorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/image-replicas/report", updaterToken, form)
 	mustStatus(t, recorder, http.StatusOK)
-
 	replicas := testkit.Must(s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent}))(t)
 	testkit.Requiref(t, len(replicas) == 1, "expected one reported replica, got %+v", replicas)
 	testkit.Requiref(t, !(replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != updater.ClusterNodeName), "expected updater target metadata, got %+v updater=%+v", replicas[0], updater)

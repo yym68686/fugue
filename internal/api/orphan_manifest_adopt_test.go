@@ -147,9 +147,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 				testkit.Requiref(t, !(artifact.PolicyID != run.PolicyID || artifact.Manifest.Metadata["longhorn_namespace"] != "longhorn-system"), "legacy ownership was not reconciled: %+v", artifact)
 				updated, _ := db.GetBackupRun(runID, "", true)
 				testkit.Requiref(t, !(updated.Status != run.Status || updated.ErrorMessage != run.ErrorMessage || updated.ArtifactCount != 1), "run history rewritten: %+v", updated)
-				if _, err := db.MarkBackupArtifactDeleted(artifact.ID, "", true); err == nil {
-					t.Fatal("protected artifact was deletable")
-				}
+				testkit.WantErr(t, testkit.Err(db.MarkBackupArtifactDeleted(artifact.ID, "", true)), "protected artifact was deletable")
 				if _, err := s.inspectOrphanManifestAdoption(context.Background(), request); err != nil {
 					t.Fatal(err)
 				}

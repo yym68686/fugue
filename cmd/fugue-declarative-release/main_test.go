@@ -93,7 +93,6 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	runGit(t, "config", "user.email", "release@example.test")
 	runGit(t, "config", "user.name", "Release Test")
 	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.22\n"))
-
 	registry := declarativerelease.Registry{
 		APIVersion: declarativerelease.RegistryAPIVersion,
 		Kind:       declarativerelease.RegistryKind,
@@ -113,7 +112,6 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "base")
 	base := runGit(t, "rev-parse", "HEAD")
-
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"v2\") }\n"))
 	intent := declarativerelease.Intent{
 		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind,
@@ -128,7 +126,6 @@ func TestPlanCommandBindsFirstProductionAtom(t *testing.T) {
 	runGit(t, "commit", "-m", "release api")
 	head := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
-
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "plan command")
 	var plan declarativerelease.Plan
@@ -209,7 +206,6 @@ func TestProductionRuntimeDiffDoesNotImportAnotherComponentIntent(t *testing.T) 
 	paths, err = addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json", "deploy/b/intent.json"})
 	testkit.NoErrf(t, err, "independently built artifact intents were rejected: %v", err)
 	testkit.Requiref(t, !(!containsPath(paths, "deploy/a/intent.json") || !containsPath(paths, "deploy/b/intent.json") || !containsPath(paths, "shared/value.go")), "multi-artifact runtime diff lost a selected lane: %v", paths)
-
 	expanded.Components[1].Artifact = expanded.Components[0].Artifact
 	paths, err = addProductionRuntimeChanges(expanded, head, []string{"shared/value.go", "deploy/a/intent.json", "deploy/b/intent.json"})
 	testkit.NoErrf(t, err, "shared artifact intents were rejected: %v", err)
@@ -247,7 +243,6 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	runGit(t, "config", "user.email", "release@example.test")
 	runGit(t, "config", "user.name", "Release Test")
 	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.22\n"))
-
 	registry := declarativerelease.Registry{APIVersion: declarativerelease.RegistryAPIVersion, Kind: declarativerelease.RegistryKind, Components: []declarativerelease.Component{{
 		ID: "api", Family: "control-plane", IntentPath: "deploy/releases/api/intent.json", ManifestPath: "deploy/releases/api/deployment.json",
 		SourceRoots: []string{"Dockerfile.api", "cmd/fugue-api"}, Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api"},
@@ -261,7 +256,6 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "first api atom")
 	firstAtom := runGit(t, "rev-parse", "HEAD")
-
 	writeFile(t, "README.md", []byte("unrelated\n"))
 	runGit(t, "add", "README.md")
 	runGit(t, "commit", "-m", "unrelated change")
@@ -272,7 +266,6 @@ func TestPlanCommandBindsSuccessorToLastComponentIntentCommit(t *testing.T) {
 	runGit(t, "commit", "-m", "second api atom")
 	head := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
-
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "successor plan across unrelated commits")
 	var plan declarativerelease.Plan
@@ -289,7 +282,6 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	runGit(t, "config", "user.email", "release@example.test")
 	runGit(t, "config", "user.name", "Release Test")
 	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.22\n"))
-
 	registry := declarativerelease.Registry{APIVersion: declarativerelease.RegistryAPIVersion, Kind: declarativerelease.RegistryKind, Components: []declarativerelease.Component{{
 		ID: "api", Family: "control-plane", IntentPath: "deploy/releases/api/intent.json", ManifestPath: "deploy/releases/api/deployment.json",
 		SourceRoots: []string{"Dockerfile.api", "cmd/fugue-api"}, Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api"},
@@ -301,19 +293,14 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() {}\n"))
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "base")
-
 	runGit(t, "checkout", "-b", "release-v1")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"v1\") }\n"))
-	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api",
-		Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg",
-	})
+	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"})
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release api v1")
 	runGit(t, "checkout", "main")
 	runGit(t, "merge", "--no-ff", "release-v1", "-m", "merge api v1")
 	liveMerge := runGit(t, "rev-parse", "HEAD")
-
 	runGit(t, "checkout", "-b", "release-v2")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"v2\") }\n"))
 	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
@@ -326,7 +313,6 @@ func TestPlanCommandAcceptsMergeCommitAsLivePredecessor(t *testing.T) {
 	runGit(t, "commit", "-m", "release api v2")
 	head := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
-
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", liveMerge, head, "changed.txt"}, &output), "plan after merge release")
 	var plan declarativerelease.Plan
@@ -344,7 +330,6 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	runGit(t, "config", "user.email", "release@example.test")
 	runGit(t, "config", "user.name", "Release Test")
 	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.22\n"))
-
 	registry := declarativerelease.Registry{APIVersion: declarativerelease.RegistryAPIVersion, Kind: declarativerelease.RegistryKind, Components: []declarativerelease.Component{{
 		ID: "api", Family: "control-plane", IntentPath: "deploy/releases/api/intent.json", ManifestPath: "deploy/releases/api/deployment.json",
 		SourceRoots: []string{"Dockerfile.api", "cmd/fugue-api"}, Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api"},
@@ -354,14 +339,10 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	writeJSON(t, "deploy/releases/components.json", registry)
 	writeFile(t, "Dockerfile.api", []byte("FROM scratch\n"))
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() {}\n"))
-	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
-		APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api",
-		Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg",
-	})
+	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{APIVersion: declarativerelease.IntentAPIVersion, Kind: declarativerelease.IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"})
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "release api lkg")
 	lkg := runGit(t, "rev-parse", "HEAD")
-
 	runGit(t, "checkout", "-b", "failed-v2")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"failed\") }\n"))
 	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
@@ -377,7 +358,6 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	failedMerge := runGit(t, "rev-parse", "HEAD")
 	_, priorProductionAtom, found, err := loadGitIntent(failedMerge, "deploy/releases/api/intent.json")
 	testkit.Requiref(t, !(err != nil || !found || priorProductionAtom != failedMerge), "failed merge was not resolved as the prior production atom: found=%v atom=%q err=%v", found, priorProductionAtom, err)
-
 	runGit(t, "checkout", "-b", "recovery-v3")
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"recovered\") }\n"))
 	writeJSON(t, "deploy/releases/api/intent.json", declarativerelease.Intent{
@@ -391,7 +371,6 @@ func TestPlanCommandAcceptsMergeCommitAsSupersededFailedAtom(t *testing.T) {
 	runGit(t, "commit", "-m", "recover api v3")
 	head := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "changed.txt", []byte("cmd/fugue-api/main.go\ndeploy/releases/api/intent.json\n"))
-
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", failedMerge, head, "changed.txt"}, &output), "plan after failed merge release")
 	var plan declarativerelease.Plan
@@ -414,7 +393,6 @@ func TestExactIntentAtomOrMergeRejectsUnrelatedSingleParent(t *testing.T) {
 	writeFile(t, "README.md", []byte("unrelated\n"))
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "unrelated")
-
 	testkit.Require(t, !isExactIntentAtomOrMerge(runGit(t, "rev-parse", "HEAD"), "deploy/releases/api/intent.json"), "unrelated single-parent commit was accepted as a production intent atom")
 }
 
@@ -448,7 +426,6 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 	runGit(t, "config", "user.email", "release@example.test")
 	runGit(t, "config", "user.name", "Release Test")
 	writeFile(t, "go.mod", []byte("module example.test/release\n\ngo 1.22\n"))
-
 	registry := declarativerelease.Registry{APIVersion: declarativerelease.RegistryAPIVersion, Kind: declarativerelease.RegistryKind, Components: []declarativerelease.Component{{
 		ID: "api", Family: "control-plane", IntentPath: "deploy/releases/api/intent.json", ManifestPath: "deploy/releases/api/deployment.json",
 		SourceRoots: []string{"Dockerfile.api", "cmd/fugue-api"}, Artifact: declarativerelease.Artifact{Repository: "ghcr.io/example/fugue-api", Dockerfile: "Dockerfile.api", Context: ".", BuildPackage: "./cmd/fugue-api"},
@@ -462,7 +439,6 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 	runGit(t, "add", ".")
 	runGit(t, "commit", "-m", "first production api atom")
 	production := runGit(t, "rev-parse", "HEAD")
-
 	writeFile(t, "cmd/fugue-api/main.go", []byte("package main\nfunc main() { println(\"latent\") }\n"))
 	runGit(t, "add", "cmd/fugue-api/main.go")
 	runGit(t, "commit", "-m", "latent api runtime change")
@@ -473,7 +449,6 @@ func TestPlanCommandIncludesRuntimeChangesSinceProductionOCIRevision(t *testing.
 	runGit(t, "commit", "-m", "release accumulated api runtime")
 	head := runGit(t, "rev-parse", "HEAD")
 	writeFile(t, "changed.txt", []byte("README.md\ndeploy/releases/api/intent.json\n"))
-
 	var output bytes.Buffer
 	testkit.NoErr(t, run([]string{"plan", "deploy/releases/components.json", base, head, "changed.txt"}, &output), "plan command")
 	var plan declarativerelease.Plan

@@ -23,7 +23,6 @@ func TestMachineSharedPoolPreservesDisabledBuildsPostgres(t *testing.T) {
 
 func testMachineSharedPoolPreservesDisabledBuilds(t *testing.T, address string) {
 	t.Helper()
-
 	s := New(address)
 	mustNoErr(t, s.Init())
 	if s.db != nil {

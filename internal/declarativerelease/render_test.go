@@ -87,10 +87,7 @@ func TestBindGuardianLKGPreservesStableProvenanceAndRejectsRuntimeDrift(t *testi
 func TestBindGuardianLKGCarriesOnlyReviewedRuntimeResources(t *testing.T) {
 	plan := boundAPIPlan(t)
 	plan.Releases[0].Delivery = &Delivery{Writer: "guardian", Group: "de", DependencyService: "fugue-fugue"}
-	plan.Releases[0].RuntimeResourcesFromForward = []RuntimeResourceTarget{{
-		APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system",
-		Name: "fugue-fugue-api", Container: "api", ContainerType: "container",
-	}}
+	plan.Releases[0].RuntimeResourcesFromForward = []RuntimeResourceTarget{{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "api", ContainerType: "container"}}
 	plan.PlanDigest = ""
 	planRaw := testkit.Must(CanonicalJSON(plan))(t)
 	plan.PlanDigest = digestOf(planRaw)
@@ -168,11 +165,7 @@ func TestRenderManifestsBindsEveryDeclaredArtifactTarget(t *testing.T) {
 	primaryContainers := primarySpec["containers"].([]any)
 	primaryInit := primarySpec["initContainers"].([]any)
 	workerContainers := forward.Items[1]["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)
-	for label, value := range map[string]any{
-		"primary": primaryContainers[0].(map[string]any)["image"],
-		"init":    primaryInit[0].(map[string]any)["image"],
-		"worker":  workerContainers[0].(map[string]any)["image"],
-	} {
+	for label, value := range map[string]any{"primary": primaryContainers[0].(map[string]any)["image"], "init": primaryInit[0].(map[string]any)["image"], "worker": workerContainers[0].(map[string]any)["image"]} {
 		testkit.Requiref(t, value == verification.Image, "%s artifact target was not digest-bound: %v", label, value)
 	}
 	testkit.Require(t, primaryContainers[1].(map[string]any)["image"] == "example/sidecar@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "undeclared sidecar artifact changed")

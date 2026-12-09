@@ -68,10 +68,7 @@ func TestPlatformReleaseMetricIsLowCardinalityAndTyped(t *testing.T) {
 
 func TestEdgeRequestFactFailsClosedWhenDecisionLinkIsMissing(t *testing.T) {
 	t.Parallel()
-	fields := edgeProxyObservationRequestFactFields(edgeProxyObservation{
-		StatusCode: http.StatusServiceUnavailable,
-		Route:      model.EdgeRouteBinding{Status: model.EdgeRouteStatusUnavailable, StatusReason: "runtime invariant violation: image_missing"},
-	}, config.EdgeConfig{EdgeGroupID: "group-de", EdgeSlot: "b", EdgeReleaseEpoch: "release-1"}, "")
+	fields := edgeProxyObservationRequestFactFields(edgeProxyObservation{StatusCode: http.StatusServiceUnavailable, Route: model.EdgeRouteBinding{Status: model.EdgeRouteStatusUnavailable, StatusReason: "runtime invariant violation: image_missing"}}, config.EdgeConfig{EdgeGroupID: "group-de", EdgeSlot: "b", EdgeReleaseEpoch: "release-1"}, "")
 	testkit.Requiref(t, fields["platform_error_class"] == model.PlatformErrorClassDecisionMissing, "missing decision link class=%v", fields["platform_error_class"])
 	testkit.Requiref(t, !(fields["status_class"] != "5xx" || fields["edge_group_id"] != "group-de" || fields["slot"] != "b" || fields["release_epoch"] != "release-1"), "typed low-cardinality fact is incomplete: %+v", fields)
 }

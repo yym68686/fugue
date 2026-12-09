@@ -14,7 +14,6 @@ import (
 
 func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/admin/expected-consumer-sets"), "unexpected request %s %s", r.Method, r.URL.Path)
 		query := r.URL.Query()
@@ -51,25 +50,10 @@ func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "consumer", "expected",
-		"--release-set", "release-set-cli-test",
-		"--kind", model.PlatformArtifactKindCaddyRouteConfig,
-		"--scope", "global",
-		"--limit", "10",
-	}, &stdout, &stderr))
-	for _, expected := range []string{
-		"expectedconsumerset-cli-test",
-		"release-set-cli-test",
-		model.PlatformConsumerComponentCaddyEdgeFront,
-		"edge-cli-test",
-		"edge-group:edge-group-cli-test",
-	} {
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "consumer", "expected", "--release-set", "release-set-cli-test", "--kind", model.PlatformArtifactKindCaddyRouteConfig, "--scope", "global", "--limit", "10"}, &stdout, &stderr))
+	for _, expected := range []string{"expectedconsumerset-cli-test", "release-set-cli-test", model.PlatformConsumerComponentCaddyEdgeFront, "edge-cli-test", "edge-group:edge-group-cli-test"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), expected), "expected output to contain %q, got:\n%s", expected, stdout.String())
 	}
 }

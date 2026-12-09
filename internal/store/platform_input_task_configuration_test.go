@@ -28,8 +28,7 @@ func insertTaskConfigurationLKG(t *testing.T, s *Store, artifact string) {
 }
 
 func TestTaskClaimPostgresImplicitConfigurationRequiresCompleteInputPins(t *testing.T) {
-	for _, taskType := range []string{model.NodeUpdateTaskTypeRefreshJoinConfig, model.NodeUpdateTaskTypeRefreshDesiredState,
-		model.NodeUpdateTaskTypeReloadLKGBundle, model.NodeUpdateTaskTypeRestartStatelessNodeService} {
+	for _, taskType := range []string{model.NodeUpdateTaskTypeRefreshJoinConfig, model.NodeUpdateTaskTypeRefreshDesiredState, model.NodeUpdateTaskTypeReloadLKGBundle, model.NodeUpdateTaskTypeRestartStatelessNodeService} {
 		t.Run(taskType, func(t *testing.T) {
 			s, pins := inputTaskAdmissionFixture(t, 1)
 			insertTaskConfigurationLKG(t, s, "activation-root")

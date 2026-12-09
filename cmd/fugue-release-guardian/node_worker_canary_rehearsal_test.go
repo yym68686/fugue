@@ -216,12 +216,10 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 		}
 		s, e := current()
 		return nodeWorkerFrontHealth{
-			observedFront: observedFront{Generation: s.Generation, ActiveSlot: s.ActiveSlot, BundleGeneration: s.BundleGeneration,
-				WorkerSourceCommit: s.WorkerSourceCommit, WorkerImageDigest: s.WorkerImageDigest, Status: "ok", RouteAuthority: s.Authority},
-			Target: slot(s.ActiveSlot).HTTPSAddress,
+			observedFront: observedFront{Generation: s.Generation, ActiveSlot: s.ActiveSlot, BundleGeneration: s.BundleGeneration, WorkerSourceCommit: s.WorkerSourceCommit, WorkerImageDigest: s.WorkerImageDigest, Status: "ok", RouteAuthority: s.Authority},
+			Target:        slot(s.ActiveSlot).HTTPSAddress,
 		}, e
 	}
-
 	store, openStore := nodeWorkerRehearsalStore(t, ctx, ns)
 	plan := releaseguardian.NodeWorkerPlan{Schema: releaseguardian.NodeWorkerPlanSchema, JournalDigest: j.Digest,
 		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: digest("5"), TransportDigest: digest("6"),
@@ -270,7 +268,6 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 	case <-ctx.Done():
 		t.Fatal("runner did not wait for the operation")
 	}
-
 	var mu sync.Mutex
 	var replaced atomic.Bool
 	active := make(map[net.Conn]nodeWorkerConnectionEntry)
@@ -333,8 +330,7 @@ func rehearseNodeWorkerRunnerTermination(t *testing.T, outcome string, overlap b
 			mu.Lock()
 			defer mu.Unlock()
 			count++
-			entry := nodeWorkerConnectionEntry{ID: fmt.Sprintf("%s-%d", name, count), Protocol: "https",
-				StartedAt: time.Now().UTC(), Slot: a.ActiveSlot, Target: slot(a.ActiveSlot).HTTPSAddress, Source: socket.RemoteAddr().String()}
+			entry := nodeWorkerConnectionEntry{ID: fmt.Sprintf("%s-%d", name, count), Protocol: "https", StartedAt: time.Now().UTC(), Slot: a.ActiveSlot, Target: slot(a.ActiveSlot).HTTPSAddress, Source: socket.RemoteAddr().String()}
 			active[socket] = entry
 			return context.WithValue(c, rehearsalIngressKey{}, entry)
 		}

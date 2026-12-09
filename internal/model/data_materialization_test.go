@@ -7,20 +7,8 @@ func TestPlanAppDataMaterializationChecksDiskLocalityAndEgress(t *testing.T) {
 	spec := AppDataMaterializationSpec{
 		LocalityHint:      "same-region",
 		RequiredFreeBytes: 20,
-		EgressEstimate: &DataEgressEstimate{
-			SourceRegion:        "us-east",
-			TargetRegion:        "us-west",
-			Bytes:               10,
-			CrossRegion:         true,
-			EstimatedMicroCents: 1,
-		},
-		Workspaces: []AppDataWorkspaceMaterialization{{
-			Workspace:            "training",
-			Version:              "v1",
-			TargetPath:           "/data",
-			LocalityHint:         "same-region",
-			EstimatedEgressBytes: 10,
-		}},
+		EgressEstimate:    &DataEgressEstimate{SourceRegion: "us-east", TargetRegion: "us-west", Bytes: 10, CrossRegion: true, EstimatedMicroCents: 1},
+		Workspaces:        []AppDataWorkspaceMaterialization{{Workspace: "training", Version: "v1", TargetPath: "/data", LocalityHint: "same-region", EstimatedEgressBytes: 10}},
 	}
 	plan := PlanAppDataMaterialization(spec, 10)
 	testkit.Requiref(t, !plan.DiskOK, "expected disk check to fail, got %+v", plan)

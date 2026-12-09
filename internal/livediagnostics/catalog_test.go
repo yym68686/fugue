@@ -60,25 +60,17 @@ func TestCatalogRejectsTamperingAndRevokedKeys(t *testing.T) {
 	payload, _ := json.Marshal(changed)
 	tampered.Payload = base64.StdEncoding.EncodeToString(payload)
 	bad, _ := json.Marshal(tampered)
-	if _, err := VerifyCatalog(bad, keys); err == nil {
-		t.Fatal("accepted manifest image tampering")
-	}
+	testkit.WantErr(t, testkit.Err(VerifyCatalog(bad, keys)), "accepted manifest image tampering")
 	retained, err := cache.Load(bad, keys)
 	testkit.Requiref(t, !(err != nil || retained.Digest != verified.Digest || retained.Status != "last_known_good"), "failed to preserve verified catalog: %+v %v", retained, err)
-	if _, err := cache.Load(bad, map[string]string{}); err == nil {
-		t.Fatal("revoked key still authorized a cached probe")
-	}
+	testkit.WantErr(t, testkit.Err(cache.Load(bad, map[string]string{})), "revoked key still authorized a cached probe")
 }
 func TestProbeReferencesAndParametersArePinned(t *testing.T) {
 	c := VerifiedCatalog{Catalog: testProbeCatalog(), Digest: "catalog"}
 	probe := c.Probes[0]
-	if _, _, err := c.Resolve(probe.ID+"@sha256:"+strings.Repeat("f", 64), map[string]string{"resource": "pods"}); err == nil {
-		t.Fatal("accepted different manifest digest")
-	}
+	testkit.WantErr(t, testkit.Err2(c.Resolve(probe.ID+"@sha256:"+strings.Repeat("f", 64), map[string]string{"resource": "pods"})), "accepted different manifest digest")
 	for _, params := range []map[string]string{{}, {"resource": "secrets"}, {"resource": "pods", "image": "untrusted"}} {
-		if _, _, err := c.Resolve(probe.ID, params); err == nil {
-			t.Fatalf("accepted unauthorized parameters: %v", params)
-		}
+		testkit.WantErrf(t, testkit.Err2(c.Resolve(probe.ID, params)), "accepted unauthorized parameters: %v", params)
 	}
 	if _, _, err := c.Resolve(probe.ID+"@"+probe.Digest(), map[string]string{"resource": "pods"}); err != nil {
 		t.Fatal(err)
@@ -92,13 +84,9 @@ func TestProbeCapabilityProfilesCannotEscalateViaParameters(t *testing.T) {
 	testkit.Requiref(t, !(pod.HostPID || len(pod.Containers[0].SecurityContext.Capabilities.Add) > 0 || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken), "read-only cluster probe acquired host privileges: %+v", pod)
 	testkit.Require(t, !(pod.ServiceAccountName != "diagnostic-reader" || pod.Containers[0].Image != c.Probes[0].Image), "probe did not use approved identity and image")
 	target = Target{Type: TargetPlatformComponent, Namespace: "other-tenant", Pod: "app-test", PodUID: "uid-test", Container: "app", ContainerID: "containerd://0123456789abcdef", Node: "node-test"}
-	if _, err := BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 30}, map[string]string{"resource": "pods"}); err == nil {
-		t.Fatal("target namespace escaped catalog authorization")
-	}
+	testkit.WantErr(t, testkit.Err(BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 30}, map[string]string{"resource": "pods"})), "target namespace escaped catalog authorization")
 	target = Target{Type: TargetNode, Node: "node-test"}
-	if _, err := BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 61}, map[string]string{"resource": "pods"}); err == nil {
-		t.Fatal("accepted duration above probe budget")
-	}
+	testkit.WantErr(t, testkit.Err(BuildProbeJob(c, c.Probes[0], target, "diagnostic-test", "system-test", "api", StartRequest{DurationSeconds: 61}, map[string]string{"resource": "pods"})), "accepted duration above probe budget")
 }
 
 func TestPublishedCatalogKeepsTrustedPreviousAfterColdRestart(t *testing.T) {
@@ -108,7 +96,5 @@ func TestPublishedCatalogKeepsTrustedPreviousAfterColdRestart(t *testing.T) {
 	keys := map[string]string{"publisher": base64.StdEncoding.EncodeToString(pub)}
 	recovered, err := LoadPublishedCatalog([]byte(`{"signature":"invalid"}`), signed, keys, &CatalogCache{})
 	testkit.Requiref(t, !(err != nil || recovered.Status != "last_known_good"), "cold restart lost trusted catalog: %+v %v", recovered, err)
-	if _, err := LoadPublishedCatalog([]byte(`{}`), signed, map[string]string{}, &CatalogCache{}); err == nil {
-		t.Fatal("revoked persisted catalog was accepted")
-	}
+	testkit.WantErr(t, testkit.Err(LoadPublishedCatalog([]byte(`{}`), signed, map[string]string{}, &CatalogCache{})), "revoked persisted catalog was accepted")
 }

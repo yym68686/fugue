@@ -38,11 +38,7 @@ func TestClusterResourcesCommandLimitsAfterSortingAndKeepsFullTotals(t *testing.
 
 func TestSortClusterServiceResourcesSortsUnknownLastAndUsesStableTieBreaks(t *testing.T) {
 	usage := 10.0
-	rows := []model.ClusterServiceResources{
-		{Name: "b", Namespace: "ns", CPURequestMilliCores: 100, CPUUsageMilliCores: &usage},
-		{Name: "a", Namespace: "ns", CPURequestMilliCores: 200},
-		{Name: "c", Namespace: "ns", CPURequestMilliCores: 100},
-	}
+	rows := []model.ClusterServiceResources{{Name: "b", Namespace: "ns", CPURequestMilliCores: 100, CPUUsageMilliCores: &usage}, {Name: "a", Namespace: "ns", CPURequestMilliCores: 200}, {Name: "c", Namespace: "ns", CPURequestMilliCores: 100}}
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-request", "desc"))
 	testkit.Requiref(t, !(rows[0].Name != "a" || rows[1].Name != "b" || rows[2].Name != "c"), "unexpected descending order: %+v", rows)
 	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))

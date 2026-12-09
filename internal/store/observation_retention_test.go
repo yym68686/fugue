@@ -32,11 +32,7 @@ func TestObservationRetentionPolicyHasClosedScopeAndProtectedWindows(t *testing.
 
 type observationTable struct{ table, timestamp string }
 
-var retainedObservationTables = []observationTable{
-	{"fugue_edge_network_samples", "observed_at"},
-	{"fugue_edge_performance_samples", "sampled_at"},
-	{"fugue_resource_usage_samples", "observed_at"},
-}
+var retainedObservationTables = []observationTable{{"fugue_edge_network_samples", "observed_at"}, {"fugue_edge_performance_samples", "sampled_at"}, {"fugue_resource_usage_samples", "observed_at"}}
 
 func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)

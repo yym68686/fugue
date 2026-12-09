@@ -11,7 +11,6 @@ import (
 
 func TestRendererWideSnapshot(t *testing.T) {
 	t.Parallel()
-
 	renderer := NewRenderer(72, terminal.Palette{Level: terminal.ColorNone})
 	got := renderer.Panel("App web", renderOverviewBody(renderer))
 	want := `┌ App web ─────────────────────────────────────────────────────────────┐
@@ -31,7 +30,6 @@ func TestRendererWideSnapshot(t *testing.T) {
 
 func TestRendererNarrowSnapshot(t *testing.T) {
 	t.Parallel()
-
 	renderer := NewRenderer(42, terminal.Palette{Level: terminal.ColorNone})
 	got := renderer.Panel("App with a very long name", renderOverviewBody(renderer))
 	want := `┌ App with a very long name ─────────────┐
@@ -52,7 +50,6 @@ func TestRendererNarrowSnapshot(t *testing.T) {
 
 func TestRendererNoColorAndStateSnapshots(t *testing.T) {
 	t.Parallel()
-
 	renderer := NewRenderer(72, terminal.Palette{Level: terminal.ColorNone})
 	got := strings.Join([]string{
 		renderer.ErrorBlock(viewmodel.EmptyDiagnosisEvidence("no diagnosis available")),
@@ -68,7 +65,6 @@ func TestRendererNoColorAndStateSnapshots(t *testing.T) {
 
 func TestRendererTableFitsPanelWidth(t *testing.T) {
 	t.Parallel()
-
 	renderer := NewRenderer(100, terminal.Palette{Level: terminal.ColorNone})
 	table := renderer.Table(
 		[]string{"NODE", "STATUS", "REGION", "RUNTIME", "CPU", "MEM", "POLICY"},
@@ -87,10 +83,7 @@ func renderOverviewBody(renderer Renderer) string {
 		State:       viewmodel.ReadyState(),
 		ActiveCount: 1,
 		LatestID:    "op_deploy",
-		Steps: []viewmodel.OperationTimelineStep{
-			{ID: "op_import", Type: "import", Status: "completed", Tone: viewmodel.TonePositive},
-			{ID: "op_deploy", Type: "deploy", Status: "running", Tone: viewmodel.ToneWarning, Active: true, Message: "waiting for route"},
-		},
+		Steps:       []viewmodel.OperationTimelineStep{{ID: "op_import", Type: "import", Status: "completed", Tone: viewmodel.TonePositive}, {ID: "op_deploy", Type: "deploy", Status: "running", Tone: viewmodel.ToneWarning, Active: true, Message: "waiting for route"}},
 	}
 	body := strings.Join([]string{
 		"status " + renderer.StatusChip("ready", viewmodel.TonePositive) + " " + renderer.MetricBar("replicas", 1, 2, 8),
@@ -116,6 +109,5 @@ func (e assertErr) Error() string {
 
 func assertSnapshot(t *testing.T, got string, want string) {
 	t.Helper()
-
 	testkit.Requiref(t, got == want, "snapshot mismatch\n--- got ---\n%s--- want ---\n%s", got, want)
 }

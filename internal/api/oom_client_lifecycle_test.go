@@ -40,7 +40,6 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 					expected[namespace][selector] = true
 				}
 			}
-
 			var mu sync.Mutex
 			connections := map[net.Conn]http.ConnState{}
 			createdConnections := 0

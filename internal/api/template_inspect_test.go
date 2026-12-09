@@ -40,16 +40,12 @@ services:
 `,
 		"Dockerfile": "FROM scratch\nEXPOSE 3000\n",
 	})
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Template Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{"repo_url": fixture.repoURL})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Repository struct {
 			RepoOwner         string `json:"repo_owner"`
@@ -85,7 +81,6 @@ services:
 		} `json:"template"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, !(response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template"), "unexpected repository metadata: %+v", response.Repository)
 	testkit.Requiref(t, !(response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template"), "unexpected repository defaults: %+v", response.Repository)
 	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
@@ -116,16 +111,12 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 `,
 		"Dockerfile": "FROM scratch\nEXPOSE 3000\n",
 	})
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Template Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{"repo_url": fixture.repoURL})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Repository struct {
 			Branch            string `json:"branch"`
@@ -156,7 +147,6 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 		} `json:"template"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, !(response.Repository.RepoOwner != "example" || response.Repository.RepoName != "next-template"), "unexpected repository metadata: %+v", response.Repository)
 	testkit.Requiref(t, !(response.Repository.Branch != "main" || response.Repository.DefaultAppName != "next-template"), "unexpected repository defaults: %+v", response.Repository)
 	testkit.Requiref(t, response.Repository.CommitCommittedAt != "", "expected commit timestamp, got %+v", response.Repository)
@@ -182,12 +172,10 @@ type gitHubTemplateFixture struct {
 
 func newGitHubTemplateFixture(t *testing.T, files map[string]string) gitHubTemplateFixture {
 	t.Helper()
-
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(homeDir, ".config"))
-
 	workDir := t.TempDir()
 	remoteDir := filepath.Join(t.TempDir(), "next-template.git")
 	mustNoErr(t, os.MkdirAll(workDir, 0o755))
@@ -196,7 +184,6 @@ func newGitHubTemplateFixture(t *testing.T, files map[string]string) gitHubTempl
 		mustNoErr(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
 		mustNoErr(t, os.WriteFile(fullPath, []byte(content), 0o644))
 	}
-
 	runGit(t, "", "init", "--bare", remoteDir)
 	runGit(t, workDir, "init", "-b", "main")
 	runGit(t, workDir, "config", "user.name", "Fixture User")
@@ -206,16 +193,13 @@ func newGitHubTemplateFixture(t *testing.T, files map[string]string) gitHubTempl
 	runGit(t, workDir, "remote", "add", "origin", remoteDir)
 	runGit(t, workDir, "push", "-u", "origin", "main")
 	runGit(t, remoteDir, "symbolic-ref", "HEAD", "refs/heads/main")
-
 	repoURL := "https://github.com/example/next-template"
 	runGit(t, "", "config", "--global", "url."+fmt.Sprintf("file://%s", remoteDir)+".insteadOf", repoURL)
-
 	return gitHubTemplateFixture{repoURL: repoURL}
 }
 
 func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
-
 	cmd := exec.Command("git", args...)
 	if dir != "" {
 		cmd.Dir = dir

@@ -50,7 +50,6 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	defer db.Close()
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.read_gate_policy_v1() TO " + role)
-
 	assertMode := func(want string) {
 		t.Helper()
 		policy, err := ReadPostgresShadowGate(ctx, db)
@@ -65,7 +64,6 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	assertUnavailable()
 	testkit.NoErr(t, state.RefreshAutomationShadowGate(ctx))
 	assertMode(model.GatePolicyModeShadow)
-
 	artifact := testkit.Must(state.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindGatePolicyRegistry,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
@@ -80,12 +78,7 @@ func TestPostgresShadowGateRejectsStaleProjection(t *testing.T) {
 	t.Setenv("FUGUE_GATE_AUTOMATION_APP_RESTART_MODE", model.GatePolicyModeDisabled)
 	assertMode(model.GatePolicyModeDisabled)
 	t.Setenv("FUGUE_GATE_AUTOMATION_APP_RESTART_MODE", "")
-
-	for _, query := range []string{
-		"SELECT * FROM public.fugue_platform_lkg_snapshots",
-		"SELECT fugue_automation_shadow.gate_policy_source_v1()",
-		"UPDATE fugue_automation_shadow.gate_policy_v1 SET valid_until = now()",
-	} {
+	for _, query := range []string{"SELECT * FROM public.fugue_platform_lkg_snapshots", "SELECT fugue_automation_shadow.gate_policy_source_v1()", "UPDATE fugue_automation_shadow.gate_policy_v1 SET valid_until = now()"} {
 		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "worker could execute %s", query)
 	}
 	exec("UPDATE public.fugue_platform_lkg_snapshots SET snapshot_provenance_json = '{}'")

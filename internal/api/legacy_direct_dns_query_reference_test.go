@@ -193,7 +193,6 @@ func projectLegacyDNSQueries(result *platformIntentProjectionResponse, strategy 
 						records = append(records, value)
 						continue
 					}
-
 					// Shared target routing chooses among member profiles using the same
 					// stable traffic-class ordering as the existing selector.
 					primary, fallback := "", ""

@@ -25,7 +25,6 @@ import (
 
 func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 	t.Parallel()
-
 	const runtimeID = "runtime_fixture"
 	const runtimeKey = "enrollment-fixture-key"
 	dir := t.TempDir()
@@ -50,10 +49,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"tasks":[]}`))}, nil
 	})
-	cfg := config.AgentConfig{
-		ServerURL: "http://agent-fixture.invalid", StateFile: statePath, CellStorePath: cellPath,
-		WorkDir: filepath.Join(dir, "work"), HeartbeatEvery: time.Hour, PollInterval: time.Hour,
-	}
+	cfg := config.AgentConfig{ServerURL: "http://agent-fixture.invalid", StateFile: statePath, CellStorePath: cellPath, WorkDir: filepath.Join(dir, "work"), HeartbeatEvery: time.Hour, PollInterval: time.Hour}
 	service := NewAgentService(cfg, log.New(io.Discard, "", 0))
 	service.HTTPClient = &http.Client{Transport: transport}
 	if err := service.Run(ctx); !errors.Is(err, context.Canceled) {
@@ -71,12 +67,10 @@ func (f agentRestartTransport) RoundTrip(r *http.Request) (*http.Response, error
 
 func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "control plane unavailable", http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-
 	tempDir := t.TempDir()
 	walPath := filepath.Join(tempDir, "runtime.wal")
 	service := NewAgentService(config.AgentConfig{
@@ -89,7 +83,6 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 		AutonomyWALPath:  walPath,
 		ApplyWithKubectl: false,
 	}, log.New(io.Discard, "", 0))
-
 	testkit.Require(t, service.pollAndProcess(context.Background()) != nil, "expected poll failure")
 	records := testkit.Must(localwal.ReadAll(walPath))(t)
 	testkit.Requiref(t, !(len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed"), "unexpected wal records: %+v", records)
@@ -97,7 +90,6 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 
 func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
@@ -114,17 +106,8 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		},
-		App: model.App{
-			ID:        "app_1",
-			TenantID:  "tenant_1",
-			ProjectID: "project_1",
-			Name:      "demo",
-			Spec:      desiredSpec,
-			CreatedAt: now,
-			UpdatedAt: now,
-		},
+		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
 	}
-
 	completeCalls := 0
 	completed := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +133,6 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
@@ -162,22 +144,18 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 		ApplyWithKubectl: false,
 	}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
-
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 1, "expected first completion attempt, got %d", completeCalls)
 	pending := testkit.Must(cellStore.CountPendingCompletions())(t)
 	testkit.Requiref(t, pending == 1, "expected one pending completion, got %d", pending)
 	cellStoreData := testkit.Must(os.ReadFile(filepath.Join(tempDir, "cell-store.json")))(t)
 	testkit.Requiref(t, !(strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec")), "cell store persisted raw desired task payload: %s", string(cellStoreData))
-
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 1, "expected pending completion to avoid duplicate local apply before backoff, got %d calls", completeCalls)
-
 	cellStore.mu.Lock()
 	testkit.Requiref(t, len(cellStore.state.Outbox) == 1, "expected one outbox event, got %d", len(cellStore.state.Outbox))
 	cellStore.state.Outbox[0].NextAttemptAt = time.Now().UTC().Add(-time.Second)
 	cellStore.mu.Unlock()
-
 	mustNoErr(t, service.pollAndProcess(context.Background()))
 	testkit.Requiref(t, completeCalls == 2, "expected replayed completion after control plane recovery, got %d calls", completeCalls)
 	pending = testkit.Must(cellStore.CountPendingCompletions())(t)
@@ -186,7 +164,6 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 
 func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 	t.Parallel()
-
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
@@ -215,7 +192,6 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 			return nil, fmt.Errorf("unexpected command %s", command)
 		}
 	}
-
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
@@ -232,19 +208,9 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		},
-		App: model.App{
-			ID:        "app_1",
-			TenantID:  "tenant_1",
-			ProjectID: "project_1",
-			Name:      "demo",
-			Route:     &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080},
-			Spec:      desiredSpec,
-			CreatedAt: now,
-			UpdatedAt: now,
-		},
+		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
 	}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
-
 	snapshot := testkit.Must(service.RefreshCellSnapshot(context.Background()))(t)
 	testkit.Requiref(t, !(snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10"), "expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
 	testkit.Requiref(t, !(len(snapshot.Peers) != 1 || snapshot.Peers[0].IP != "100.64.0.11"), "expected one mesh peer, got %+v", snapshot.Peers)
@@ -255,16 +221,9 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 
 func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 	t.Parallel()
-
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
-	service := NewAgentService(config.AgentConfig{
-		RuntimeID:        "runtime_external",
-		RuntimeName:      "worker-1",
-		WorkDir:          filepath.Join(tempDir, "work"),
-		CellStorePath:    filepath.Join(tempDir, "cell-store.json"),
-		ApplyWithKubectl: false,
-	}, log.New(io.Discard, "", 0))
+	service := NewAgentService(config.AgentConfig{RuntimeID: "runtime_external", RuntimeName: "worker-1", WorkDir: filepath.Join(tempDir, "work"), CellStorePath: filepath.Join(tempDir, "cell-store.json"), ApplyWithKubectl: false}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 	service.CommandRunner = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		command := name + " " + strings.Join(args, " ")
@@ -276,7 +235,6 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 		}
 		return nil, fmt.Errorf("unexpected command %s", command)
 	}
-
 	now := time.Now().UTC()
 	desiredSpec := model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_external"}
 	task := AgentTask{
@@ -293,20 +251,10 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 			CreatedAt:         now,
 			UpdatedAt:         now,
 		},
-		App: model.App{
-			ID:        "app_1",
-			TenantID:  "tenant_1",
-			ProjectID: "project_1",
-			Name:      "demo",
-			Route:     &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080},
-			Spec:      desiredSpec,
-			CreatedAt: now,
-			UpdatedAt: now,
-		},
+		App: model.App{ID: "app_1", TenantID: "tenant_1", ProjectID: "project_1", Name: "demo", Route: &model.AppRoute{Hostname: "demo.apps.example.com", ServicePort: 8080}, Spec: desiredSpec, CreatedAt: now, UpdatedAt: now},
 	}
 	mustNoErr(t, cellStore.RecordDesiredTask(task))
 	testkit.NoErr(t, testkit.Err(service.RefreshCellSnapshot(context.Background())), "refresh snapshot")
-
 	request := httptest.NewRequest(http.MethodGet, "/cell/bundle", nil)
 	request.RemoteAddr = "127.0.0.1:10000"
 	recorder := httptest.NewRecorder()
@@ -324,7 +272,6 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 
 func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 	t.Parallel()
-
 	peerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/cell/snapshot" {
 			http.NotFound(w, r)
@@ -339,10 +286,8 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 		}), "encode peer snapshot")
 	}))
 	defer peerServer.Close()
-
 	host, portRaw := testkit.Must2(net.SplitHostPort(strings.TrimPrefix(peerServer.URL, "http://")))(t)
 	port := testkit.Must(strconv.Atoi(portRaw))(t)
-
 	tempDir := t.TempDir()
 	cellStore := testkit.Must(OpenCellStore(filepath.Join(tempDir, "cell-store.json")))(t)
 	service := NewAgentService(config.AgentConfig{
@@ -354,7 +299,6 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 		ApplyWithKubectl:  false,
 	}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
-
 	testkit.NoErr(t, service.RefreshCellPeers(context.Background(), CellSnapshot{Mesh: CellMesh{IP: "100.64.0.10"}, Peers: []CellPeer{{Hostname: "worker-2", IP: host, Online: true}}}))
 	observations := testkit.Must(cellStore.ListPeerObservations())(t)
 	testkit.Requiref(t, len(observations) == 1, "expected one peer observation, got %+v", observations)

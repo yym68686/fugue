@@ -148,10 +148,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 			policy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
 			p.Plan.Records[0].MinimumHealthyEdges = 1
 			queryPolicy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: record.Name, Policy: *policy.Availability}}
-			queryPolicy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{
-				{NodeID: "dns-a", Hostname: record.Name, Type: record.Type,
-					Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}},
-			}
+			queryPolicy.OrderedProjection.Overrides = []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: record.Name, Type: record.Type, Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}}
 			if tc.explicit {
 				queryPolicy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: record.Name}}
 			}
@@ -331,12 +328,10 @@ func TestPassiveASNDoesNotExploreAFrontWithAnActiveHold(t *testing.T) {
 	p := rt.view.Publication
 	p.ExplorationHolds = []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "edge-group-b", Address: "9.9.9.9"}}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
-	signed, err := passiveasn.Sign(p, keys)
-	mustNoErr(t, err)
+	signed := testkit.Must(passiveasn.Sign(p, keys))(t)
 	assignment := st.record.Candidate.Assignment
 	assignment.ArtifactID, assignment.ContentHash = st.record.Candidate.Artifact.ID, st.record.Candidate.Artifact.ContentHash
-	rt.view, err = passiveasn.Verify(signed, assignment, "dns-a", keys, now)
-	mustNoErr(t, err)
+	rt.view = testkit.Must(passiveasn.Verify(signed, assignment, "dns-a", keys, now))(t)
 	query := passiveASNTestQuery(exploredPrefix(t, now), 24)
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 	resp := st.answerObserved(query, "198.51.100.2:53", now, capture, rt)

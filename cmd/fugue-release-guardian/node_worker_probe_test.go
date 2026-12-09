@@ -11,10 +11,7 @@ func TestNodeWorkerProbeBindsOnlyOneExactLiveTCPTuple(t *testing.T) {
 	now := time.Now().UTC()
 	source := netip.MustParseAddrPort("192.0.2.2:20241")
 	host := netip.MustParseAddr("192.0.2.1")
-	entry := nodeWorkerConnectionEntry{
-		ID: "connection-1", StartedAt: now.Add(-time.Second), Protocol: "https",
-		Slot: "a", Target: "192.0.2.1:18443", Source: "[::ffff:192.0.2.2]:20241",
-	}
+	entry := nodeWorkerConnectionEntry{ID: "connection-1", StartedAt: now.Add(-time.Second), Protocol: "https", Slot: "a", Target: "192.0.2.1:18443", Source: "[::ffff:192.0.2.2]:20241"}
 	for _, tc := range []struct {
 		name string
 		edit func(*nodeWorkerConnectionEntry)
@@ -42,9 +39,7 @@ func TestNodeWorkerProbeBindsOnlyOneExactLiveTCPTuple(t *testing.T) {
 	}
 	duplicate := entry
 	duplicate.ID = "connection-2"
-	if _, err := nodeWorkerConnectionAtSource([]nodeWorkerConnectionEntry{entry, duplicate}, "front-uid", source, host, now); err == nil {
-		t.Fatal("ambiguous tuple accepted")
-	}
+	testkit.WantErr(t, testkit.Err(nodeWorkerConnectionAtSource([]nodeWorkerConnectionEntry{entry, duplicate}, "front-uid", source, host, now)), "ambiguous tuple accepted")
 }
 
 func TestNodeWorkerProbeRequiresCompleteInventory(t *testing.T) {

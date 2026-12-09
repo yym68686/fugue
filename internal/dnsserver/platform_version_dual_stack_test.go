@@ -43,19 +43,17 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 		for _, name := range []string{host, alias} {
 			view.Records = append(view.Records, model.EdgeDNSRecord{Name: name, Type: f.kind, TTL: 60, Values: []string{f.address},
 				AppID: "app", TenantID: "tenant",
-				AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, HealthRequired: true, RouteReadyRequired: true,
-					PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{edge}}},
-				Candidates: []model.EdgeDNSAnswerCandidate{{IP: f.address, EdgeID: edge, EdgeGroupID: group, Weight: 100}}})
+				AnswerPolicy: model.DNSAnswerPolicy{PolicyKind: model.DNSAnswerPolicyKindPhysicalOrder, HealthRequired: true, RouteReadyRequired: true, PhysicalOrder: &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{edge}}},
+				Candidates:   []model.EdgeDNSAnswerCandidate{{IP: f.address, EdgeID: edge, EdgeGroupID: group, Weight: 100}}})
 		}
 	}
 	plan.Records = []platformconfig.DNSReadinessRecord{requirement, requirement}
 	plan.Records[1].Hostname = alias
 	p := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{
 		MaxStaleSeconds: 3600, DNSReadiness: &policy,
-		DNSAuthorities:    []platformconfig.DNSAuthorityPolicy{{NodeID: node, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
-		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: node}},
-		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic", TenantID: "tenant", AppID: "app",
-			Mode: model.AppTrafficModeCanary, StableReleaseID: "old", CandidateReleaseID: "new", StableWeight: 95, CandidateWeight: 5}},
+		DNSAuthorities:     []platformconfig.DNSAuthorityPolicy{{NodeID: node, Zone: view.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
+		DNSClientPolicies:  []platformconfig.DNSClientPolicy{{NodeID: node}},
+		TrafficConstraints: []platformconfig.TrafficPolicyConstraint{{ID: "traffic", TenantID: "tenant", AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: "old", CandidateReleaseID: "new", StableWeight: 95, CandidateWeight: 5}},
 	}}
 	next := p
 	next.Policy.TrafficConstraints = slices.Clone(p.Policy.TrafficConstraints)
@@ -79,10 +77,7 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 				if missing == "old-version" && probe.Path == "/api" {
 					digest = priorDigest
 				}
-				facts = append(facts, dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{
-					Digest: digest, Version: "serving", EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID,
-					CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second),
-				}})
+				facts = append(facts, dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{Digest: digest, Version: "serving", EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second)}})
 			}
 			state := testkit.Must(buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: successor}, next, "route-after", node, group, facts, now))(t)
 			retained := *old

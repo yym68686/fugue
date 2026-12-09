@@ -218,11 +218,7 @@ func executionFixtureForPlan(t *testing.T, plan Plan) (Plan, ArtifactReceipt, Re
 }
 
 func casOnlyObservation(observation Observation) Observation {
-	return Observation{
-		Present: observation.Present, Primary: observation.Primary, UID: observation.UID,
-		ResourceVersion: observation.ResourceVersion, Generation: observation.Generation,
-		Resources: append([]ResourceObservation(nil), observation.Resources...),
-	}
+	return Observation{Present: observation.Present, Primary: observation.Primary, UID: observation.UID, ResourceVersion: observation.ResourceVersion, Generation: observation.Generation, Resources: append([]ResourceObservation(nil), observation.Resources...)}
 }
 
 func stableObservation(uid, rv, image, revision string) Observation {
@@ -276,9 +272,7 @@ func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
 	partial := stableObservation("1", "11", "ghcr.io/example/fugue-edge@"+testDigest, testSHA1)
 	release := PlanRelease{Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}}}
 	fake := &fakeCluster{cas: []Observation{partial}, healthErrors: []error{errors.New("false live image provenance mismatch")}}
-
 	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2}, []byte(`{"kind":"ComponentResourceSet"}`), applyErr)
-
 	testkit.Requiref(t, !(!errors.Is(healthErr, applyErr) || convergedErr != nil || observed.ResourceVersion != partial.ResourceVersion), "transition failure was not preserved: observed=%+v health=%v converged=%v", observed, healthErr, convergedErr)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 0), "mixed edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
 	if detail := forwardFailureDetail(applyErr, errors.New("secondary health error"), errors.New("secondary convergence error")); detail != applyErr.Error() {
@@ -288,17 +282,14 @@ func TestFailedEdgeGroupTransitionSkipsMixedIdentityHealthCheck(t *testing.T) {
 }
 
 func TestSuccessfulEdgeGroupTransitionUsesCommittedAuthorityReconciler(t *testing.T) {
-	target := TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64),
-		ConfigSHA: testSHA2, ManifestSHA: testSHA2, OCIRevision: testSHA2}
+	target := TargetIdentity{Present: true, ImageRef: "ghcr.io/example/fugue-edge@sha256:" + strings.Repeat("b", 64), ConfigSHA: testSHA2, ManifestSHA: testSHA2, OCIRevision: testSHA2}
 	committed := stableObservation("front", "12", target.ImageRef, target.ConfigSHA)
 	committed.ManifestSHA, committed.OCIRevision = target.ManifestSHA, target.OCIRevision
 	fake := &committedFakeCluster{fakeCluster: &fakeCluster{}, committed: committed}
 	release := PlanRelease{Transition: &Transition{Type: "edge-group-ab", EdgeGroupAB: &EdgeGroupABTransition{}}}
-
 	observed, healthErr, convergedErr := observeForwardResult(context.Background(), fake, release, target, []byte(`{"kind":"ComponentResourceSet"}`), nil)
 	testkit.Requiref(t, !(healthErr != nil || convergedErr != nil || fake.committedCalls != 1 || !observed.SameSpecIdentity(committed)), "committed edge result=%+v health=%v converged=%v calls=%d", observed, healthErr, convergedErr, fake.committedCalls)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 0 || len(fake.converged) != 0), "successful edge transition ran generic target checks: health=%d converged=%d", len(fake.healthTargets), len(fake.converged))
-
 	fake.committedError = errors.New("authority drift")
 	_, healthErr, convergedErr = observeForwardResult(context.Background(), fake, release, target, []byte(`{"kind":"ComponentResourceSet"}`), nil)
 	testkit.Requiref(t, !(!errors.Is(healthErr, fake.committedError) || convergedErr != nil), "unproven committed edge transition was accepted: health=%v converged=%v", healthErr, convergedErr)
@@ -342,7 +333,6 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 	prepared.PlanDigest = digestOf(preparedRaw)
 	mustNoErr(t, prepared.Validate(plan, forwardManifest, lkgManifest))
 	fake := &committedFakeCluster{fakeCluster: &fakeCluster{}, committed: final}
-
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, forwardManifest, lkgManifest)
 	testkit.Requiref(t, !(result.Status != "verified" || result.Reason != "committed-authority-reconciled-after-executor-failure" || fake.committedCalls != 1 || fake.applies != 0), "result=%+v committedCalls=%d applies=%d", result, fake.committedCalls, fake.applies)
 	fake.committedError = errors.New("authority drift")
@@ -454,11 +444,7 @@ func TestPrepareComparesPodHealthUsingTheSameObservationSemantics(t *testing.T) 
 
 func TestPrepareRecoversTheDeclaredLKGAfterATransientUnreadyObservation(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
-	fake := &fakeCluster{
-		observationErrors: []error{errors.New("ready workload pod count mismatch")},
-		observations:      []Observation{lkg, lkg},
-		health:            []Observation{lkg},
-	}
+	fake := &fakeCluster{observationErrors: []error{errors.New("ready workload pod count mismatch")}, observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
 	testkit.Requiref(t, !(err != nil || prepared.AlreadyConverged || fake.dryRuns != 2), "transiently unready LKG did not recover: plan=%+v dryRuns=%d err=%v", prepared, fake.dryRuns, err)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 1 || fake.healthTargets[0].OCIRevision != plan.Releases[0].ExpectedPreviousOCIRevision), "prepare waited on the forward target before the declared LKG: %+v", fake.healthTargets)
@@ -474,11 +460,7 @@ func TestPrepareFailedAtomSuccessorAdvancesFromTypedReadyCountMismatch(t *testin
 	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
 	testkit.Requiref(t, !(plan.Releases[0].RetrySameLKG || plan.Releases[0].SupersedesFailedConfigSHA == ""), "fixture is not a failed-atom successor: %+v", plan.Releases[0])
 	degraded := casOnlyObservation(lkg)
-	fake := &fakeCluster{
-		observations: []Observation{lkg},
-		healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)},
-		cas:          []Observation{degraded, degraded},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)}, cas: []Observation{degraded, degraded}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || prepared.AlreadyConverged || len(fake.verifiedTargets) != 1 || len(fake.healthTargets) != 1), "independent degraded predecessor: plan=%+v verified=%d health_waits=%d err=%v", prepared, len(fake.verifiedTargets), len(fake.healthTargets), err)
 	testkit.Requiref(t, !(fake.healthTargets[0] != prepared.LKG || !fake.healthPrewrite[0] || fake.verifiedTargets[0] != prepared.LKG || len(fake.casManifests) != 2 || len(fake.converged) != 1 || fake.dryRuns != 2), "independent degraded predecessor was not exact-CAS verified: health=%+v marked=%+v verified=%+v cas=%d converged=%d dryRuns=%d", fake.healthTargets, fake.healthPrewrite, fake.verifiedTargets, len(fake.casManifests), len(fake.converged), fake.dryRuns)
@@ -503,11 +485,7 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
 	degraded := casOnlyObservation(lkg)
-	fake := &fakeCluster{
-		observations: []Observation{lkg},
-		healthErrors: []error{fmt.Errorf("%w: %w: public route canary response is invalid", ErrDegradedPredecessorHealth, ErrPublicRouteHealth)},
-		cas:          []Observation{degraded, degraded},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, healthErrors: []error{fmt.Errorf("%w: %w: public route canary response is invalid", ErrDegradedPredecessorHealth, ErrPublicRouteHealth)}, cas: []Observation{degraded, degraded}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || !prepared.DegradedRoute), "prepare route-degraded predecessor: plan=%+v err=%v", prepared, err)
 	encoded := testkit.Must(CanonicalJSON(prepared))(t)
@@ -572,12 +550,7 @@ func TestPrepareFailedAtomSuccessorAdoptsOwnedManifestDriftFromHealthyLKG(t *tes
 	owned.OCIRevision = lkg.OCIRevision
 	owned.TemplateDigest = lkg.TemplateDigest
 	owned.FieldManagers = append([]string(nil), lkg.FieldManagers...)
-	fake := &fakeCluster{
-		observations:    []Observation{lkg},
-		health:          []Observation{lkg},
-		degraded:        []Observation{owned, owned},
-		convergedErrors: []error{errors.New("declared predecessor manifest has not converged"), nil},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, health: []Observation{lkg}, degraded: []Observation{owned, owned}, convergedErrors: []error{errors.New("declared predecessor manifest has not converged"), nil}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC())
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || prepared.AlreadyConverged || prepared.Prewrite.ImageRef != lkg.ImageRef || fake.dryRuns != 2), "healthy owned predecessor drift was not adopted: prepared=%+v dryRuns=%d err=%v", prepared, fake.dryRuns, err)
 	testkit.Requiref(t, !(len(fake.healthTargets) != 1 || !fake.healthPrewrite[0] || len(fake.converged) != 2 || len(fake.degraded) != 0), "healthy owned predecessor evidence was incomplete: health=%+v marked=%+v converged=%d degraded_remaining=%d", fake.healthTargets, fake.healthPrewrite, len(fake.converged), len(fake.degraded))
@@ -614,10 +587,7 @@ func TestPrepareFailedAtomSuccessorRecoversMixedLegacyConfigBeforeLKGObservation
 func TestMatchesSupersededFailedAtomAcceptsCASBoundLegacyConfigAnnotation(t *testing.T) {
 	failedSHA := strings.Repeat("f", 40)
 	release := PlanRelease{SupersedesFailedConfigSHA: failedSHA, Artifact: Artifact{Repository: "ghcr.io/example/fugue-api"}}
-	exact := Observation{
-		Present: true, ConfigSHA: failedSHA, ManifestSHA: failedSHA, OCIRevision: failedSHA,
-		ImageRef: release.Artifact.Repository + "@" + testDigest,
-	}
+	exact := Observation{Present: true, ConfigSHA: failedSHA, ManifestSHA: failedSHA, OCIRevision: failedSHA, ImageRef: release.Artifact.Repository + "@" + testDigest}
 	testkit.Require(t, exact.MatchesSupersededFailedAtom(release), "exact superseded failed atom was rejected")
 	legacyConfig := exact
 	legacyConfig.ConfigSHA = strings.Repeat("e", 40)
@@ -646,12 +616,7 @@ func TestPrepareOrdinarySuccessorRejectsOwnedManifestDriftFromHealthyLKG(t *test
 	owned.OCIRevision = lkg.OCIRevision
 	owned.TemplateDigest = lkg.TemplateDigest
 	owned.FieldManagers = append([]string(nil), lkg.FieldManagers...)
-	fake := &fakeCluster{
-		observations:    []Observation{lkg},
-		health:          []Observation{lkg},
-		degraded:        []Observation{owned, owned},
-		convergedErrors: []error{errors.New("declared predecessor manifest has not converged")},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, health: []Observation{lkg}, degraded: []Observation{owned, owned}, convergedErrors: []error{errors.New("declared predecessor manifest has not converged")}}
 	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now().UTC()); err == nil || !strings.Contains(err.Error(), "has not converged") {
 		t.Fatalf("ordinary successor accepted healthy predecessor manifest drift: %v", err)
 	}
@@ -670,11 +635,7 @@ func TestPrepareFailedAtomSuccessorRejectsUntypedReadyCountMismatch(t *testing.T
 func TestPrepareDegradedPredecessorRejectsIndependentNonRetryWithoutFailedAtom(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	degraded := casOnlyObservation(lkg)
-	fake := &fakeCluster{
-		observations: []Observation{lkg},
-		healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)},
-		cas:          []Observation{degraded, degraded},
-	}
+	fake := &fakeCluster{observations: []Observation{lkg}, healthErrors: []error{fmt.Errorf("%w: ready workload pod count mismatch: got=0 want=1", ErrDegradedPredecessorHealth)}, cas: []Observation{degraded, degraded}}
 	_, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "requires an explicit same-LKG retry or failed-release successor")), "ordinary independent release must fail at preparation with actionable recovery intent: %v", err)
 	testkit.Requiref(t, !(len(fake.verifiedTargets) != 0 || len(fake.casManifests) != 0 || fake.dryRuns != 0 || fake.applies != 0), "unauthorized recovery reached artifact/CAS/dry-run/apply: %+v", fake)
@@ -706,11 +667,7 @@ func TestPrepareAndExecuteRecoverAnOwnedDegradedPriorAttempt(t *testing.T) {
 	prior.OCIRevision = prior.ConfigSHA
 	prior.TemplateDigest = "sha256:" + strings.Repeat("8", 64)
 	prior.FieldManagers = []string{plan.Releases[0].Workload.FieldManager}
-	fake := &fakeCluster{
-		cas:             []Observation{legacyCAS},
-		degraded:        []Observation{prior, prior},
-		convergedErrors: []error{errors.New("live is not the declared LKG"), nil},
-	}
+	fake := &fakeCluster{cas: []Observation{legacyCAS}, degraded: []Observation{prior, prior}, convergedErrors: []error{errors.New("live is not the declared LKG"), nil}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
 	testkit.Requiref(t, !(err != nil || !prepared.DegradedPredecessor || prepared.Prewrite.ImageRef != prior.ImageRef || fake.dryRuns != 2), "prepare owned degraded predecessor: plan=%+v dryRuns=%d err=%v", prepared, fake.dryRuns, err)
 	current := prior
@@ -733,24 +690,15 @@ func TestPrepareOwnedDegradedPriorAttemptRejectsOwnershipAndSpecDrift(t *testing
 	prior.ManifestSHA = prior.ConfigSHA
 	prior.OCIRevision = prior.ConfigSHA
 	prior.TemplateDigest = "sha256:" + strings.Repeat("8", 64)
-	fake := &fakeCluster{
-		cas:             []Observation{legacyCAS},
-		degraded:        []Observation{prior},
-		convergedErrors: []error{errors.New("live is not the declared LKG")},
-	}
+	fake := &fakeCluster{cas: []Observation{legacyCAS}, degraded: []Observation{prior}, convergedErrors: []error{errors.New("live is not the declared LKG")}}
 	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "field manager") {
 		t.Fatalf("unowned degraded predecessor was accepted: %v", err)
 	}
-
 	prior.FieldManagers = []string{plan.Releases[0].Workload.FieldManager}
 	drift := prior
 	drift.Resources = append([]ResourceObservation(nil), prior.Resources...)
 	drift.Resources[0].ObjectDigest = "sha256:" + strings.Repeat("7", 64)
-	fake = &fakeCluster{
-		cas:             []Observation{legacyCAS},
-		degraded:        []Observation{prior, drift},
-		convergedErrors: []error{errors.New("live is not the declared LKG"), nil},
-	}
+	fake = &fakeCluster{cas: []Observation{legacyCAS}, degraded: []Observation{prior, drift}, convergedErrors: []error{errors.New("live is not the declared LKG"), nil}}
 	if _, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)); err == nil || !strings.Contains(err.Error(), "identity changed") {
 		t.Fatalf("changing owned predecessor was accepted: %v", err)
 	}
@@ -925,14 +873,12 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared := testkit.Must(PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0)))(t)
-
 	unhealthy := forward
 	unhealthy.Ready = 0
 	fake.cas = []Observation{casOnlyObservation(lkg), casOnlyObservation(forward)}
 	fake.health = []Observation{unhealthy, lkg}
 	fake.healthErrors = []error{errors.New("forward unhealthy"), nil}
 	fake.converged = nil
-
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
 	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "forward-unhealthy-lkg-restored" || fake.applies != 2), "healthy LKG rollback was not proven: result=%+v applies=%d", result, fake.applies)
 	testkit.Requiref(t, len(fake.converged) == 2, "unexpected convergence checks: %d", len(fake.converged))
@@ -952,10 +898,7 @@ func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"})
 	mustNoErr(t, err)
-	plan, err = BindIntents(registry, plan, map[string]Intent{"api": {
-		APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1,
-		ExpectedPreviousPresent: false, Rollback: "previous-git-lkg",
-	}}, nil, nil)
+	plan, err = BindIntents(registry, plan, map[string]Intent{"api": {APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}}, nil, nil)
 	mustNoErr(t, err)
 	verification := RegistryVerification{
 		Image:       "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)),

@@ -92,10 +92,7 @@ func edgeSelectionFixture() CompileRequest {
 		RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2,
 		MinDistinctCells: 2, MinDistinctDomains: map[string]int{"host": 2}, FactMaxAgeSeconds: 60,
 	}}
-	r.Intent.Routes = append(r.Intent.Routes, RouteIntent{
-		Hostname: "app.example.test", PathPrefix: "/api", AppID: "app-a", TenantID: "tenant-a",
-		UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled,
-	})
+	r.Intent.Routes = append(r.Intent.Routes, RouteIntent{Hostname: "app.example.test", PathPrefix: "/api", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled})
 	rebindPlacement(&r)
 	return r
 }

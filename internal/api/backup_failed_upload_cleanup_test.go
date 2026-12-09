@@ -24,24 +24,14 @@ import (
 
 func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name string
 		run  model.BackupRun
 		key  string
 		want bool
 	}{
-		{
-			name: "control-plane dump",
-			run:  model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}},
-			key:  "control-plane/2026/07/29/21/backup_run_cp/control-plane.dump",
-			want: true,
-		},
-		{
-			name: "control-plane malformed hour",
-			run:  model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}},
-			key:  "control-plane/2026/07/29/hour/backup_run_cp/control-plane.dump",
-		},
+		{name: "control-plane dump", run: model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/2026/07/29/21/backup_run_cp/control-plane.dump", want: true},
+		{name: "control-plane malformed hour", run: model.BackupRun{ID: "backup_run_cp", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/2026/07/29/hour/backup_run_cp/control-plane.dump"},
 		{
 			name: "app database manifest",
 			run:  model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
@@ -53,11 +43,7 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 			run:  model.BackupRun{ID: "backup_run_app", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
 			key:  "apps/tenant-1/project-1/app-2/backup_run_app/database.dump",
 		},
-		{
-			name: "app database missing tenant",
-			run:  model.BackupRun{ID: "backup_run_app", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
-			key:  "apps/project-1/app-1/backup_run_app/database.dump",
-		},
+		{name: "app database missing tenant", run: model.BackupRun{ID: "backup_run_app", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}}, key: "apps/project-1/app-1/backup_run_app/database.dump"},
 		{
 			name: "persistent storage archive",
 			run:  model.BackupRun{ID: "backup_run_files", TenantID: "tenant-1", ProjectID: "project-1", AppID: "app-1", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}},
@@ -70,32 +56,11 @@ func TestBackupFailedRunObjectKeyAllowed(t *testing.T) {
 			key:  "data-workspaces/tenant-1/project-1/workspace-1/backup_run_data/manifest.json",
 			want: true,
 		},
-		{
-			name: "registry archive",
-			run:  model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}},
-			key:  "platform/registry/backup_run_registry/registry.tar.gz",
-			want: true,
-		},
-		{
-			name: "unexpected filename",
-			run:  model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}},
-			key:  "platform/registry/backup_run_registry/catalog.json",
-		},
-		{
-			name: "path traversal",
-			run:  model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}},
-			key:  "platform/registry/backup_run_registry/../manifest.json",
-		},
-		{
-			name: "noncanonical leading slash",
-			run:  model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}},
-			key:  "/platform/registry/backup_run_registry/manifest.json",
-		},
-		{
-			name: "unsafe run id segment",
-			run:  model.BackupRun{ID: "../backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}},
-			key:  "platform/registry/backup_run_registry/manifest.json",
-		},
+		{name: "registry archive", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/registry.tar.gz", want: true},
+		{name: "unexpected filename", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/catalog.json"},
+		{name: "path traversal", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/../manifest.json"},
+		{name: "noncanonical leading slash", run: model.BackupRun{ID: "backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "/platform/registry/backup_run_registry/manifest.json"},
+		{name: "unsafe run id segment", run: model.BackupRun{ID: "../backup_run_registry", Target: model.BackupTarget{Type: model.BackupTargetRegistry}}, key: "platform/registry/backup_run_registry/manifest.json"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -146,13 +111,7 @@ func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 	key := "control-plane/2026/07/29/21/backup_run_committed/control-plane.dump"
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	mustNoErr(t, tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4))
-	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{
-		RunID:     run.ID,
-		Target:    run.Target,
-		Kind:      model.BackupArtifactKindControlPlanePGDump,
-		ObjectKey: key,
-		Status:    model.BackupArtifactStatusActive,
-	})), "create committed artifact")
+	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, Target: run.Target, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: key, Status: model.BackupArtifactStatusActive})), "create committed artifact")
 	retErr := errors.New("ambiguous artifact commit")
 	tx.CleanupOnError(context.Background(), &retErr)
 	testkit.Require(t, fake.has(key), "cleanup deleted an object referenced by a committed artifact")
@@ -166,12 +125,7 @@ func TestControlPlaneBackupVerificationFailureDeletesUploadedDump(t *testing.T) 
 	pgDump := writeFailedUploadPGDump(t)
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	server := &Server{store: stateStore, controlPlaneDatabaseURL: "postgres://backup.invalid/fugue"}
-	run := model.BackupRun{
-		ID:        "backup_run_verify_control_plane",
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backend.ID,
-	}
-
+	run := model.BackupRun{ID: "backup_run_verify_control_plane", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID}
 	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify control-plane dump") {
 		t.Fatalf("expected verification failure, got %v", err)
 	}
@@ -187,13 +141,7 @@ func TestControlPlaneBackupLeaseConflictDeletesDumpAndManifest(t *testing.T) {
 	// The worker carries a lease owner, but the run is deliberately absent from
 	// the store. Artifact creation therefore returns the same conflict used for
 	// a lost/expired lease after both objects have been uploaded.
-	run := model.BackupRun{
-		ID:         "backup_run_lease_control_plane",
-		Target:     model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID:  backend.ID,
-		LeaseOwner: "worker-that-lost-its-lease",
-	}
-
+	run := model.BackupRun{ID: "backup_run_lease_control_plane", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, LeaseOwner: "worker-that-lost-its-lease"}
 	if _, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected lease conflict, got %v", err)
 	}
@@ -232,7 +180,6 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID},
 		BackendID: backend.ID,
 	}
-
 	if _, err := server.backupDatabaseEngines().RunApp(context.Background(), run); err == nil || !strings.Contains(err.Error(), "verify app database dump") {
 		t.Fatalf("expected app verification failure, got %v", err)
 	}
@@ -280,7 +227,6 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 	fake.put(orphanKey, []byte("orphan"))
 	fake.put(unrelatedKey, []byte("preserve"))
 	fake.put(referencedKey, []byte("referenced"))
-
 	server := &Server{store: stateStore}
 	server.sweepFailedBackupRunObjects(context.Background())
 	testkit.Require(t, !fake.has(orphanKey), "durable failed-run sweep left the orphan object behind")
@@ -313,10 +259,7 @@ func TestBackupFailedRunProvesNoObjectUploadFailsClosed(t *testing.T) {
 
 func TestBackupFailedRunObjectKeysFailsClosedOnUnexpectedSameRunKey(t *testing.T) {
 	run := model.BackupRun{ID: "backup_run_shape", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
-	objects := []dataObjectInfo{
-		{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/control-plane.dump", Size: 10},
-		{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/unknown.bin", Size: 20},
-	}
+	objects := []dataObjectInfo{{Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/control-plane.dump", Size: 10}, {Key: "backup-root/control-plane/2026/07/29/20/backup_run_shape/unknown.bin", Size: 20}}
 	keys, bytes, err := backupFailedRunObjectKeys(run, "backup-root", objects)
 	testkit.Require(t, err != nil, "expected unexpected same-run key to fail closed")
 	testkit.Requiref(t, !(len(keys) != 0 || bytes != 0), "failed-closed matcher returned deletable objects: keys=%v bytes=%d", keys, bytes)

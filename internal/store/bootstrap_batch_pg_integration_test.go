@@ -27,12 +27,7 @@ func TestBootstrapBatchPostgresIntegration(t *testing.T) {
 	defer tx.Rollback()
 	testkit.NoErr(t, testkit.Err(s.applyPostgresSchemaTx(ctx, tx)))
 	testkit.NoErr(t, tx.Commit())
-	for _, migrate := range []func(context.Context, string) error{
-		schemamigrate.MigratePlatformState,
-		schemamigrate.MigrateImageCacheManifestGraph,
-		schemamigrate.MigrateEdgeInstanceFencing,
-		schemamigrate.MigrateSourceUploadSessions,
-	} {
+	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		testkit.NoErr(t, migrate(ctx, address))
 	}
 	testkit.NoErr(t, s.Init())

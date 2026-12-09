@@ -52,11 +52,7 @@ VALUES
 	testkit.WantErr(t, testkit.Err(projection.ListAutomationShadowPolicies(ctx)), "unprovisioned role can list policies")
 	exec("GRANT USAGE ON SCHEMA fugue_automation_shadow TO " + role +
 		"; GRANT EXECUTE ON FUNCTION fugue_automation_shadow.list_policies_v1() TO " + role)
-	for _, query := range []string{
-		"SELECT metadata_json FROM public.fugue_automation_policies",
-		"UPDATE public.fugue_automation_policies SET mode='disabled'",
-		"SELECT metadata_json FROM fugue_automation_shadow.list_policies_v1()",
-	} {
+	for _, query := range []string{"SELECT metadata_json FROM public.fugue_automation_policies", "UPDATE public.fugue_automation_policies SET mode='disabled'", "SELECT metadata_json FROM fugue_automation_shadow.list_policies_v1()"} {
 		testkit.WantErrf(t, testkit.Err(db.ExecContext(ctx, query)), "projection role could execute %s", query)
 	}
 	rows, err := projection.ListAutomationShadowPolicies(ctx)

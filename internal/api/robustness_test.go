@@ -16,17 +16,14 @@ import (
 
 func TestRobustnessStatusRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", apiKey, nil, http.StatusForbidden)
 }
 
 func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -42,7 +39,6 @@ func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
 
 func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	now := time.Now().UTC()
@@ -80,29 +76,19 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 	})), "record dns heartbeat")
 	replicas := 2
 	testkit.NoErr(t, testkit.Err(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})), "create operation")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-	for _, want := range []string{
-		"edge_route_generation_drift",
-		"edge_caddy_reload",
-		"dns_generation_drift",
-		"dns_node_lkg_reporting",
-		"backup_artifact_integrity",
-		"operation_stuck_detection",
-	} {
+	for _, want := range []string{"edge_route_generation_drift", "edge_caddy_reload", "dns_generation_drift", "dns_node_lkg_reporting", "backup_artifact_integrity", "operation_stuck_detection"} {
 		testkit.Requiref(t, hasRobustnessCheck(response.Status.Checks, want), "expected robustness check %q in %+v", want, response.Status.Checks)
 	}
 }
 
 func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	raiseManagedTestCap(t, storeState, app.TenantID)
-
 	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "database-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/database-app:latest",
 		Ports:     []int{8080},
@@ -122,14 +108,11 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 		},
 	}))(t)
 	testkit.Requiref(t, len(dbApp.BackingServices) == 1, "expected owned postgres backing service, got %+v", dbApp.BackingServices)
-
 	startedAt := time.Now().UTC().Add(-5 * time.Minute)
 	testkit.NoErr(t, storeState.SyncManagedAppRuntimeStatus(dbApp.ID, &startedAt, &startedAt, []store.ManagedBackingServiceRuntimeStatus{{ServiceID: dbApp.BackingServices[0].ID, CurrentRuntimeStartedAt: &startedAt, CurrentRuntimeReadyAt: nil}}), "sync runtime status")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	var incident *model.RobustnessIncident
 	for index := range response.Status.Incidents {
 		if response.Status.Incidents[index].CheckName == "managed_postgres_runtime_ready" {
@@ -153,7 +136,6 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 		t.Fatalf("expected managed postgres storage floor incident, got %+v", response.Status.Incidents)
 	}
 	testkit.Requiref(t, !(storageIncident.Severity != model.RobustnessSeverityWarning || storageIncident.Evidence["storage_floor_gib"] != "20"), "expected storage warning evidence, got %+v", storageIncident)
-
 	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incident.ID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
@@ -164,11 +146,9 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 
 func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 	raiseManagedTestCap(t, storeState, app.TenantID)
-
 	dbApp := testkit.Must(storeState.CreateApp(app.TenantID, app.ProjectID, "suspended-database-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/suspended-database-app:latest",
 		Ports:     []int{8080},
@@ -192,11 +172,9 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperation(scaleDown.ID, "", "disabled")), "complete scale-down operation")
 	suspend := testkit.Must(storeState.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: dbApp.ID, ServiceID: serviceID}))(t)
 	testkit.NoErr(t, testkit.Err(storeState.CompleteManagedOperation(suspend.ID, "", "suspended")), "complete postgres suspension operation")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	for _, checkName := range []string{"managed_postgres_storage_floor", "managed_postgres_storage_headroom"} {
 		var matched *model.RobustnessCheck
 		for index := range response.Status.Checks {
@@ -219,7 +197,6 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 
 func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testing.T) {
 	t.Parallel()
-
 	used := int64(20 << 30)
 	capacity := int64(28 << 30)
 	available := int64(6 << 30)
@@ -241,37 +218,26 @@ func TestEvaluateManagedPostgresStorageHealthUsesActualCapacityAndUsage(t *testi
 		health.RequiredCapacityBytes != 2*localpvsafety.MinimumFilesystemCapacityBytes(40<<30) ||
 		len(health.CapacityUnhealthyClaims) != 1 ||
 		health.CapacityUnhealthyClaims[0] != "tenant/demo-postgres-2"), "aggregate capacity must not hide one undersized instance volume: %+v", health)
-
 	capacity = 40 << 30
 	used = 10 << 30
 	available = 1 << 30
 	health = evaluateManagedPostgresStorageHealth("40Gi", 1, []persistentVolumeObservation{{ClaimKey: "tenant/demo-postgres-1", UsedBytes: &used, CapacityBytes: &capacity, AvailableBytes: &available}})
 	testkit.Requiref(t, !(!health.CapacityConverged || !health.UsageObserved || health.HeadroomHealthy), "actual one GiB available must fail headroom even at low reported usage: %+v", health)
-
 	capacity = 28 << 30
 	used = capacity
 	available = 0
 	health = evaluateManagedPostgresStorageHealth("20Gi", 1, []persistentVolumeObservation{{ClaimKey: "tenant/demo-postgres-1", UsedBytes: &used, CapacityBytes: &capacity, AvailableBytes: &available}})
 	testkit.Requiref(t, !(!health.CapacityConverged || health.HeadroomHealthy), "expected a converged but full filesystem to fail headroom: %+v", health)
-
 	health = evaluateManagedPostgresStorageHealth("20Gi", 1, nil)
 	testkit.Requiref(t, !(health.CapacityObserved || health.CapacityConverged || health.HeadroomHealthy), "unknown actual capacity must fail closed: %+v", health)
-
 	health = evaluateManagedPostgresStorageHealth("20Gi", 1, []persistentVolumeObservation{{ClaimKey: "tenant/demo-postgres-1", UsedBytes: &used, CapacityBytes: &capacity}})
 	testkit.Requiref(t, !(!health.CapacityConverged || health.UsageObserved || health.HeadroomHealthy), "missing per-volume available bytes must fail headroom closed: %+v", health)
 }
 
 func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.July, 27, 8, 0, 0, 0, time.UTC)
-	checks := robustnessLocalPVInventoryChecks(now, model.LocalPVInventory{
-		ClusterNodeName: "worker-1",
-		VGName:          "fugue-vg",
-		PVSizeBytes:     96 << 30,
-		PVFreeBytes:     1 << 30,
-		ObservedAt:      now.Add(-25 * 24 * time.Hour),
-	}, true, "worker-1", "updater-1")
+	checks := robustnessLocalPVInventoryChecks(now, model.LocalPVInventory{ClusterNodeName: "worker-1", VGName: "fugue-vg", PVSizeBytes: 96 << 30, PVFreeBytes: 1 << 30, ObservedAt: now.Add(-25 * 24 * time.Hour)}, true, "worker-1", "updater-1")
 	testkit.Requiref(t, len(checks) == 2, "expected freshness and capacity checks, got %+v", checks)
 	testkit.Requiref(t, !(checks[0].Name != "localpv_inventory_freshness" || checks[0].Pass), "expected stale inventory failure, got %+v", checks[0])
 	testkit.Requiref(t, !(checks[1].Name != "localpv_capacity_headroom" || checks[1].Pass), "expected LocalPV headroom failure, got %+v", checks[1])
@@ -283,7 +249,6 @@ func TestRobustnessLocalPVChecksFailOnStaleAndLowCapacityInventory(t *testing.T)
 
 func TestRobustnessLocalPVChecksDoNotInventCapacityForNodeWithoutLocalPV(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.July, 27, 8, 0, 0, 0, time.UTC)
 	checks := robustnessLocalPVInventoryChecks(now, model.LocalPVInventory{
 		ClusterNodeName: "edge-without-localpv",
@@ -300,7 +265,6 @@ func TestRobustnessLocalPVChecksDoNotInventCapacityForNodeWithoutLocalPV(t *test
 
 func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	testkit.NoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
@@ -327,7 +291,6 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 		LastHeartbeatAt:   &now,
 	})), "record dns heartbeat")
 	testkit.NoErr(t, storeState.AppendAuditEvent(model.AuditEvent{Action: "robustness.repair.dry_run", TargetType: "robustness_incident", TargetID: "robust_test", CreatedAt: now}), "append audit event")
-
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -345,14 +308,12 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 
 func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 	t.Parallel()
-
 	edgeExpected := mostCommonNonEmptyEdgeRouteGenerationByGroup([]model.EdgeNode{
 		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", RouteBundleVersion: "routegen_us"},
 		{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", RouteBundleVersion: "routegen_de"},
 	})
 	testkit.Requiref(t, !(edgeExpected["edge-group-country-us"] != "routegen_us" || edgeExpected["edge-group-country-de"] != "routegen_de"), "expected route generations to be scoped by edge group, got %+v", edgeExpected)
 	testkit.Equal(t, robustnessGenerationDriftMessage("edge", "edge-de-1", edgeExpected["edge-group-country-de"], "routegen_de"), "", "expected no drift for group-local edge generation, got")
-
 	dnsNodes := []model.DNSNode{
 		{ID: "dns-us-fugue", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_us_fugue"},
 		{ID: "dns-us-oaix", EdgeGroupID: "edge-group-country-us", Zone: "oaix.cc", DNSBundleVersion: "dnsgen_us_oaix"},
@@ -363,7 +324,6 @@ func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 		dnsExpected[dnsGenerationScopeKey(dnsNodes[1])] != "dnsgen_us_oaix" ||
 		dnsExpected[dnsGenerationScopeKey(dnsNodes[2])] != "dnsgen_de_fugue"), "expected DNS generations to be scoped by edge group and zone, got %+v", dnsExpected)
 	testkit.Equal(t, robustnessGenerationDriftMessage("dns", dnsNodes[1].ID, dnsExpected[dnsGenerationScopeKey(dnsNodes[1])], dnsNodes[1].DNSBundleVersion), "", "expected no drift across independent DNS zones in one edge group, got")
-
 	replicatedScope := []model.DNSNode{
 		{ID: "dns-us-fugue-a", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"},
 		{ID: "dns-us-fugue-b", EdgeGroupID: "edge-group-country-us", Zone: "fugue.pro", DNSBundleVersion: "dnsgen_current"},
@@ -380,28 +340,23 @@ func TestRobustnessGenerationDriftIsScopedByEdgeGroupAndDNSZone(t *testing.T) {
 
 func TestRobustnessRepairPlanIsReadOnlyUntilSafeAutomationExists(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
-
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/incidents", platformAdminKey, nil, http.StatusOK)
 	var listResponse model.RobustnessIncidentListResponse
 	mustDecodeJSON(t, list, &listResponse)
 	testkit.Requiref(t, len(listResponse.Incidents) != 0, "expected at least one robustness incident")
-
 	incidentID := listResponse.Incidents[0].ID
 	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
 	testkit.Requiref(t, !(planResponse.Plan.Safe || planResponse.Plan.Status != model.RobustnessRepairPlanStatusManualActionRequired), "expected read-only manual repair plan, got %+v", planResponse.Plan)
-
 	runRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair", platformAdminKey, model.RobustnessRepairRequest{DryRun: false}, http.StatusConflict)
 	testkit.Requiref(t, strings.Contains(runRecorder.Body.String(), "registered safety contract"), "expected missing safety contract rejection, got body=%s", runRecorder.Body.String())
 }
 
 func configureRobustnessTestPreflight(t *testing.T, server *Server) {
 	t.Helper()
-
 	kubeServer := newDNSPreflightKubeServer(t, []string{})
 	t.Cleanup(kubeServer.Close)
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {

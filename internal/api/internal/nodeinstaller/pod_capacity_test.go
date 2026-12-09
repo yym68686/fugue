@@ -15,12 +15,7 @@ func TestPodCapacityPolicyPreservesConfigAndRollsBackFailedReload(t *testing.T) 
 	for _, tc := range []struct {
 		name, dry, allow, fail string
 		wantChange             bool
-	}{
-		{"dry-run", "true", "false", "false", false},
-		{"apply", "false", "true", "false", true},
-		{"restart-failure", "false", "true", "true", false},
-		{"missing-authorization", "false", "false", "false", false},
-	} {
+	}{{"dry-run", "true", "false", "false", false}, {"apply", "false", "true", "false", true}, {"restart-failure", "false", "true", "true", false}, {"missing-authorization", "false", "false", "false", false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			config := filepath.Join(dir, "config.yaml")

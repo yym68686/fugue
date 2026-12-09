@@ -162,7 +162,6 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 		t.Run(backend, func(t *testing.T) {
 			var s *Store
 			s = metricsProjectionTestDB(t)
-
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			var history []model.NodeUpdateTask
 			add := func(id, node, runtime, dryRun, reason string, created, updated int) {
@@ -203,7 +202,6 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 				}
 				testkit.NoErr(t, tx.Commit())
 			}
-
 			got := testkit.Must(s.ListImageCachePruneTaskMetrics(context.Background()))(t)
 			ids := make([]string, 0, len(got))
 			for _, task := range got {
@@ -235,7 +233,6 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 				return out
 			}
 			testkit.Requiref(t, reflect.DeepEqual(selected(got), selected(history)), "metric values changed: got %v want %v", selected(got), selected(history))
-
 		})
 	}
 }

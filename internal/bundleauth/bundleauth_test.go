@@ -28,7 +28,6 @@ func TestAppVersionEdgeBundleCannotRenewPastInheritedEvidence(t *testing.T) {
 
 func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	keyring := NewKeyring("current-route-key", "route-current", "previous-route-key", "route-previous", nil)
 	bundle := model.EdgeRouteBundle{
@@ -57,13 +56,11 @@ func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 			UpdatedAt:       now,
 		}},
 	}
-
 	signed := SignEdgeRouteBundleWithKeyring(bundle, keyring, time.Hour)
 	testkit.Requiref(t, len(signed.Signatures) == 2, "route signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
 	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "route-current" || signed.Signatures[0].Signature != signed.Signature ||
 		signed.Signatures[1].KeyID != "route-previous"), "route keyring signatures are not canonical: %+v", signed.Signatures)
 	testkit.NoErr(t, VerifyEdgeRouteBundleWithKeyring(signed, keyring, now), "verify current route bundle")
-
 	droppedCurrentField := signed
 	droppedCurrentField.Routes = append([]model.EdgeRouteBinding(nil), signed.Routes...)
 	droppedCurrentField.Routes[0].DecisionID = ""
@@ -75,16 +72,9 @@ func TestEdgeRouteBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 func TestDiscoveryBundleSignatureBindsEdgeSelectionPolicy(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 10, 12, 0, 0, 0, time.UTC)
-	bundle := model.DiscoveryBundle{
-		SchemaVersion:       model.BundleSchemaVersionV1,
-		Generation:          "discovery_policy",
-		GeneratedAt:         now,
-		Issuer:              model.BundleIssuerFugue,
-		EdgeSelectionPolicy: model.DefaultEdgeSelectionPolicy(),
-	}
+	bundle := model.DiscoveryBundle{SchemaVersion: model.BundleSchemaVersionV1, Generation: "discovery_policy", GeneratedAt: now, Issuer: model.BundleIssuerFugue, EdgeSelectionPolicy: model.DefaultEdgeSelectionPolicy()}
 	signed := SignDiscoveryBundle(bundle, "policy-key", "policy-key-1", time.Hour)
 	testkit.NoErr(t, VerifyDiscoveryBundle(signed, "policy-key", "policy-key-1", now), "verify signed discovery policy")
-
 	tampered := signed
 	copyPolicy := *signed.EdgeSelectionPolicy
 	copyPolicy.SwitchCooldownSeconds++
@@ -96,7 +86,6 @@ func TestDiscoveryBundleSignatureBindsEdgeSelectionPolicy(t *testing.T) {
 
 func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 9, 12, 0, 0, 0, time.UTC)
 	keyring := NewKeyring("current-dns-key", "dns-current", "previous-dns-key", "dns-previous", nil)
 	bundle := model.EdgeDNSBundle{
@@ -131,13 +120,11 @@ func TestEdgeDNSBundleSignsOnlyCurrentKeyringPayloads(t *testing.T) {
 			}},
 		}},
 	}
-
 	signed := SignEdgeDNSBundleWithKeyring(bundle, keyring, time.Hour)
 	testkit.Requiref(t, len(signed.Signatures) == 2, "DNS signature count = %d, want one current payload per active key: %+v", len(signed.Signatures), signed.Signatures)
 	testkit.Requiref(t, !(signed.Signatures[0].KeyID != "dns-current" || signed.Signatures[0].Signature != signed.Signature ||
 		signed.Signatures[1].KeyID != "dns-previous"), "DNS keyring signatures are not canonical: %+v", signed.Signatures)
 	testkit.NoErr(t, VerifyEdgeDNSBundleWithKeyring(signed, keyring, now), "verify current DNS bundle")
-
 	droppedCurrentField := signed
 	droppedCurrentField.Records = append([]model.EdgeDNSRecord(nil), signed.Records...)
 	droppedCurrentField.Records[0].Candidates = append([]model.EdgeDNSAnswerCandidate(nil), signed.Records[0].Candidates...)

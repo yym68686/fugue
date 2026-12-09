@@ -66,9 +66,7 @@ func BenchmarkHotRouteDecodeLargePolicy(b *testing.B) {
 			}
 			rules := make([]any, 1600)
 			for i := range rules {
-				rules[i] = map[string]any{"hostname": fmt.Sprintf("host-%d.example.test", i),
-					"enabled": true, "route_policy": "active", "min_healthy_edge_nodes": 1,
-					"edge_group_id": "group-neutral", "excluded_edge_ids": []any{}}
+				rules[i] = map[string]any{"hostname": fmt.Sprintf("host-%d.example.test", i), "enabled": true, "route_policy": "active", "min_healthy_edge_nodes": 1, "edge_group_id": "group-neutral", "excluded_edge_ids": []any{}}
 			}
 			content["policy"] = map[string]any{"route_constraints": rules}
 			raw := testkit.Must(json.Marshal(content))(b)

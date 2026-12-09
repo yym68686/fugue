@@ -35,7 +35,6 @@ func TestRunWorkflowExecutesMultiStepHTTPFlow(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	workflowPath := filepath.Join(t.TempDir(), "signup.yaml")
 	workflowYAML := `
 name: signup
@@ -66,11 +65,9 @@ steps:
     expect_status: [200]
 `
 	mustNoErr(t, os.WriteFile(workflowPath, []byte(workflowYAML), 0o644))
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "-o", "json", "workflow", "run", workflowPath}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		`"schema_version": "fugue.workflow-run.v1"`,
@@ -85,7 +82,6 @@ steps:
 
 func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -111,22 +107,13 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"diagnose", "fs", "demo",
-		"--source", "persistent",
-		"--path", "data",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "diagnose", "fs", "demo", "--source", "persistent", "--path", "data"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected diagnose fs to fail")
 	if got := ExitCodeForError(err); got != ExitCodeSystemFault {
 		t.Fatalf("expected system fault exit code, got %d for %v", got, err)
 	}
-
 	out := stdout.String()
 	for _, want := range []string{
 		`"failure_class": "container-not-ready"`,
@@ -139,24 +126,15 @@ func TestRunDiagnoseFSClassifiesContainerNotReady(t *testing.T) {
 
 func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 	t.Parallel()
-
 	outputPath := filepath.Join(t.TempDir(), "tenants.json")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/tenants"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme","status":"active","updated_at":"2026-04-02T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--output-file", outputPath,
-		"-o", "json",
-		"tenant", "ls",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--output-file", outputPath, "-o", "json", "tenant", "ls"}, &stdout, &stderr))
 	fileBytes := testkit.Must(os.ReadFile(outputPath))(t)
 	if got, want := string(fileBytes), stdout.String(); got != want {
 		t.Fatalf("expected mirrored output file contents, got %q want %q", got, want)
@@ -165,20 +143,11 @@ func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 
 func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 	t.Parallel()
-
 	server := newDiagnosticEvidenceTestServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"logs", "collect", "demo",
-		"--request-id", "req-123",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "logs", "collect", "demo", "--request-id", "req-123"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{
 		`"schema_version": "fugue.logs-collect.v1"`,
@@ -193,30 +162,18 @@ func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 
 func TestRunDebugBundleCreatesArchive(t *testing.T) {
 	t.Parallel()
-
 	server := newDiagnosticEvidenceTestServer(t)
 	defer server.Close()
-
 	archivePath := filepath.Join(t.TempDir(), "bundle.zip")
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"debug", "bundle", "demo",
-		"--request-id", "req-123",
-		"--archive", archivePath,
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"schema_version": "fugue.debug-bundle.v1"`, archivePath, `"path": "evidence.json"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected debug bundle output to contain %q, got %q", want, out)
 	}
-
 	reader := testkit.Must(zip.OpenReader(archivePath))(t)
 	defer reader.Close()
-
 	found := map[string]bool{}
 	for _, file := range reader.File {
 		found[file.Name] = true
@@ -228,7 +185,6 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 
 func newDiagnosticEvidenceTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
-
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":

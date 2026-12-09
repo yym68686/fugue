@@ -98,7 +98,6 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	}
 	// Any alias (including a logically deleted one) is conservatively excluded.
 	testkit.NoErr(t, testkit.Err(s.db.Exec("DELETE FROM fugue_backup_artifacts WHERE id=$1", alias.ID)))
-
 	req.Confirmation = preview.Confirmation
 	retired, err := s.RecoveredBackupRetirement(ctx, old.ID, req, admin)
 	testkit.Requiref(t, !(err != nil || !retired.Retired || retired.AuditID == ""), "commit did not retire target: %+v, %v", retired, err)

@@ -19,8 +19,7 @@ func TestHostedDispatchSelectsOnlyPlannedHostAndSameCertificateOwner(t *testing.
 		foreign := route(other, "/", "other-app")
 		foreign.TenantID = "other-tenant"
 		foreign.CachePolicyID = "other-cache"
-		return model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{b, foreign, route(host, "/", "site")}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{entry},
-			CachePolicies: []model.CachePolicy{{ID: "other-cache"}, {ID: "cache-original"}}}
+		return model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{b, foreign, route(host, "/", "site")}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{entry}, CachePolicies: []model.CachePolicy{{ID: "other-cache"}, {ID: "cache-original"}}}
 	}
 	got, e := selectHostedDispatchRows(host, tenant, owner, paths, fixture(), []model.EdgeTLSAllowlistEntry{entry})
 	testkit.Require(t, !(e != nil || len(got.Routes) != 2 || got.Routes[0].PathPrefix != "/" || got.Routes[0].AppID != "site" || got.Owner != entry || len(got.Policies) != 1 || got.Policies[0].ID != "cache-original"), "wrong source closure", e)

@@ -65,9 +65,7 @@ func TestHostedProjectBindingUsesSavedIntentAndNotTenantUptime(t *testing.T) {
 		} {
 			v := x
 			change(&v.Domain)
-			if _, err := matchHostedProjectIntent(v, q); err == nil {
-				t.Errorf("accepted obsolete external binding after %s changed", name)
-			}
+			testkit.CheckWantErrf(t, testkit.Err(matchHostedProjectIntent(v, q)), "accepted obsolete external binding after %s changed", name)
 		}
 		testkit.WantErr(t, testkit.Err(matchHostedProjectIntent(in, q)), "existing managed zone was treated as external")
 		testkit.WantErr(t, testkit.Err(matchHostedProjectIntent(x, p)), "address-hold proposal was applied to an external CNAME")

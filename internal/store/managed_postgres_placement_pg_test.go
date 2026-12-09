@@ -42,9 +42,7 @@ func pgPlacementBackingServiceRowsForSpec(
 	postgres model.AppPostgresSpec,
 ) *sqlmock.Rows {
 	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)})
-	return sqlmock.NewRows([]string{
-		"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",
-	}).AddRow(
+	return sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(
 		serviceID, tenantID, projectID, nil, "demo-postgres", "", model.BackingServiceTypePostgres,
 		model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now,
 	)
@@ -75,11 +73,7 @@ func pgPlacementMutation(
 	runtimeID, nodeName string,
 ) ManagedPostgresPlacementMutation {
 	return ManagedPostgresPlacementMutation{
-		Witness: ManagedPostgresPlacementWitness{
-			AppID: appID, TenantID: tenantID, ProjectID: projectID, ServiceID: serviceID,
-			ServiceName: "demo-postgres", RuntimeID: runtimeID, NodeName: nodeName,
-			PrimaryPod: "demo-postgres-2", PodIP: "10.42.0.22",
-		},
+		Witness:  ManagedPostgresPlacementWitness{AppID: appID, TenantID: tenantID, ProjectID: projectID, ServiceID: serviceID, ServiceName: "demo-postgres", RuntimeID: runtimeID, NodeName: nodeName, PrimaryPod: "demo-postgres-2", PodIP: "10.42.0.22"},
 		Expected: ManagedPostgresPlacementStateFromSpec(expected),
 		Desired:  ManagedPostgresPlacementStateFromSpec(desired),
 	}
@@ -129,13 +123,9 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 		serviceID = "service_placement"
 	)
 	now := time.Date(2026, time.July, 30, 10, 0, 0, 0, time.UTC)
-	current := model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", PrimaryNodeName: "node_us_old", StorageSize: "1Gi", Instances: 1,
-	}
+	current := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", PrimaryNodeName: "node_us_old", StorageSize: "1Gi", Instances: 1}
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node_us_current"
-
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
 		pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, current.RuntimeID, current.PrimaryNodeName),
@@ -146,7 +136,6 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	expectPGLifecycleAppHydration(mock, appID, pgPlacementBoundServiceRow(now, tenantID, projectID, appID, serviceID, desired.RuntimeID, desired.PrimaryNodeName))
-
 	updated := testkit.Must(s.SyncObservedManagedPostgresPlacement(pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	postgres := OwnedManagedPostgresSpec(updated)
 	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.PrimaryNodeName != desired.PrimaryNodeName), "PostgreSQL-backed placement did not persist exact bound target: %+v", postgres)
@@ -177,7 +166,6 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	desired.Instances = 1
 	desired.SynchronousReplicas = 0
 	desired.PrimaryPlacementPendingRebalance = false
-
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 1,
 		pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, current),
@@ -189,7 +177,6 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	expectPGLifecycleAppHydration(mock, appID, pgPlacementBoundServiceRowForSpec(now, tenantID, projectID, appID, serviceID, desired))
-
 	updated := testkit.Must(s.SyncObservedManagedPostgresPlacement(pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName)))(t)
 	postgres := OwnedManagedPostgresSpec(updated)
 	testkit.Requiref(t, !(postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
@@ -210,17 +197,13 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 		operationID = "operation_switchover"
 	)
 	now := time.Date(2026, time.July, 30, 11, 0, 0, 0, time.UTC)
-	current := model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", PrimaryNodeName: "node_us", StorageSize: "1Gi", Instances: 1,
-	}
+	current := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", PrimaryNodeName: "node_us", StorageSize: "1Gi", Instances: 1}
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.RuntimeID = "runtime_de"
 	desired.FailoverTargetRuntimeID = current.RuntimeID
 	desired.PrimaryNodeName = "node_de"
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(operationID).
@@ -239,7 +222,6 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 	mock.ExpectExec(`(?s)UPDATE fugue_operations.*status`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*spec_json`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
 	completed := testkit.Must(s.CompleteManagedPostgresSwitchoverWithPlacement(
 		operationID, "/tmp/switchover.yaml", "switchover complete",
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
@@ -270,7 +252,6 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	desired.PrimaryNodeName = "node_de"
 	desired.Instances = 2
 	desired.SynchronousReplicas = 1
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(operationID).
@@ -285,7 +266,6 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	)
 	expectPGPlacementActiveCount(mock, appID, serviceID, 2)
 	mock.ExpectRollback()
-
 	_, err = s.CompleteManagedPostgresSwitchoverWithPlacement(
 		operationID, "/tmp/switchover.yaml", "switchover complete",
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),

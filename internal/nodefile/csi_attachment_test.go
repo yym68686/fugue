@@ -16,17 +16,13 @@ func TestObserveCSIAttachment(t *testing.T) {
 	driver := &storagev1.CSIDriver{ObjectMeta: metav1.ObjectMeta{Name: admitted.CSIDriver}}
 	attachment := &storagev1.VolumeAttachment{
 		ObjectMeta: metav1.ObjectMeta{Name: "csi-a080aa42c63bb1c8bd5fcef054b905d42bbe169d50df51ceb92f0b2b3f1ca936", UID: "attachment-incarnation"},
-		Spec: storagev1.VolumeAttachmentSpec{
-			Attacher: admitted.CSIDriver, NodeName: admitted.Target.Node,
-			Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &volume.Name},
-		},
-		Status: storagev1.VolumeAttachmentStatus{Attached: true},
+		Spec:       storagev1.VolumeAttachmentSpec{Attacher: admitted.CSIDriver, NodeName: admitted.Target.Node, Source: storagev1.VolumeAttachmentSource{PersistentVolumeName: &volume.Name}},
+		Status:     storagev1.VolumeAttachmentStatus{Attached: true},
 	}
 	want := CSIAttachmentEvidence{AttachmentUID: attachment.UID, VolumeID: admitted.VolumeID, Node: admitted.Target.Node}
 	if got, err := ObserveCSIAttachment(admitted, driver, attachment); err != nil || got != want {
 		t.Fatalf("unexpected attachment evidence: %+v, %v", got, err)
 	}
-
 	now := metav1.Now()
 	for _, scenario := range []struct {
 		name   string

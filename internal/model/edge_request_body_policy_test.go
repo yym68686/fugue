@@ -8,7 +8,6 @@ import (
 
 func TestParseEdgeRequestBodyPoliciesNormalizesAndMatchesExactRoutes(t *testing.T) {
 	t.Parallel()
-
 	policies, err := ParseEdgeRequestBodyPolicies(`[
 		{
 			"name":"source-imports",
@@ -39,7 +38,6 @@ func TestParseEdgeRequestBodyPoliciesNormalizesAndMatchesExactRoutes(t *testing.
 
 func TestParseEdgeRequestBodyPoliciesRejectsAmbiguousOrUnsafeMetadata(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name string
 		raw  string
@@ -62,7 +60,6 @@ func TestParseEdgeRequestBodyPoliciesRejectsAmbiguousOrUnsafeMetadata(t *testing
 			"max_bytes":0,"timeout_seconds":0,"max_concurrent":0
 		}]`, want: "max_bytes"},
 	}
-
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {

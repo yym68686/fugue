@@ -14,12 +14,7 @@ func TestNormalizeAppZeroDowntimePolicyDefaultsSafeCanary(t *testing.T) {
 }
 
 func TestValidateAppZeroDowntimePolicyRejectsInvalidSafeCanary(t *testing.T) {
-	policy := &AppZeroDowntimePolicy{
-		Enabled:  true,
-		Mode:     AppZeroDowntimeModeSafe,
-		Strategy: AppZeroDowntimeStrategyStableCandidate,
-		Canary:   &AppRolloutCanarySpec{Enabled: true, InitialWeight: 101, MaxWeight: 100},
-	}
+	policy := &AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeSafe, Strategy: AppZeroDowntimeStrategyStableCandidate, Canary: &AppRolloutCanarySpec{Enabled: true, InitialWeight: 101, MaxWeight: 100}}
 	testkit.Require(t, ValidateAppZeroDowntimePolicy(policy) != nil, "expected invalid safe canary to fail validation")
 }
 
@@ -35,12 +30,10 @@ func TestAppSafeZeroDowntimeRolloutEnabled(t *testing.T) {
 func TestAppZeroDowntimeEnabledForEveryEnabledMode(t *testing.T) {
 	spec := AppSpec{}
 	testkit.Require(t, !AppZeroDowntimeEnabled(spec), "zero downtime should be disabled by default")
-
 	for _, mode := range []string{AppZeroDowntimeModeDrainOnly, AppZeroDowntimeModeSafe} {
 		spec.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: mode}}
 		testkit.Requiref(t, AppZeroDowntimeEnabled(spec), "enabled %s policy should enable zero downtime", mode)
 	}
-
 	spec.Continuity.ZeroDowntime.Enabled = false
 	testkit.Require(t, !AppZeroDowntimeEnabled(spec), "disabled policy should not enable zero downtime")
 }
@@ -52,18 +45,14 @@ func TestServingAppsRequireZeroDowntimeByDefault(t *testing.T) {
 	if got := AppZeroDowntimeRequirementSource(service); got != AppZeroDowntimeRequirementSourceServiceDefault {
 		t.Fatalf("expected service-default requirement source, got %q", got)
 	}
-
 	stopped := service
 	stopped.Replicas = 0
 	testkit.Require(t, !AppZeroDowntimeRequired(stopped), "stopped service has no live rollout continuity requirement")
-
 	background := AppSpec{NetworkMode: AppNetworkModeBackground, Ports: []int{8080}, Replicas: 1}
 	testkit.Require(t, !AppZeroDowntimeRequired(background), "background workload should not receive the serving-app default")
-
 	background.Continuity = &AppContinuityPolicy{ZeroDowntime: &AppZeroDowntimePolicy{Enabled: true, Mode: AppZeroDowntimeModeDrainOnly}}
 	testkit.Require(t, !AppZeroDowntimeRequired(background), "configured policy without a serving Service must not be reported as effective")
 	testkit.Equal(t, AppZeroDowntimeRequirementSource(background), "", "non-serving policy should have no effective requirement source, got")
-
 	service.Continuity = background.Continuity
 	testkit.Require(t, AppZeroDowntimeRequired(service), "configured policy should be effective for a serving app")
 	if got := AppZeroDowntimeRequirementSource(service); got != AppZeroDowntimeRequirementSourceServicePolicy {

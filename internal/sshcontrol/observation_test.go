@@ -63,19 +63,13 @@ func TestKubernetesObserveBindsKnownPreviousArtifactBeforePendingAcceptance(test
 		test.Fatal("pending observation verified desired")
 	}
 	evidence.ArtifactDigest = "sha256:" + strings.Repeat("f", 64)
-	if _, err := runtime.Observe(ctx, slot); err == nil {
-		test.Fatal("unknown digest accepted by runtime")
-	}
+	testkit.WantErr(test, testkit.Err(runtime.Observe(ctx, slot)), "unknown digest accepted by runtime")
 	evidence = *slot.LastValidEvidence
 	evidence.ServerPodUID = "replacement-pod"
-	if _, err := runtime.Observe(ctx, slot); err == nil {
-		test.Fatal("receipt crossed server pod identity")
-	}
+	testkit.WantErr(test, testkit.Err(runtime.Observe(ctx, slot)), "receipt crossed server pod identity")
 	evidence = *slot.LastValidEvidence
 	slot.Artifact.Configuration.Keys = nil
-	if _, err := runtime.Observe(ctx, slot); err == nil {
-		test.Fatal("revoked loaded grants accepted by runtime")
-	}
+	testkit.WantErr(test, testkit.Err(runtime.Observe(ctx, slot)), "revoked loaded grants accepted by runtime")
 }
 
 func TestReadinessRecaptureRemainsBoundedAndCancellationAware(test *testing.T) {

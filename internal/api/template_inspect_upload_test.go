@@ -11,14 +11,10 @@ import (
 
 func TestInspectUploadTemplateReturnsComposeInspection(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Inspect Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
-
 	archiveBytes := mustTarGz(t, map[string]string{
 		"docker-compose.yml": `
 services:
@@ -34,16 +30,12 @@ services:
 		"web/Dockerfile": "FROM scratch\nEXPOSE 3000\n",
 	})
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-stack"}, "demo-stack.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/templates/inspect-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Upload struct {
 			ArchiveFilename string `json:"archive_filename"`
@@ -69,7 +61,6 @@ services:
 		FugueManifest any `json:"fugue_manifest"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, response.Upload.ArchiveFilename == "demo-stack.tgz", "expected archive filename demo-stack.tgz, got %+v", response.Upload)
 	testkit.Requiref(t, !(response.Upload.DefaultAppName != "demo-stack" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml"), "unexpected upload metadata: %+v", response.Upload)
 	if response.FugueManifest != nil {
@@ -87,14 +78,10 @@ services:
 
 func TestInspectUploadTemplateReturnsComposeInspectionFromZipArchive(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Inspect Zip Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir()})
-
 	archiveBytes := mustZip(t, map[string]string{
 		"demo-main/docker-compose.yml": `
 services:
@@ -109,16 +96,12 @@ services:
 		"__MACOSX/._docker-compose.yml": "ignored metadata\n",
 	})
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{}, "demo-main.zip", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/templates/inspect-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Upload struct {
 			ArchiveFilename string `json:"archive_filename"`
@@ -132,7 +115,6 @@ services:
 		} `json:"compose_stack"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, response.Upload.ArchiveFilename == "demo-main.zip", "expected archive filename demo-main.zip, got %+v", response.Upload)
 	testkit.Requiref(t, !(response.Upload.DefaultAppName != "demo-main" || response.Upload.SourceKind != "compose" || response.Upload.SourcePath != "docker-compose.yml"), "unexpected upload metadata: %+v", response.Upload)
 	testkit.Require(t, response.ComposeStack != nil, "expected compose_stack inspection")

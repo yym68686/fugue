@@ -26,10 +26,7 @@ func TestHybridIncumbentDrainsWithoutReadingOrAdvancingItsCheckpoint(t *testing.
 	mustNoErr(t, errors.Join(prior.append([]byte("[]")), prior.close()))
 	store := testkit.Must(newLogCheckpoint(api, "system", predecessor.name))(t)
 	store.directory = predecessor.directory
-	p := NewPipeline(Config{
-		KubernetesLogOtherNodesViaAPI: true, KubernetesLogSpoolDrainOnly: true,
-		KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: maxBytes,
-	}, nil)
+	p := NewPipeline(Config{KubernetesLogOtherNodesViaAPI: true, KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: maxBytes}, nil)
 	p.kubernetesLogDiscoveryComplete.Store(1)
 	t.Cleanup(func() { _ = p.releaseLogSpool() })
 	c := &kubernetesLogCollector{pipeline: p, checkpoint: store, deliveries: &logDeliveryTracker{}}
@@ -48,10 +45,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	seed, err := parent.readStagedCohortSeed(b)
 	mustNoErr(t, err)
 	empty := ""
-	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "handback-receiver", UID: "receiver-uid", ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}}
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "handback-receiver", UID: "receiver-uid", ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parentAPI, parentName: parent.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
 	mustNoErr(t, err)
@@ -147,11 +141,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 
 func TestLogHandbackMergePreservesCompactedRecoveryFloor(t *testing.T) {
 	contested, compacted, identical := logCheckpointKey("contested"), logCheckpointKey("compacted"), logCheckpointKey("identical")
-	parent := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{
-		contested: {Time: 50, Visited: 3, Complete: true},
-		compacted: {Time: 40, Visited: 3, Complete: true},
-		identical: {Time: 20, Visited: 3, Complete: true},
-	}}
+	parent := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{contested: {Time: 50, Visited: 3, Complete: true}, compacted: {Time: 40, Visited: 3, Complete: true}, identical: {Time: 20, Visited: 3, Complete: true}}}
 	final := logCheckpointState{Version: 2, Sources: map[string]logCheckpointPosition{contested: {Time: 30, Visited: 4, Complete: true}, identical: {Time: 20, Visited: 4, Complete: true}}, ReplayFloor: 10, ReplayFilter: make([]byte, logCheckpointFilterBytes)}
 	logCheckpointMembership(final.ReplayFilter, compacted, true)
 	got, err := mergeHandbackCheckpoint(parent, final)

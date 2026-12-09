@@ -295,8 +295,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: r.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, Generation: c.DNSArtifact.Generation, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Revision: 1, PreparedAt: now, Topology: topology}))(t)
 	state := platformPublicationFixture{artifacts: []model.PlatformArtifact{c.ReleaseArtifact, c.DNSArtifact},
 		releases: []model.PlatformArtifactRelease{r}, sets: []model.PlatformExpectedConsumerSet{set},
-		lanes: []model.PlatformReleaseLane{{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey,
-			ReleaseChannel: r.ReleaseChannel, FencingToken: r.FencingToken, ActiveReleaseID: r.ID}}}
+		lanes: []model.PlatformReleaseLane{{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey, ReleaseChannel: r.ReleaseChannel, FencingToken: r.FencingToken, ActiveReleaseID: r.ID}}}
 	shadowRequest := req
 	shadowRequest.Intent.Generation += "-successor"
 	shadowRequest.Policy.Generation += "-successor"

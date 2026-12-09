@@ -19,7 +19,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run automation policy Postgres integration test")
 	}
-
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() {
@@ -31,7 +30,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 		_, _ = stateStore.DeleteTenant(tenant.ID)
 	})
 	project := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-project-"+suffix, "")
-
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Postgres Recovery")
 	created, err := stateStore.CreateAutomationPolicy(policy)
 	mustNoErr(t, err)
@@ -39,7 +37,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	listed, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenant.ID})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(listed) != 1 || listed[0].ID != created.ID), "listed policies=%+v", listed)
-
 	created.Name = "Postgres Recovery Shadow"
 	created.Mode = model.GatePolicyModeShadow
 	updated, err := stateStore.UpdateAutomationPolicy(created, tenant.ID, false, 1)
@@ -52,7 +49,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	if _, err := stateStore.GetAutomationPolicy(updated.ID, tenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("deleted policy get error=%v, want not found", err)
 	}
-
 	targetProject := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-target-"+suffix, "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "automation-pg-app-"+suffix, "", model.AppSpec{Image: "ghcr.io/example/automation-pg:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
@@ -65,7 +61,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	movedPolicy, err := stateStore.GetAutomationPolicy(appPolicy.ID, tenant.ID, false)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2), "Postgres policy did not follow app move: %+v", movedPolicy)
-
 	pendingApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "automation-pg-pending-"+suffix, "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/automation-pg-pending",
@@ -80,7 +75,6 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	if _, err := stateStore.GetAutomationPolicy(purgePolicy.ID, tenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("purged Postgres app policy error=%v, want not found", err)
 	}
-
 	// The test is intentionally independent of the JSON path and confirms the
 	// parent composite foreign key rejects a project from another tenant.
 	otherTenant := mustCreateTenant(t, stateStore, "automation-pg-other-"+suffix)

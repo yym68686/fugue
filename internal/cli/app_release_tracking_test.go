@@ -12,7 +12,6 @@ import (
 
 func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) {
 	t.Parallel()
-
 	operationPolls := 0
 	appPolls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,14 +31,9 @@ func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "image", "tracking", "sync", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
 	testkit.Require(t, operationPolls != 0, "expected sync --wait to poll the returned operation")
 	testkit.Require(t, appPolls != 0, "expected sync --wait to refresh app status after operation completion")
 	out := stdout.String()
@@ -51,7 +45,6 @@ func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) 
 
 func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) {
 	t.Parallel()
-
 	operationPolls := map[string]int{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -77,14 +70,9 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "image", "tracking", "sync", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
 	testkit.Requiref(t, !(operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0), "expected import and queued deploy to be polled, got %v", operationPolls)
 	for _, want := range []string{"operation_id=op_deploy", "release_attempt_id=rel_123", "release_attempt_status=importing", "phase=deploy_rollout"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected final output to contain %q, got %q", want, stdout.String())
@@ -93,7 +81,6 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 
 func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing.T) {
 	t.Parallel()
-
 	syncAttempts := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -115,21 +102,15 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "image", "tracking", "sync", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "image", "tracking", "sync", "demo"}, &stdout, &stderr))
 	testkit.Requiref(t, syncAttempts == 2, "expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
 	testkit.Requiref(t, strings.Contains(stdout.String(), "already_current=true"), "expected final retry result, got %q", stdout.String())
 }
 
 func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 	t.Parallel()
-
 	var gotPatch appTrafficPatchCLIRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -145,19 +126,9 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "traffic", "set", "demo",
-		"--stable-release", "apprel_stable",
-		"--stable", "100",
-		"--candidate", "0",
-		"--mode", "single",
-		"--json",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "traffic", "set", "demo", "--stable-release", "apprel_stable", "--stable", "100", "--candidate", "0", "--mode", "single", "--json"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0), "unexpected traffic patch body: %+v", gotPatch)
 	testkit.Requiref(t, strings.Contains(stdout.String(), `"stable_release_id": "apprel_stable"`), "expected JSON output to include stable release, got %s", stdout.String())
 }

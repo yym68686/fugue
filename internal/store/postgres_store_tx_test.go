@@ -42,18 +42,11 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 
 func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 9, 0, 0, 0, time.UTC)
-	op := model.Operation{
-		ID:                "op_agent_refused",
-		TenantID:          "tenant_123",
-		AppID:             "app_123",
-		Type:              model.OperationTypeDeploy,
-		AssignedRuntimeID: "runtime_123",
-	}
+	op := model.Operation{ID: "op_agent_refused", TenantID: "tenant_123", AppID: "app_123", Type: model.OperationTypeDeploy, AssignedRuntimeID: "runtime_123"}
 	attemptValues := []driver.Value{
 		"rel_123", op.TenantID, "project_123", op.AppID,
 		model.ReleaseAttemptTriggerManualDeploy, model.ReleaseAttemptActorUser, "user_123",
@@ -61,7 +54,6 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 		[]byte(`{}`), model.ReleaseAttemptStatusDeploying, model.OperationEvidenceConfidenceEvidenceBacked,
 		"", "", "deploying", now.Add(-time.Minute), nil, now.Add(-time.Minute), now.Add(-time.Minute),
 	}
-
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").
@@ -94,7 +86,6 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	mock.ExpectExec("(?s)INSERT INTO fugue_release_steps .* VALUES").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
 	mustNoErr(t, s.pgFinalizeAssignedAgentReleaseFailureTx(context.Background(), tx, op, now, "zero-downtime deploy refused"))
 	mustNoErr(t, tx.Commit())
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -102,12 +93,9 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 
 func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
-
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		appID       = "app_123"
 		tenantID    = "tenant_123"
@@ -116,35 +104,20 @@ func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 		runtimeID   = "runtime_managed_shared"
 		serviceName = "demo-postgres"
 	)
-
 	now := time.Date(2026, time.April, 6, 12, 20, 30, 0, time.UTC)
 	appSpecJSON := `{"image":"nginx:1.27","ports":[80],"replicas":1,"runtime_id":"runtime_managed_shared"}`
 	appStatusJSON := `{"phase":"deployed","current_runtime_id":"runtime_managed_shared","current_replicas":1,"updated_at":"2026-04-06T12:20:30Z"}`
 	bindingEnvJSON := `{"DB_HOST":"demo-postgres-rw","DB_NAME":"demo","DB_PASSWORD":"secret","DB_PORT":"5432","DB_TYPE":"postgres","DB_USER":"demo"}`
 	serviceSpecJSON := `{"postgres":{"database":"demo","user":"demo","password":"secret","service_name":"demo-postgres","runtime_id":"runtime_managed_shared","storage_size":"1Gi","instances":1}}`
-
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
 FROM fugue_apps
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"project_id",
-			"name",
-			"description",
-			"source_json",
-			"route_json",
-			"spec_json",
-			"status_json",
-			"created_at",
-			"updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID,
 			tenantID,
 			projectID,
@@ -157,7 +130,6 @@ WHERE id = $1
 			now,
 			now,
 		))
-
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
        s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -214,15 +186,12 @@ ORDER BY b.created_at ASC, s.created_at ASC
 			now,
 			now,
 		))
-
 	app := testkit.Must(s.pgGetAppTx(context.Background(), tx, appID, true))(t)
-
 	if app.Spec.Postgres != nil {
 		t.Fatalf("expected tx-loaded app spec postgres to remain externalized, got %+v", app.Spec.Postgres)
 	}
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected 1 hydrated backing service, got %d", len(app.BackingServices))
 	testkit.Requiref(t, len(app.Bindings) == 1, "expected 1 hydrated binding, got %d", len(app.Bindings))
-
 	postgresSpec := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, postgresSpec != nil, "expected owned managed postgres spec from hydrated backing service")
 	if got := postgresSpec.RuntimeID; got != runtimeID {
@@ -231,7 +200,6 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	if got := postgresSpec.ServiceName; got != serviceName {
 		t.Fatalf("expected hydrated postgres service name %q, got %q", serviceName, got)
 	}
-
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -239,12 +207,9 @@ ORDER BY b.created_at ASC, s.created_at ASC
 
 func TestPGSyncManagedAppRuntimeStatusUsesNarrowUpdates(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
-
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		appID       = "app_123"
 		tenantID    = "tenant_123"
@@ -252,18 +217,15 @@ func TestPGSyncManagedAppRuntimeStatusUsesNarrowUpdates(t *testing.T) {
 		serviceID   = "service_123"
 		serviceName = "demo-postgres"
 	)
-
 	createdAt := time.Date(2026, time.April, 6, 12, 0, 0, 0, time.UTC)
 	updatedAt := time.Date(2026, time.April, 6, 12, 10, 0, 0, time.UTC)
 	releaseStartedAt := time.Date(2026, time.April, 6, 12, 30, 0, 0, time.UTC)
 	releaseReadyAt := time.Date(2026, time.April, 6, 12, 31, 0, 0, time.UTC)
 	serviceStartedAt := time.Date(2026, time.April, 6, 12, 32, 0, 0, time.UTC)
 	serviceReadyAt := time.Date(2026, time.April, 6, 12, 33, 0, 0, time.UTC)
-
 	appSpecJSON := `{"image":"nginx:1.27","ports":[80],"replicas":1,"runtime_id":"runtime_demo"}`
 	appStatusJSON := `{"phase":"deployed","current_runtime_id":"runtime_demo","current_replicas":1,"updated_at":"2026-04-06T12:10:00Z"}`
 	serviceSpecJSON := `{"postgres":{"database":"demo","user":"demo","password":"secret","service_name":"demo-postgres","runtime_id":"runtime_primary","failover_target_runtime_id":"runtime_failover","storage_size":"1Gi","instances":2,"synchronous_replicas":1}}`
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
@@ -271,19 +233,7 @@ FROM fugue_apps
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"project_id",
-			"name",
-			"description",
-			"source_json",
-			"route_json",
-			"spec_json",
-			"status_json",
-			"created_at",
-			"updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID,
 			tenantID,
 			projectID,
@@ -296,7 +246,6 @@ WHERE id = $1
 			createdAt,
 			updatedAt,
 		))
-
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT b.id, b.tenant_id, b.app_id, b.service_id, b.alias, b.env_json, b.created_at, b.updated_at,
        s.id, s.tenant_id, s.project_id, s.owner_app_id, s.name, s.description, s.type, s.provisioner, s.status, s.spec_json, s.current_runtime_started_at, s.current_runtime_ready_at, s.created_at, s.updated_at
@@ -330,7 +279,6 @@ ORDER BY b.created_at ASC, s.created_at ASC
 			"service_created_at",
 			"service_updated_at",
 		}))
-
 	mock.ExpectExec(regexp.QuoteMeta(`
 UPDATE fugue_apps
 SET status_json = $2,
@@ -339,29 +287,13 @@ WHERE id = $1
 `)).
 		WithArgs(appID, sqlmock.AnyArg(), sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, project_id, owner_app_id, name, description, type, provisioner, status, spec_json, current_runtime_started_at, current_runtime_ready_at, created_at, updated_at
 FROM fugue_backing_services
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"project_id",
-			"owner_app_id",
-			"name",
-			"description",
-			"type",
-			"provisioner",
-			"status",
-			"spec_json",
-			"current_runtime_started_at",
-			"current_runtime_ready_at",
-			"created_at",
-			"updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(
 			serviceID,
 			tenantID,
 			projectID,
@@ -377,7 +309,6 @@ WHERE id = $1
 			createdAt,
 			updatedAt,
 		))
-
 	mock.ExpectExec(regexp.QuoteMeta(`
 UPDATE fugue_backing_services
 SET current_runtime_started_at = $2,
@@ -387,9 +318,7 @@ WHERE id = $1
 `)).
 		WithArgs(serviceID, &serviceStartedAt, &serviceReadyAt, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
 	mock.ExpectCommit()
-
 	testkit.NoErr(t, s.pgSyncManagedAppRuntimeStatus(
 		appID,
 		&releaseStartedAt,

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -67,8 +68,6 @@ func TestProbeCommandRequiresExactBoundedPublicIdentity(test *testing.T) {
 		test.Fatal("host probe attempted user authentication")
 	}
 	for _, invalid := range []string{string(raw) + "{}", string(raw) + strings.Repeat(" ", 8193), `{"private_key":"not-accepted"}`, `{"target":"invalid","public_key":"invalid","fingerprint":"invalid"}`} {
-		if err := run(context.Background(), strings.NewReader(invalid), io.Discard); err == nil {
-			test.Fatal("invalid or oversized probe accepted")
-		}
+		testkit.WantErr(test, run(context.Background(), strings.NewReader(invalid), io.Discard), "invalid or oversized probe accepted")
 	}
 }

@@ -47,7 +47,6 @@ FROM fugue_operations o WHERE id=$1`, parent.ID, duplicate.ID, duplicate.Created
 	measured, stages, err := s.ListImageCandidateOperationsByAppsWithTiming(tenant.ID, false, []string{app.ID})
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(measured, got)), "timed projection changed candidates: %v", err)
 	testkit.Requiref(t, !(stages.Acquire <= 0 || stages.Query <= 0 || stages.Rows <= 0 || stages.Decode <= 0), "missing disjoint timing stages: %+v", stages)
-
 	// Both SQL-null removal and a legacy writer's subsequent update must remain
 	// transactional with the authoritative operation.
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_operations SET desired_source_json=NULL WHERE id=$1`, parent.ID)))

@@ -12,12 +12,7 @@ import (
 func TestPeriodicSweepFiltersPolicyAndRuntimeUnderLock(t *testing.T) {
 	automatic := model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 24, MinSamples: 3}
 	observe := model.AppRightSizingSpec{Mode: model.AppRightSizingModeRecommend}
-	apps := []model.App{
-		{ID: "default"},
-		{ID: "observed", Spec: model.AppSpec{RightSizing: &observe}},
-		{ID: "external", Spec: model.AppSpec{RightSizing: &automatic}},
-		{ID: "custom", Spec: model.AppSpec{RightSizing: &automatic}},
-	}
+	apps := []model.App{{ID: "default"}, {ID: "observed", Spec: model.AppSpec{RightSizing: &observe}}, {ID: "external", Spec: model.AppSpec{RightSizing: &automatic}}, {ID: "custom", Spec: model.AppSpec{RightSizing: &automatic}}}
 	var applied []string
 	held := false
 	runPass(PeriodicPorts{

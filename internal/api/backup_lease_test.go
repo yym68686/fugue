@@ -21,7 +21,6 @@ import (
 
 func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	t.Parallel()
-
 	const (
 		namespace = "fugue-system"
 		leaseName = "fugue-fugue-control-plane-db-backup"
@@ -93,7 +92,6 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 		}
 	}))
 	t.Cleanup(kubeAPI.Close)
-
 	server := &Server{
 		backupCoordination: BackupCoordinationConfig{LeaseName: leaseName, LeaseNamespace: namespace, LeaseDuration: 120 * time.Second, RenewPeriod: 30 * time.Second},
 		newClusterNodeClient: func() (*clusterNodeClient, error) {
@@ -106,7 +104,6 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	held, err := coordinationLease.TryAcquireOrRenew(context.Background(), now)
 	testkit.Requiref(t, !(err != nil || !held), "acquire coordination Lease: held=%v err=%v", held, err)
-
 	mu.Lock()
 	created := *lease.DeepCopy()
 	mu.Unlock()
@@ -119,7 +116,6 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 	}
 	token := created.Annotations[backupworker.CoordinationTokenAnnotation]
 	testkit.Requiref(t, !(len(token) != 32 || strings.Trim(token, "0123456789abcdef") != ""), "expected a 128-bit lowercase hex fencing token, got %q", token)
-
 	held, err = coordinationLease.TryAcquireOrRenew(context.Background(), now.Add(30*time.Second))
 	testkit.Requiref(t, !(err != nil || !held), "renew coordination Lease: held=%v err=%v", held, err)
 	released, err := coordinationLease.Release(context.Background(), now.Add(31*time.Second))
@@ -145,37 +141,31 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 			return stateStore.GetBackupRun(id, "", true)
 		})
 	}
-
 	t.Run("same pending run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
 		testkit.Require(t, takeOver(stateStore, pending.ID, "backup/"+pending.ID), "same pending run should recover its expired execution token")
 	})
-
 	t.Run("different terminal run allowed", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		terminal := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusSucceeded)
 		requested := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
 		testkit.Require(t, takeOver(stateStore, requested.ID, "backup/"+terminal.ID), "durably terminal old run should permit expired-holder takeover")
 	})
-
 	t.Run("different pending run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		pending := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusPending)
 		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/"+pending.ID), "a different pending run is not proof that the old execution is finished")
 	})
-
 	t.Run("running run denied", func(t *testing.T) {
 		stateStore, backendID := newBackupCoordinationProofStore(t)
 		running := createBackupCoordinationProofRun(t, stateStore, backendID, model.BackupRunStatusRunning)
 		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/"+running.ID), "running old run must never be taken over from store status alone")
 	})
-
 	t.Run("unknown run denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
 		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "backup/missing"), "missing run must fail closed")
 	})
-
 	t.Run("release holder denied", func(t *testing.T) {
 		stateStore, _ := newBackupCoordinationProofStore(t)
 		testkit.Require(t, !takeOver(stateStore, "backup_run_new", "release/123-1"), "backup worker must never take over a release holder")
@@ -185,23 +175,13 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 func newBackupCoordinationProofStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "coordination-proof-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "coordination-proof-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "coordination-proof-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "coordination-proof-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	return stateStore, backend.ID
 }
 
 func createBackupCoordinationProofRun(t *testing.T, stateStore *store.Store, backendID, status string) model.BackupRun {
 	t.Helper()
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backendID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backendID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	if status == model.BackupRunStatusPending {
 		return run
 	}

@@ -279,7 +279,6 @@ func TestCompilerInputArchiveCopyLeaseResumePinsAndReadback(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_archive_leases WHERE content_hash=$1 AND expires_at>now()`, digest).Scan(&leases); err != nil || leases != 0 {
 		t.Fatal("completion retained an active lease", err)
 	}
-
 	// Confirm that an old worker cannot write a receipt under a newer token.
 	old := inputArchiveClaim{source: m, owner: "obsolete-worker", epoch: 0, token: 1}
 	if err = checkpointCompilerInputArchive(t.Context(), s.db, old, inputarchive.Segment{}); !errors.Is(err, ErrConflict) {
@@ -296,7 +295,6 @@ func TestCompilerInputWriteFenceRoutesFallbackToHotAndBlocksMaintenanceRewrite(t
 	original, err := readInputManifest(t.Context(), s.db, digest)
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_platform_input_archive_control SET writes_fenced=true WHERE singleton`)))
-
 	// Existing identities remain usable while fallback writes move to the hot
 	// relation, leaving the old relation fixed for retirement verification.
 	testkit.NoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest), "existing input was rejected by the write fence")
@@ -321,7 +319,6 @@ func TestCompilerInputWriteFenceRoutesFallbackToHotAndBlocksMaintenanceRewrite(t
 		}
 		testkit.NoErr(t, s.ensureLegacyCompilerInputFixture(changed, newDigest), "hot input did not support idempotent ensure")
 	}
-
 	if _, err = s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "migrate", Digest: digest, ExpectedFormat: original.Format, MaxInputBytes: 1 << 30, Apply: true}); !errors.Is(err, ErrConflict) {
 		t.Fatal("maintenance rewrite passed the fence", err)
 	}
@@ -334,7 +331,6 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 	resetArchiveFenceFixture(t, s)
 	snapshot, digest := chunkedInputFixture(t)
 	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
-
 	armed, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
 	testkit.Require(t, !(err != nil || !armed.Applied || !armed.WritesFenced || !armed.TriggerInstalled), "database writer fence was not atomically armed", armed, err)
 	testkit.WantErr(t, testkit.Err(s.db.ExecContext(t.Context(), `UPDATE fugue_platform_input_chunks SET data=data WHERE content_hash=$1 AND ordinal=0`, digest)), "database trigger allowed a legacy binary to mutate chunks")
@@ -343,7 +339,6 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 	if got, e := platformconfig.RuntimeSnapshotDigest(readBack); e != nil || got != digest {
 		t.Fatal("fenced read changed input identity", got, e)
 	}
-
 	released, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, true)
 	testkit.Require(t, !(err != nil || !released.Applied || released.WritesFenced || released.TriggerInstalled), "pre-retirement writer fence could not be reversed", released, err)
 	changed := snapshot
@@ -659,7 +654,6 @@ func TestCompilerInputArchiveWriterBarrierRetriesOnlyAfterRollback(t *testing.T)
 	mustNoErr(t, err)
 	defer holder.Rollback()
 	testkit.NoErr(t, testkit.Err(holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`)), "could not establish disposable writer contention")
-
 	released := make(chan struct{})
 	go func() {
 		timer := time.NewTimer(400 * time.Millisecond)
@@ -672,7 +666,6 @@ func TestCompilerInputArchiveWriterBarrierRetriesOnlyAfterRollback(t *testing.T)
 		}
 		close(released)
 	}()
-
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	started := time.Now()
@@ -704,7 +697,6 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_PREFIX", "compiler-archive-test")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_ACCESS_KEY_ID", "test-access")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY", "test-secret")
-
 	conn, err := s.db.Conn(t.Context())
 	mustNoErr(t, err)
 	defer conn.Close()
@@ -717,7 +709,6 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 		defer cleanupCancel()
 		_, _ = conn.ExecContext(cleanupCtx, `SELECT pg_advisory_unlock_all()`)
 	}()
-
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -725,7 +716,6 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 		_, inspectErr := RunCompilerInputMaintenance(ctx, s.databaseURL, CompilerInputMaintenanceOptions{Action: "inspect", Digest: digest})
 		done <- inspectErr
 	}()
-
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		// The reader deliberately polls pg_try_advisory_lock_shared rather
@@ -750,7 +740,6 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 		}
 		testkit.Require(t, !time.Now().After(deadline), "maintenance inspect did not wait for the reader fence")
 	}
-
 	var unlocked bool
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_advisory_unlock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&unlocked); err != nil || !unlocked {
 		t.Fatal("could not release the retirement reader fence", err)

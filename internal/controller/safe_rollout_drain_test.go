@@ -103,8 +103,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}); err != nil {
 		t.Fatal(err)
 	}
-	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID,
-		runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: old.ID, runtime.FugueLabelAppWorkload: old.DeploymentName}
+	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppReleaseID: old.ID, runtime.FugueLabelAppWorkload: old.DeploymentName}
 	metadata := func(name, uid, ownerKind, ownerName, ownerUID string) map[string]any {
 		return map[string]any{"name": name, "namespace": runtime.NamespaceForTenant(app.TenantID), "creationTimestamp": op.CreatedAt.Truncate(time.Second).Format(time.RFC3339), "uid": uid, "resourceVersion": "1", "labels": labels, "generation": 1, "annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "release-key"},
 			"ownerReferences": []map[string]any{{"kind": ownerKind, "name": ownerName, "uid": ownerUID, "controller": true}}}
@@ -169,8 +168,7 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 			active := f.active
 			parts := strings.Split(r.URL.Path, "/")
 			pod := strings.Split(parts[len(parts)-4], ":")[0]
-			_ = json.NewEncoder(w).Encode(drainprotocol.Snapshot{APIVersion: drainprotocol.Version, Nonce: r.URL.Query().Get("nonce"), Pod: pod,
-				Namespace: runtime.NamespaceForTenant(app.TenantID), AppPorts: []int{8080}, ActiveConnections: &active})
+			_ = json.NewEncoder(w).Encode(drainprotocol.Snapshot{APIVersion: drainprotocol.Version, Nonce: r.URL.Query().Get("nonce"), Pod: pod, Namespace: runtime.NamespaceForTenant(app.TenantID), AppPorts: []int{8080}, ActiveConnections: &active})
 			return
 		}
 		switch {

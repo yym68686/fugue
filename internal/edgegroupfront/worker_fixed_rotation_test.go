@@ -26,7 +26,6 @@ func TestIsolatedOverlapSharesActivationWithoutOwningFixedHistory(t *testing.T) 
 	raw := testkit.Must(json.Marshal(d))(t)
 	overlap.WorkerTransport = string(raw)
 	selectedRotation(t, overlap, "a")
-
 	next := first
 	next.Recipient.PodUID = "00000000-0000-4000-8000-000000000009"
 	next.Expected, next.CreatedAt = active, active.UpdatedAt.Add(time.Second)
@@ -95,7 +94,6 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	if _, err := os.Stat(cfg.fixedWorkerBindingsPath()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("prepare updated listener bindings: %v", err)
 	}
-
 	// Commit's first rename succeeds; inject loss before the activation CAS.
 	wire, err := json.Marshal(first)
 	testkit.NoErr(t, err)
@@ -117,7 +115,6 @@ func TestFixedRotationPersistsAcrossInterruptedSwitchAndRollback(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, first, "commit", now.Add(time.Second))))
 	active := selectedRotation(t, cfg, "a")
 	testkit.Require(t, !(first.Progress(active) != NodeWorkerActivated || active.WorkerImageDigest != first.Candidate.WorkerImageDigest), "new A was not selected after the durable CAS")
-
 	second := first
 	second.Expected, second.CreatedAt = active, active.UpdatedAt.Add(time.Second)
 	second.PredecessorProcess, second.PredecessorWorkerUID = first.CandidateProcess, first.CandidateWorkerUID
@@ -153,8 +150,7 @@ func TestFixedRotationDrainOnlyRetainsAndClosesExactPreviousRelease(t *testing.T
 	old, _, _ := addDrainFixture(t, s, j.Expected, true)
 	fresh, _, _ := addDrainFixture(t, s, active, true)
 	start := active.UpdatedAt
-	g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID,
-		Previous: j.Expected, Serving: active, Start: start, Deadline: start.Add(WorkerDrainLimit), HealthyAt: start}
+	g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID, Previous: j.Expected, Serving: active, Start: start, Deadline: start.Add(WorkerDrainLimit), HealthyAt: start}
 	writeDrainFixture(t, cfg, g)
 	if err := s.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)); err != nil || old.stopping || fresh.stopping {
 		t.Fatalf("connection lost before the deadline: %v", err)

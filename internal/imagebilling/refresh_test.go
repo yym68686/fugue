@@ -18,10 +18,7 @@ type billingFixture struct {
 
 func (r *billingFixture) Apps() ([]model.App, error) {
 	r.reads++
-	return []model.App{
-		{ID: "first", Source: &model.AppSource{ResolvedImageRef: "registry.example/team/app:1"}},
-		{ID: "second", Source: &model.AppSource{ResolvedImageRef: "registry.example/team/app:2"}},
-	}, nil
+	return []model.App{{ID: "first", Source: &model.AppSource{ResolvedImageRef: "registry.example/team/app:1"}}, {ID: "second", Source: &model.AppSource{ResolvedImageRef: "registry.example/team/app:2"}}}, nil
 }
 
 func (r *billingFixture) RetentionOperations() ([]model.Operation, error) {

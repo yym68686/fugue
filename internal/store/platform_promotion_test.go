@@ -66,10 +66,8 @@ func prepareTrafficLKGFixtureWithEdgeNodes(t *testing.T, s *Store, scope, channe
 	}
 	topology.EdgeNodes = append(topology.EdgeNodes, additionalEdges...)
 	for childIndex, child := range children {
-		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, Scope: child.Scope, ScopeKey: child.ScopeKey, Generation: child.Generation, Revision: int64(childIndex + 1), PreparedAt: now, Topology: topology})
-		mustNoErr(t, err)
-		set, err = s.CreatePlatformExpectedConsumerSet(set)
-		mustNoErr(t, err)
+		set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, Scope: child.Scope, ScopeKey: child.ScopeKey, Generation: child.Generation, Revision: int64(childIndex + 1), PreparedAt: now, Topology: topology}))(t)
+		set = testkit.Must(s.CreatePlatformExpectedConsumerSet(set))(t)
 		fixture.sets = append(fixture.sets, set)
 		for _, consumer := range set.Consumers {
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: consumer.Component, NodeID: consumer.NodeID, AuthorityID: consumer.AuthorityID, ScopeKey: scope, ArtifactKinds: []string{child.ArtifactKind}}
@@ -77,13 +75,10 @@ func prepareTrafficLKGFixtureWithEdgeNodes(t *testing.T, s *Store, scope, channe
 				claims.CredentialID = "kubernetes:test-system:dns-account:pod-a"
 			}
 			identityKeys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-component-signing-secret"}}
-			token, err := platformcontrol.IssuePlatformComponentIdentity(identityKeys, claims, now.Add(-time.Second), 5*time.Minute)
-			mustNoErr(t, err)
-			claims, err = platformcontrol.ParsePlatformComponentIdentity(identityKeys, token, now)
-			mustNoErr(t, err)
+			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeys, claims, now.Add(-time.Second), 5*time.Minute))(t)
+			claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(identityKeys, token, now))(t)
 			heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: consumer.ConsumerID, Component: consumer.Component, NodeID: consumer.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: scope, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: "0123456789abcdef0123456789abcdef", GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}
-			heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-			mustNoErr(t, err)
+			heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 			fact := testkit.Must(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 			fixture.consumers = append(fixture.consumers, fact)
 		}

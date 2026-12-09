@@ -20,31 +20,14 @@ import (
 
 func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *testing.T) {
 	t.Parallel()
-
 	resources := &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 256}
-	postgres := model.AppPostgresSpec{
-		Database:    "demo",
-		User:        "demo",
-		Password:    "secret",
-		ServiceName: "demo-postgres",
-		RuntimeID:   "runtime_demo",
-		StorageSize: "10Gi",
-		Instances:   1,
-		Resources:   resources,
-		Suspended:   false,
-	}
+	postgres := model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_demo", StorageSize: "10Gi", Instances: 1, Resources: resources, Suspended: false}
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
 		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_demo", Replicas: 0},
-		Bindings: []model.ServiceBinding{{
-			ID:        "binding_pg",
-			TenantID:  "tenant_demo",
-			AppID:     "app_demo",
-			ServiceID: "service_pg",
-			Env:       map[string]string{"DATABASE_URL": "postgres://redacted"},
-		}},
+		Bindings: []model.ServiceBinding{{ID: "binding_pg", TenantID: "tenant_demo", AppID: "app_demo", ServiceID: "service_pg", Env: map[string]string{"DATABASE_URL": "postgres://redacted"}}},
 		BackingServices: []model.BackingService{{
 			ID:          "service_pg",
 			TenantID:    "tenant_demo",
@@ -57,7 +40,6 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 	target := store.ManagedPostgresOperationTarget{ServiceID: "service_pg", Service: &app.BackingServices[0], Postgres: postgres, AppOwned: true}
 	desired := postgres
 	desired.Suspended = true
-
 	next := testkit.Must(managedPostgresLifecycleDesiredApp(app, target, desired))(t)
 	if next.BackingServices[0].Spec.Postgres == nil || !next.BackingServices[0].Spec.Postgres.Suspended {
 		t.Fatalf("expected cloned service to be suspended, got %+v", next.BackingServices[0].Spec.Postgres)
@@ -66,7 +48,6 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 	if next.Spec.Postgres != nil {
 		t.Fatalf("expected modern service lifecycle to stay on backing service, got app postgres %+v", next.Spec.Postgres)
 	}
-
 	next.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores = 1000
 	testkit.Equal(t, app.BackingServices[0].Spec.Postgres.Resources.CPUMilliCores, 250, "expected postgres resources to be deeply cloned, got original CPU request")
 	next.Bindings[0].Env["DATABASE_URL"] = "changed"
@@ -77,7 +58,6 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 
 func TestManagedPostgresLifecycleRejectsUnrelatedSpecChanges(t *testing.T) {
 	t.Parallel()
-
 	current := model.AppPostgresSpec{ServiceName: "demo-postgres", Instances: 1, Suspended: false}
 	desired := current
 	desired.Suspended = true
@@ -88,17 +68,14 @@ func TestManagedPostgresLifecycleRejectsUnrelatedSpecChanges(t *testing.T) {
 
 func TestManagedPostgresLifecycleDesiredAppSupportsStandaloneBoundService(t *testing.T) {
 	t.Parallel()
-
 	app := lifecycleControllerTestApp(false)
 	app.BackingServices[0].OwnerAppID = ""
 	target := store.ManagedPostgresOperationTarget{ServiceID: "service_pg", Service: &app.BackingServices[0], Postgres: *app.BackingServices[0].Spec.Postgres, AppOwned: false}
 	desired := target.Postgres
 	desired.Suspended = true
-
 	next := testkit.Must(managedPostgresLifecycleDesiredApp(app, target, desired))(t)
 	testkit.Require(t, next.BackingServices[0].Spec.Postgres.Suspended, "expected exclusively bound standalone service to receive lifecycle intent")
 	testkit.Require(t, next.HasServiceBinding(target.ServiceID), "expected standalone service binding to be preserved")
-
 	app.Bindings = nil
 	testkit.WantErr(t, testkit.Err(managedPostgresLifecycleDesiredApp(app, target, desired)), "expected unowned and unbound service to be rejected")
 	app = lifecycleControllerTestApp(false)
@@ -109,7 +86,6 @@ func TestManagedPostgresLifecycleDesiredAppSupportsStandaloneBoundService(t *tes
 
 func TestManagedPostgresLifecycleFailedSuspendRestoresActiveState(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	previous := lifecycleControllerTestApp(false)
 	var applied []bool
@@ -132,7 +108,6 @@ func TestManagedPostgresLifecycleFailedSuspendRestoresActiveState(t *testing.T) 
 			return nil
 		},
 	}
-
 	_, err := convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "previous active state restored")), "expected failed suspend to report successful active-state restore, got %v", err)
 	testkit.Equal(t, lifecycleBoolSequence(applied), "true,false", "expected desired suspend then active compensation apply, got")
@@ -142,7 +117,6 @@ func TestManagedPostgresLifecycleFailedSuspendRestoresActiveState(t *testing.T) 
 
 func TestManagedPostgresLifecycleRefreshesTerminalStatusBeforeCompletion(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	previous := lifecycleControllerTestApp(false)
 	observedPhase := model.ManagedPostgresRuntimePhaseActive
@@ -178,7 +152,6 @@ func TestManagedPostgresLifecycleRefreshesTerminalStatusBeforeCompletion(t *test
 			return nil
 		},
 	}
-
 	testkit.NoErr(t, testkit.Err(convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)), "converge lifecycle with terminal status refresh")
 	testkit.Requiref(t, observedPhase == model.ManagedPostgresRuntimePhaseSuspended, "expected terminal status before convergence returned, got %s", observedPhase)
 	testkit.Equal(t, strings.Join(events, ","), "apply_requested,cnpg_terminal,managed_status_terminal", "expected apply -> CNPG convergence -> status refresh ordering, got")
@@ -186,7 +159,6 @@ func TestManagedPostgresLifecycleRefreshesTerminalStatusBeforeCompletion(t *test
 
 func TestManagedPostgresSuspendWaitsForTerminatingConsumerPodBeforeApply(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	desired.Status.CurrentReplicas = 0
 	previous := lifecycleControllerTestApp(false)
@@ -228,7 +200,6 @@ func TestManagedPostgresSuspendWaitsForTerminatingConsumerPodBeforeApply(t *test
 		},
 		Wait: func(_ context.Context, _ model.App, _ bool) error { return nil },
 	}
-
 	testkit.NoErr(t, testkit.Err(convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)), "converge suspend after app pod drain")
 	testkit.Require(t, applied, "expected hibernation intent to apply after actual pod list became empty")
 	testkit.Equal(t, strings.Join(events, ","), "terminating_pod_observed,wait_for_pod_delete,pod_list_empty,apply_hibernation", "expected terminating pod drain before hibernation apply, got")
@@ -236,7 +207,6 @@ func TestManagedPostgresSuspendWaitsForTerminatingConsumerPodBeforeApply(t *test
 
 func TestManagedPostgresSuspendPodDrainFailureDoesNotApplyHibernation(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	desired.Status.CurrentReplicas = 0
 	previous := lifecycleControllerTestApp(false)
@@ -262,14 +232,12 @@ func TestManagedPostgresSuspendPodDrainFailureDoesNotApplyHibernation(t *testing
 		},
 		Wait: func(_ context.Context, _ model.App, _ bool) error { return nil },
 	}
-
 	testkit.WantErr(t, testkit.Err(convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)), "expected terminating consumer pod to block suspend")
 	testkit.Require(t, !applied, "expected CNPG hibernation intent not to apply while terminating app pod exists")
 }
 
 func TestManagedPostgresLifecycleFailedResumeRestoresSuspendedState(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(false)
 	previous := lifecycleControllerTestApp(true)
 	var applied []bool
@@ -292,7 +260,6 @@ func TestManagedPostgresLifecycleFailedResumeRestoresSuspendedState(t *testing.T
 			return nil
 		},
 	}
-
 	_, err := convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", false, true, hooks)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "previous suspended state restored")), "expected failed resume to report successful suspended-state restore, got %v", err)
 	testkit.Equal(t, lifecycleBoolSequence(applied), "false,true", "expected desired resume then suspended compensation apply, got")
@@ -302,7 +269,6 @@ func TestManagedPostgresLifecycleFailedResumeRestoresSuspendedState(t *testing.T
 
 func TestManagedPostgresLifecycleCancellationLeavesIntentForRequeue(t *testing.T) {
 	t.Parallel()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	desired := lifecycleControllerTestApp(true)
 	previous := lifecycleControllerTestApp(false)
@@ -319,7 +285,6 @@ func TestManagedPostgresLifecycleCancellationLeavesIntentForRequeue(t *testing.T
 			return context.Canceled
 		},
 	}
-
 	_, err := convergeManagedPostgresLifecycle(ctx, desired, previous, "service_pg", true, false, hooks)
 	testkit.Requiref(t, errors.Is(err, context.Canceled), "expected controller cancellation to propagate for requeue, got %v", err)
 	testkit.Equal(t, lifecycleBoolSequence(applied), "true", "expected no compensation apply during cancellation, got")
@@ -328,7 +293,6 @@ func TestManagedPostgresLifecycleCancellationLeavesIntentForRequeue(t *testing.T
 
 func TestManagedPostgresLifecycleLostOwnershipDoesNotOverwriteNewerIntent(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	previous := lifecycleControllerTestApp(false)
 	var applied []bool
@@ -347,7 +311,6 @@ func TestManagedPostgresLifecycleLostOwnershipDoesNotOverwriteNewerIntent(t *tes
 			return errOperationNoLongerActive
 		},
 	}
-
 	_, err := convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)
 	testkit.Requiref(t, errors.Is(err, errOperationNoLongerActive), "expected lost operation ownership to propagate, got %v", err)
 	testkit.Equal(t, lifecycleBoolSequence(applied), "true", "expected stale operation not to apply previous state after losing ownership, got")
@@ -356,7 +319,6 @@ func TestManagedPostgresLifecycleLostOwnershipDoesNotOverwriteNewerIntent(t *tes
 
 func TestManagedPostgresLifecycleOwnershipUnknownRemainsRetryable(t *testing.T) {
 	t.Parallel()
-
 	desired := lifecycleControllerTestApp(true)
 	previous := lifecycleControllerTestApp(false)
 	var applied []bool
@@ -375,7 +337,6 @@ func TestManagedPostgresLifecycleOwnershipUnknownRemainsRetryable(t *testing.T) 
 			return fmt.Errorf("%w: store temporarily unavailable", errManagedPostgresLifecycleOwnershipUnknown)
 		},
 	}
-
 	_, err := convergeManagedPostgresLifecycle(context.Background(), desired, previous, "service_pg", true, false, hooks)
 	testkit.Requiref(t, errors.Is(err, errManagedPostgresLifecycleOwnershipUnknown), "expected ownership-unknown sentinel to survive for requeue, got %v", err)
 	testkit.Equal(t, lifecycleBoolSequence(applied), "true", "expected no unsafe compensation while ownership is unknown, got")
@@ -383,19 +344,12 @@ func TestManagedPostgresLifecycleOwnershipUnknownRemainsRetryable(t *testing.T) 
 
 func TestManagedPostgresLifecycleClaimOwnershipRejectsRequeue(t *testing.T) {
 	t.Parallel()
-
 	started := time.Date(2026, 7, 15, 12, 0, 0, 123456789, time.UTC)
 	storedStarted := started.Truncate(time.Microsecond)
-	expected := model.Operation{
-		ID:            "op_lifecycle",
-		Status:        model.OperationStatusRunning,
-		ExecutionMode: model.ExecutionModeManaged,
-		StartedAt:     &started,
-	}
+	expected := model.Operation{ID: "op_lifecycle", Status: model.OperationStatusRunning, ExecutionMode: model.ExecutionModeManaged, StartedAt: &started}
 	current := expected
 	current.StartedAt = &storedStarted
 	testkit.Require(t, managedPostgresLifecycleClaimMatches(expected, current), "expected the same PostgreSQL-backed microsecond claim timestamp to match")
-
 	current.Status = model.OperationStatusPending
 	testkit.Require(t, !managedPostgresLifecycleClaimMatches(expected, current), "expected a requeued pending operation not to remain owned by the old worker")
 	current.Status = model.OperationStatusRunning
@@ -406,7 +360,6 @@ func TestManagedPostgresLifecycleClaimOwnershipRejectsRequeue(t *testing.T) {
 
 func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotation(t *testing.T) {
 	t.Parallel()
-
 	const path = "/apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"
 	requests := make([]string, 0, 2)
 	var applied map[string]any
@@ -441,13 +394,9 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 	desired := map[string]any{
 		"apiVersion": runtime.CloudNativePGAPIVersion,
 		"kind":       runtime.CloudNativePGClusterKind,
-		"metadata": map[string]any{
-			"name":        "demo-postgres",
-			"annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn},
-		},
-		"spec": map[string]any{"instances": 1},
+		"metadata":   map[string]any{"name": "demo-postgres", "annotations": map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}},
+		"spec":       map[string]any{"instances": 1},
 	}
-
 	backgroundCtx := withSkipExistingCloudNativePGWrites(context.Background())
 	mustNoErr(t, client.applyObject(managedPostgresLifecycleApplyContext(backgroundCtx), desired, nil))
 	if got, want := strings.Join(requests, "\n"), "GET "+path+"\nPATCH "+path; got != want {
@@ -462,7 +411,6 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 
 func TestManagedPostgresLifecycleObservedStatusTerminal(t *testing.T) {
 	t.Parallel()
-
 	testkit.Require(t, managedPostgresLifecycleObservedStatusTerminal(runtime.ManagedBackingServiceStatus{Phase: model.ManagedPostgresRuntimePhaseSuspended, ReadyInstances: 0, DesiredInstances: 1}, true), "expected suspended zero-ready status to be terminal")
 	testkit.Require(t, !managedPostgresLifecycleObservedStatusTerminal(runtime.ManagedBackingServiceStatus{Phase: model.ManagedPostgresRuntimePhaseSuspending, ReadyInstances: 0, DesiredInstances: 1}, true), "expected transitional suspend status not to be terminal")
 	testkit.Require(t, managedPostgresLifecycleObservedStatusTerminal(runtime.ManagedBackingServiceStatus{Phase: model.ManagedPostgresRuntimePhaseActive, ReadyInstances: 1, DesiredInstances: 1}, false), "expected active ready status to be terminal")
@@ -471,7 +419,6 @@ func TestManagedPostgresLifecycleObservedStatusTerminal(t *testing.T) {
 
 func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppState(t *testing.T) {
 	t.Parallel()
-
 	app := lifecycleControllerTestApp(true)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
@@ -479,14 +426,8 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 	managed["status"] = map[string]any{
 		"phase":              runtime.ManagedAppPhaseDisabled,
 		"observedGeneration": 1,
-		"backingServices": []map[string]any{{
-			"serviceID":        "service_pg",
-			"phase":            model.ManagedPostgresRuntimePhaseSuspending,
-			"readyInstances":   0,
-			"desiredInstances": 1,
-		}},
+		"backingServices":    []map[string]any{{"serviceID": "service_pg", "phase": model.ManagedPostgresRuntimePhaseSuspending, "readyInstances": 0, "desiredInstances": 1}},
 	}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != managedAppAPIPath(namespace, managedName) {
 			http.NotFound(w, r)
@@ -496,7 +437,6 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 		_ = json.NewEncoder(w).Encode(managed)
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Renderer: runtime.Renderer{},
 		newKubeClient: func(namespace string) (*kubeClient, error) {
@@ -504,25 +444,12 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 		},
 	}
 	testkit.Require(t, svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true) != nil, "expected transitional ManagedApp status to block lifecycle completion")
-	managed["status"].(map[string]any)["backingServices"] = []map[string]any{{
-		"serviceID":        "service_pg",
-		"phase":            model.ManagedPostgresRuntimePhaseSuspended,
-		"readyInstances":   0,
-		"desiredInstances": 1,
-	}}
+	managed["status"].(map[string]any)["backingServices"] = []map[string]any{{"serviceID": "service_pg", "phase": model.ManagedPostgresRuntimePhaseSuspended, "readyInstances": 0, "desiredInstances": 1}}
 	mustNoErr(t, svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true))
 }
 
 func lifecycleControllerTestApp(suspended bool) model.App {
-	postgres := &model.AppPostgresSpec{
-		Database:    "demo",
-		User:        "demo",
-		Password:    "secret",
-		ServiceName: "demo-postgres",
-		RuntimeID:   "runtime_demo",
-		Instances:   1,
-		Suspended:   suspended,
-	}
+	postgres := &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_demo", Instances: 1, Suspended: suspended}
 	return model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",

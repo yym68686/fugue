@@ -55,9 +55,7 @@ func TestPlacementReleaseProofMatchesLegacyEdgeControlOutput(t *testing.T) {
 			testkit.Requiref(t, !(len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 1), "exact legacy proof not captured: %+v", r.Issues)
 			testkit.Require(t, !(!reflect.DeepEqual(beforeIntent, r.Intent) || !reflect.DeepEqual(beforePolicy, r.Policy)), "projection changed configuration")
 			r.RuntimeSnapshot.Releases[0].ObservedAt = now.Add(-time.Hour)
-			if _, _, err := placementHostnameRoutes(r, host); err == nil {
-				t.Fatal("stale release evidence accepted")
-			}
+			testkit.WantErr(t, testkit.Err2(placementHostnameRoutes(r, host)), "stale release evidence accepted")
 		})
 	}
 }
@@ -116,12 +114,10 @@ func placementCaptureFixture(t *testing.T) (platformIntentProjectionResponse, []
 	result.RuntimeSnapshot.CapturedAt = &result.CapturedAt
 	heartbeat := now.Add(-20 * time.Second)
 	nodes := []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-test-a", Status: model.EdgeHealthHealthy, Healthy: true, PublicIPv4: "93.184.216.34", PublicIPv6: "2606:4700:4700::1111", RouteBundleVersion: "bundle-a", LastHeartbeatAt: &heartbeat}}
-	_, projected, err := placementHostnameRoutes(result, "app.example.test")
-	mustNoErr(t, err)
+	_, projected := testkit.Must2(placementHostnameRoutes(result, "app.example.test"))(t)
 	proofs := map[string]string{}
 	for _, r := range projected {
-		proofs[r.PathPrefix], err = routeproof.Digest(routebinding.FromIntent(r, nodes[0].EdgeGroupID))
-		mustNoErr(t, err)
+		proofs[r.PathPrefix] = testkit.Must(routeproof.Digest(routebinding.FromIntent(r, nodes[0].EdgeGroupID)))(t)
 	}
 	probe := func(ctx context.Context, host, path, address, state string) (placementRouteProof, error) {
 		if _, ok := ctx.Deadline(); !ok {
@@ -145,14 +141,12 @@ func TestPlacementCaptureRequiresAllExactInactiveStates(t *testing.T) {
 			if behavior != "omit" {
 				r.Policy.DNSRouteStateConstraints = []platformconfig.DNSRouteStateConstraint{{RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, InactiveBehavior: "serve_error_page"}}
 			}
-			_, projected, err := placementRecordRoutes(r, r.Intent.DNS[0])
-			mustNoErr(t, err)
+			_, projected := testkit.Must2(placementRecordRoutes(r, r.Intent.DNS[0]))(t)
 			proofs := map[string]string{}
 			for _, p := range projected {
 				binding := routebinding.FromIntent(p, nodes[0].EdgeGroupID)
 				testkit.Require(t, !(binding.Status != "disabled" || binding.UpstreamURL != "" || len(binding.Upstreams) != 0), "non-origin projection failed", binding)
-				proofs[p.PathPrefix], err = routeproof.Digest(binding)
-				mustNoErr(t, err)
+				proofs[p.PathPrefix] = testkit.Must(routeproof.Digest(binding))(t)
 			}
 			calls := 0
 			captureDNSPlacementFacts(context.Background(), &r, nodes, func(ctx context.Context, host, path, address, state string) (placementRouteProof, error) {
@@ -234,9 +228,7 @@ func TestPlacementCaptureNeverRenewsBadEvidence(t *testing.T) {
 			captureDNSPlacementFacts(context.Background(), &r, nodes, func(context.Context, string, string, string, string) (placementRouteProof, error) { return p, nil })
 			testkit.Require(t, !(len(r.RuntimeSnapshot.DNSPlacements) != 1 || len(r.RuntimeSnapshot.DNSPlacements[0].Candidates) != 0), "invalid evidence captured", r.RuntimeSnapshot.DNSPlacements)
 			testkit.Require(t, len(r.Issues) >= 2, "missing diagnostic")
-			if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot}); err == nil {
-				t.Fatal("bad capture compiled")
-			}
+			testkit.WantErr(t, testkit.Err(platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})), "bad capture compiled")
 		})
 	}
 }

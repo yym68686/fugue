@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -128,16 +129,12 @@ func TestManagedSSHAuditFailureDoesNotActivateCandidate(test *testing.T) {
 	before := server.ConfigurationDigest()
 	audit.failure = true
 	configuration.Generation++
-	if err := server.Activate(context.Background(), configuration, hostSigner); err == nil {
-		test.Fatal("audit failure ignored")
-	}
+	testkit.WantErr(test, server.Activate(context.Background(), configuration, hostSigner), "audit failure ignored")
 	if server.ConfigurationDigest() != before {
 		test.Fatal("failed activation changed serving state")
 	}
 	audit.failure = false
-	if err := server.activate(context.Background(), configuration, hostSigner, func() error { return errors.New("disk full") }); err == nil {
-		test.Fatal("failed persistence accepted")
-	}
+	testkit.WantErr(test, server.activate(context.Background(), configuration, hostSigner, func() error { return errors.New("disk full") }), "failed persistence accepted")
 	if server.ConfigurationDigest() != before {
 		test.Fatal("persistence failure changed serving state")
 	}

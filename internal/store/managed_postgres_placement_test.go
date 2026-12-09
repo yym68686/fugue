@@ -20,41 +20,27 @@ type managedPostgresPlacementFixture struct {
 
 func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgresPlacementFixture {
 	t.Helper()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Postgres Placement")
 	project := mustCreateProject(t, s, tenant.ID, "placement", "")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20})), "raise placement billing cap")
-	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-source", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-target", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-
+	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "placement-source", model.RuntimeTypeManagedOwned, "", nil))(t)
+	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "placement-target", model.RuntimeTypeManagedOwned, "", nil))(t)
 	appSpec := model.AppSpec{Image: "ghcr.io/example/placement:1", Replicas: 1, RuntimeID: sourceRuntime.ID}
-	postgres := model.AppPostgresSpec{
-		Database: "placement", User: "placement", Password: "secret",
-		ServiceName: "placement-postgres", RuntimeID: sourceRuntime.ID,
-		PrimaryNodeName: "node-source", Instances: 2, SynchronousReplicas: 1,
-		StorageSize: "1Gi",
-	}
+	postgres := model.AppPostgresSpec{Database: "placement", User: "placement", Password: "secret", ServiceName: "placement-postgres", RuntimeID: sourceRuntime.ID, PrimaryNodeName: "node-source", Instances: 2, SynchronousReplicas: 1, StorageSize: "1Gi"}
 	if !bound {
 		appSpec.Postgres = model.CloneAppPostgresSpec(&postgres)
 	}
-	app, err := s.CreateApp(tenant.ID, project.ID, "placement-app", "", appSpec)
-	mustNoErr(t, err)
-
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "placement-app", "", appSpec))(t)
 	var service model.BackingService
 	if bound {
-		service, err = s.CreateBackingService(tenant.ID, project.ID, "placement-postgres", "", model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)})
-		mustNoErr(t, err)
+		service = testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "placement-postgres", "", model.BackingServiceSpec{Postgres: model.CloneAppPostgresSpec(&postgres)}))(t)
 		testkit.NoErr(t, testkit.Err(s.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil)), "bind placement service")
-		app, err = s.GetApp(app.ID)
-		mustNoErr(t, err)
+		app = testkit.Must(s.GetApp(app.ID))(t)
 	} else {
 		testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned placement service, got %+v", app.BackingServices)
 		service = app.BackingServices[0]
 	}
-
 	return managedPostgresPlacementFixture{store: s, tenant: tenant, project: project, app: app, service: service, sourceRuntime: sourceRuntime, targetRuntime: targetRuntime}
 }
 
@@ -82,7 +68,6 @@ func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *tes
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node-source-current"
 	mutation := managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName)
-
 	updated := testkit.Must(f.store.SyncObservedManagedPostgresPlacement(mutation))(t)
 	if updated.Spec.Postgres != nil {
 		t.Fatalf("bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
@@ -104,7 +89,6 @@ func TestSyncObservedManagedPostgresPlacementRejectsEveryActiveAppOperation(t *t
 	desired.PrimaryNodeName = "node-source-current"
 	one := 1
 	testkit.NoErr(t, testkit.Err(f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, Type: model.OperationTypeScale, AppID: f.app.ID, DesiredReplicas: &one})), "create active app operation")
-
 	_, err := f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "placement sync during active operation error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
@@ -120,7 +104,6 @@ func TestSyncObservedManagedPostgresPlacementRejectsCrossRuntimeNodeSnapshot(t *
 	current := *model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.PrimaryNodeName = "node-target"
-
 	_, err := f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, f.targetRuntime.ID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrInvalidInput), "cross-runtime node snapshot error = %v, want invalid input", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
@@ -149,7 +132,6 @@ func TestSyncObservedManagedPostgresPlacementRejectsFailoverConsumptionWhileSour
 	desired.Instances = 1
 	desired.SynchronousReplicas = 0
 	desired.PrimaryPlacementPendingRebalance = false
-
 	_, err = f.store.SyncObservedManagedPostgresPlacement(managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName))
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "failover consumption with active source error = %v, want conflict", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
@@ -170,7 +152,6 @@ func TestSyncObservedManagedPostgresPlacementRejectsMismatchedIdentity(t *testin
 	desired.PrimaryNodeName = "node-current"
 	mutation := managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName)
 	mutation.Witness.ProjectID = "project_other"
-
 	_, err := f.store.SyncObservedManagedPostgresPlacement(mutation)
 	testkit.Requiref(t, errors.Is(err, ErrNotFound), "mismatched placement identity error = %v, want not found", err)
 	stored, getErr := f.store.GetBackingService(f.service.ID)
@@ -196,10 +177,7 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 				// must still resolve and lock the exact app-owned service.
 				operationServiceID = ""
 			}
-			created := testkit.Must(f.store.CreateOperation(model.Operation{
-				TenantID: f.tenant.ID, Type: model.OperationTypeDatabaseSwitchover,
-				AppID: f.app.ID, ServiceID: operationServiceID, TargetRuntimeID: f.targetRuntime.ID,
-			}))(t)
+			created := testkit.Must(f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: f.app.ID, ServiceID: operationServiceID, TargetRuntimeID: f.targetRuntime.ID}))(t)
 			current := *model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 			desired := *model.CloneAppPostgresSpec(&current)
 			desired.RuntimeID = f.targetRuntime.ID
@@ -208,7 +186,6 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 			desired.Instances = 2
 			desired.SynchronousReplicas = 1
 			mutation := managedPostgresPlacementMutationFor(f, current, desired, desired.RuntimeID, desired.PrimaryNodeName)
-
 			completed := testkit.Must(f.store.CompleteManagedPostgresSwitchoverWithPlacement(created.ID, "/tmp/placement.yaml", "switchover complete", mutation))(t)
 			testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil), "operation not completed atomically: %+v", completed)
 			stored := testkit.Must(f.store.GetBackingService(f.service.ID))(t)

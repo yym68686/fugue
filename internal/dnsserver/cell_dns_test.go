@@ -57,7 +57,6 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			old := req.PreviousAuthority
 			proof.GroupID, proof.Digest, proof.TrafficRelease = old.EdgeGroupID, old.RouteDigest, p.previousBindings[old.EdgeGroupID]
 		}
-
 		testkit.Require(t, dnsProofMatchesRelease(proof, c.ReleaseArtifact, candidate, routeID, p), "exact Cell proof rejected")
 		facts = append(facts, dnsReadinessFact{ProbeID: req.ID, Ready: true, Proof: proof})
 		if retained {
@@ -211,7 +210,6 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 	missing.Artifact = celldns.Sign(t, missing.Artifact, missing.Artifact.ID, 1)
 	missing.Assignment.ContentHash = missing.Artifact.ContentHash
 	testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(c.ReleaseArtifact, missing)), "active route disguised as an inactive omission")
-
 	copy := candidate
 	encoded, _ = json.Marshal(candidate.Artifact)
 	json.Unmarshal(encoded, &copy.Artifact)
@@ -232,7 +230,6 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		copy.Assignment.ContentHash = copy.Artifact.ContentHash
 		testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(c.ReleaseArtifact, copy)), "untrusted previous endpoint ownership signature accepted")
 	}
-
 }
 
 func TestCellDNSOmittedInactiveRouteStaysAbsentAfterOfflineRecovery(t *testing.T) {

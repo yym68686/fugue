@@ -49,8 +49,7 @@ func TestPassiveOrderedProjectionAdmitsReadyCandidatesWithoutChangingFixedOrder(
 	strategy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
 	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{
 		DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}},
-		Overrides: []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A",
-			Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}},
+		Overrides:    []platformconfig.DNSOrderOverride{{NodeID: "dns-a", Hostname: "alias.example.test", Type: "A", Order: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}}},
 	}
 	alias := projection.Intent.DNS[0]
 	alias.Hostname, alias.RecordKind = "alias.example.test", model.EdgeDNSRecordKindCustomDomainTarget

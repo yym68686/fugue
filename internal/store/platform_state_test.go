@@ -19,43 +19,27 @@ func configureTestPlatformArtifactSigning(s *Store) {
 
 func TestPlatformArtifactStoreRejectsRouteIntentIdentityCapability(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	if normalized := NormalizePlatformArtifactKind(model.PlatformArtifactKindEdgeRouteIntent); normalized != "" {
 		t.Fatalf("route intent identity capability normalized as legacy platform artifact %q", normalized)
 	}
-	if _, err := s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindEdgeRouteIntent,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Content:      map[string]any{"routes": []any{}},
-	}); !errors.Is(err, ErrInvalidInput) {
+	if _, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteIntent, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Content: map[string]any{"routes": []any{}}}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("route intent entered legacy platform artifact store: %v", err)
 	}
 }
 
 func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
 	scope := model.PlatformArtifactScope{ScopeType: "global"}
-	first, err := s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		Scope:        scope,
-		Generation:   "rank_gen_1",
-		Content:      map[string]any{"weights": map[string]any{"ttfb": 1}},
-	})
+	first, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, Scope: scope, Generation: "rank_gen_1", Content: map[string]any{"weights": map[string]any{"ttfb": 1}}})
 	mustNoErr(t, err)
 	content, err := s.GetPlatformArtifactContent(first.ContentHash)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(content.ContentHash != first.ContentHash || content.SizeBytes <= 0 || content.Content["weights"] == nil), "unexpected content-addressed artifact content: %+v", content)
-	second, err := s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
-		Scope:        scope,
-		Generation:   "rank_gen_2",
-		Content:      map[string]any{"weights": map[string]any{"ttfb": 2}},
-	})
+	second, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, Scope: scope, Generation: "rank_gen_2", Content: map[string]any{"weights": map[string]any{"ttfb": 2}}})
 	mustNoErr(t, err)
 	passResults := []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}
 	first, err = s.ValidatePlatformArtifact(first.ID, passResults)
@@ -138,12 +122,10 @@ func TestPlatformArtifactReleaseRollbackConsumerAndLKG(t *testing.T) {
 
 func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 	t.Parallel()
-
 	statePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
-
 	generations := []string{"history_gen_1", "history_gen_2", "history_gen_3"}
 	artifacts := make([]model.PlatformArtifact, 0, len(generations))
 	for index, generation := range generations {
@@ -157,7 +139,6 @@ func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 			t.Fatalf("verify %s: %v", artifacts[index].Generation, err)
 		}
 	}
-
 	assertHistory := func(store *Store) {
 		t.Helper()
 		history := testkit.Must(store.ListPlatformLKGHistory(model.PlatformArtifactKindEdgeRouteBundle, "global", 10))(t)
@@ -170,7 +151,6 @@ func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 		testkit.Requiref(t, !(current == nil || current.ID != history[0].ID || current.Generation != generations[len(generations)-1]), "current LKG must remain the newest retained generation: current=%+v history=%+v", current, history)
 	}
 	assertHistory(s)
-
 	reloaded := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(reloaded)
 	mustNoErr(t, reloaded.Init())
@@ -179,7 +159,6 @@ func TestPlatformLKGHistoryRetainsCurrentAndPreviousGenerations(t *testing.T) {
 
 func TestPlatformLKGHistorySnapshotEquivalentRequiresSignedIdentity(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	existing := model.PlatformLKGSnapshot{
 		ID:                       "lkg-history-1",
@@ -200,7 +179,6 @@ func TestPlatformLKGHistorySnapshotEquivalentRequiresSignedIdentity(t *testing.T
 		UpdatedAt:                now,
 	}
 	testkit.Require(t, platformLKGHistorySnapshotEquivalent(existing, existing), "identical signed snapshots must be idempotent")
-
 	mismatchedContent := existing
 	mismatchedContent.ContentHash = "content-hash-2"
 	testkit.Require(t, !platformLKGHistorySnapshotEquivalent(existing, mismatchedContent), "same generation with different content must fail closed")
@@ -211,7 +189,6 @@ func TestPlatformLKGHistorySnapshotEquivalentRequiresSignedIdentity(t *testing.T
 
 func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 	t.Parallel()
-
 	statePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(s)
@@ -222,7 +199,6 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 	_, candidateRelease, _, retainedLKG, err := s.ReleasePlatformArtifact(candidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "crash-before-verification"}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(retainedLKG == nil || retainedLKG.ID != stableLKG.ID), "candidate release did not retain stable LKG: %+v", retainedLKG)
-
 	restarted := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(restarted)
 	mustNoErr(t, restarted.Init())
@@ -234,7 +210,6 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 	currentLKG, err := restarted.GetPlatformLKG(model.PlatformArtifactKindNodeDesiredState, "global")
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(currentLKG == nil || currentLKG.ID != stableLKG.ID), "restart lost the stable LKG: %+v", currentLKG)
-
 	_, rollbackRelease, _, rollbackLKG, err := restarted.RollbackPlatformArtifact(candidate.ID, model.PlatformArtifactRollbackRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		ToGeneration:   stable.Generation,
@@ -242,7 +217,6 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 	}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(rollbackLKG == nil || rollbackLKG.ID != stableLKG.ID), "rollback replaced stable LKG before verification: %+v", rollbackLKG)
-
 	restartedAgain := newStoreTestDatabase(t, statePath)
 	configureTestPlatformArtifactSigning(restartedAgain)
 	mustNoErr(t, restartedAgain.Init())
@@ -259,7 +233,6 @@ func TestPlatformServingUnverifiedCrashRecovery(t *testing.T) {
 
 func TestPlatformGrayReleaseAbortDoesNotOverwriteFullLKG(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
@@ -305,8 +278,7 @@ func TestPlatformGrayReleaseAbortDoesNotOverwriteFullLKG(t *testing.T) {
 	} else if rollbackRelease.CanaryRuleRef != "edge=bwg" {
 		t.Fatalf("gray rollback must inherit the active canary scope, got %+v", rollbackRelease)
 	}
-	activeFull, _, found, err := s.GetActivePlatformArtifact(model.PlatformArtifactKindEdgeRouteBundle, "global", model.PlatformArtifactReleaseChannelFull)
-	mustNoErr(t, err)
+	activeFull, _, found := testkit.Must3(s.GetActivePlatformArtifact(model.PlatformArtifactKindEdgeRouteBundle, "global", model.PlatformArtifactReleaseChannelFull))(t)
 	testkit.Requiref(t, !(!found || activeFull.Generation != stable.Generation), "expected full channel to remain on stable generation, found=%t active=%+v", found, activeFull)
 	fullLKG := testkit.Must(s.GetPlatformLKG(model.PlatformArtifactKindEdgeRouteBundle, "global"))(t)
 	testkit.Requiref(t, !(fullLKG == nil || fullLKG.Generation != stable.Generation), "expected full LKG to remain stable after gray abort, got %+v", fullLKG)
@@ -314,14 +286,12 @@ func TestPlatformGrayReleaseAbortDoesNotOverwriteFullLKG(t *testing.T) {
 
 func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
 	stable := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "stable", testPlatformRouteBundle("stable"))
 	candidate := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "candidate", testPlatformRouteBundle("candidate"))
 	seedVerifiedPlatformLKG(t, s, stable)
-
 	_, release, _, lkg, err := s.ReleasePlatformArtifact(candidate.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull}, testPlatformPrincipal())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(lkg == nil || lkg.Generation != stable.Generation), "candidate release overwrote stable LKG before verification: %+v", lkg)
@@ -336,7 +306,6 @@ func TestPlatformBadFullReleaseDoesNotOverwriteVerifiedLKG(t *testing.T) {
 
 func TestPlatformReleaseFencingAndIdempotency(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
@@ -344,7 +313,6 @@ func TestPlatformReleaseFencingAndIdempotency(t *testing.T) {
 	first := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindDNSAnswerBundle, "first", map[string]any{"records": []any{"first"}})
 	second := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindDNSAnswerBundle, "second", map[string]any{"records": []any{"second"}})
 	seedVerifiedPlatformLKG(t, s, stable)
-
 	req := model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelFull, IdempotencyKey: "dns-first-release"}
 	_, firstRelease, _, _, err := s.ReleasePlatformArtifact(first.ID, req, testPlatformPrincipal())
 	mustNoErr(t, err)
@@ -366,7 +334,6 @@ func TestPlatformReleaseFencingAndIdempotency(t *testing.T) {
 
 func TestPlatformInitialLKGRequiresExplicitShadowSeed(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
@@ -388,7 +355,6 @@ func TestPlatformInitialLKGRequiresExplicitShadowSeed(t *testing.T) {
 
 func TestPlatformArtifactContentHashSurvivesJSONRoundTrip(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
@@ -409,7 +375,6 @@ func TestPlatformArtifactContentHashSurvivesJSONRoundTrip(t *testing.T) {
 
 func TestPlatformArtifactGenerationSequenceIsMonotonicAndRollbackOnlyExemption(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
 	mustNoErr(t, s.Init())
@@ -438,14 +403,8 @@ func TestPlatformArtifactGenerationSequenceIsMonotonicAndRollbackOnlyExemption(t
 
 func TestPlatformArtifactCreationFailsClosedWithoutSigningKey(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-	if _, err := s.CreatePlatformArtifact(model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindReleaseGuardPolicy,
-		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
-		Generation:   "unsigned",
-		Content:      map[string]any{"version": "v1"},
-	}); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
+	if _, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseGuardPolicy, Scope: model.PlatformArtifactScope{ScopeType: "global"}, Generation: "unsigned", Content: map[string]any{"version": "v1"}}); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
 		t.Fatalf("artifact creation without a signing key must fail closed, got %v", err)
 	}
 }

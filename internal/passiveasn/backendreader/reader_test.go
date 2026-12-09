@@ -94,23 +94,18 @@ func newFixture(t *testing.T, dns bool) *fixture {
 	ports := []corev1.ServicePort{{Name: "https", Port: 443, TargetPort: intstr.FromInt32(443), Protocol: corev1.ProtocolTCP}}
 	if dns {
 		container, manager = "dns-server", servingidentity.DNSTransportManager
-		ports = []corev1.ServicePort{{Name: "dns-udp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolUDP},
-			{Name: "dns-tcp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolTCP}}
+		ports = []corev1.ServicePort{{Name: "dns-udp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolUDP}, {Name: "dns-tcp", Port: 53, TargetPort: intstr.FromInt32(53), Protocol: corev1.ProtocolTCP}}
 	}
 	svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "public", Namespace: namespace, UID: "service-uid", ResourceVersion: "11",
 		Labels: map[string]string{"app.kubernetes.io/managed-by": manager}, Annotations: map[string]string{"transport.fugue.dev/generation": "1"}},
-		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal,
-			ExternalIPs: []string{publicIP}, Selector: labels, Ports: ports}}
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal, ExternalIPs: []string{publicIP}, Selector: labels, Ports: ports}}
 	image := "ghcr.io/example/backend@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: namespace, UID: "pod-uid", ResourceVersion: "12",
-		Labels: map[string]string{"app": "backend", "fugue.io/edge-group-id": "group-a"}},
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: namespace, UID: "pod-uid", ResourceVersion: "12", Labels: map[string]string{"app": "backend", "fugue.io/edge-group-id": "group-a"}},
 		Spec: corev1.PodSpec{NodeName: nodeName, ServiceAccountName: "backend-account", Containers: []corev1.Container{{Name: container,
 			Command: []string{"/usr/local/bin/fugue-edge-front"}, Image: image,
-			Ports: []corev1.ContainerPort{{Name: observationdiagnostics.PortName, ContainerPort: 19443, Protocol: corev1.ProtocolTCP},
-				{Name: "health", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}}}}},
+			Ports: []corev1.ContainerPort{{Name: observationdiagnostics.PortName, ContainerPort: 19443, Protocol: corev1.ProtocolTCP}, {Name: "health", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}}}}},
 		Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: address, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: container, Ready: true, ImageID: image,
-				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
+			ContainerStatuses: []corev1.ContainerStatus{{Name: container, Ready: true, ImageID: image, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(time.Now().Add(-time.Minute))}}}}}}
 	slice := discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "public-ipv4", Namespace: namespace, UID: "slice-uid", ResourceVersion: "13",
 		Labels:          map[string]string{discoveryv1.LabelServiceName: svc.Name},
 		OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Service", Name: svc.Name, UID: svc.UID, Controller: ptr.To(true)}}},
@@ -123,8 +118,7 @@ func newFixture(t *testing.T, dns bool) *fixture {
 		slice.Ports = append(slice.Ports, discoveryv1.EndpointPort{Name: ptr.To(port.Name), Protocol: ptr.To(port.Protocol), Port: ptr.To(port.TargetPort.IntVal)})
 		pod.Spec.Containers[0].Ports = append(pod.Spec.Containers[0].Ports, corev1.ContainerPort{Name: port.Name, Protocol: port.Protocol, ContainerPort: port.TargetPort.IntVal})
 	}
-	projection := map[string]any{"type": svc.Spec.Type, "externalIPs": svc.Spec.ExternalIPs, "selector": labels, "ports": projected,
-		"externalTrafficPolicy": svc.Spec.ExternalTrafficPolicy, "publishNotReadyAddresses": false}
+	projection := map[string]any{"type": svc.Spec.Type, "externalIPs": svc.Spec.ExternalIPs, "selector": labels, "ports": projected, "externalTrafficPolicy": svc.Spec.ExternalTrafficPolicy, "publishNotReadyAddresses": false}
 	if dns {
 		svc.Spec.InternalTrafficPolicy = ptr.To(corev1.ServiceInternalTrafficPolicyLocal)
 		projection["internalTrafficPolicy"] = *svc.Spec.InternalTrafficPolicy
@@ -134,10 +128,8 @@ func newFixture(t *testing.T, dns bool) *fixture {
 	}
 	digest := testkit.Must(platformconfig.Digest(projection))(t)
 	svc.Annotations["transport.fugue.dev/digest"] = digest
-	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName, UID: "node-uid", ResourceVersion: "14"},
-		Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: publicIP}}}}
-	return &fixture{svc: corev1.ServiceList{Items: []corev1.Service{svc}}, pods: corev1.PodList{Items: []corev1.Pod{pod}},
-		slice: discoveryv1.EndpointSliceList{Items: []discoveryv1.EndpointSlice{slice}}, node: node, t: t}
+	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: nodeName, UID: "node-uid", ResourceVersion: "14"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: publicIP}}}}
+	return &fixture{svc: corev1.ServiceList{Items: []corev1.Service{svc}}, pods: corev1.PodList{Items: []corev1.Pod{pod}}, slice: discoveryv1.EndpointSliceList{Items: []discoveryv1.EndpointSlice{slice}}, node: node, t: t}
 }
 
 func (f *fixture) reader(d diagnosticStub) *Reader {
@@ -209,8 +201,7 @@ func TestReadFrontBindsToTheSelectedServingPod(t *testing.T) {
 
 func dnsCandidate(now time.Time) evidence.DNSCandidate {
 	kind := model.PlatformArtifactKindDNSAnswerBundle
-	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:" + namespace + ":backend-account:pod-uid",
-		Component: model.PlatformConsumerComponentDNSServer, NodeID: nodeName, ScopeKey: "global", ArtifactKinds: []string{kind}}
+	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:" + namespace + ":backend-account:pod-uid", Component: model.PlatformConsumerComponentDNSServer, NodeID: nodeName, ScopeKey: "global", ArtifactKinds: []string{kind}}
 	id := claims.ConsumerID()
 	return evidence.DNSCandidate{Consumer: model.PlatformConsumerInstance{ConsumerID: id, CredentialID: claims.CredentialID, Component: claims.Component,
 		NodeID: nodeName, ScopeKey: claims.ScopeKey, SupportedKinds: claims.ArtifactKinds, IdentityVerified: true, LastHeartbeatAt: now, ExpectedConsumerSetID: "expected"},

@@ -15,24 +15,12 @@ const integrityTestDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 func TestDistributedImageIdentityExistsRequiresAvailableCanonicalPeer(t *testing.T) {
 	t.Parallel()
-
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	legacy := model.Image{
-		ID:             "legacy",
-		TenantID:       "tenant",
-		ImageRef:       "registry.cache.example:5000/fugue-apps/demo:current",
-		LifecycleState: model.ImageLifecycleAvailable,
-	}
+	legacy := model.Image{ID: "legacy", TenantID: "tenant", ImageRef: "registry.cache.example:5000/fugue-apps/demo:current", LifecycleState: model.ImageLifecycleAvailable}
 	for _, lifecycle := range []string{model.ImageLifecycleAvailable, model.ImageLifecycleLost, model.ImageLifecycleDeleting, model.ImageLifecycleDeleted} {
 		lifecycle := lifecycle
 		t.Run(lifecycle, func(t *testing.T) {
-			peer := model.Image{
-				ID:              "canonical",
-				TenantID:        legacy.TenantID,
-				ImageRef:        legacy.ImageRef,
-				CanonicalDigest: digest,
-				LifecycleState:  lifecycle,
-			}
+			peer := model.Image{ID: "canonical", TenantID: legacy.TenantID, ImageRef: legacy.ImageRef, CanonicalDigest: digest, LifecycleState: lifecycle}
 			got := distributedImageIdentityExists([]model.Image{legacy, peer}, legacy, digest)
 			want := lifecycle == model.ImageLifecycleAvailable
 			testkit.Requiref(t, got == want, "identity exists for lifecycle %q = %t, want %t", lifecycle, got, want)
@@ -57,30 +45,12 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 	tenant := mustCreateTenant(t, stateStore, "image-integrity")
 	imageRef := "registry.cache.example:5000/fugue-apps/demo:current"
 	const seedDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	legacy := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app",
-		ImageRef:        imageRef,
-		CanonicalDigest: seedDigest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
-	canonical := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        legacy.TenantID,
-		AppID:           legacy.AppID,
-		ImageRef:        imageRef,
-		CanonicalDigest: integrityTestDigest,
-		LifecycleState:  lifecycle,
-	}))(t)
+	legacy := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app", ImageRef: imageRef, CanonicalDigest: seedDigest, LifecycleState: model.ImageLifecycleAvailable}))(t)
+	canonical := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: legacy.TenantID, AppID: legacy.AppID, ImageRef: imageRef, CanonicalDigest: integrityTestDigest, LifecycleState: lifecycle}))(t)
 	now := time.Now().UTC()
 	// Migration-era rows predate the digest requirement for available images.
 	testkit.NoErr(t, testkit.Err(openStoreTestSQL(t, fixture).Exec(`UPDATE fugue_images SET canonical_digest = '', updated_at = $2 WHERE id = $1`, legacy.ID, now)))
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID:           "node-canonical",
-		RuntimeID:        "runtime-canonical",
-		ClusterNodeName:  "worker-canonical",
-		ObservedAt:       now,
-		SnapshotComplete: true,
-	}, []model.ImageCacheManifest{{
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-canonical", RuntimeID: "runtime-canonical", ClusterNodeName: "worker-canonical", ObservedAt: now, SnapshotComplete: true}, []model.ImageCacheManifest{{
 		NodeID:          "node-canonical",
 		RuntimeID:       "runtime-canonical",
 		ClusterNodeName: "worker-canonical",
@@ -93,7 +63,6 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 		LastSeenAt:      now,
 		Present:         true,
 	}})), "record canonical cache evidence")
-
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageCacheInventoryTTL: 2 * time.Hour},
@@ -111,7 +80,6 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 
 func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	cutoff := now.Add(-2 * time.Hour)
 	image := model.Image{ImageRef: "registry.cache.example:5000/fugue-apps/demo:current", CanonicalDigest: integrityTestDigest}
@@ -129,7 +97,6 @@ func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *test
 		LastSeenAt:      now,
 		Present:         true,
 	}
-
 	tests := []struct {
 		name   string
 		mutate func(*model.ImageCacheManifest)
@@ -163,7 +130,6 @@ func TestImageIntegrityManifestForReplicaRequiresExactFreshCompleteProof(t *test
 
 func TestIntegrityManifestRepositoryMatchesTaggedDigestReference(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.cache.example:5000/fugue-apps/demo:build-a@" + integrityTestDigest
 	manifest := model.ImageCacheManifest{Repo: "fugue-apps/demo"}
 	testkit.Requiref(t, integrityManifestMatchesImageRepository(imageRef, manifest), "expected tagged digest reference %q to match manifest repository %q", imageRef, manifest.Repo)

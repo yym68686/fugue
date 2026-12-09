@@ -93,8 +93,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			s := &builderScheduler{client: &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"},
-				policy: policy, profile: builderWorkloadProfileHeavy, demand: demand, candidateCount: 3, reservationLeaseDuration: 35 * time.Minute}
+			s := &builderScheduler{client: &builderKubeClient{client: server.Client(), baseURL: server.URL, namespace: "fugue-system"}, policy: policy, profile: builderWorkloadProfileHeavy, demand: demand, candidateCount: 3, reservationLeaseDuration: 35 * time.Minute}
 			ctx := context.Background()
 			if strings.Contains(mode, "OOM limit") {
 				limit := int64(5 << 30)

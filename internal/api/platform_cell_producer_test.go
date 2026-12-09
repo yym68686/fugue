@@ -138,9 +138,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	dns, err := st.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: p.TargetScope})
 	testkit.Require(t, !(err != nil || len(dns) != 0), "route producer created DNS authority", err)
 	request := model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete", Reason: "isolated route publication test"}
-	if _, _, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal()); err == nil {
-		t.Fatal("old executor capability admitted new role")
-	}
+	testkit.WantErr(t, testkit.Err4(st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())), "old executor capability admitted new role")
 	sequence := int64(0)
 	report := func(release model.PlatformArtifactRelease, capabilities []string, serving bool) {
 		t.Helper()
@@ -150,27 +148,21 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		for _, set := range prepared {
 			testkit.Require(t, !(set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle || len(set.Consumers) != 1), "unexpected consumer", set)
 			member := set.Consumers[0]
-			child, err := s.consumerAssignmentChild(parent, set.ArtifactKind)
-			mustNoErr(t, err)
+			child := testkit.Must(s.consumerAssignmentChild(parent, set.ArtifactKind))(t)
 			now := time.Now().UTC()
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:worker:pod-a", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: p.TargetScope, ArtifactKinds: []string{set.ArtifactKind}}
-			token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), claims, now, time.Minute)
-			mustNoErr(t, err)
-			claims, err = platformcontrol.ParsePlatformComponentIdentity(edgeRouteIntentTestKeyring(), token, now)
-			mustNoErr(t, err)
+			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), claims, now, time.Minute))(t)
+			claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(edgeRouteIntentTestKeyring(), token, now))(t)
 			h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: set.ArtifactKind, ScopeKey: p.TargetScope, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", CompatibilityCapabilities: capabilities, Sequence: sequence, IssuedAt: now, Nonce: fmt.Sprintf("%032x", now.UnixNano()), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 			if serving {
 				h.ActualGeneration, h.LKGGeneration, h.ApplyStatus, h.ProbeStatus = child.Generation, child.Generation, "applied", "passed"
 			}
-			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			mustNoErr(t, err)
+			h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
 			testkit.NoErr(t, testkit.Err(st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
 	report(shadow, []string{platformcontrol.TrafficReleaseCapabilityV1}, false)
-	if _, _, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal()); err == nil {
-		t.Fatal("legacy traffic capability admitted route-only role")
-	}
+	testkit.WantErr(t, testkit.Err4(st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())), "legacy traffic capability admitted route-only role")
 	caps := []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.CellRoutesCapabilityV1}
 	report(shadow, caps, false)
 	_, gray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
@@ -190,9 +182,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	_, full, _, _, err := st.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal())
 	mustNoErr(t, err)
 	verify.FencingToken, verify.AllowInitialLKG = full.FencingToken, false
-	if _, _, _, _, err := st.VerifyPlatformArtifactReleaseLKG(full.ID, verify, platformProducerPrincipal()); err == nil {
-		t.Fatal("full reused gray facts")
-	}
+	testkit.WantErr(t, testkit.Err4(st.VerifyPlatformArtifactReleaseLKG(full.ID, verify, platformProducerPrincipal())), "full reused gray facts")
 	report(full, caps, true)
 	assertCellCertificateAccess(t, s, app, parent, full, true)
 	if _, _, _, _, err := st.VerifyPlatformArtifactReleaseLKG(full.ID, verify, platformProducerPrincipal()); err != nil {
@@ -277,9 +267,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		testkit.NoErr(t, testkit.Err(restarted.reconcilePlatformConfigurationScope(context.Background(), scope, capture)))
 		_, held, _, _ := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "full")
 		testkit.Require(t, held.ID == full.ID, "hold changed full")
-		if _, _, _, _, err := st.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, "gray", gray.ID, full.ID, parent.ID, p.Serving.CanaryRuleRef, platformProducerPrincipal()); err == nil {
-			t.Fatal("transaction admitted second gray under completed authority")
-		}
+		testkit.WantErr(t, testkit.Err4(st.ReleaseProducedTrafficArtifact(parent.ID, authority.ID, "gray", gray.ID, full.ID, parent.ID, p.Serving.CanaryRuleRef, platformProducerPrincipal())), "transaction admitted second gray under completed authority")
 		return
 	}
 	_, err = st.CreateAppWithRoute(app.TenantID, app.ProjectID, "next", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "next.example.test", BaseDomain: "example.test", PublicURL: "https://next.example.test", ServicePort: 8080})
@@ -292,9 +280,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	_, candidateGray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
 	mustNoErr(t, err)
 	report(candidateGray, caps, false)
-	if _, _, _, _, err := st.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal()); err == nil {
-		t.Fatal("unprobed next candidate became full")
-	}
+	testkit.WantErr(t, testkit.Err4(st.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal())), "unprobed next candidate became full")
 	retained, err := st.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(retained, baseline)), "failed next rollout changed positive LKG", err)
 }
@@ -381,18 +367,14 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	mustNoErr(t, err)
 	bad, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
 	mustNoErr(t, err)
-	if _, _, _, _, err := st.ReleaseProducedPlatformArtifact(bad.ReleaseArtifact.ID, policyRelease, release.ID, platformProducerPrincipal()); err == nil {
-		t.Fatal("changed output membership bypassed pinned sources")
-	}
+	testkit.WantErr(t, testkit.Err4(st.ReleaseProducedPlatformArtifact(bad.ReleaseArtifact.ID, policyRelease, release.ID, platformProducerPrincipal())), "changed output membership bypassed pinned sources")
 	// A second independent scope cannot authorize the first cell's output,
 	// even though the physical fixture nodes and source business are shared.
 	other := cellProducerFixture(t, s, "cell-b")
 	otherScope, _ := platformproducer.PolicyScopeForTarget(other.TargetScope)
 	_, otherAuthority, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, otherScope, "shadow")
 	testkit.Require(t, !(err != nil || !found), err)
-	if _, _, _, _, err := st.ReleaseProducedPlatformArtifact(parent.ID, otherAuthority.ID, release.ID, platformProducerPrincipal()); err == nil {
-		t.Fatal("foreign producer authorized this cell")
-	}
+	testkit.WantErr(t, testkit.Err4(st.ReleaseProducedPlatformArtifact(parent.ID, otherAuthority.ID, release.ID, platformProducerPrincipal())), "foreign producer authorized this cell")
 	testkit.NoErr(t, testkit.Err(s.reconcilePlatformConfigurationScope(context.Background(), otherScope, nil)), "independent cell publish")
 	otherParent, otherRelease, found, err := st.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, other.TargetScope, "shadow")
 	testkit.Require(t, !(err != nil || !found || otherParent.ID == parent.ID), "independent output absent", err)

@@ -20,8 +20,7 @@ func TestRetainedRouteProofObservesAppliedSignedLKGWithoutRenewal(t *testing.T) 
 	for _, scenario := range []string{"offline", "candidate", "expired offline window", "tampered", "revoked", "unsigned", "unapplied", "proxy failure", "excluded"} {
 		t.Run(scenario, func(t *testing.T) {
 			now := time.Now().UTC()
-			s := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true, MaxStale: time.Hour,
-				BundleSigningKey: "synthetic-lkg-signing-key", BundleSigningKeyID: "key-a"}, nil)
+			s := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true, MaxStale: time.Hour, BundleSigningKey: "synthetic-lkg-signing-key", BundleSigningKeyID: "key-a"}, nil)
 			b := model.EdgeRouteBundle{Version: "already-applied", EdgeGroupID: "group-a", GeneratedAt: now.Add(-2 * time.Minute), Routes: []model.EdgeRouteBinding{
 				{Hostname: "app.example.test", PathPrefix: "/", EdgeGroupID: "group-a", Status: "active", RoutePolicy: "edge_enabled", UpstreamURL: "http://origin.invalid"},
 			}}

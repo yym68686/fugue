@@ -13,14 +13,11 @@ func TestPostgresAppPageQueryPlanUsesBoundedSortIndex(t *testing.T) {
 	if databaseURL == "" {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run app pagination query-plan integration test")
 	}
-
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
 	defer stateStore.db.Close()
-
 	page := testkit.Must(stateStore.ListAppsPage(AppListPageOptions{Limit: 50, PlatformAdmin: true, Sort: AppListSortCreatedAtDesc}))(t)
 	testkit.Requiref(t, len(page.Apps) <= 50, "page exceeded limit: %d", len(page.Apps))
-
 	tx := testkit.Must(stateStore.db.BeginTx(context.Background(), nil))(t)
 	defer tx.Rollback()
 	testkit.NoErr(t, testkit.Err(tx.Exec("SET LOCAL enable_seqscan = off")), "disable sequential scan for index viability check")

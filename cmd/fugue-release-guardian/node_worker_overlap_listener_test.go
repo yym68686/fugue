@@ -11,10 +11,7 @@ import (
 
 func TestNodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate(t *testing.T) {
 	_, _, j := nodeWorkerRuntimeFixture(t)
-	worker := nodeWorkerProcess{target: "192.0.2.7:38443", pod: corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{UID: types.UID(j.CandidateWorkerUID)},
-		Status:     corev1.PodStatus{PodIP: "10.0.0.5", HostIP: "192.0.2.7"},
-	}}
+	worker := nodeWorkerProcess{target: "192.0.2.7:38443", pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{UID: types.UID(j.CandidateWorkerUID)}, Status: corev1.PodStatus{PodIP: "10.0.0.5", HostIP: "192.0.2.7"}}}
 	j.FixedTransport = true
 	if got, err := nodeWorkerLocalCanaryListener(j, worker); err != nil || got != worker.target {
 		t.Fatalf("fixed candidate listener = %q, %v", got, err)
@@ -38,9 +35,7 @@ func TestNodeWorkerLocalCanaryUsesOnlyIsolatedOverlapCandidate(t *testing.T) {
 	worker.pod.UID = types.UID(j.CandidateWorkerUID)
 	for _, ip := range []string{"", "192.0.2.7", "127.0.0.1", "::ffff:10.0.0.5"} {
 		worker.pod.Status.PodIP = ip
-		if _, err := nodeWorkerLocalCanaryListener(j, worker); err == nil {
-			t.Errorf("accepted non-isolated candidate address %q", ip)
-		}
+		testkit.CheckWantErrf(t, testkit.Err(nodeWorkerLocalCanaryListener(j, worker)), "accepted non-isolated candidate address %q", ip)
 	}
 	worker.pod.Status.PodIP, worker.pod.Spec.HostNetwork = "10.0.0.5", true
 	testkit.WantErr(t, testkit.Err(nodeWorkerLocalCanaryListener(j, worker)), "accepted host-network candidate")

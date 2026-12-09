@@ -17,7 +17,6 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 		t.Skip("isolated PostgreSQL required")
 	}
 	testkit.Require(t, strings.Contains(dsn, "fugue_test"), "test database required")
-
 	db, err := sql.Open("pgx", dsn)
 	mustNoErr(t, err)
 	defer db.Close()

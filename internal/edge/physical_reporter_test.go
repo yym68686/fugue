@@ -63,7 +63,6 @@ func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
 	check(b)
 	change(2, "b", "a", nextImage, edgegroupfront.ActivationOperationPromote, 0)
 	check(replacement)
-
 	// The replacement loses ownership while reading the producer cursor.
 	// No late POST (including a failed observation) should represent it.
 	replacement.InventoryProducer.IdentityKeyringFile, _ = writeInventoryProducerKeyringFixture(t, group)

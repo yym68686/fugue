@@ -60,7 +60,6 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 			t.Errorf("clear legacy test edge group: %v", err)
 		}
 	})
-
 	legacyNode, _ := testkit.Must2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: legacyEdgeID, EdgeGroupID: legacyGroupID, Status: model.EdgeHealthHealthy, Healthy: true}))(t)
 	legacyJSON := testkit.Must(json.Marshal(legacyNode))(t)
 	now := time.Now().UTC()
@@ -79,7 +78,6 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: active.EdgeGroupID, Slot: active.Slot, ReleaseEpoch: active.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg-mixed-inventory")
-
 	nodes, _ := testkit.Must2(s.ListActiveEdgeNodes(""))(t)
 	testkit.Requiref(t, !(len(nodes) != 1 || nodes[0].ID != activeEdgeID || !nodes[0].Healthy), "unexpected active inventory with legacy migration row: %+v", nodes)
 }
@@ -207,7 +205,6 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	assertOnlyActiveEdge(t, s, groupID, "release-b", true)
 	activation = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation-pg")
 	testkit.WantErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthHealthy, Healthy: true})), "phase4 legacy flat heartbeat write must fail closed")
-
 	reopened := New(databaseURL)
 	mustNoErr(t, reopened.Init())
 	assertOnlyActiveEdge(t, reopened, groupID, "release-b", true)
@@ -276,7 +273,6 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: groupID, Slot: active.Slot, ReleaseEpoch: active.ReleaseEpoch, FenceSequence: 9, MinHealthyInstances: 1}}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
-
 	// A crash after Phase3 can restore the durable legacy LKG before any Edge
 	// mutation. This uses the same signed CAS transition as the release resume.
 	rolledBack, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(state, model.EdgeActivationActionRollback, nil, nil, ""))
@@ -284,7 +280,6 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	state = advanceEdgeActivationTest(t, s, rolledBack, model.EdgeActivationPhaseShadow, nil, nil, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
-
 	inactive := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotA, "pod-a", "release-old")
 	inactive.Node.Healthy = false
 	inactive.Node.Status = model.EdgeHealthUnhealthy
@@ -300,7 +295,6 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	if crashState.Remediation == nil || crashState.Remediation.Phase != model.EdgeRemediationPhasePrepared || crashState.Remediation.Nonce != prepare.Nonce {
 		t.Fatalf("prepared action did not survive reopen: %+v", crashState.Remediation)
 	}
-
 	commit := edgeRemediationTestAdvance(prepared, prepared.Remediation.Sequence, model.EdgeRemediationPhaseCommitted, target)
 	commit.ReleaseFence = prepared.Remediation.ReleaseFence
 	commit.Nonce = prepared.Remediation.Nonce
@@ -337,7 +331,6 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	if _, err := s.AdvanceEdgeRemediation(replay); !errors.Is(err, ErrConflict) {
 		t.Fatalf("action nonce replay did not fail closed: %v", err)
 	}
-
 	second := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	state, err = s.AdvanceEdgeRemediation(second)
 	mustNoErr(t, err)

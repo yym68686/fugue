@@ -236,8 +236,7 @@ func TestDNSProbeSweepDeadlineDoesNotEraseLiveRecoveryHistory(t *testing.T) {
 	availability := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{requirement.EdgeID}, RecoverySuccesses: 3, RecoveryMinSeconds: 30}
 	scheduler := &dnsReadinessScheduler{}
 	positiveAt := func(at time.Time) routeprobe.Proof {
-		return routeprobe.Proof{Version: "serving", Digest: requirement.RouteDigest, EdgeID: requirement.EdgeID,
-			GroupID: requirement.EdgeGroupID, CheckedAt: at, ValidUntil: at.Add(45 * time.Second)}
+		return routeprobe.Proof{Version: "serving", Digest: requirement.RouteDigest, EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, CheckedAt: at, ValidUntil: at.Add(45 * time.Second)}
 	}
 	now := time.Now().UTC()
 	for _, offset := range []time.Duration{-40 * time.Second, -20 * time.Second} {

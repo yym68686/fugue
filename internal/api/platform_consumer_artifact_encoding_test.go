@@ -95,7 +95,6 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 	rawJSON, hash := platformsafety.CanonicalContentJSONAndHash(content)
 	platformsafety.RegisterImmutableContentMetadata(content, hash, rawJSON, [32]byte{1}, true)
 	defer platformsafety.UnregisterImmutableContentHash(content)
-
 	value := consumerArtifactLookup{
 		Artifact: model.PlatformArtifact{
 			ID:           "art_1",

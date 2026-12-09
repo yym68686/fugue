@@ -29,7 +29,6 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, !(us == nil || us.Control.ManifestPath != "internal/edgecontrol/component/resources.authority.us.json"), "US Edge Control does not use the production-verified API authority manifest: %+v", us)
-
 	sharedPath := "internal/edgecontrol/component/resources.authority.group.json"
 	sharedItems := materializedResourceSetItems(t, sharedPath, us.Control.ManifestVariables)
 	usItems := materializedResourceSetItems(t, us.Control.ManifestPath, us.Control.ManifestVariables)
@@ -144,7 +143,6 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		wantRaw, wantErr := CanonicalJSON(sharedItems[index])
 		testkit.Requiref(t, !(gotErr != nil || wantErr != nil || !bytes.Equal(got, wantRaw)), "US NetworkPolicy changed fields outside the one API ingress rule: got=%s want=%s errors=%v/%v", got, wantRaw, gotErr, wantErr)
 	}
-
 	intentFile, err := os.Open("../../" + us.Control.IntentPath)
 	mustNoErr(t, err)
 	intent, err := DecodeIntent(intentFile)
@@ -198,20 +196,13 @@ func stripWorkerTLSProjection(t *testing.T, pod, base map[string]any, authority,
 	)
 	strip(container, "ports", map[string]any{"name": "worker-tls", "protocol": "TCP", "containerPort": json.Number("8443")})
 	strip(container, "volumeMounts", map[string]any{"name": "worker-authority-tls", "mountPath": out, "readOnly": true})
-	testkit.Require(t, equalCanonicalJSON(init["volumeMounts"], []any{
-		map[string]any{"name": "worker-authority-tls-input", "mountPath": input, "readOnly": true},
-		map[string]any{"name": "worker-authority-tls", "mountPath": out},
-	}), "TLS projection must not mount unrelated authority state")
+	testkit.Require(t, equalCanonicalJSON(init["volumeMounts"], []any{map[string]any{"name": "worker-authority-tls-input", "mountPath": input, "readOnly": true}, map[string]any{"name": "worker-authority-tls", "mountPath": out}}), "TLS projection must not mount unrelated authority state")
 	baseInit := baseInits[0].(map[string]any)
 	testkit.Require(t, equalCanonicalJSON(init["securityContext"], baseInit["securityContext"]), "TLS projection must preserve the restricted init security context")
 	volumes := pod["volumes"].([]any)
 	source := volumes[len(volumes)-1].(map[string]any)
 	secret := source["secret"].(map[string]any)
-	expectedFiles := []any{
-		map[string]any{"key": "ca.crt", "path": "ca.crt"},
-		map[string]any{"key": "tls.crt", "path": "tls.crt"},
-		map[string]any{"key": "tls.key", "path": "tls.key"},
-	}
+	expectedFiles := []any{map[string]any{"key": "ca.crt", "path": "ca.crt"}, map[string]any{"key": "tls.crt", "path": "tls.crt"}, map[string]any{"key": "tls.key", "path": "tls.key"}}
 	testkit.Require(t, !(source["name"] != "worker-authority-tls-input" || secret["secretName"] != authority+"-worker-tls-"+generation ||
 		!equalCanonicalJSON(secret["defaultMode"], json.Number("256")) || !reflect.DeepEqual(secret["items"], expectedFiles) || secret["optional"] != nil ||
 		!reflect.DeepEqual(volumes[len(volumes)-2], map[string]any{"name": "worker-authority-tls", "emptyDir": map[string]any{"medium": "Memory", "sizeLimit": "1Mi"}})), "Worker TLS requires the exact private, generation-specific Secret and memory-only projection")

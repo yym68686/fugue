@@ -57,8 +57,7 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, ReleaseSetID: f.parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 			h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 			seal := func(h *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
-				h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h)
-				mustNoErr(t, err)
+				h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h))(t)
 			}
 			preserve := func() {
 				t.Helper()
@@ -107,11 +106,9 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			rows, err := s.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
 			testkit.Require(t, !(err != nil || len(rows) != 1 || rows[0].Sequence != 1), "shadow latest slot/cursor invalid", err)
 			var state *storeProjection
-
 			tx := testkit.Must(s.db.BeginTx(t.Context(), nil))(t)
 			defer tx.Rollback()
 			state = testkit.Must(s.pgReleaseSetSnapshot(t.Context(), tx, f.parent))(t)
-
 			facts := trafficCapabilityObservations(state, f.parent, child, set, time.Now().UTC())
 			found := false
 			for _, v := range facts {

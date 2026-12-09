@@ -12,7 +12,6 @@ import (
 
 func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
 	t.Parallel()
-
 	window := 2 * time.Minute
 	now := time.Date(2026, 7, 29, 4, 0, 7, 0, time.UTC)
 	first, skipped := automationShadowDueWindowEnds(time.Time{}, now, window)
@@ -20,7 +19,6 @@ func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
 	if repeated, skipped := automationShadowDueWindowEnds(first[0], now, window); len(repeated) != 0 || skipped != 0 {
 		t.Fatalf("same completed window repeated: windows=%v skipped=%d", repeated, skipped)
 	}
-
 	last := first[0].Add(-time.Duration(maxAutomationShadowCatchupWindows+3) * window)
 	catchup, skipped := automationShadowDueWindowEnds(last, now, window)
 	testkit.Requiref(t, !(len(catchup) != maxAutomationShadowCatchupWindows || skipped != 3), "catch-up bound drifted: windows=%d skipped=%d", len(catchup), skipped)
@@ -31,7 +29,6 @@ func TestAutomationShadowDueWindowsAreStableAndBounded(t *testing.T) {
 
 func TestAutomationShadowPolicyBatchRotatesWithoutStarvation(t *testing.T) {
 	t.Parallel()
-
 	policies := make([]model.AutomationPolicy, maxAutomationShadowPoliciesPerRun+3)
 	for index := range policies {
 		policies[index].ID = fmt.Sprintf("policy-%04d", index)

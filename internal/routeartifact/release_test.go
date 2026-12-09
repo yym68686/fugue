@@ -18,19 +18,16 @@ import (
 
 func releaseFixture(t *testing.T) (model.PlatformArtifact, model.PlatformArtifact, model.PlatformConsumerAssignment, model.PlatformArtifactRelease, bundleauth.Keyring) {
 	t.Helper()
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{
 		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true, CachePolicyID: "assets", CacheNamespace: "v1"}}, CachePolicies: []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example.test", TTLSeconds: 60}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
-	})
-	testkit.NoErr(t, err)
+	}))(t)
 	keys := bundleauth.NewKeyring("synthetic-release-key", "key", "", "", nil)
 	sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 		a.ID, a.Status, a.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		a.ScopeKey = a.Scope.Key
-		a.ContentHash, err = platformconfig.Digest(a.Content)
-		testkit.NoErr(t, err)
-		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		testkit.NoErr(t, err)
+		a.ContentHash = testkit.Must(platformconfig.Digest(a.Content))(t)
+		a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 		return a
 	}
 	child := sign(compiled.RouteArtifact, "route")

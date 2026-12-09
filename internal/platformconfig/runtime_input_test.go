@@ -13,8 +13,7 @@ import (
 
 func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	req := CompileRequest{CreatedAt: at, Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy"},
-		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("x", 1<<16)}}}
+	req := CompileRequest{CreatedAt: at, Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy"}, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("x", 1<<16)}}}
 	legacy, err := Compile(req)
 	mustNoErr(t, err)
 	testkit.Require(t, !(legacy.RuntimeInput != nil || legacy.Lineage.RuntimeInputDigest != "" || legacy.Lineage.CompilerVersion != CompilerVersion), "legacy policy silently opted in")

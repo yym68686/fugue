@@ -28,9 +28,7 @@ func TestRecommendAppReadsOnlyOwnedPostgresAndVersionedReplicaSamples(t *testing
 
 func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *testing.T) {
 	t.Parallel()
-
 	samples := rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindApp, "app_a", []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
-
 	recommendation := Recommend(
 		model.ClusterNodeWorkloadKindApp,
 		"app_a",
@@ -42,7 +40,6 @@ func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *tes
 		&model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512},
 		samples,
 	)
-
 	testkit.Requiref(t, recommendation.Ready, "expected recommendation to be ready: %+v", recommendation)
 	testkit.Require(t, recommendation.Recommended != nil, "expected recommended resources")
 	testkit.Equal(t, recommendation.Recommended.CPUMilliCores, 75, "expected p95 CPU recommendation 75m, got")
@@ -56,7 +53,6 @@ func TestBuildRightSizingRecommendationUsesUsagePercentilesAndClassPolicy(t *tes
 
 func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	firstCPU := int64(20)
 	secondCPU := int64(40)
@@ -71,7 +67,6 @@ func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *
 		&model.ResourceSpec{CPUMilliCores: 500, CPULimitMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
 		[]model.ResourceUsageSample{{ObservedAt: now.Add(-time.Minute), CPUMilliCores: &firstCPU}, {ObservedAt: now, CPUMilliCores: &secondCPU}},
 	)
-
 	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready recommendation, got %+v", recommendation)
 	testkit.Equal(t, recommendation.Recommended.CPUMilliCores, 60, "expected CPU recommendation 60m, got")
 	testkit.Equal(t, recommendation.Recommended.CPULimitMilliCores, 0, "expected service CPU limit to be cleared, got")
@@ -86,7 +81,6 @@ func TestBuildRightSizingRecommendationPreservesUnobservedResourceDimensions(t *
 
 func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testing.T) {
 	t.Parallel()
-
 	recommendation := Recommend(
 		model.ClusterNodeWorkloadKindBackingService,
 		"svc_pg",
@@ -98,7 +92,6 @@ func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testin
 		&model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
 		rightSizingUsageSamples("tenant_a", model.ClusterNodeWorkloadKindBackingService, "svc_pg", []rightSizingUsageValue{{cpuMilli: 50, memoryMiB: 380}, {cpuMilli: 80, memoryMiB: 420}, {cpuMilli: 100, memoryMiB: 432}}),
 	)
-
 	testkit.Requiref(t, !(!recommendation.Ready || recommendation.Recommended == nil), "expected ready postgres recommendation, got %+v", recommendation)
 	testkit.Equal(t, recommendation.Recommended.MemoryMebibytes, 656, "expected postgres memory request 656Mi, got")
 	testkit.Equal(t, recommendation.Recommended.MemoryLimitMebibytes, 784, "expected postgres memory limit with headroom 784Mi, got")
@@ -109,12 +102,10 @@ func TestBuildRightSizingRecommendationAddsPostgresMemoryLimitHeadroom(t *testin
 
 func TestBuildRightSizingRecommendationUsesOneMilliCPUFloor(t *testing.T) {
 	t.Parallel()
-
 	for _, workloadClass := range []string{"", model.WorkloadClassDemo, model.WorkloadClassService, model.WorkloadClassBatch, model.WorkloadClassCritical} {
 		for _, serviceType := range []string{"", model.BackingServiceTypePostgres} {
 			t.Run(workloadClass+"/"+serviceType, func(t *testing.T) {
 				t.Parallel()
-
 				for _, usage := range []struct {
 					cpuMilli int64
 					want     int64
@@ -147,10 +138,7 @@ func rightSizingUsageSamples(tenantID, targetKind, targetID string, values []rig
 	for index, value := range values {
 		cpu := value.cpuMilli
 		memory := value.memoryMiB * 1024 * 1024
-		out = append(out, model.ResourceUsageSample{
-			TenantID: tenantID, TargetKind: targetKind, TargetID: targetID,
-			ObservedAt: now.Add(time.Duration(index) * time.Minute), CPUMilliCores: &cpu, MemoryBytes: &memory,
-		})
+		out = append(out, model.ResourceUsageSample{TenantID: tenantID, TargetKind: targetKind, TargetID: targetID, ObservedAt: now.Add(time.Duration(index) * time.Minute), CPUMilliCores: &cpu, MemoryBytes: &memory})
 	}
 	return out
 }

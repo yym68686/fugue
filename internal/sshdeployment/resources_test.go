@@ -3,6 +3,7 @@ package sshdeployment
 import (
 	"encoding/json"
 	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 	"strings"
 	"testing"
 )
@@ -64,11 +65,7 @@ func TestManagedSSHDeploymentLimitsRuntimeAuthority(test *testing.T) {
 		}
 	}
 	nodePlan.NodeAddress = "192.0.2.10:4443"
-	if _, err := DeploymentObjects(nodePlan); err == nil {
-		test.Fatal("non-private node transport accepted")
-	}
+	testkit.WantErr(test, testkit.Err(DeploymentObjects(nodePlan)), "non-private node transport accepted")
 	plan.APIServerCIDR = "0.0.0.0/0"
-	if _, err := DeploymentObjects(plan); err == nil {
-		test.Fatal("unbounded API egress accepted")
-	}
+	testkit.WantErr(test, testkit.Err(DeploymentObjects(plan)), "unbounded API egress accepted")
 }

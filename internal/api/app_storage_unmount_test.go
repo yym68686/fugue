@@ -22,10 +22,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	spec.Env = map[string]string{"PROBE_TOKEN": "not-for-api-output"}
 	spec.PersistentStorage = &model.AppPersistentStorageSpec{
 		Mode: model.AppPersistentStorageModeMovableRWO, StorageClassName: model.AppStorageClassFugueLocalRWO, StorageSize: "1Gi",
-		Mounts: []model.AppPersistentStorageMount{
-			{Kind: "file", Path: "/etc/app.conf", Secret: true, Mode: 0o400, SeedContent: "do-not-expose"},
-			{Kind: "directory", Path: "/data", Mode: 0o755},
-		},
+		Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/etc/app.conf", Secret: true, Mode: 0o400, SeedContent: "do-not-expose"}, {Kind: "directory", Path: "/data", Mode: 0o755}},
 	}
 	st, server, key, app := setupAppConfigTestServer(t, spec)
 	path := "/v1/apps/" + app.ID + "/storage/unmount"

@@ -47,8 +47,7 @@ func TestHostedDeliveryUsesExactCurrentMemberWithoutTransferringGlobalProof(t *t
 			m := model.PlatformExpectedConsumer{Component: r.Component, NodeID: r.Node, ConsumerID: claims.ConsumerID(), ScopeKey: "global", Cohort: r.Group, ArtifactKind: r.Kind, ExpectedGeneration: "current", Required: true}
 			if r.Kind == model.PlatformArtifactKindCaddyRouteConfig {
 				m.Component = model.PlatformConsumerComponentCaddyEdgeFront
-				m.ConsumerID, err = platformcontrol.EnrolledPlatformConsumerID(m.Component, m.NodeID, "", "global", claims.WorkerEnrollmentID)
-				testkit.NoErr(t, err)
+				m.ConsumerID = testkit.Must(platformcontrol.EnrolledPlatformConsumerID(m.Component, m.NodeID, "", "global", claims.WorkerEnrollmentID))(t)
 			}
 			set := model.PlatformExpectedConsumerSet{ID: "set-" + r.Kind, Revision: 13, ScopeKey: "global", ArtifactKind: r.Kind, ReleaseSetID: p.Base.ReleaseSetID, ArtifactReleaseID: p.Base.ReleaseID, ExpectedGeneration: "current", Consumers: []model.PlatformExpectedConsumer{m}}
 			a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: set.ID, ReleaseSetID: set.ReleaseSetID, ArtifactReleaseID: set.ArtifactReleaseID, ArtifactKind: r.Kind, ScopeKey: "global", ExpectedGeneration: "current", Revision: 13, FencingToken: p.Base.FencingToken, ReleaseChannel: "full"}

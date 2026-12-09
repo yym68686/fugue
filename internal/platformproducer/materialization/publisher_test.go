@@ -31,11 +31,7 @@ func TestPublisherPreservesAuthorityAndPreparationOrder(t *testing.T) {
 	const shadowID = "shadow-release"
 	parent := model.PlatformArtifact{ID: "compiled-parent"}
 	principal := platformproducer.Principal()
-	publication := Publication{
-		Authority: model.PlatformArtifactRelease{ID: "signed-policy"},
-		Previous:  model.PlatformArtifactRelease{ID: "predecessor"},
-		Principal: principal, Source: Source{SourceDigest: "fingerprint"}, BusinessRevision: "business-revision",
-	}
+	publication := Publication{Authority: model.PlatformArtifactRelease{ID: "signed-policy"}, Previous: model.PlatformArtifactRelease{ID: "predecessor"}, Principal: principal, Source: Source{SourceDigest: "fingerprint"}, BusinessRevision: "business-revision"}
 	inputs := store.PlatformProducerInputs{Intent: model.PlatformArtifact{ID: "bound-intent"}}
 	failure := errors.New("injected publication failure")
 	for _, tc := range []struct {

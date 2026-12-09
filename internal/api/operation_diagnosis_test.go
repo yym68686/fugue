@@ -15,16 +15,13 @@ import (
 
 func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, fakeRegistry, _, newImageRef, _ := setupAppImagesTestServer(t)
 	missing := fakeRegistry.images[newImageRef]
 	missing.Exists = false
 	missing.SizeBytes = 0
 	missing.BlobSizes = nil
 	fakeRegistry.images[newImageRef] = missing
-
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
-
 	spec := app.Spec
 	source := app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -36,9 +33,7 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   source,
 	}))(t)
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
@@ -75,14 +70,8 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, st, "Topology Diagnosis")
 	project := mustCreateProject(t, st, tenant.ID, "topology-diagnosis", "")
-	source := model.AppSource{
-		Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture",
-		RepoBranch: "main", CommitSHA: "old", ComposeService: "worker",
-	}
-	providerSpec := model.AppSpec{
-		RuntimeID: "runtime_managed_shared", Image: "nginx:latest", Replicas: 1,
-		ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}},
-	}
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: "old", ComposeService: "worker"}
+	providerSpec := model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "nginx:latest", Replicas: 1, ComposeRuntime: &model.AppComposeRuntime{GitHubTopologyManaged: true, Readiness: &model.AppExecReadiness{Command: []string{"true"}}}}
 	provider := testkit.Must(st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "current-worker", "", providerSpec, source))(t)
 	retired := testkit.Must(st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "retired-worker", "", model.AppSpec{RuntimeID: providerSpec.RuntimeID, Image: "nginx:latest", Replicas: 1}, source))(t)
 	mustNoErr(t, st.SyncManagedAppObservedStatus(retired.ID, "disabled", 0, "", nil, nil, nil))
@@ -97,11 +86,7 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	target.ComposeDependsOn = []string{"worker"}
 	spec := app.Spec
 	spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubDependencyApps: map[string]string{"worker": provider.ID}, HealthyServices: []string{"worker"}}
-	op := model.Operation{
-		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
-		RequestedByID: model.OperationRequestedByGitHubSyncController,
-		CreatedAt:     now, DesiredSource: &target, DesiredSpec: &spec,
-	}
+	op := model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByGitHubSyncController, CreatedAt: now, DesiredSource: &target, DesiredSpec: &spec}
 	server := &Server{store: st}
 	diagnosis := testkit.Must(server.diagnosePendingOperation(op, app, true))(t)
 	testkit.Requiref(t, !(diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
@@ -114,20 +99,11 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 
 func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{registryPushBase: "registry.push.example", registryPullBase: "registry.fugue.internal:5000"}
 	app := model.App{ID: "app-demo", Name: "demo", Spec: model.AppSpec{Image: "10.128.0.2:30500/fugue-apps/example-demo@sha256:abc123"}}
 	spec := app.Spec
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: "registry.push.example/fugue-apps/example-demo@sha256:abc123"}
-	op := model.Operation{
-		Type:          model.OperationTypeDeploy,
-		Status:        model.OperationStatusFailed,
-		AppID:         app.ID,
-		DesiredSpec:   &spec,
-		DesiredSource: &source,
-		ErrorMessage:  "resolve image digest: MANIFEST_UNKNOWN: manifest unknown",
-	}
-
+	op := model.Operation{Type: model.OperationTypeDeploy, Status: model.OperationStatusFailed, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source, ErrorMessage: "resolve image digest: MANIFEST_UNKNOWN: manifest unknown"}
 	diagnosis := testkit.Must(server.diagnoseFailedOperation(context.Background(), op, app, true))(t)
 	testkit.Requiref(t, diagnosis.Category == "image-manifest-missing", "expected image-manifest-missing, got %+v", diagnosis)
 	joinedEvidence := strings.Join(diagnosis.Evidence, "\n")
@@ -138,7 +114,6 @@ func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 
 func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Lane Diagnosis Tenant")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
@@ -155,7 +130,6 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !found), "claim active op found=%v err=%v", found, err)
 	pendingSpec := appB.Spec
 	pendingOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appB.ID, DesiredSpec: &pendingSpec}))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+pendingOp.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {
@@ -179,12 +153,8 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		Demand:        model.BuilderResourceSnapshot{CPUMilli: 750, MemoryBytes: 1 << 30, EphemeralBytes: 3 << 30},
 		Reservations:  []model.BuilderPlacementReservationInspection{{Name: "reservation-a", NodeName: "gcp1"}},
 		Locks:         []model.BuilderPlacementLockInspection{{Name: "lock-gcp1", NodeName: "gcp1", HolderIdentity: "build-demo"}},
-		Nodes: []model.BuilderPlacementNodeInspection{
-			{NodeName: "gcp1", Eligible: false, Ready: true, Reasons: []string{"DiskPressure=True"}},
-			{NodeName: "gcp2", Eligible: true, Ready: true, Rank: 1},
-		},
+		Nodes:         []model.BuilderPlacementNodeInspection{{NodeName: "gcp1", Eligible: false, Ready: true, Reasons: []string{"DiskPressure=True"}}, {NodeName: "gcp2", Eligible: true, Ready: true, Rank: 1}},
 	}
-
 	source := model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile}
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -201,12 +171,9 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID,
 		Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed",
 		ObservedAt: observedAt, Summary: "Build attempt rejected", PayloadVersion: 1,
-		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"},
-			"builder_diagnostics": map[string]any{"builder_placement": inspection}},
+		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"}, "builder_diagnostics": map[string]any{"builder_placement": inspection}},
 	})))
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
@@ -218,11 +185,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 	testkit.Requiref(t, response.Diagnosis.BuilderPlacement.Profile == "heavy", "expected heavy builder profile, got %+v", response.Diagnosis.BuilderPlacement)
 	testkit.Require(t, response.Diagnosis.BuilderPlacement.ObservedAt.Equal(observedAt), "diagnosis replaced the historical observation with current state")
 	joinedEvidence := strings.Join(response.Diagnosis.Evidence, "\n")
-	for _, want := range []string{
-		"active builder reservations: reservation-a@gcp1",
-		"active builder locks: gcp1 held by build-demo",
-		"excluded nodes: gcp1: DiskPressure=True",
-	} {
+	for _, want := range []string{"active builder reservations: reservation-a@gcp1", "active builder locks: gcp1 held by build-demo", "excluded nodes: gcp1: DiskPressure=True"} {
 		if !strings.Contains(joinedEvidence, want) {
 			t.Fatalf("expected evidence to contain %q, got %+v", want, response.Diagnosis.Evidence)
 		}
@@ -262,18 +225,12 @@ func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
 
 func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Diagnosis Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: "runtime_managed_shared", Replicas: 1}))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Database: "appdb"}
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		TenantID:  tenant.ID,
@@ -303,10 +260,8 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	spec := app.Spec
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec}))(t)
 	op = testkit.Must(stateStore.FailOperation(op.ID, "deploy failed"))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}

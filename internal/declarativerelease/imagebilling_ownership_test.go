@@ -14,10 +14,7 @@ func TestImageBillingReleaseSourceOwnership(t *testing.T) {
 	cases := []struct {
 		path string
 		want []string
-	}{
-		{"internal/imagebilling/scheduler.go", []string{"api", "controller"}},
-		{"internal/imagebilling/contract/repository.go", []string{"api", "controller", "ssh-control"}},
-	}
+	}{{"internal/imagebilling/scheduler.go", []string{"api", "controller"}}, {"internal/imagebilling/contract/repository.go", []string{"api", "controller", "ssh-control"}}}
 	for _, tc := range cases {
 		var got []string
 		for _, component := range registry.Components {

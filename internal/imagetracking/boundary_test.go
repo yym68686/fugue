@@ -27,11 +27,7 @@ func TestImageTrackingDoesNotImportApplicationComposition(t *testing.T) {
 
 func TestTrackingWriteCapabilityIsWiredOnlyAtComposition(t *testing.T) {
 	root := filepath.Join("..", "..")
-	allowed := map[string]bool{
-		"internal/api/app_image_tracking.go":    true,
-		"internal/controller/image_tracking.go": true,
-		"internal/store/app_image_tracking.go":  true,
-	}
+	allowed := map[string]bool{"internal/api/app_image_tracking.go": true, "internal/controller/image_tracking.go": true, "internal/store/app_image_tracking.go": true}
 	for _, dir := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, dir), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {

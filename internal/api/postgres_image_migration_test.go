@@ -167,10 +167,7 @@ func TestPostgresImageFastDrainBindsBudgetToPlanAndRequiresAcknowledgement(t *te
 		{10, true, fast.ConfigHash, http.StatusConflict},
 		{15, true, fast.ConfigHash, http.StatusAccepted},
 	} {
-		res := performJSONRequest(t, server, http.MethodPost, path, key, map[string]any{
-			"apply": true, "acknowledge_downtime": true, "expected_config_hash": tc.hash,
-			"drain_budget_seconds": tc.budget, "acknowledge_connection_termination": tc.acknowledges,
-		})
+		res := performJSONRequest(t, server, http.MethodPost, path, key, map[string]any{"apply": true, "acknowledge_downtime": true, "expected_config_hash": tc.hash, "drain_budget_seconds": tc.budget, "acknowledge_connection_termination": tc.acknowledges})
 		if res.Code != tc.want {
 			t.Fatalf("budget %d and ack %v: got %d want %d: %s", tc.budget, tc.acknowledges, res.Code, tc.want, res.Body.String())
 		}

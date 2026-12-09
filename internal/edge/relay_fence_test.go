@@ -15,8 +15,7 @@ import (
 )
 
 func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	mustNoErr(t, err)
+	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	now := time.Now()
 	dir := filepath.Join(t.TempDir(), "private")
 	mustNoErr(t, os.Mkdir(dir, 0700))
@@ -24,8 +23,7 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 	ep := relayroute.Endpoint{Edge: "edge-a", Slot: "a", Address: "10.42.1.2:8443", TLSName: "a.example.test"}
 	mount := func(generation uint64, mode string, endpoint bool) {
 		t.Helper()
-		p := relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode,
-			NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), MaxConcurrent: 1}
+		p := relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), MaxConcurrent: 1}
 		if mode == "active" {
 			p.RelayPercent = 1
 		}
@@ -41,8 +39,7 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 	start := func() *edgeOriginRelay {
 		t.Helper()
 		f := testkit.Must(openRelayPolicyFence(state, ep.Edge, ep.Slot, pub))(t)
-		return &edgeOriginRelay{fence: f, key: pub, policyFile: policy, local: ep, certificate: leaf,
-			s: &Service{Config: config.EdgeConfig{EdgeID: ep.Edge, EdgeSlot: ep.Slot}}}
+		return &edgeOriginRelay{fence: f, key: pub, policyFile: policy, local: ep, certificate: leaf, s: &Service{Config: config.EdgeConfig{EdgeID: ep.Edge, EdgeSlot: ep.Slot}}}
 	}
 	e := start()
 	mount(2, "active", true)

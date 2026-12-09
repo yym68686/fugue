@@ -67,7 +67,6 @@ const (
 
 func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/fugue/cache/v1/verify" || r.URL.RawQuery != "" {
 			t.Fatalf("verification request = %s %s", r.Method, r.URL.String())
@@ -82,27 +81,23 @@ func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *tes
 		_, _ = w.Write([]byte(`{"repo":"fugue-apps/demo","target":"image-abc123","available":true,"canonical_digest":"` + imageCacheVerifyTestDigest + `","referenced_blobs":["` + imageCacheVerifyTestBlob + `"],"referenced_manifests":[],"referenced_blob_bytes":128,"error":""}`))
 	}))
 	t.Cleanup(server.Close)
-
 	result := testkit.Must(newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), server.URL, imageCacheVerifyTestRef))(t)
 	testkit.Requiref(t, !(!result.Available || result.CanonicalDigest != imageCacheVerifyTestDigest || len(result.ReferencedBlobs) != 1), "verification result = %+v", result)
 }
 
 func TestDestinationImageCacheVerifierRejectsLegacyManifestOnlyResponse(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"repo":"fugue-apps/demo","target":"image-abc123","available":true}`))
 	}))
 	t.Cleanup(server.Close)
-
 	_, err := newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), server.URL, imageCacheVerifyTestRef)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "no canonical digest")), "legacy manifest-only response error = %v", err)
 }
 
 func TestDestinationImageCacheVerifierRejectsMissingManagementCredential(t *testing.T) {
 	t.Parallel()
-
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		hits.Add(1)
@@ -120,11 +115,7 @@ func TestImageCacheManagementTokenFromEnvFailsClosed(t *testing.T) {
 		name  string
 		value string
 		want  string
-	}{
-		{name: "unset equivalent", value: "", want: ""},
-		{name: "blank", value: "   ", want: ""},
-		{name: "configured", value: " image-cache-management-secret ", want: "image-cache-management-secret"},
-	} {
+	}{{name: "unset equivalent", value: "", want: ""}, {name: "blank", value: "   ", want: ""}, {name: "configured", value: " image-cache-management-secret ", want: "image-cache-management-secret"}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("FUGUE_BOOTSTRAP_ADMIN_KEY", test.value)
 			if got := imageCacheManagementTokenFromEnv(); got != test.want {
@@ -161,7 +152,6 @@ func testDestinationImageCacheVerifierRejectsCrossHostRedirect(t *testing.T, sch
 		http.Redirect(w, r, location, http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(redirect.Close)
-
 	_, err := newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), redirect.URL, imageCacheVerifyTestRef)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "redirect rejected")), "redirect verification error = %v", err)
 	testkit.Equal(t, upstreamHits.Load(), 0, "cross-host redirect reached upstream")
@@ -169,13 +159,7 @@ func testDestinationImageCacheVerifierRejectsCrossHostRedirect(t *testing.T, sch
 
 func TestDestinationImageCacheVerifierRejectsNonOriginEndpoint(t *testing.T) {
 	t.Parallel()
-	for _, endpoint := range []string{
-		"http://127.0.0.1:5000/prefix",
-		"http://127.0.0.1:5000?redirect=http://other.example",
-		"http://127.0.0.1:5000?",
-		"ftp://127.0.0.1:5000",
-		"http://user@127.0.0.1:5000",
-	} {
+	for _, endpoint := range []string{"http://127.0.0.1:5000/prefix", "http://127.0.0.1:5000?redirect=http://other.example", "http://127.0.0.1:5000?", "ftp://127.0.0.1:5000", "http://user@127.0.0.1:5000"} {
 		testkit.WantErrf(t, testkit.Err(destinationImageCacheVerifyURL(endpoint)), "non-origin endpoint was accepted: %q", endpoint)
 	}
 }

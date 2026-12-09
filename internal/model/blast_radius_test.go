@@ -11,7 +11,6 @@ func TestEvaluateBlastRadiusEnforcesMaximumRemovalCaps(t *testing.T) {
 	if _, ok := eval.Violations["api.example"]; !ok {
 		t.Fatalf("expected api.example removal violation: %+v", eval)
 	}
-
 	eval = EvaluateBlastRadius(
 		map[string]int{"group-a": 1, "group-b": 1, "group-c": 1},
 		map[string]int{"group-c": 1},

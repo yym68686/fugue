@@ -9,7 +9,6 @@ import (
 
 func TestResolveInvariantEvidenceState(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name          string
 		explicitState string
@@ -28,7 +27,6 @@ func TestResolveInvariantEvidenceState(t *testing.T) {
 		{name: "non-pass conflicts with legacy true", explicitState: model.InvariantEvidenceStateFail, legacyPass: true, wantError: true},
 		{name: "unsupported state", explicitState: "degraded", wantError: true},
 	}
-
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {

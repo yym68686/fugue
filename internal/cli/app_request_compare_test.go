@@ -15,7 +15,6 @@ import (
 
 func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 	t.Parallel()
-
 	result := appRequestCompareResult{
 		PublicRouteConfigured: true,
 		Public: appHTTPProbe{
@@ -52,9 +51,7 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 		Route:           &model.AppRoute{PublicURL: "https://demo.apps.example.com"},
 		InternalService: &model.AppInternalService{Name: "demo", Namespace: "tenant-123", Host: "demo.tenant-123.svc.cluster.local", Port: 3000},
 	}
-
 	finalizeAppRequestCompareResult(&result, app, nil)
-
 	testkit.Requiref(t, result.Category == "static-fallback", "expected static-fallback category, got %q", result.Category)
 	testkit.Requiref(t, strings.Contains(result.Summary, "static-site rule likely consumed this path"), "expected static fallback summary, got %q", result.Summary)
 	testkit.Requiref(t, containsString(result.Evidence, "app build strategy is static-site"), "expected evidence to mention static-site build strategy, got %+v", result.Evidence)
@@ -62,7 +59,6 @@ func TestFinalizeAppRequestCompareResultDetectsStaticFallback(t *testing.T) {
 
 func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 	t.Parallel()
-
 	publicServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/admin"), "unexpected public request %s %s", r.Method, r.URL.Path)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -70,7 +66,6 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		_, _ = w.Write([]byte("route not found"))
 	}))
 	defer publicServer.Close()
-
 	var gotInternalBody struct {
 		Method string              `json:"method"`
 		Path   string              `json:"path"`
@@ -100,15 +95,9 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", apiServer.URL,
-		"--token", "token",
-		"app", "request", "compare", "demo", "/admin",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/admin"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin"), "unexpected internal compare request %+v", gotInternalBody)
 	out := stdout.String()
 	for _, want := range []string{
@@ -129,16 +118,13 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 
 func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 	t.Parallel()
-
 	var internalProbeCalls atomic.Int32
 	var publicProbeCalls atomic.Int32
-
 	publicServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		publicProbeCalls.Add(1)
 		t.Fatalf("unexpected public probe %s %s", r.Method, r.URL.Path)
 	}))
 	defer publicServer.Close()
-
 	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -155,19 +141,11 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", apiServer.URL,
-		"--token", "token",
-		"app", "request", "compare", "demo", "/install",
-		"--header-from-env", "Authorization=SERVICE_KEY",
-		"--require-env", "PUBLIC_BASE_URL",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "app", "request", "compare", "demo", "/install", "--header-from-env", "Authorization=SERVICE_KEY", "--require-env", "PUBLIC_BASE_URL"}, &stdout, &stderr))
 	testkit.Requiref(t, internalProbeCalls.Load() == 0, "expected no internal probe calls, got %d", internalProbeCalls.Load())
 	testkit.Requiref(t, publicProbeCalls.Load() == 0, "expected no public probe calls, got %d", publicProbeCalls.Load())
-
 	out := stdout.String()
 	for _, want := range []string{
 		"category=missing-env-prerequisite",

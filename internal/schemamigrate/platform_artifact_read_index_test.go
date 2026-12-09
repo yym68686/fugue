@@ -35,7 +35,6 @@ func TestPlatformArtifactReadIndexPostgres(t *testing.T) {
 	const resultSQL = `SELECT md5(string_agg(id || content_json::text, ',' ORDER BY updated_at DESC, id ASC)) FROM (SELECT * FROM fugue_platform_artifacts ORDER BY updated_at DESC, id ASC LIMIT 500) selected`
 	var before, after string
 	testkit.NoErr(t, db.QueryRowContext(ctx, resultSQL).Scan(&before))
-
 	// Keep a writer transaction open so the online builder cannot finish its
 	// first phase; concurrent updates must remain possible.
 	writer, err := db.BeginTx(ctx, nil)

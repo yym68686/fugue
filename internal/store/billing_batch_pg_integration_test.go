@@ -49,35 +49,23 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	idle := billingBatchPGTenant(t, s)
 	runtime, _, err := s.CreateRuntime(owner.ID, model.NewID("public"), model.RuntimeTypeManagedOwned, "", nil)
 	mustNoErr(t, err)
-	offer, err := normalizeRuntimePublicOffer(model.RuntimePublicOffer{
-		ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30},
-		ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent,
-	})
+	offer, err := normalizeRuntimePublicOffer(model.RuntimePublicOffer{ReferenceBundle: model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30}, ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent})
 	mustNoErr(t, err)
 	offerJSON, _ := json.Marshal(offer)
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`UPDATE fugue_runtimes SET access_mode = 'public', public_offer_json = $2 WHERE id = $1`, runtime.ID, offerJSON)))
 	project := mustCreateProject(t, s, consumer.ID, "billing", "")
-	app, err := s.CreateApp(consumer.ID, project.ID, "public-app", "", model.AppSpec{
-		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: runtime.ID,
-		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
-	})
+	app, err := s.CreateApp(consumer.ID, project.ID, "public-app", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: runtime.ID, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}})
 	mustNoErr(t, err)
 	app.Status.CurrentRuntimeID = runtime.ID
 	app.Status.CurrentReplicas = 2
 	app.Status.LastMessage = strings.Repeat("operation output ", 2048)
-	app.Status.LastFailedOperation = &model.AppOperationFailure{
-		ID: "older-failure", Type: "deploy", UpdatedAt: time.Now().UTC().Add(-3 * time.Hour),
-		ErrorMessage: strings.Repeat("diagnostic output ", 4096), ResultMessage: "previous deployment diagnostics",
-	}
+	app.Status.LastFailedOperation = &model.AppOperationFailure{ID: "older-failure", Type: "deploy", UpdatedAt: time.Now().UTC().Add(-3 * time.Hour), ErrorMessage: strings.Repeat("diagnostic output ", 4096), ResultMessage: "previous deployment diagnostics"}
 	app.Spec.Workspace = &model.AppWorkspaceSpec{StorageSize: "3Gi"}
 	app.Spec.Env = map[string]string{"CONFIG": "private"}
 	app.Spec.Files = []model.AppFile{{Path: "/config.txt", Content: strings.Repeat("config", 1024), Secret: true}}
 	app.Spec.PersistentStorage = &model.AppPersistentStorageSpec{
 		Mode: model.AppPersistentStorageModeMovableRWO, StorageSize: "4Gi",
-		Mounts: []model.AppPersistentStorageMount{
-			{Kind: "file", Path: "/data/config", SeedContent: strings.Repeat("private", 8192), Secret: true, Mode: 0600},
-			{Kind: "directory", Path: "/data/files"},
-		},
+		Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/data/config", SeedContent: strings.Repeat("private", 8192), Secret: true, Mode: 0600}, {Kind: "directory", Path: "/data/files"}},
 	}
 	spec, _ := json.Marshal(app.Spec)
 	status, _ := json.Marshal(app.Status)

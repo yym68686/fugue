@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -67,9 +68,7 @@ CREATE TABLE fugue_audit_events(id text PRIMARY KEY,tenant_id text,actor_type te
 	wrong := plan
 	wrong.Entries = append([]Entry{}, plan.Entries...)
 	wrong.Entries[0].Identity.TenantID = "foreign"
-	if _, err := Apply(ctx, database, keyring, digest, backup, wrong, "fixture-operator"); err == nil {
-		test.Fatal("changed review plan was accepted")
-	}
+	testkit.WantErr(test, testkit.Err(Apply(ctx, database, keyring, digest, backup, wrong, "fixture-operator")), "changed review plan was accepted")
 	if changed, err := Apply(ctx, database, keyring, digest, backup, plan, "fixture-operator"); err != nil || changed != 1 {
 		test.Fatal("valid storage rewrap did not commit", changed, err)
 	}
@@ -85,12 +84,8 @@ CREATE TABLE fugue_audit_events(id text PRIMARY KEY,tenant_id text,actor_type te
 	if Decode(updatedRaw, &updated) != nil || Decode(anchorRaw, &unchanged) != nil || updated.Identity != retained.Anchor || unchanged != retained.Anchor || updated.EncryptionKeyID != "storage-new" || updated.Ciphertext == retained.Record.Ciphertext {
 		test.Fatal("rewrap changed logical identity or retained old encryption")
 	}
-	if _, err := keyring.Signer(updated); err != nil {
-		test.Fatal("rewrapped record cannot be decrypted")
-	}
-	if _, err := Apply(ctx, database, keyring, digest, backup, plan, "fixture-operator"); err == nil {
-		test.Fatal("stale plan was silently replayed")
-	}
+	testkit.NoErr(test, testkit.Err(keyring.Signer(updated)), "rewrapped record cannot be decrypted")
+	testkit.WantErr(test, testkit.Err(Apply(ctx, database, keyring, digest, backup, plan, "fixture-operator")), "stale plan was silently replayed")
 	var auditCount int
 	if err := database.QueryRowContext(ctx, `SELECT count(*) FROM fugue_audit_events WHERE action='ssh.identity.rewrapped' AND actor_id='fixture-operator'`).Scan(&auditCount); err != nil || auditCount != 1 {
 		test.Fatal("rewrap lacks its transactionally bound audit", auditCount, err)

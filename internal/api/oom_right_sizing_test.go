@@ -14,22 +14,16 @@ import (
 
 func TestOOMTerminationAdapterPreservesKubernetesEvidence(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 	recent := now.Add(-2 * time.Minute)
 	old := now.Add(-time.Hour)
 	var pod kubePodInfo
 	pod.Metadata.Name = "demo-abc"
 	pod.Status.ContainerStatuses = []kubeContainerStatus{
-		{
-			Name:         "demo",
-			RestartCount: 1,
-			LastState:    kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &recent}},
-		},
+		{Name: "demo", RestartCount: 1, LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &recent}}},
 		{Name: "old", LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &old}}},
 		{Name: "error", LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 1, FinishedAt: &recent}}},
 	}
-
 	got := oomTerminations([]kubePodInfo{pod})
 	testkit.Requiref(t, !(len(got) != 3 || got[0].Pod != "demo-abc" || got[0].Container != "demo" || got[0].State != "last-state" ||
 		got[0].Reason != "OOMKilled" || got[0].Restarts != 1 || !recent.Equal(*got[0].FinishedAt)), "termination evidence changed: %+v", got)
@@ -37,7 +31,6 @@ func TestOOMTerminationAdapterPreservesKubernetesEvidence(t *testing.T) {
 
 func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Owned OOM Tenant")
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2_000, MemoryMebibytes: 1_200, StorageGibibytes: 20})), "update tenant envelope")
@@ -49,28 +42,16 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 		Replicas:  1,
 		RuntimeID: runtimeObj.ID,
 		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
-		Postgres: &model.AppPostgresSpec{
-			Database:  "demo",
-			User:      "demo",
-			Password:  "secret",
-			RuntimeID: runtimeObj.ID,
-			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", RuntimeID: runtimeObj.ID, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}},
 	})
 	mustNoErr(t, err)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	err = server.queueOOMRightSizingDeploy(app, []oomrightsizing.Target{{
-		Kind:      model.ClusterNodeWorkloadKindBackingService,
-		ID:        app.BackingServices[0].ID,
-		EventKeys: []string{"demo-postgres-1/postgres/last-state/1/2026-06-10T11:58:00Z"},
-	}})
+	err = server.queueOOMRightSizingDeploy(app, []oomrightsizing.Target{{Kind: model.ClusterNodeWorkloadKindBackingService, ID: app.BackingServices[0].ID, EventKeys: []string{"demo-postgres-1/postgres/last-state/1/2026-06-10T11:58:00Z"}}})
 	testkit.Requiref(t, errors.Is(err, store.ErrBillingCapExceeded), "expected tenant envelope to reject owned-runtime growth, got %v", err)
 }
 
 func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "OOM Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -81,25 +62,14 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 512},
-		Postgres: &model.AppPostgresSpec{
-			Database:  "demo",
-			User:      "demo",
-			Password:  "secret",
-			Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1024},
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1024}},
 	}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected postgres backing service, got %+v", app.BackingServices)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	testkit.NoErr(t, server.queueOOMRightSizingDeploy(app, []oomrightsizing.Target{
 		{Kind: model.ClusterNodeWorkloadKindApp, ID: app.ID, EventKeys: []string{"demo-abc/demo/last-state/1/2026-06-10T11:58:00Z"}},
-		{
-			Kind:      model.ClusterNodeWorkloadKindBackingService,
-			ID:        app.BackingServices[0].ID,
-			EventKeys: []string{"demo-postgres-1/postgres/last-state/1/2026-06-10T11:59:00Z"},
-		},
+		{Kind: model.ClusterNodeWorkloadKindBackingService, ID: app.BackingServices[0].ID, EventKeys: []string{"demo-postgres-1/postgres/last-state/1/2026-06-10T11:59:00Z"}},
 	}))
-
 	operations := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(operations) != 1 || operations[0].DesiredSpec == nil), "expected one deploy operation, got %+v", operations)
 	desired := operations[0].DesiredSpec
@@ -116,7 +86,6 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 
 func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "OOM Dedupe Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -132,11 +101,7 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	now := time.Now().UTC()
 	finished := now.Add(-time.Minute)
-	targets := []oomrightsizing.Termination{{
-		Pod: "demo-rs-1", PodUID: "pod-uid", Container: "demo", State: "last-state", Reason: "OOMKilled",
-		Ready: true, Restarts: 1, FinishedAt: &finished,
-	}}
-
+	targets := []oomrightsizing.Termination{{Pod: "demo-rs-1", PodUID: "pod-uid", Container: "demo", State: "last-state", Reason: "OOMKilled", Ready: true, Restarts: 1, FinishedAt: &finished}}
 	first := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	second := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	if queued, err := first.queueOOMAppMemoryLimitResize(app, targets, now); err != nil || !queued {
@@ -145,7 +110,6 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 	if queued, err := second.queueOOMAppMemoryLimitResize(app, targets, now); err != nil || queued {
 		t.Fatalf("duplicate enqueue OOM limit resize: queued=%v err=%v", queued, err)
 	}
-
 	operations := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, len(operations) == 1, "expected one operation for the shared event, got %+v", operations)
 	duplicate := operations[0]

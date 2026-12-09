@@ -14,7 +14,6 @@ import (
 
 func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLock(t *testing.T) {
 	t.Parallel()
-
 	for _, testCase := range []struct {
 		name               string
 		persistedSuspended bool
@@ -27,7 +26,6 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 			defer db.Close()
 			stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 8, 9, 10, 0, time.UTC)
-
 			mock.ExpectBegin()
 			expectPGLifecycleAppForUpdate(
 				mock,
@@ -59,7 +57,6 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 					WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(testCase.activeMutation))
 			}
 			mock.ExpectRollback()
-
 			_, err = stateStore.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{
 				AppID:                "app_database_import",
 				TenantID:             "tenant_database_import",
@@ -77,13 +74,11 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 
 func TestPGClaimAppDatabaseImportJobCommitsTerminalFailureWhenSuspendWins(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 15, 9, 10, 11, 0, time.UTC)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT pg_try_advisory_xact_lock_shared(hashtextextended($1,0))`)).
 		WithArgs(appDatabaseImportOwnerKey).
@@ -159,7 +154,6 @@ WHERE id = $1
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
 	_, err = stateStore.ClaimAppDatabaseImportJob("dbimport_lost_race")
 	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresDatabaseImportConflict), "ClaimAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -167,7 +161,6 @@ WHERE id = $1
 
 func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
@@ -180,7 +173,6 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 	)
 	now := time.Date(2026, time.July, 15, 10, 11, 12, 0, time.UTC)
 	serviceRow := pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false)
-
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, serviceRow)
 	expectRecoveryGuardedAdmissionHydration(mock, appID, serviceRow)
@@ -194,7 +186,6 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 		WithArgs(appID, model.OperationStatusPending, model.OperationStatusRunning).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
-
 	_, err = stateStore.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresImportInProgressConflict), "CreateOperation error = %v, want actionable import-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -202,7 +193,6 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 
 func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBackup(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
@@ -215,7 +205,6 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBacku
 	)
 	now := time.Date(2026, time.July, 15, 11, 12, 13, 0, time.UTC)
 	serviceRow := pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false)
-
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0, serviceRow)
 	expectRecoveryGuardedAdmissionHydration(mock, appID, serviceRow)
@@ -228,7 +217,6 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBacku
 		WithArgs(model.BackupRunStatusPending, model.BackupRunStatusRunning, model.BackupTargetAppDatabase, appID, "demo-postgres", "demo-postgres").
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
-
 	_, err = stateStore.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 	testkit.Requiref(t, errors.Is(err, ErrManagedPostgresBackupInProgressConflict), "CreateOperation error = %v, want actionable backup-in-progress conflict", err)
 	mustNoErr(t, mock.ExpectationsWereMet())

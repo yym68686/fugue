@@ -11,10 +11,7 @@ import (
 )
 
 func referenceIndexFixture(versions int) (DistributedEvidence, []Candidate) {
-	e := DistributedEvidence{
-		imagesByAppID: make(map[string][]model.Image), locationsByAppID: make(map[string][]model.ImageLocation),
-		staleLocationsByAppID: make(map[string][]model.ImageLocation), manifestsByKey: make(map[string][]model.ImageCacheManifest),
-	}
+	e := DistributedEvidence{imagesByAppID: make(map[string][]model.Image), locationsByAppID: make(map[string][]model.ImageLocation), staleLocationsByAppID: make(map[string][]model.ImageLocation), manifestsByKey: make(map[string][]model.ImageCacheManifest)}
 	var candidates []Candidate
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	for i := 0; i < versions; i++ {

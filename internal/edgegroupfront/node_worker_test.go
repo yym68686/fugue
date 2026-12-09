@@ -52,13 +52,11 @@ func TestStagedOverlapBindsTheCandidateBeforeSwitchWithoutRestart(t *testing.T) 
 	var transport workerTransportDeclaration
 	testkit.NoErr(t, json.Unmarshal([]byte(cfg.WorkerTransport), &transport))
 	transport.Schema, transport.Candidate = stagedWorkerOverlapSchema, workerImagePin{}
-	raw, err := json.Marshal(transport)
-	testkit.NoErr(t, err)
+	raw := testkit.Must(json.Marshal(transport))(t)
 	cfg.WorkerTransport = string(raw)
 	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "prepare", j.CreatedAt)), "staged overlap accepted a journal without an independent probe")
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
-	j, err = j.Seal()
-	testkit.NoErr(t, err)
+	j = testkit.Must(j.Seal())(t)
 	testkit.NoErr(t, cfg.prepareWorkerTransport())
 	expect := func(progress NodeWorkerProgress, port string) {
 		t.Helper()
@@ -78,8 +76,7 @@ func TestStagedOverlapBindsTheCandidateBeforeSwitchWithoutRestart(t *testing.T) 
 	testkit.NoErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, j, "rollback", now.Add(time.Second))))
 	expect(NodeWorkerReverted, "18443")
 	other := j
-	other.Expected, _, err = ReadActivationState(cfg.ActiveSlotFile)
-	testkit.NoErr(t, err)
+	other.Expected, _ = testkit.Must2(ReadActivationState(cfg.ActiveSlotFile))(t)
 	other.CreatedAt = now.Add(2 * time.Second)
 	other = testkit.Must(other.Seal())(t)
 	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, cfg, other, "prepare", other.CreatedAt)), "silently reused an occupied independent listener")
@@ -174,7 +171,6 @@ func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testi
 	raw, err := json.Marshal(transport)
 	testkit.NoErr(t, err)
 	cfg.WorkerTransport = string(raw)
-
 	next := previous
 	next.Expected, next.CreatedAt = state, state.UpdatedAt.Add(time.Second)
 	next.Candidate = ActivationRepairRelease{"a", "next.p1", decl.Source, decl.Image}
@@ -189,7 +185,6 @@ func TestNodeWorkerKeepsOverlapPredecessorDuringFixedCutoverAndRollback(t *testi
 	next.OverlapPredecessor = true
 	next, err = next.Seal()
 	testkit.Requiref(t, !(err != nil || next.PredecessorHTTPSPort() != 38443 || next.Digest == unbound.Digest), "overlap listener was not sealed: %v", err)
-
 	wrongListener := cfg
 	wrongListener.Slots = map[string]SlotTargets{"a": cfg.Slots["a"], "b": {"127.0.0.1:28080", "127.0.0.1:28443"}}
 	testkit.WantErr(t, testkit.Err(testNodeWorkerWrite(t, wrongListener, next, "prepare", next.CreatedAt)), "accepted a fixed predecessor port for the overlap Worker")

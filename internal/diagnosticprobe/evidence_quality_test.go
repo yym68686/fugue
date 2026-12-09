@@ -57,10 +57,7 @@ func TestPrometheusMissingRequiredSeriesDegradesReport(t *testing.T) {
 
 func TestProcessSnapshotDeclaresMissingPermissionsAndDisabledAccounting(t *testing.T) {
 	root := t.TempDir()
-	for name, value := range map[string]string{
-		"42/stat":   "42 (sample) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20",
-		"42/cgroup": "0::/sample", "42/schedstat": "100 0 2", "sys/kernel/sched_schedstats": "0",
-	} {
+	for name, value := range map[string]string{"42/stat": "42 (sample) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20", "42/cgroup": "0::/sample", "42/schedstat": "100 0 2", "sys/kernel/sched_schedstats": "0"} {
 		filename := filepath.Join(root, name)
 		testkit.NoErr(t, os.MkdirAll(filepath.Dir(filename), 0700))
 		testkit.NoErr(t, os.WriteFile(filename, []byte(value), 0600))
@@ -90,11 +87,7 @@ func TestProcessFaultWindowExcludesReusedAndRegressedCounters(t *testing.T) {
 		data := testkit.Must(json.Marshal(value))(t)
 		return livediagnostics.Evidence{Source: source, ObservedAt: at, Data: data}
 	}
-	before := []processFact{
-		{PID: 1, StartTicks: "10", UserTicks: 10, MinorFaults: 100, MajorFaults: 20},
-		{PID: 2, StartTicks: "20", UserTicks: 10, MinorFaults: 100, MajorFaults: 20},
-		{PID: 3, StartTicks: "30", UserTicks: 10, MinorFaults: 100, MajorFaults: 20},
-	}
+	before := []processFact{{PID: 1, StartTicks: "10", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}, {PID: 2, StartTicks: "20", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}, {PID: 3, StartTicks: "30", UserTicks: 10, MinorFaults: 100, MajorFaults: 20}}
 	after := []processFact{
 		{PID: 1, StartTicks: "10", UserTicks: 20, MinorFaults: 150, MajorFaults: 23},
 		{PID: 2, StartTicks: "21", UserTicks: 30, MinorFaults: 150, MajorFaults: 23},

@@ -100,8 +100,7 @@ func rehearsalRoute() model.EdgeRouteBinding {
 		TenantID: "tenant-test", AppID: "app-test", EdgeGroupID: "rehearsal", RoutePolicy: model.EdgeRoutePolicyEnabled,
 		Status: model.EdgeRouteStatusActive, UpstreamURL: "http://" + rehearsalOriginDial, Streaming: true,
 		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
-	r.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", Weight: 100, ReleaseID: "release-test", UpstreamURL: r.UpstreamURL,
-		UpstreamKind: r.UpstreamKind, UpstreamScope: r.UpstreamScope}}
+	r.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", Weight: 100, ReleaseID: "release-test", UpstreamURL: r.UpstreamURL, UpstreamKind: r.UpstreamKind, UpstreamScope: r.UpstreamScope}}
 	return r
 }
 
@@ -109,9 +108,7 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 	t.Helper()
 	now, route := time.Now(), rehearsalRoute()
 	digest := relayRouteDigest(route)
-	p := relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1,
-		NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute),
-		Endpoints: []relayroute.Endpoint{rehearsalIngress, rehearsalEgress}}
+	p := relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1, NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute), Endpoints: []relayroute.Endpoint{rehearsalIngress, rehearsalEgress}}
 	if mode != "off" {
 		p.Bindings = []relayroute.Binding{{ID: "single-hop", Host: rehearsalHost, Path: rehearsalPath,
 			Source: rehearsalIngress.Edge, Peer: rehearsalEgress.Edge, Tenant: route.TenantID, App: route.AppID,
@@ -142,8 +139,7 @@ func rehearsalWorker(t *testing.T, dir string, endpoint relayroute.Endpoint) *ed
 		t.Setenv("FUGUE_EDGE_ORIGIN_RELAY_"+k, v)
 	}
 	route := rehearsalRoute()
-	s := NewService(config.EdgeConfig{CaddyEnabled: true, EdgeID: endpoint.Edge, EdgeSlot: endpoint.Slot, EdgeGroupID: route.EdgeGroupID,
-		RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 2048, RequestBodyBufferTotalMaxBytes: 4096}, log.New(io.Discard, "", 0))
+	s := NewService(config.EdgeConfig{CaddyEnabled: true, EdgeID: endpoint.Edge, EdgeSlot: endpoint.Slot, EdgeGroupID: route.EdgeGroupID, RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 2048, RequestBodyBufferTotalMaxBytes: 4096}, log.New(io.Discard, "", 0))
 	bundle := model.EdgeRouteBundle{Version: "rehearsal", ValidUntil: time.Now().Add(4 * time.Minute), Routes: []model.EdgeRouteBinding{route}}
 	s.bundle, s.snapshot = &bundle, Status{Healthy: true, CaddyAppliedVersion: bundle.Version}
 	s.routeIndex.Store(buildEdgeRouteIndex(bundle, route.EdgeGroupID, routePublicationMetadata{}))
@@ -249,8 +245,7 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 		r := httptest.NewRequest("POST", "https://"+rehearsalHost+rehearsalPath+query, strings.NewReader("rehearsal"))
 		r.Header.Set("Idempotency-Key", "fixture-only")
 		route := rehearsalRoute()
-		o := edgeProxyObservation{Host: rehearsalHost, Route: route, NetworkRoute: &route, ReleaseID: route.Upstreams[0].ReleaseID,
-			BundleVersion: "rehearsal", RequestBodyBuffered: true, RequestBodyEOF: true, EdgeRequestID: relayRandomID(), TraceID: relayRandomID()}
+		o := edgeProxyObservation{Host: rehearsalHost, Route: route, NetworkRoute: &route, ReleaseID: route.Upstreams[0].ReleaseID, BundleVersion: "rehearsal", RequestBodyBuffered: true, RequestBodyEOF: true, EdgeRequestID: relayRandomID(), TraceID: relayRandomID()}
 		w := httptest.NewRecorder()
 		forwarded := e.tryForward(newEdgeProxyObservationResponseWriter(w, time.Now(), &o), r, rehearsalHost, &o)
 		return w, o, forwarded
@@ -304,7 +299,6 @@ func rehearsalIngressExercise(t *testing.T, dir string, e *edgeOriginRelay) {
 	count(1)
 	forwards("?drop=1", http.StatusBadGateway)
 	count(2)
-
 	p := e.current(time.Now())
 	mode("off", 4)
 	rehearsalWrite(t, dir, "policy", active) // fault injection in the lab only

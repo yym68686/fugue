@@ -47,8 +47,7 @@ func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, ed
 		request.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 100, MaxConcurrency: 4}
 		request.Policy.TrafficRolloutCohorts = []platformconfig.TrafficRolloutCohort{{ID: "initial", EdgeGroupIDs: []string{"cell-a"}}}
 	}
-	compiled, err := platformconfig.Compile(request)
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(request))(t)
 	build := func(a model.PlatformArtifact) edgePlatformCandidate {
 		a.ID, a.ScopeKey, a.Status, a.GenerationSequence = a.ArtifactKind, scope, model.PlatformArtifactStatusValidated, 1
 		c := edgePlatformCandidate{Artifact: a, Assignment: model.PlatformConsumerAssignment{Revision: 1, ExpectedConsumerSetID: a.ArtifactKind + "-set", ArtifactReleaseID: "release", ReleaseSetID: "release-set", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: scope, ExpectedGeneration: a.Generation, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}, Release: model.PlatformArtifactRelease{ID: "release", ArtifactID: "release-set", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: scope, Generation: a.Metadata["release_set_generation"], ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}}
@@ -62,8 +61,7 @@ func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, ed
 		parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{route.Artifact.ID, tls.Artifact.ID}, now)
 		parent.ID, parent.ScopeKey, parent.Status, parent.GenerationSequence = "release-set", scope, model.PlatformArtifactStatusValidated, 1
 		parent.ContentHash, _ = platformconfig.Digest(parent.Content)
-		parent, err = platformsafety.SignPlatformArtifact(parent, bundleauth.NewKeyring("synthetic-tls-key", "signer", "", "", nil))
-		mustNoErr(t, err)
+		parent = testkit.Must(platformsafety.SignPlatformArtifact(parent, bundleauth.NewKeyring("synthetic-tls-key", "signer", "", "", nil)))(t)
 		tls.ReleaseSet, route.ReleaseSet = &parent, &parent
 	}
 	return tls, route

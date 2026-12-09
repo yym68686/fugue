@@ -49,11 +49,7 @@ func TestTransferExpiryCompletesOnlyExactClaim(t *testing.T) {
 		provider error
 		accepted bool
 		want     error
-	}{
-		{"success", "succeeded", "", nil, true, nil},
-		{"lost claim", "succeeded", "", nil, false, ErrClaimLost},
-		{"retry", "retrying", ErrIncomplete.Error(), errors.New("unredacted provider payload"), true, ErrIncomplete},
-	} {
+	}{{"success", "succeeded", "", nil, true, nil}, {"lost claim", "succeeded", "", nil, false, ErrClaimLost}, {"retry", "retrying", ErrIncomplete.Error(), errors.New("unredacted provider payload"), true, ErrIncomplete}} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual))
 			testkit.NoErr(t, err)
@@ -85,10 +81,7 @@ func TestTransferExpiryCanceledCallbackDoesNotComplete(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC()
 	lease := now.Add(5 * time.Minute)
-	raw, err := json.Marshal(map[string]any{
-		"job":         model.StorageMaintenanceJob{ID: "storage_job_1_aaaaaaaaaaaa", Kind: "transfer-expiry", Status: "running", UpdatedAt: now, RetryAt: &lease},
-		"claim_token": "12345678-0000-4000-8000-123456789012",
-	})
+	raw, err := json.Marshal(map[string]any{"job": model.StorageMaintenanceJob{ID: "storage_job_1_aaaaaaaaaaaa", Kind: "transfer-expiry", Status: "running", UpdatedAt: now, RetryAt: &lease}, "claim_token": "12345678-0000-4000-8000-123456789012"})
 	testkit.NoErr(t, err)
 	mock.ExpectQuery(ownerQuery).WillReturnRows(sqlmock.NewRows([]string{"owner"}).AddRow("worker"))
 	mock.ExpectQuery(lockQuery).WithArgs(maintenanceLock).WillReturnRows(sqlmock.NewRows([]string{"held"}).AddRow(true))

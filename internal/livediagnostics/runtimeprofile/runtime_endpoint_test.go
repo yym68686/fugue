@@ -28,18 +28,15 @@ func TestRuntimeEndpointUsesLocalAuthenticatedSocketAndServesProfiles(t *testing
 	}}
 	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
 	defer transport.CloseIdleConnections()
-
 	response := testkit.Must(client.Get("http://runtime/v1/status"))(t)
 	defer response.Body.Close()
 	var status map[string]any
 	testkit.NoErr(t, json.NewDecoder(response.Body).Decode(&status))
 	testkit.Requiref(t, status["component"] == "api", "unexpected status: %+v", status)
-
 	profileResponse := testkit.Must(client.Get("http://runtime/v1/profile/heap"))(t)
 	defer profileResponse.Body.Close()
 	profile := testkit.Must(io.ReadAll(io.LimitReader(profileResponse.Body, 4<<20)))(t)
 	testkit.Requiref(t, !(profileResponse.StatusCode != http.StatusOK || len(profile) == 0), "heap profile status=%d bytes=%d", profileResponse.StatusCode, len(profile))
-
 	cancel()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {

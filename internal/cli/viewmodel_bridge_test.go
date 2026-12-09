@@ -12,7 +12,6 @@ import (
 
 func TestBuildAppOverviewViewModels(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:        "app_123",
 		TenantID:  "tenant_123",
@@ -27,7 +26,6 @@ func TestBuildAppOverviewViewModels(t *testing.T) {
 		Operations: []model.Operation{{ID: "op_running", AppID: app.ID, Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}},
 		Diagnosis:  &appOverviewDiagnosis{Category: "deploy-runtime-failed", Summary: "deploy failed", Evidence: []string{"pod failed"}},
 	}
-
 	health := buildAppOverviewHealthView(snapshot)
 	testkit.Requiref(t, !(health.State.Kind != viewmodel.StateReady || health.Name != "web" || health.Operations.ActiveCount != 1), "unexpected health view %+v", health)
 	diagnosis := buildAppOverviewDiagnosisEvidenceView(snapshot.Diagnosis)
@@ -36,7 +34,6 @@ func TestBuildAppOverviewViewModels(t *testing.T) {
 
 func TestBuildAppDiagnosisEvidenceView(t *testing.T) {
 	t.Parallel()
-
 	view := buildAppDiagnosisEvidenceView(appDiagnosis{
 		Category:       "volume-affinity-conflict",
 		Summary:        "pod cannot schedule",
@@ -52,7 +49,6 @@ func TestBuildAppDiagnosisEvidenceView(t *testing.T) {
 
 func TestBuildProjectStatusViewModels(t *testing.T) {
 	t.Parallel()
-
 	status := &projectStatusResponse{
 		Services: []projectServiceStatus{
 			{
@@ -77,7 +73,6 @@ func TestBuildProjectStatusViewModels(t *testing.T) {
 
 func TestBuildProjectOverviewWorkbenchView(t *testing.T) {
 	t.Parallel()
-
 	detail := consoleProjectDetailResponse{
 		Project:    &model.Project{ID: "project_123", TenantID: "tenant_123", Name: "production"},
 		Apps:       []model.App{{ID: "app_123", Name: "web", Spec: model.AppSpec{Replicas: 1}, Status: model.AppStatus{Phase: "ready", CurrentReplicas: 1}}},
@@ -89,7 +84,6 @@ func TestBuildProjectOverviewWorkbenchView(t *testing.T) {
 
 func TestViewModelForError(t *testing.T) {
 	t.Parallel()
-
 	if got := viewModelForError(viewmodel.PermissionDeniedError("workspace")).Kind; got != viewmodel.StatePermission {
 		t.Fatalf("expected permission state, got %s", got)
 	}

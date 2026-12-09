@@ -34,15 +34,12 @@ func (want postgresServiceNameJSONArg) Match(value driver.Value) bool {
 
 func TestRepairServiceNamesCanonicalizesPersistedNames(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	testkit.NoErrf(t, err, "create sqlmock db: %v", err)
 	defer db.Close()
-
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(t.Context(), nil)
 	testkit.NoErrf(t, err, "begin tx: %v", err)
-
 	mock.ExpectQuery(`SELECT id, spec_json FROM fugue_backing_services WHERE type = \$1 AND provisioner = \$2`).
 		WithArgs("postgres", "managed").
 		WillReturnRows(sqlmock.NewRows([]string{"id", "spec_json"}).
@@ -63,9 +60,7 @@ func TestRepairServiceNamesCanonicalizesPersistedNames(t *testing.T) {
 	mock.ExpectExec(`UPDATE fugue_apps SET spec_json = \$2, updated_at = NOW\(\) WHERE id = \$1`).
 		WithArgs("app-mixed", postgresServiceNameJSONArg("mixeddb")).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
 	testkit.NoErr(t, RepairServiceNames(t.Context(), tx), "RepairServiceNames")
-
 	mock.ExpectRollback()
 	testkit.NoErr(t, tx.Rollback(), "rollback tx")
 	testkit.NoErr(t, mock.ExpectationsWereMet(), "sqlmock expectations")

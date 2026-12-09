@@ -67,13 +67,7 @@ func TestSampleRetentionRetryDrainsWithoutBusyLooping(t *testing.T) {
 		count int64
 		err   error
 		want  time.Duration
-	}{
-		{"completed", 500, nil, 5 * time.Second},
-		{"completed", 499, nil, 30 * time.Second},
-		{"busy", 0, nil, 5 * time.Second},
-		{"standby", 0, nil, 30 * time.Second},
-		{"busy", 0, errors.New("database failed"), 30 * time.Second},
-	} {
+	}{{"completed", 500, nil, 5 * time.Second}, {"completed", 499, nil, 30 * time.Second}, {"busy", 0, nil, 5 * time.Second}, {"standby", 0, nil, 30 * time.Second}, {"busy", 0, errors.New("database failed"), 30 * time.Second}} {
 		got := sampleRetentionRetryDelay(policy, observationstorage.ObservationSampleRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
 		testkit.Requiref(t, got == tc.want, "state=%q rows=%d err=%v: %v, want %v", tc.state, tc.count, tc.err, got, tc.want)
 	}

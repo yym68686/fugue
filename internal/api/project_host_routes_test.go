@@ -152,11 +152,7 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 		credential, suffix string
 		code               int
 		state, reason      string
-	}{
-		{token, "?preflight=true", http.StatusForbidden, "", ""},
-		{admin, "", http.StatusOK, "", ""},
-		{admin, "?preflight=true", http.StatusOK, "blocked", platformconfig.DNSHostedPathTransitionCapabilityV1},
-	} {
+	}{{token, "?preflight=true", http.StatusForbidden, "", ""}, {admin, "", http.StatusOK, "", ""}, {admin, "?preflight=true", http.StatusOK, "blocked", platformconfig.DNSHostedPathTransitionCapabilityV1}} {
 		rec := performJSONRequest(t, srv, http.MethodPost, base+"host-status"+tc.suffix, tc.credential, plan)
 		testkit.Requiref(t, rec.Code == tc.code, "status: %d, want %d: %s", rec.Code, tc.code, rec.Body)
 		if tc.code == http.StatusOK {

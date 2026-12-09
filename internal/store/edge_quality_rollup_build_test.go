@@ -59,7 +59,6 @@ INSERT INTO fugue_edge_performance_samples (
 	if got := got[dimensionBucket][contract.EdgeQualityPercentileTTFB]; got != (contract.EdgeQualityPercentiles{P10: 444, P50: 444, P95: 444, P99: 444}) {
 		t.Fatalf("Postgres dimension expansion changed rollup key or percentile: %+v", got)
 	}
-
 	oldRollup := model.EdgeQualityRollup{
 		Window:           "5m",
 		WindowStartedAt:  now.Add(-5 * time.Minute),
@@ -73,7 +72,6 @@ INSERT INTO fugue_edge_performance_samples (
 	}
 	mustNoErr(t, session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}))
 	testkit.NoErr(t, testkit.Err(schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`)), "install test constraint for future watermarks")
-
 	failed := testkit.Must(stateStore.BeginEdgeQualityRollupBuild(ctx))(t)
 	defer failed.Rollback()
 	if owned, err := failed.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
@@ -91,7 +89,6 @@ INSERT INTO fugue_edge_performance_samples (
 
 func TestPostgresSchemaSeedsWatermarksFromExistingRollupLKG(t *testing.T) {
 	t.Parallel()
-
 	watermarkTable := -1
 	watermarkSeed := -1
 	for index, statement := range postgresSchemaStatements {

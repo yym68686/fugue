@@ -27,10 +27,7 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 		ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-edge-control-de", Namespace: "fugue-system", UID: types.UID("state-uid"), ResourceVersion: "10"},
 		Data:       map[string]string{"recordName": recordName, "state.json": `{}`},
 	}
-	recordMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system", Labels: map[string]string{"fugue.pro/component": key.Component}},
-		Immutable:  &immutable, Data: stableData,
-	}
+	recordMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system", Labels: map[string]string{"fugue.pro/component": key.Component}}, Immutable: &immutable, Data: stableData}
 	replicas := int32(1)
 	deployment := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "edge-control-de", Namespace: "fugue-system", Annotations: map[string]string{"fugue.pro/production-config-sha": stableTarget.ConfigSHA}, Generation: 4},
@@ -42,10 +39,7 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	}
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "edge-control-de-1", Namespace: "fugue-system", Labels: map[string]string{"app": "edge-control-de"}},
-		Status: corev1.PodStatus{
-			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "edge-control", ImageID: stableTarget.ImageRef, RestartCount: 0}},
-		},
+		Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "edge-control", ImageID: stableTarget.ImageRef, RestartCount: 0}}},
 	}
 	ready := true
 	slice := &discoveryv1.EndpointSlice{
@@ -277,10 +271,7 @@ func TestDegradedPredecessorPublishRequiresExactStableBindings(t *testing.T) {
 		})
 	}
 	failedDesired := snapshot
-	failedDesired.Record = ReleaseRecord{
-		Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: failedImageDigest,
-		LKGRecordDigest: testDigest, RecordDigest: otherDigest,
-	}
+	failedDesired.Record = ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: failedImageDigest, LKGRecordDigest: testDigest, RecordDigest: otherDigest}
 	failedDesired.Desired.RecordDigest = otherDigest
 	failedDesired.PreviousStatus = &ReleaseStatus{
 		Component: key.Component, Group: key.Group, State: StateRecoveryRequired, CurrentRecordDigest: testDigest,
@@ -346,10 +337,7 @@ func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) 
 	data["guardian-record.json"] = string(historicalRaw)
 	data["lkg-monitor-record-digest"] = testDigest
 	immutable := true
-	value := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: releaseRecordName(key, historical.RecordDigest), Namespace: "fugue-system", Labels: guardianLabels(key)},
-		Immutable:  &immutable, Data: data,
-	}
+	value := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: releaseRecordName(key, historical.RecordDigest), Namespace: "fugue-system", Labels: guardianLabels(key)}, Immutable: &immutable, Data: data}
 	client := kubernetesfake.NewSimpleClientset(value)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
 	mustNoErr(t, err)
@@ -393,20 +381,13 @@ func TestAdoptCurrentStableUsesMonitorAndDesiredResourceVersionCAS(t *testing.T)
 		ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-edge-control-de", Namespace: "fugue-system", UID: types.UID("state-uid"), ResourceVersion: "10"},
 		Data:       map[string]string{"recordName": monitorRecordNameFromDigest(key.Component, monitor.RecordDigest), "state.json": `{}`},
 	}
-	recordMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: monitorRecordNameFromDigest(key.Component, monitor.RecordDigest), Namespace: "fugue-system"},
-		Immutable:  &immutable, Data: stableData,
-	}
+	recordMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: monitorRecordNameFromDigest(key.Component, monitor.RecordDigest), Namespace: "fugue-system"}, Immutable: &immutable, Data: stableData}
 	expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: otherDigest, Generation: 7}
 	expectedRaw, _ := declarativerelease.CanonicalJSON(expected)
-	desiredMap := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system", ResourceVersion: "20"},
-		Data:       map[string]string{"desired.json": string(expectedRaw)},
-	}
+	desiredMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system", ResourceVersion: "20"}, Data: map[string]string{"desired.json": string(expectedRaw)}}
 	client := kubernetesfake.NewSimpleClientset(state, recordMap, desiredMap)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
 	mustNoErr(t, err)
-
 	next, err := store.AdoptCurrentStable(context.Background(), key, expected, "20", stable, monitor.RecordDigest)
 	testkit.Requiref(t, !(err != nil || next.RecordDigest != stable.RecordDigest || next.Generation != 8), "adopted=%+v err=%v", next, err)
 	stored := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{}))(t)
@@ -423,8 +404,7 @@ func TestEdgeRouteRecoveryPublishAllowsExactDegradedPredecessor(t *testing.T) {
 	now := time.Date(2026, 8, 15, 2, 0, 0, 0, time.UTC)
 	key := Key{Component: "edge-worker-de", Group: "de"}
 	stableSHA, targetSHA := strings.Repeat("1", 40), strings.Repeat("2", 40)
-	record := ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA,
-		ImageDigest: "sha256:" + strings.Repeat("d", 64), LKGRecordDigest: testDigest, RecordDigest: otherDigest}
+	record := ReleaseRecord{Component: key.Component, Group: key.Group, ConfigSHA: targetSHA, ImageDigest: "sha256:" + strings.Repeat("d", 64), LKGRecordDigest: testDigest, RecordDigest: otherDigest}
 	snapshot := Snapshot{
 		Key: key, Record: record,
 		Desired:             DesiredRelease{Component: key.Component, Group: key.Group, RecordDigest: otherDigest},
@@ -502,11 +482,9 @@ func guardianCandidateWithResourceVersion(t *testing.T, candidate map[string][]b
 		prepared.Prewrite.Resources[index].ResourceVersion = resourceVersion
 	}
 	prepared.PlanDigest = ""
-	raw, err := declarativerelease.CanonicalJSON(prepared)
-	mustNoErr(t, err)
+	raw := testkit.Must(declarativerelease.CanonicalJSON(prepared))(t)
 	prepared.PlanDigest = digest(raw)
-	result["execution-plan.json"], err = declarativerelease.CanonicalJSON(prepared)
-	mustNoErr(t, err)
+	result["execution-plan.json"] = testkit.Must(declarativerelease.CanonicalJSON(prepared))(t)
 	return result
 }
 

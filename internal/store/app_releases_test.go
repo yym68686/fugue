@@ -10,23 +10,9 @@ import (
 
 func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
-	stable := testkit.Must(s.CreateAppRelease(model.AppRelease{
-		TenantID:    tenant.ID,
-		AppID:       app.ID,
-		Role:        model.AppReleaseRoleStable,
-		UpstreamURL: "http://stable.internal",
-		Status:      model.AppReleaseStatusReady,
-	}))(t)
-	candidate := testkit.Must(s.CreateAppRelease(model.AppRelease{
-		TenantID:    tenant.ID,
-		AppID:       app.ID,
-		Role:        model.AppReleaseRoleCandidate,
-		UpstreamURL: "http://candidate.internal",
-		Status:      model.AppReleaseStatusReady,
-	}))(t)
-
+	stable := testkit.Must(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, UpstreamURL: "http://stable.internal", Status: model.AppReleaseStatusReady}))(t)
+	candidate := testkit.Must(s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal", Status: model.AppReleaseStatusReady}))(t)
 	policy := testkit.Must(s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:           tenant.ID,
 		AppID:              app.ID,
@@ -37,7 +23,6 @@ func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 		CandidateWeight:    10,
 	}))(t)
 	testkit.Requiref(t, !(policy.StableWeight != 90 || policy.CandidateWeight != 10), "unexpected policy weights: %+v", policy)
-
 	listed := testkit.Must(s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID}))(t)
 	testkit.Requiref(t, len(listed) == 2, "expected two releases, got %+v", listed)
 	got := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
@@ -46,7 +31,6 @@ func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 
 func TestListAppReleasesActiveOnlyFiltersRoutingReleases(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
 	active := []model.AppRelease{
 		{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing},
@@ -56,10 +40,7 @@ func TestListAppReleasesActiveOnlyFiltersRoutingReleases(t *testing.T) {
 	for _, release := range active {
 		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(release)), "create active release")
 	}
-	inactive := []model.AppRelease{
-		{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed},
-		{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleRetired, Status: model.AppReleaseStatusRetired},
-	}
+	inactive := []model.AppRelease{{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed}, {TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleRetired, Status: model.AppReleaseStatusRetired}}
 	for _, release := range inactive {
 		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(release)), "create inactive release")
 	}
@@ -72,22 +53,13 @@ func TestListAppReleasesActiveOnlyFiltersRoutingReleases(t *testing.T) {
 
 func TestAppTrafficPolicyRejectsInvalidWeights(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
-	_, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		Mode:            model.AppTrafficModeCanary,
-		StableReleaseID: "rel_stable",
-		StableWeight:    90,
-		CandidateWeight: 20,
-	})
+	_, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeCanary, StableReleaseID: "rel_stable", StableWeight: 90, CandidateWeight: 20})
 	testkit.Require(t, err != nil, "expected invalid weights to fail")
 }
 
 func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
 	oldStable := testkit.Must(s.CreateAppRelease(model.AppRelease{
 		TenantID:         tenant.ID,
@@ -116,25 +88,16 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 		StableWeight:       100,
 		CandidateWeight:    0,
 	})), "upsert inactive traffic policy")
-
 	nextSpec := app.Spec
 	nextSpec.Image = "registry.example/app:new"
 	nextSpec.Env = map[string]string{"CORS_ALLOWED_ORIGINS": "https://example.test"}
-	deployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &nextSpec,
-		ExecutionMode: model.ExecutionModeManaged,
-	}))(t)
+	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0 || policy.CandidateReleaseID != ""), "expected single stable traffic after sync, got %+v", policy)
 	testkit.Requiref(t, !(policy.StableReleaseID == "" || policy.StableReleaseID == oldStable.ID), "expected traffic policy to point at a new stable release, got %+v", policy)
 	testkit.Requiref(t, !(policy.UpdatedByType != model.ActorTypeSystem || policy.UpdatedByID != apprelease.StableSyncActorID), "expected system sync actor, got %+v", policy)
-
 	releases := testkit.Must(s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}))(t)
 	var syncedStable model.AppRelease
 	var oldStableRole string
@@ -157,7 +120,6 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 
 func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
 	stable := testkit.Must(s.CreateAppRelease(model.AppRelease{
 		TenantID:    tenant.ID,
@@ -184,18 +146,10 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 		StableWeight:       90,
 		CandidateWeight:    10,
 	})), "upsert active traffic policy")
-
 	nextSpec := app.Spec
 	nextSpec.Image = "registry.example/app:new"
-	deployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &nextSpec,
-		ExecutionMode: model.ExecutionModeManaged,
-	}))(t)
+	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
-
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeCanary ||
 		policy.StableReleaseID != stable.ID ||
@@ -206,7 +160,6 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 
 func TestCompletedDeployDoesNotAutoSyncStableReleaseForSafeZeroDowntimeApp(t *testing.T) {
 	t.Parallel()
-
 	s, tenant, _, app := newAppImageTrackingTestStore(t)
 	oldStable := testkit.Must(s.CreateAppRelease(model.AppRelease{
 		TenantID:    tenant.ID,
@@ -216,27 +169,12 @@ func TestCompletedDeployDoesNotAutoSyncStableReleaseForSafeZeroDowntimeApp(t *te
 		RuntimeID:   app.Spec.RuntimeID,
 		Status:      model.AppReleaseStatusServing,
 	}))(t)
-	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		Mode:            model.AppTrafficModeSingle,
-		StableReleaseID: oldStable.ID,
-		StableWeight:    100,
-		CandidateWeight: 0,
-	})), "upsert traffic policy")
-
+	testkit.NoErr(t, testkit.Err(s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: oldStable.ID, StableWeight: 100, CandidateWeight: 0})), "upsert traffic policy")
 	nextSpec := app.Spec
 	nextSpec.Image = "registry.example/app:new"
 	nextSpec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}}
-	deployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &nextSpec,
-		ExecutionMode: model.ExecutionModeManaged,
-	}))(t)
+	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec, ExecutionMode: model.ExecutionModeManaged}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil)), "complete deploy operation")
-
 	policy := testkit.Must(s.GetAppTrafficPolicy(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(policy.StableReleaseID != oldStable.ID || policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected safe mode to preserve existing stable traffic policy, got %+v", policy)
 	releases := testkit.Must(s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true}))(t)

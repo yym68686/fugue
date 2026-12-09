@@ -37,9 +37,7 @@ func newAuthority(t *testing.T) authority {
 	t.Helper()
 	dir := t.TempDir()
 	public, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "SSH test CA"},
-		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true,
-		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "SSH test CA"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, template, public, private))(t)
 	cert := testkit.Must(x509.ParseCertificate(der))(t)
 	path := filepath.Join(dir, "ca.pem")
@@ -50,8 +48,7 @@ func newAuthority(t *testing.T) authority {
 func (ca authority) issue(t *testing.T, name string, serial int64, use x509.ExtKeyUsage) (Files, string) {
 	t.Helper()
 	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-	template := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Minute),
-		NotAfter: time.Now().Add(10 * time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use}}
+	template := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(10 * time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{use}}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, template, ca.cert, pub, ca.key))(t)
 	key := testkit.Must(x509.MarshalPKCS8PrivateKey(priv))(t)
 	files := Files{ca.path, filepath.Join(ca.dir, name+".cert"), filepath.Join(ca.dir, name+".key")}

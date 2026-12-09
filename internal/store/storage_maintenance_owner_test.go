@@ -234,9 +234,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 		}
 		job.Status, job.Attempts = "running", 1
 		testkit.Require(t, queue.SaveStorageMaintenanceJob(job, job.UpdatedAt) != nil, "old API claim succeeded after the lock session died")
-		if _, err := queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true}); err == nil {
-			t.Fatal("old API scheduled another job after the lock session died")
-		}
+		testkit.WantErr(t, testkit.Err(queue.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention", Execute: true})), "old API scheduled another job after the lock session died")
 		if err := reconcileRetentionCandidates(ctx, queue.conn, model.BackupPolicy{ID: "unused"}, false); !errors.Is(err, sql.ErrConnDone) {
 			t.Fatalf("old API attempted a retention transaction without its lock session: %v", err)
 		}

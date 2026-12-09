@@ -73,10 +73,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		}
 	}
 	zone := putHostedDNSTestZone(t, api, createHostedDNSTestTenant(t, api, "dns-worker"), "example.com")
-	record := putHostedDNSTestRecord(t, api, zone, model.DNSRecord{
-		Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"valid.example.net"},
-		Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive,
-	})
+	record := putHostedDNSTestRecord(t, api, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"valid.example.net"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
 	testkit.NoErr(t, testkit.Err(api.db.ExecContext(ctx, `UPDATE fugue_dns_records SET flatten_target='',values_json='[]' WHERE id=$1`, record.ID)))
 	worker, err := hosteddns.OpenPostgresWorker(ctx, dsn.String())
 	mustNoErr(t, err)

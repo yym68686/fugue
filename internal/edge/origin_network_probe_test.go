@@ -164,8 +164,7 @@ func TestOriginProbeUniversalBatchBoundsConcurrentSockets(t *testing.T) {
 
 func originProbeService(t *testing.T) *Service {
 	t.Helper()
-	service := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true,
-		OriginNetworkProbeInterval: 30 * time.Second, OriginNetworkProbeHostnames: []string{"app.example.test"}}, nil)
+	service := NewService(config.EdgeConfig{EdgeID: "edge-a", EdgeGroupID: "group-a", CaddyEnabled: true, OriginNetworkProbeInterval: 30 * time.Second, OriginNetworkProbeHostnames: []string{"app.example.test"}}, nil)
 	route := networkTestObservation().Route
 	route.EdgeGroupID, route.Status, route.RoutePolicy = "group-a", model.EdgeRouteStatusActive, model.EdgeRoutePolicyEnabled
 	bundle := model.EdgeRouteBundle{Version: "bundle-one", ValidUntil: time.Now().Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}

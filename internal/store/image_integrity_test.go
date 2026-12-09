@@ -12,15 +12,9 @@ const testCanonicalImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 func TestImageStoreDoesNotAdvertiseAvailableWithoutCanonicalDigest(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-integrity")
-	if _, err := s.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		ImageRef:        "registry.example/app:tag",
-		CanonicalDigest: "",
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}); !errors.Is(err, ErrCanonicalDigestRequired) {
+	if _, err := s.UpsertImage(model.Image{TenantID: tenant.ID, ImageRef: "registry.example/app:tag", CanonicalDigest: "", LifecycleState: model.ImageLifecycleAvailable}); !errors.Is(err, ErrCanonicalDigestRequired) {
 		t.Fatalf("expected canonical digest validation error, got %v", err)
 	}
 	image := testkit.Must(s.UpsertImage(model.Image{TenantID: tenant.ID, ImageRef: "registry.example/app:tag"}))(t)
@@ -29,15 +23,9 @@ func TestImageStoreDoesNotAdvertiseAvailableWithoutCanonicalDigest(t *testing.T)
 
 func TestImageStorePresentReplicaRequiresCanonicalDigest(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-integrity")
-	image := testkit.Must(s.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		ImageRef:        "registry.example/app:tag",
-		CanonicalDigest: testCanonicalImageDigest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{TenantID: tenant.ID, ImageRef: "registry.example/app:tag", CanonicalDigest: testCanonicalImageDigest, LifecycleState: model.ImageLifecycleAvailable}))(t)
 	if _, err := s.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: image.TenantID, Status: model.ImageReplicaStatusPresent, Digest: "sha256:not-a-real-canonical-digest"}); !errors.Is(err, ErrCanonicalDigestRequired) {
 		t.Fatalf("expected invalid replica digest to be rejected, got %v", err)
 	}

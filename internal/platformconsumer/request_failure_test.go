@@ -31,12 +31,7 @@ func TestRequestFailureTransportIsPrivateDetachedAndCompatible(t *testing.T) {
 		name  string
 		err   error
 		class string
-	}{
-		{"transport", errors.New("private transport error"), "transport"},
-		{"deadline", context.DeadlineExceeded, "deadline"},
-		{"canceled", context.Canceled, "canceled"},
-		{"dns", &net.DNSError{Err: "private resolver", Name: "private-host"}, "dns"},
-	} {
+	}{{"transport", errors.New("private transport error"), "transport"}, {"deadline", context.DeadlineExceeded, "deadline"}, {"canceled", context.Canceled, "canceled"}, {"dns", &net.DNSError{Err: "private resolver", Name: "private-host"}, "dns"}} {
 		t.Run(trial.name, func(t *testing.T) {
 			var calls, existing atomic.Int32
 			var late *httptrace.ClientTrace

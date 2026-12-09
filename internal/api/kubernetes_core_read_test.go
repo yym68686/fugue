@@ -174,7 +174,6 @@ func TestKubernetesServiceAndEndpointSliceListProtobufNegotiation(t *testing.T) 
 	wrongKind := coreReadWire(t, &corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}})
 	svcList.TypeMeta = metav1.TypeMeta{}
 	slices.TypeMeta = metav1.TypeMeta{}
-
 	for _, mode := range []string{"protobuf", "json", "fallback", "wrong_kind"} {
 		t.Run("services_"+mode, func(t *testing.T) {
 			calls := 0

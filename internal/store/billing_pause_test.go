@@ -36,10 +36,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	ctx := context.Background()
 	tenant := billingBatchPGTenant(t, s)
 	project := mustCreateProject(t, s, tenant.ID, "billing", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
-		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64},
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64}})
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(s.SetTenantBillingBalance(tenant.ID, 0, nil)))
 	var before, after time.Time

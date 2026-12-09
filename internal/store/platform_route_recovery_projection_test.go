@@ -72,7 +72,6 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + quoted)
 	exec(`GRANT EXECUTE ON FUNCTION fugue_platform_ownership.read_route_projection_v1(),
 		fugue_platform_ownership.read_route_node_v1(text), fugue_platform_ownership.preview_route_last_attempt_v1(text) TO ` + quoted)
-
 	const lane = "policy_snapshot|platform-config-producer|shadow"
 	digest := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
 	exec(`INSERT INTO fugue_platform_artifacts (id,artifact_kind,scope_key,generation,status,content_hash,created_at,updated_at)
@@ -89,16 +88,13 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		VALUES ('named','edge-group-a','192.0.2.1','degraded',true,'private error','private hash',now(),now(),now()),
 		('foreign','edge-group-a','192.0.2.2','healthy',true,'','another private hash',now(),now(),now())`)
 	hold := platformproducer.OfflineEdge{EdgeID: "named", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/",
-			ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
+		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
 	at := time.Date(2030, 1, 2, 3, 9, 5, 0, time.UTC)
 	namedKey := platformproducer.OfflineRecoveryDigest(hold)
 	foreignKey := digest("e")
 	const schema = "fugue.route-recovery-projection/v1"
-	binding := offlinerecovery.ReleaseBinding{ReleaseID: "active", ReleaseVersion: 3, ReleaseFence: 5, PolicyID: "gate",
-		PolicyDigest: digest("a"), DNSPolicyDigest: digest("b"), StaticIntentDigest: digest("c")}
-	body, err := json.Marshal(offlinerecovery.RouteProjection{Schema: schema, Binding: binding, IssuedAt: at.Add(-time.Minute),
-		RouteHolds: []platformproducer.OfflineEdge{hold}, RouteKeys: []string{namedKey}})
+	binding := offlinerecovery.ReleaseBinding{ReleaseID: "active", ReleaseVersion: 3, ReleaseFence: 5, PolicyID: "gate", PolicyDigest: digest("a"), DNSPolicyDigest: digest("b"), StaticIntentDigest: digest("c")}
+	body, err := json.Marshal(offlinerecovery.RouteProjection{Schema: schema, Binding: binding, IssuedAt: at.Add(-time.Minute), RouteHolds: []platformproducer.OfflineEdge{hold}, RouteKeys: []string{namedKey}})
 	mustNoErr(t, err)
 	public, private, err := ed25519.GenerateKey(nil)
 	mustNoErr(t, err)

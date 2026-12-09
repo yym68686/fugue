@@ -13,7 +13,6 @@ func TestStoredManagedAppDesiredInfersEnvironmentOnlyOnlineRollout(t *testing.T)
 	managedSnapshot.Spec.Continuity = nil
 	storedDesired := managedSnapshot
 	storedDesired.Spec.Env = map[string]string{"MODE": "new"}
-
 	got := storedManagedAppDesiredWithRolloutIntent(managedSnapshot, storedDesired)
 	testkit.Requiref(t, got.Spec.RolloutIntent == model.AppRolloutIntentOnlineEnvironmentUpdate, "expected environment-only rollout intent, got %q", got.Spec.RolloutIntent)
 	objects := runtime.BuildManagedAppChildObjects(got, runtime.SchedulingConstraints{}, runtime.ManagedAppOwnerReference(runtime.ManagedAppObject{}))
@@ -35,7 +34,6 @@ func TestManagedAppSnapshotKeepsCurrentEnvironmentRollout(t *testing.T) {
 	stored.Spec.Env = map[string]string{"MODE": "new"}
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineEnvironmentUpdate
-
 	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "expected matching environment rollout snapshot to remain authoritative")
 	newerStored := stored
 	newerStored.Spec.Env = map[string]string{"MODE": "newer"}
@@ -48,12 +46,10 @@ func TestManagedAppSnapshotKeepsCurrentMixedZeroDowntimeRestart(t *testing.T) {
 	stored.Spec.TerminationGracePeriodSeconds = 60
 	managedSnapshot := stored
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
-
 	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "expected matching mixed zero-downtime restart snapshot to remain authoritative")
 	newerStored := stored
 	newerStored.Spec.Image = "ghcr.io/example/demo:v3"
 	testkit.Require(t, !managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, newerStored), "expected a newer mixed restart to supersede the old snapshot")
-
 	disabledStored := stored
 	disabledStored.Spec.Continuity = nil
 	disabledSnapshot := disabledStored
@@ -63,7 +59,6 @@ func TestManagedAppSnapshotKeepsCurrentMixedZeroDowntimeRestart(t *testing.T) {
 
 func TestManagedAppSnapshotTreatsBuildpacksLauncherAsExecutionPlumbing(t *testing.T) {
 	t.Parallel()
-
 	stored := zeroDowntimeReconcilerTestApp()
 	stored.Spec.PersistentStorage = nil
 	stored.Spec.Command = []string{"sh", "-lc", "python -m uvicorn app.main:app"}
@@ -73,7 +68,6 @@ func TestManagedAppSnapshotTreatsBuildpacksLauncherAsExecutionPlumbing(t *testin
 	managedSnapshot.Spec.Command = []string{defaultCNBLauncherPath}
 	managedSnapshot.Spec.Args = append([]string(nil), stored.Spec.Command...)
 	managedSnapshot.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
-
 	testkit.Require(t, managedAppSnapshotCarriesCurrentOnlineRollout(managedSnapshot, stored), "buildpacks launcher wrapper must not supersede the matching serving snapshot")
 }
 

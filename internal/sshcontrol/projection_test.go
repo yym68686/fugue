@@ -16,6 +16,7 @@ import (
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 // projectedRuntime separates Secret publication from the loaded
@@ -104,7 +105,6 @@ func projectionFixture(test *testing.T) (*Reconciler, *projectedRuntime, string,
 	now := time.Now().UTC()
 	runtime := &testRuntime{store: stateStore, now: now, target: managedssh.Target{TenantID: tenant.ID, AppID: app.ID, Namespace: "workloads", PodName: "workspace", PodUID: "pod-current", Container: spec.Container, ContainerID: "container-current", User: spec.User, WorkingDirectory: spec.WorkingDirectory}, release: managedssh.RuntimeRelease{Image: "registry.example/ssh@sha256:" + strings.Repeat("a", 64), HelperDigest: "sha256:" + strings.Repeat("b", 64), Architecture: "amd64"}}
 	reconciler := &Reconciler{Store: stateStore, Runtime: runtime, Namespace: "platform-ssh", SigningKeyFile: keyFile, Now: func() time.Time { return runtime.now }}
-
 	delayed := &projectedRuntime{testRuntime: runtime, delay: 30 * time.Second}
 	delayed.restartStore = func() *store.Store {
 		reopened := newStoreTestDatabase(test, storePath)
@@ -304,9 +304,7 @@ func TestProjectionMultipleSlotsProgressIndependently(test *testing.T) {
 	bad.Artifact.Digest = "sha256:" + strings.Repeat("d", 64)
 	runtime.loaded[badID] = bad
 	runtime.readyAt[badID] = runtime.now.Add(time.Hour)
-	if err := r.Reconcile(ctx, tenantID, appID); err == nil {
-		test.Fatal("unknown digest accepted")
-	}
+	testkit.WantErr(test, r.Reconcile(ctx, tenantID, appID), "unknown digest accepted")
 	state, _ = r.Store.GetManagedSSHControl(tenantID, appID)
 	if !state.Active.Verified(runtime.now) || !state.Candidate.Verified(runtime.now) || state.Draining[0].Serving(runtime.now) {
 		test.Fatal("failed slot prevented independent convergence")
@@ -326,9 +324,7 @@ func TestProjectionRestartAfterAuthorizationExpiryCanRecoverExactly(test *testin
 	runtime.now = state.Active.Artifact.Configuration.ValidUntil.Add(time.Second)
 	runtime.store = runtime.restartStore()
 	r.Store = runtime.store
-	if err := r.Reconcile(ctx, tenantID, appID); err == nil {
-		test.Fatal("expired old authorization accepted")
-	}
+	testkit.WantErr(test, r.Reconcile(ctx, tenantID, appID), "expired old authorization accepted")
 	state, _ = r.Store.GetManagedSSHControl(tenantID, appID)
 	if state.Active.Artifact.Digest == oldDesired || *state.Active.PendingApply != deadline || state.Active.Serving(runtime.now) {
 		test.Fatal("expired desired was not renewed with original deadline")
@@ -350,7 +346,6 @@ func TestStagedLocalNodeRenewsAcrossUnobservedProjection(test *testing.T) {
 	runtime.release.NodeName = "node-fixture"
 	runtime.release.NodeIdentity = "node.fixture.invalid"
 	runtime.delay = 110 * time.Second
-
 	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
 		test.Fatal(err)
 	}
@@ -361,7 +356,6 @@ func TestStagedLocalNodeRenewsAcrossUnobservedProjection(test *testing.T) {
 	slotID := state.Candidate.ID
 	initial := state.Candidate.Artifact
 	deadline := state.Candidate.PendingApply.Deadline
-
 	// The first grant still has three minutes left when the next one is
 	// published, even though the staged slot has not produced route evidence.
 	runtime.now = initial.Configuration.ValidUntil.Add(-localNodeRenewalHeadroom)
@@ -373,7 +367,6 @@ func TestStagedLocalNodeRenewsAcrossUnobservedProjection(test *testing.T) {
 		state.Candidate.Evidence != nil || runtime.loaded[slotID].Artifact.Digest != initial.Digest {
 		test.Fatal("renewal lost the projection deadline, loaded policy, or staging gate")
 	}
-
 	runtime.now = runtime.now.Add(runtime.delay)
 	if err := reconciler.Reconcile(ctx, tenantID, appID); err != nil {
 		test.Fatal(err)
@@ -413,12 +406,7 @@ func TestLocalNodeRenewalDoesNotUseLegacyThreshold(test *testing.T) {
 		for _, c := range []struct {
 			remaining time.Duration
 			want      bool
-		}{
-			{managedssh.GrantLifetime - time.Minute, false},
-			{localNodeRenewalHeadroom + time.Second, false},
-			{localNodeRenewalHeadroom, true},
-			{0, true},
-		} {
+		}{{managedssh.GrantLifetime - time.Minute, false}, {localNodeRenewalHeadroom + time.Second, false}, {localNodeRenewalHeadroom, true}, {0, true}} {
 			slot.Artifact.Configuration.ValidUntil = now.Add(c.remaining)
 			if got := authorizationNeedsRenewal(slot, now); got != c.want {
 				test.Errorf("pending=%v remaining=%v: renew=%v, want %v", pending, c.remaining, got, c.want)

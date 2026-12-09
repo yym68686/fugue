@@ -38,7 +38,6 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "token", "--json",
@@ -78,7 +77,6 @@ func TestRunServicePostgresResizeRejectsIncompleteEnvelopeBeforeHTTP(t *testing.
 		http.Error(w, "unexpected", http.StatusInternalServerError)
 	}))
 	defer server.Close()
-
 	tests := [][]string{
 		{"--cpu-millicores", "250", "--memory-mebibytes", "768", "--cpu-limit-millicores", "500"},
 		{"--cpu-millicores", "0", "--memory-mebibytes", "768", "--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280"},
@@ -112,11 +110,7 @@ func TestRunServicePostgresResizeSanitizes409Body(t *testing.T) {
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL, "--token", "token", "service", "postgres", "resize", "main-db",
-		"--cpu-millicores", "250", "--memory-mebibytes", "768",
-		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "resize", "main-db", "--cpu-millicores", "250", "--memory-mebibytes", "768", "--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280"}, &stdout, &stderr)
 	testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "service-password-123") ||
 		strings.Contains(err.Error(), "resize_disabled") || strings.Contains(err.Error(), "conflict") ||
 		!strings.Contains(err.Error(), "status=409")), "unsafe or incomplete 409 error: %v", err)
@@ -128,7 +122,6 @@ func TestRunServicePostgresResizeWaitsThroughDeferredAndInfeasibleUntilCompleted
 	previousPollInterval := deployWaitPollInterval
 	deployWaitPollInterval = time.Millisecond
 	defer func() { deployWaitPollInterval = previousPollInterval }()
-
 	var operationReads atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -154,7 +147,6 @@ func TestRunServicePostgresResizeWaitsThroughDeferredAndInfeasibleUntilCompleted
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
 		"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "resize", "main-db",
@@ -175,7 +167,6 @@ func TestRunServicePostgresResizeTerminalFailureDoesNotLeakEvidence(t *testing.T
 	previousPollInterval := deployWaitPollInterval
 	deployWaitPollInterval = time.Millisecond
 	defer func() { deployWaitPollInterval = previousPollInterval }()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backing-services":
@@ -198,13 +189,8 @@ func TestRunServicePostgresResizeTerminalFailureDoesNotLeakEvidence(t *testing.T
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL, "--token", "token", "service", "postgres", "resize", "main-db",
-		"--cpu-millicores", "250", "--memory-mebibytes", "768",
-		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280", "--wait",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "resize", "main-db", "--cpu-millicores", "250", "--memory-mebibytes", "768", "--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280", "--wait"}, &stdout, &stderr)
 	testkit.Requiref(t, !(err == nil || strings.Contains(err.Error(), "controller-secret-789") || strings.Contains(err.Error(), "build-log-secret-987") ||
 		!strings.Contains(err.Error(), "fugue operation show op_resize")), "unsafe terminal error: %v", err)
 }
@@ -251,7 +237,6 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 		}
 	}))
 	defer server.Close()
-
 	var jsonOut, jsonErr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "show", "main-db"}, &jsonOut, &jsonErr))
 	testkit.Requiref(t, !(strings.Contains(jsonOut.String(), "service-password-123")), "service show leaked password: %s", jsonOut.String())
@@ -262,15 +247,9 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 	testkit.Requiref(t, !(payload.Resources.Bootstrap.Status != "partial" ||
 		strings.Join(payload.Resources.Bootstrap.MissingFields, ",") != "cpu_limit_millicores" ||
 		payload.Resources.Runtime.Status != "unknown" || payload.Resources.Live.Status != "unknown"), "unexpected JSON resource state: %+v", payload.Resources)
-
 	var textOut, textErr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "status", "main-db"}, &textOut, &textErr))
-	for _, line := range []string{
-		"bootstrap_resources_status=partial",
-		"bootstrap_resources_missing=cpu_limit_millicores",
-		"runtime_resources_status=unknown",
-		"live_resources_status=unknown",
-	} {
+	for _, line := range []string{"bootstrap_resources_status=partial", "bootstrap_resources_missing=cpu_limit_millicores", "runtime_resources_status=unknown", "live_resources_status=unknown"} {
 		testkit.Requiref(t, strings.Contains(textOut.String(), line), "missing %q in service status:\n%s", line, textOut.String())
 	}
 }

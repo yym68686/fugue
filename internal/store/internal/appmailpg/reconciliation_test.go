@@ -192,7 +192,6 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 	mustExec(`INSERT INTO fugue_meta(key,value) VALUES($1,'api')`, appMailReconcileOwnerKey)
 	assertNoClaim(api)
 	mustExec(`UPDATE fugue_meta SET value='controller' WHERE key=$1`, appMailReconcileOwnerKey)
-
 	worker := newRepositoryFixture(t, path)
 	claim := func(s Repository, generation uint64) contract.AppMailReconcileLease {
 		t.Helper()
@@ -246,7 +245,6 @@ func TestPostgresAppMailReconciliationGenerationLeaseAndRecovery(t *testing.T) {
 		t.Fatalf("expired worker published success: %t %v", ok, err)
 	}
 	testkit.NoErr(t, worker.db.Close())
-
 	restarted := newRepositoryFixture(t, path)
 	resumed := claim(restarted, 2)
 	testkit.Requiref(t, !(resumed.ID == current.ID || resumed.Binding.State != "suspended"), "recovered wrong work: %+v", resumed)

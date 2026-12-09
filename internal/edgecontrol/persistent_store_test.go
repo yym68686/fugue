@@ -32,7 +32,6 @@ func TestPersistentGroupStoreRejectsLegacyCandidateSequenceAfterMigrationWindow(
 
 func TestPersistentGroupStoreCompactsCandidateBundlesWithoutLosingSequence(t *testing.T) {
 	t.Parallel()
-
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
 	mustNoErr(t, err)
@@ -83,7 +82,6 @@ func TestOpenPersistentGroupStoreRemovesStaleStateTemporaries(t *testing.T) {
 
 func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	now := time.Date(2026, 8, 16, 1, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
@@ -104,7 +102,6 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 	state.CandidateHistory = nil
 	state.Revision++
 	mustNoErr(t, store.writeGroupState(path, state))
-
 	restarted, err := OpenPersistentGroupStore(store.root)
 	mustNoErr(t, err)
 	authority, recovered, _, err := restarted.ReadGroupRecoveryTarget(ctx, groupID, published.Published.Bundle.Generation)
@@ -146,17 +143,11 @@ func TestPersistentGroupStoreRehydratesArchivedPublishedRecoveryTarget(t *testin
 
 func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *testing.T) {
 	t.Parallel()
-
 	groupID := "edge-group-country-us"
 	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1}
 	for index := 0; index < retainedGroupCandidateBundles+2; index++ {
 		generation := fmt.Sprintf("generation-%02d", index+1)
-		bundle := model.EdgeRouteBundle{
-			EdgeGroupID: groupID,
-			Generation:  generation,
-			Issuer:      groupShadowIssuer,
-			Routes:      []model.EdgeRouteBinding{{Hostname: "api.example.com", StatusReason: strings.Repeat(fmt.Sprintf("%x", index%16), 7<<20)}},
-		}
+		bundle := model.EdgeRouteBundle{EdgeGroupID: groupID, Generation: generation, Issuer: groupShadowIssuer, Routes: []model.EdgeRouteBinding{{Hostname: "api.example.com", StatusReason: strings.Repeat(fmt.Sprintf("%x", index%16), 7<<20)}}}
 		entry := GroupShadowLedgerEntry{
 			Schema: GroupShadowLedgerSchemaV1, GroupID: groupID, Status: GroupShadowStatusCompiled,
 			RouteIntentGeneration: generation, InputDigest: "sha256:" + strings.Repeat(fmt.Sprintf("%x", index%16), 64),
@@ -182,14 +173,12 @@ func TestPersistentGroupStoreCompactsLargeRecoveryWindowBelowDurableLimit(t *tes
 
 func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-de"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
-	first := GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1,
-		Generation: "inventory-1", ObservedAt: time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)}
+	first := GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1", ObservedAt: time.Date(2026, 8, 14, 0, 0, 0, 0, time.UTC)}
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, first))
 	status, err := store.ReadGroupAuthorityStatus(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || !status.InventoryExists || status.Inventory.Sequence != 1), "initial summary=%+v err=%v", status, err)
@@ -197,13 +186,11 @@ func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
 	summary := store.summaries[groupID]
 	store.summaryMu.RUnlock()
 	testkit.Requiref(t, !(summary.stage.Inventory.Sequence != 1 || summary.status.Inventory.Sequence != 1), "validated current projection was not cached: %+v", summary)
-
 	second := cloneGroupInventorySnapshot(first)
 	second.Sequence, second.Generation = 2, "inventory-2"
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 1, second))
 	status, err = store.ReadGroupAuthorityStatus(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || status.Inventory.Sequence != 2 || status.Inventory.Generation != second.Generation), "write-refreshed summary=%+v err=%v", status, err)
-
 	// Serving reads must use the validated projection. Re-reading and
 	// re-validating a large append-only ledger under the file lock makes the
 	// candidate importer time out while inventory writes are active.
@@ -217,7 +204,6 @@ func TestPersistentGroupStoreCachesOnlyValidatedCurrentSummary(t *testing.T) {
 
 func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryLedger(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	now := time.Date(2026, 8, 7, 7, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
@@ -246,7 +232,6 @@ func TestPersistentGroupStoreAcceptsFirstProducerInventoryAfterMissingInventoryL
 
 func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-us"
 	root := privateStateDir(t)
@@ -262,14 +247,12 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	first, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID})
 	testkit.Requiref(t, !(err != nil || first.Succeeded != 1 || first.Results[0].BundleGeneration == ""), "initial RunOnce() = %+v, %v", first, err)
 	lastSuccess := first.Results[0].BundleGeneration
-
 	restarted, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	restoredInventory, err := restarted.ReadGroupInventory(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || restoredInventory.Sequence != 1 || restoredInventory.Generation != inventory.Generation), "restored inventory = %+v, %v", restoredInventory, err)
 	restoredHead, exists, err := restarted.Head(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || !exists || restoredHead.Sequence != 1 || restoredHead.Bundle == nil || restoredHead.BundleGeneration != lastSuccess), "restored ledger head = %+v, exists=%v, err=%v", restoredHead, exists, err)
-
 	badInventory := inventory
 	badInventory.Sequence = 2
 	badInventory.Generation = "inventory-us-2"
@@ -279,7 +262,6 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 	second, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: restarted, Ledger: restarted}, []string{groupID})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryInvalid || second.Results[0].LastSuccessfulBundleGeneration != lastSuccess), "failed group lost persisted LKG: %+v", second)
-
 	secondRestart, err := OpenPersistentGroupStore(root)
 	mustNoErr(t, err)
 	finalHead, exists, err := secondRestart.Head(ctx, groupID)
@@ -290,7 +272,6 @@ func TestPersistentGroupStoreSurvivesRestartAndPreservesLKG(t *testing.T) {
 
 func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
@@ -303,7 +284,6 @@ func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
 	first, err := reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups)
 	testkit.Requiref(t, !(err != nil || first.Succeeded != 2), "initial RunOnce() = %+v, %v", first, err)
 	mustNoErr(t, os.WriteFile(store.groupStatePath("edge-group-country-de"), []byte("{corrupt"), 0o600))
-
 	second := testkit.Must(reconcileRouteIntents(ctx, staticRouteIntentSource{snapshot: routeIntentFixture()}, GroupShadowCompiler{Inventory: store, Ledger: store}, groups))(t)
 	byGroup := shadowResultsByGroup(second.Results)
 	testkit.Requiref(t, !(byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || byGroup["edge-group-country-us"].LedgerSequence != 1), "US was contaminated by DE state corruption: %+v", byGroup)
@@ -315,7 +295,6 @@ func TestPersistentGroupStoreCorruptionIsGroupScoped(t *testing.T) {
 
 func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	groups := []string{"edge-group-country-de", "edge-group-country-us", "edge-group-region-test"}
@@ -329,13 +308,11 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 		}
 		paths[groupID] = path
 	}
-
 	usGroup := "edge-group-country-us"
 	usInventory := testkit.Must(store.ReadGroupInventory(ctx, usGroup))(t)
 	usInventory.Sequence++
 	usInventory.Generation = "inventory-us-2"
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, usGroup, usInventory.Sequence-1, usInventory))
-
 	for _, groupID := range groups {
 		state := testkit.Must(store.readGroupState(paths[groupID], groupID))(t)
 		wantRevision := uint64(1)
@@ -348,14 +325,12 @@ func TestPersistentGroupStoreKeysAndRevisionsAreGroupScoped(t *testing.T) {
 
 func TestPersistentGroupStoreAuthorityStatusSnapshotIsDefensive(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-region-test"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
 	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-test-b", "inventory-test-1", false)
 	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
-
 	first, err := store.ReadGroupAuthorityStatus(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || !first.InventoryExists || first.Inventory.Generation != inventory.Generation || first.ProducerExists || first.Authority.LedgerExists || first.Authority.PublishedExists), "first authority status snapshot = %+v, %v", first, err)
 	first.Inventory.Generation = "forged"
@@ -366,7 +341,6 @@ func TestPersistentGroupStoreAuthorityStatusSnapshotIsDefensive(t *testing.T) {
 
 func TestPersistentGroupStoreRejectsInventoryCASRollback(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-us"
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
@@ -385,7 +359,6 @@ func TestPersistentGroupStoreRejectsInventoryCASRollback(t *testing.T) {
 
 func TestPersistentGroupStoreAcceptsFSGroupPrivateVolumeAndRejectsWorldAccess(t *testing.T) {
 	t.Parallel()
-
 	groupPrivate := t.TempDir()
 	mustNoErr(t, os.Chmod(groupPrivate, 0o770))
 	testkit.NoErr(t, testkit.Err(OpenPersistentGroupStore(groupPrivate)), "fsGroup-private state directory rejected")
@@ -396,7 +369,6 @@ func TestPersistentGroupStoreAcceptsFSGroupPrivateVolumeAndRejectsWorldAccess(t 
 
 func TestPersistentGroupStoreRejectsWorldAccessibleStateAndLock(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-de"
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
@@ -417,7 +389,6 @@ func TestPersistentGroupStoreRejectsWorldAccessibleStateAndLock(t *testing.T) {
 
 func TestPersistentGroupStoreRevalidatesChangedStateBytesAfterWarmRead(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-de"
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
@@ -473,7 +444,6 @@ func TestPersistentGroupStoreCacheObservesOtherWriterAndDoesNotLeakFailedMutatio
 
 func TestPersistentGroupStoreRejectsCandidateFromStaleInventory(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	groupID := "edge-group-country-us"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))

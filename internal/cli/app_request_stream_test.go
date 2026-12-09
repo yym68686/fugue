@@ -13,7 +13,6 @@ import (
 
 func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 	t.Parallel()
-
 	var (
 		publicMu      sync.Mutex
 		publicAccepts []string
@@ -22,7 +21,6 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		publicMu.Lock()
 		publicAccepts = append(publicAccepts, r.Header.Get("Accept"))
 		publicMu.Unlock()
-
 		testkit.Requiref(t, r.URL.Path == "/events", "unexpected public request path %s", r.URL.Path)
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("CF-Cache-Status", "DYNAMIC")
@@ -32,7 +30,6 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer publicServer.Close()
-
 	var gotInternalBody struct {
 		Method    string   `json:"method"`
 		Path      string   `json:"path"`
@@ -102,22 +99,13 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		}
 	}))
 	defer apiServer.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", apiServer.URL,
-		"--token", "token",
-		"--output", "json",
-		"app", "request", "stream", "demo", "/events",
-		"--timeout", "150ms",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", apiServer.URL, "--token", "token", "--output", "json", "app", "request", "stream", "demo", "/events", "--timeout", "150ms"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected stream diagnosis to fail when public route stalls after headers")
-
 	testkit.Requiref(t, !(gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/events"), "unexpected internal request body %+v", gotInternalBody)
 	testkit.Requiref(t, gotInternalBody.MaxChunks == defaultStreamChunkLimit, "expected default max_chunks %d, got %+v", defaultStreamChunkLimit, gotInternalBody)
 	testkit.Requiref(t, strings.Join(gotInternalBody.Accepts, ",") == "*/*,text/event-stream", "unexpected internal accepts %+v", gotInternalBody.Accepts)
-
 	var result struct {
 		Category string           `json:"category"`
 		Layer    string           `json:"layer"`
@@ -140,7 +128,6 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		}
 	}
 	testkit.Requiref(t, foundStall, "expected evidence to mention public headers_only_stall, got %+v", result.Evidence)
-
 	publicMu.Lock()
 	defer publicMu.Unlock()
 	testkit.Requiref(t, strings.Join(publicAccepts, ",") == "*/*,text/event-stream", "unexpected public accepts %+v", publicAccepts)

@@ -124,11 +124,9 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 	operator.ActorID = "operator-replay"
 	replay, err := server.materializePlatformCompilation(context.Background(), compiled, operator, &platformConfigStoredInputs{Intent: intent, Policy: policy})
 	testkit.Require(t, !(err != nil || replay.ReleaseArtifact.ID != produced.ID || replay.ReleaseArtifact.CreatedByID != platformproducer.Actor), "operator replay altered producer identity", err)
-	if _, err := server.reconcilePlatformConfigurationWithCapture(context.Background(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
+	testkit.WantErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(context.Background(), func(context.Context, model.Principal) (platformIntentProjectionResponse, error) {
 		return platformIntentProjectionResponse{}, errors.New("capture unavailable")
-	}); err == nil {
-		t.Fatal("capture failure hidden")
-	}
+	})), "capture failure hidden")
 	_, held, _, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 	testkit.Require(t, held.ID == second.ID, "capture failure replaced shadow")
 	activateTestProducer(t, server, "producer-paused", "paused")
@@ -200,9 +198,7 @@ func TestPlatformProducerRechecksPolicyAfterCapture(t *testing.T) {
 				}
 				return p, nil
 			}
-			if _, err := server.reconcilePlatformConfigurationWithCapture(ctx, capture); err == nil {
-				t.Fatal("changed authority or failed capture published")
-			}
+			testkit.WantErr(t, testkit.Err(server.reconcilePlatformConfigurationWithCapture(ctx, capture)), "changed authority or failed capture published")
 			a, _, found, _ := state.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "shadow")
 			if change == "manual target" {
 				testkit.Require(t, !(!found || a.Metadata[platformproducer.PolicyReleaseMetadata] != ""), "manual publication overwritten")

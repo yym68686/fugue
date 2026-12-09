@@ -145,7 +145,6 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	sort.Strings(workflowFiles)
 	testkit.Requiref(t, reflect.DeepEqual(workflowFiles, []string{"build-cli.yml", "ci.yml", "daily-audit.yml", "log-cohort-rehearsal.yml", "node-file-rehearsal.yml", "origin-vip-rehearsal.yml", "postgres-cold-rehearsal.yml", "release-cli.yml"}), "legacy or parallel production workflow remains reachable: %v", workflowFiles)
-
 	filename := "../../.github/workflows/ci.yml"
 	raw, err := os.ReadFile(filename)
 	mustNoErr(t, err)
@@ -176,11 +175,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
 	}
 	checkActionPins(rehearsal.Content[0])
-	for _, rehearsal := range []struct{ file, job string }{
-		{"log-cohort-rehearsal.yml", "retained_log_handoff"},
-		{"node-file-rehearsal.yml", "isolated_file_operations"},
-		{"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"},
-	} {
+	for _, rehearsal := range []struct{ file, job string }{{"log-cohort-rehearsal.yml", "retained_log_handoff"}, {"node-file-rehearsal.yml", "isolated_file_operations"}, {"postgres-cold-rehearsal.yml", "cold_copy_across_nodes"}} {
 		t.Run(rehearsal.file, func(t *testing.T) {
 			raw := testkit.Must(os.ReadFile("../../.github/workflows/" + rehearsal.file))(t)
 			var doc yaml.Node
@@ -366,8 +361,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	frontAccounts := yamlMappingValue(t, jobs, "passive_asn_front_account_prestage")
 	frontStage := yamlMappingValue(t, jobs, "front_serving_stage")
 	frontWhen := yamlMappingValue(t, frontAccounts, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_front_accounts == 'true'"} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_front_accounts == 'true'"} {
 		testkit.Requiref(t, strings.Contains(frontWhen, gate), "Front account prestage is missing its gate: %s", gate)
 	}
 	for _, key := range []string{"group", "queue", "cancel-in-progress"} {
@@ -375,8 +369,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	apiIdentity := yamlMappingValue(t, jobs, "api_release_identity_observation")
 	apiIdentityWhen := yamlMappingValue(t, apiIdentity, "if").Value
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.api_release_identity_observation == 'true'"} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.api_release_identity_observation == 'true'"} {
 		testkit.Requiref(t, strings.Contains(apiIdentityWhen, gate), "read-only API identity observation is missing its gate: %s", gate)
 	}
 	apiIdentityQueue := yamlMappingValue(t, apiIdentity, "concurrency")
@@ -388,8 +381,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	testkit.Require(t, !(!reflect.DeepEqual(yamlMappingKeys(t, apiIdentityPermissions), []string{"contents"}) ||
 		yamlMappingValue(t, apiIdentityPermissions, "contents").Value != "read"), "API release identity observation must have read-only repository access")
 	passiveInputs := yamlMappingValue(t, jobs, "passive_asn_input_observation")
-	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'"} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.passive_asn_input_observation == 'true'"} {
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, passiveInputs, "if").Value, gate), "Passive ASN observation lacks admission gate: %s", gate)
 	}
 	inputQueue := yamlMappingValue(t, passiveInputs, "concurrency")
@@ -402,11 +394,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		yamlMappingValue(t, inputPermissions, "contents").Value != "read"), "Passive ASN input observation must have read-only repository access")
 	tlsIssuer := yamlMappingValue(t, jobs, "deploy_tls_issuer")
 	issuerWhen := yamlMappingValue(t, tlsIssuer, "if").Value
-	for _, gate := range []string{
-		"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.tls_issuer_rehearsed == 'true'",
-		"needs.component-build.result == 'success'", "'tls-issuer')",
-	} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.tls_issuer_rehearsed == 'true'", "needs.component-build.result == 'success'", "'tls-issuer')"} {
 		testkit.Requiref(t, strings.Contains(issuerWhen, gate), "TLS issuer release is missing its admission gate: %s", gate)
 	}
 	issuerQueue := yamlMappingValue(t, tlsIssuer, "concurrency")
@@ -462,10 +450,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(storageAuditWhen, gate), "storage audit release is missing its admission gate: %s", gate)
 	}
 	storageActivation := yamlMappingValue(t, jobs, "storage_audit_activation")
-	for _, gate := range []string{
-		"github.event_name == 'push' && github.ref == 'refs/heads/main'",
-		"needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_activation == 'true'",
-	} {
+	for _, gate := range []string{"github.event_name == 'push' && github.ref == 'refs/heads/main'", "needs.prepush.result == 'success'", "needs.prepush.outputs.storage_audit_activation == 'true'"} {
 		testkit.Requiref(t, strings.Contains(yamlMappingValue(t, storageActivation, "if").Value, gate), "storage audit activation is missing its admission gate: %s", gate)
 	}
 	for _, job := range []*yaml.Node{storageAudit, storageActivation} {
@@ -863,10 +848,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	} {
 		testkit.Requiref(t, strings.Contains(source, required), "CI workflow is missing %q", required)
 	}
-	for _, forbidden := range []string{
-		"deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us",
-		"monitor-plan", "monitor-production", "emit-monitor-output",
-	} {
+	for _, forbidden := range []string{"deploy_edge_client_de", "deploy_edge_client_us", "deploy_edge_control_de", "deploy_edge_control_us", "deploy_edge_worker_de", "deploy_edge_worker_us", "monitor-plan", "monitor-production", "emit-monitor-output"} {
 		testkit.Requiref(t, !strings.Contains(source, forbidden), "CI workflow retained fixed group job %q", forbidden)
 	}
 	cliRaw := testkit.Must(os.ReadFile("../../cmd/fugue-declarative-release/main.go"))(t)

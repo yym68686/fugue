@@ -18,29 +18,23 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	outside := filepath.Join(parent, "outside.txt")
 	testkit.NoErr(t, os.Mkdir(volume, 0o755))
 	testkit.NoErr(t, os.WriteFile(outside, []byte("secret-outside"), 0o600))
-
 	root, err := OpenMountRoot(volume)
 	testkit.NoErrf(t, err, "OpenMountRoot: %v", err)
 	defer root.Close()
-
 	// Write with parent creation.
 	written, err := WriteFile(root, "notes/hello.txt", []byte("hello world"), 0o640, true, []string{".fugue-workspace-state"})
 	testkit.NoErrf(t, err, "WriteFile: %v", err)
 	testkit.Requiref(t, !(written.Size != 11 || written.Mode != 0o640), "unexpected write metadata: %+v", written)
-
 	// Read back.
 	data, info, err := ReadFile(root, "notes/hello.txt", 1024, []string{".fugue-workspace-state"})
 	testkit.Requiref(t, !(err != nil || string(data) != "hello world" || info.Size() != 11), "ReadFile: data=%q err=%v", data, err)
-
 	// Create symlink and hardlink inside volume; both must be hidden from listing and rejected for read/write.
 	testkit.NoErr(t, os.Symlink(outside, filepath.Join(volume, "escape-link")))
 	testkit.NoErr(t, os.Link(filepath.Join(volume, "notes/hello.txt"), filepath.Join(volume, "hardlink.txt")))
 	testkit.NoErr(t, os.Mkdir(filepath.Join(volume, ".fugue-workspace-state"), 0o700))
-
 	entries, err := ListDir(root, ".", []string{".fugue-workspace-state"})
 	testkit.NoErrf(t, err, "ListDir: %v", err)
 	testkit.Requiref(t, !(len(entries) != 1 || entries[0].Name != "notes" || entries[0].Kind != "dir"), "unexpected entries (symlinks, hardlinks, reserved dirs must be excluded): %+v", entries)
-
 	// Reading symlink or hardlink fails with ErrProtected.
 	if _, _, err := ReadFile(root, "escape-link", 64, nil); !errors.Is(err, ErrProtected) {
 		t.Fatalf("expected ErrProtected for symlink read, got %v", err)
@@ -54,12 +48,10 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 	}
 	rawOutside, _ := os.ReadFile(outside)
 	testkit.Requiref(t, string(rawOutside) == "secret-outside", "outside file was modified via symlink: %q", rawOutside)
-
 	// Unlink hardlink, then verify DeletePath removes symlink itself without deleting target.
 	testkit.NoErr(t, DeletePath(root, "escape-link", false, nil), "DeletePath symlink")
 	testkit.NoErr(t, testkit.Err(os.Stat(outside)), "outside file should remain intact after deleting symlink")
 	testkit.NoErr(t, DeletePath(root, "hardlink.txt", false, nil), "DeletePath hardlink")
-
 	// Mkdir & recursive delete.
 	dirEntry, err := CreateDir(root, "assets/sub", 0o750, true, nil)
 	testkit.Requiref(t, !(err != nil || dirEntry.Mode != 0o750), "CreateDir: %+v err=%v", dirEntry, err)
@@ -73,17 +65,8 @@ func TestConfinedOperationsAndSymlinkProtection(t *testing.T) {
 func TestServeOnceRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	reserved := []string{".fugue-workspace-state", ".fugue-persistent-storage-state"}
-
 	// Write via ServeOnce.
-	writeReq := HelperRequest{
-		Operation:    OpWrite,
-		RootPath:     dir,
-		RelativePath: "sub/doc.txt",
-		Reserved:     reserved,
-		Mode:         0o644,
-		MkdirParents: true,
-		DataLength:   5,
-	}
+	writeReq := HelperRequest{Operation: OpWrite, RootPath: dir, RelativePath: "sub/doc.txt", Reserved: reserved, Mode: 0o644, MkdirParents: true, DataLength: 5}
 	hdr, _ := json.Marshal(writeReq)
 	var in bytes.Buffer
 	in.Write(hdr)
@@ -95,7 +78,6 @@ func TestServeOnceRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &resp); err != nil || !resp.OK || resp.Size != 5 {
 		t.Fatalf("unexpected write response: %s (%v)", out.String(), err)
 	}
-
 	// Read via ServeOnce.
 	readReq := HelperRequest{Operation: OpRead, RootPath: dir, RelativePath: "sub/doc.txt", Reserved: reserved, MaxBytes: 100}
 	hdr, _ = json.Marshal(readReq)
@@ -111,7 +93,6 @@ func TestServeOnceRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected read header: %+v (%v)", resp, err)
 	}
 	testkit.Equal(t, string(out.Bytes()[nl+1:]), "hello", "unexpected read body")
-
 	// Direct file mount read & write.
 	directFile := filepath.Join(dir, "config.yaml")
 	testkit.NoErr(t, os.WriteFile(directFile, []byte("a: 1\n"), 0o644))

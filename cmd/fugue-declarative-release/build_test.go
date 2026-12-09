@@ -13,12 +13,7 @@ func TestBuildArgumentsAreSingleComponentImmutablePush(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	arguments := buildArguments(release, sha, "/tmp/metadata.json")
 	got := strings.Join(arguments, " ")
-	for _, required := range []string{
-		"buildx build", "--platform linux/amd64", "--file Dockerfile.api",
-		"--label org.opencontainers.image.revision=" + sha,
-		"--tag ghcr.io/example/fugue-api:" + sha,
-		"--metadata-file /tmp/metadata.json", "--push .",
-	} {
+	for _, required := range []string{"buildx build", "--platform linux/amd64", "--file Dockerfile.api", "--label org.opencontainers.image.revision=" + sha, "--tag ghcr.io/example/fugue-api:" + sha, "--metadata-file /tmp/metadata.json", "--push ."} {
 		testkit.Requiref(t, strings.Contains(got, required), "build command is missing %q: %s", required, got)
 	}
 	for _, forbidden := range []string{"--build-arg", "--load", "--output", "--cache-to"} {

@@ -100,20 +100,16 @@ func TestRetiredAppReleaseCannotChangeServingTraffic(t *testing.T) {
 
 func TestAppReleaseTrafficAPI(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-
 	getTraffic := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/traffic", apiKey, nil, http.StatusOK)
 	var trafficResponse appTrafficResponse
 	mustDecodeJSON(t, getTraffic, &trafficResponse)
 	testkit.Requiref(t, !(trafficResponse.Traffic.StableWeight != 100 || trafficResponse.Traffic.CandidateWeight != 0), "expected stable-only default traffic, got %+v", trafficResponse.Traffic)
 	testkit.Requiref(t, trafficResponse.Traffic.StableReleaseID != "", "expected stable release id: %+v", trafficResponse.Traffic)
-
 	createCandidate := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases", apiKey, appReleaseCreateRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal", Status: model.AppReleaseStatusReady})
 	mustStatus(t, createCandidate, http.StatusCreated)
 	var releaseResponse appReleaseResponse
 	mustDecodeJSON(t, createCandidate, &releaseResponse)
-
 	stableWeight := 90
 	candidateWeight := 10
 	patchTraffic := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/traffic", apiKey, appTrafficPatchRequest{
@@ -145,14 +141,12 @@ func TestAppTrafficPatchPreservesVersionForIdenticalIntent(t *testing.T) {
 
 func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	candidateUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/v1/health", "expected candidate health probe, got %q", r.URL.Path)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(candidateUpstream.Close)
-
 	var clickHouseQuery string
 	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		clickHouseQuery = r.URL.Query().Get("query")
@@ -160,12 +154,10 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 	}))
 	t.Cleanup(clickHouse.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability"}.Normalize()
-
 	createCandidate := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases", apiKey, appReleaseCreateRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: candidateUpstream.URL, Status: model.AppReleaseStatusReady})
 	mustStatus(t, createCandidate, http.StatusCreated)
 	var releaseResponse appReleaseResponse
 	mustDecodeJSON(t, createCandidate, &releaseResponse)
-
 	gateRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases/"+releaseResponse.Release.ID+"/gate/evaluate", apiKey, appReleaseGateRequest{Policy: &model.AppReleaseGatePolicy{WindowSeconds: 60, MinCandidateRequests: 5}})
 	mustStatus(t, gateRecorder, http.StatusOK)
 	var gateResponse appReleaseGateResponse
@@ -185,24 +177,20 @@ func TestAppReleaseGateMetricsUseReleaseID(t *testing.T) {
 
 func TestAppReleaseGateFailsDefaultWhenCandidateHasNoObservedRequests(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	candidateUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	t.Cleanup(candidateUpstream.Close)
-
 	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"request_count":0,"error_5xx_count":0,"edge_upstream_error_count":0,"p95_ttfb_ms":0,"p99_duration_ms":0}` + "\n"))
 	}))
 	t.Cleanup(clickHouse.Close)
 	server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: clickHouse.URL + "?database=fugue_observability"}.Normalize()
-
 	createCandidate := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases", apiKey, appReleaseCreateRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: candidateUpstream.URL, Status: model.AppReleaseStatusReady})
 	mustStatus(t, createCandidate, http.StatusCreated)
 	var releaseResponse appReleaseResponse
 	mustDecodeJSON(t, createCandidate, &releaseResponse)
-
 	gateRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/releases/"+releaseResponse.Release.ID+"/gate/evaluate", apiKey, appReleaseGateRequest{Policy: &model.AppReleaseGatePolicy{WindowSeconds: 60}})
 	mustStatus(t, gateRecorder, http.StatusOK)
 	var gateResponse appReleaseGateResponse

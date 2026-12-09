@@ -72,7 +72,6 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	}
 	after := compilerInputWriterStats.snapshot()
 	testkit.Require(t, !(after["attempts"].(uint64) != before["attempts"].(uint64)+2 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+2 || after["in_flight"] != before["in_flight"]), "policy-disabled writer outcomes were not observed once", before, after)
-
 	holder, err := s.db.BeginTx(t.Context(), nil)
 	mustNoErr(t, err)
 	defer holder.Rollback()
@@ -160,8 +159,7 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			// isolation must not indiscriminately prohibit their normal writes.
 			now := time.Now().UTC()
 			artifact := model.PlatformArtifact{Content: map[string]any{"normal_artifact": policy}, CreatedAt: now, UpdatedAt: now}
-			artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
-			mustNoErr(t, err)
+			artifact.ContentHash = testkit.Must(artifactcontent.Hash(artifact.Content))(t)
 			artifactTx := testkit.Must(db.BeginTx(t.Context(), nil))(t)
 			defer artifactTx.Rollback()
 			testkit.NoErr(t, testkit.Err(platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false)), "input fence blocked normal artifact payloads")

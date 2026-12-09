@@ -39,7 +39,6 @@ func TestStreamEndClassOmitsRawTransportErrors(t *testing.T) {
 
 func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 	t.Parallel()
-
 	targetAddr, stopTarget := startEchoTarget(t)
 	defer stopTarget()
 	publicPort := freeTCPPort(t)
@@ -47,20 +46,11 @@ func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 	testkit.NoErrf(t, err, "split target addr: %v", err)
 	targetPort, err := strconv.Atoi(targetPortText)
 	testkit.NoErrf(t, err, "parse target port: %v", err)
-
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: time.Second}
-	route := model.EdgeSSHRoute{
-		AppID:      "app_demo",
-		TenantID:   "tenant_demo",
-		PublicPort: publicPort,
-		TargetHost: targetHost,
-		TargetPort: targetPort,
-		Status:     model.AppSSHEndpointStatusReady,
-	}
+	route := model.EdgeSSHRoute{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: targetHost, TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}
 	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile add route")
 	assertProxyEcho(t, publicPort, "hello")
-
 	testkit.NoErr(t, service.reconcile(cfg, nil), "reconcile remove route")
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), 100*time.Millisecond)
 	if err == nil {
@@ -71,7 +61,6 @@ func TestReconcileAddsProxiesAndRemovesListeners(t *testing.T) {
 
 func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 	t.Parallel()
-
 	targetAddr, stopTarget := startEchoTarget(t)
 	defer stopTarget()
 	publicPort := freeTCPPort(t)
@@ -84,26 +73,10 @@ func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 		Version:     "test",
 		GeneratedAt: time.Now().UTC(),
 		ValidUntil:  time.Now().UTC().Add(time.Hour),
-		Routes: []model.EdgeSSHRoute{
-			{
-				AppID:      "app_demo",
-				TenantID:   "tenant_demo",
-				PublicPort: publicPort,
-				TargetHost: targetHost,
-				TargetPort: targetPort,
-				Status:     model.AppSSHEndpointStatusReady,
-			},
-		},
+		Routes:      []model.EdgeSSHRoute{{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: targetHost, TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}},
 	}
-	cfg := Config{
-		CachePath:       cachePath,
-		ListenHost:      "127.0.0.1",
-		PublicPortStart: publicPort,
-		PublicPortEnd:   publicPort,
-		DialTimeout:     time.Second,
-	}
+	cfg := Config{CachePath: cachePath, ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: time.Second}
 	testkit.NoErr(t, writeCachedBundle(cfg, bundle), "write cache")
-
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	testkit.NoErr(t, service.loadCachedBundle(cfg), "load cache")
 	assertProxyEcho(t, publicPort, "cached")
@@ -112,18 +85,10 @@ func TestLoadCachedBundleReconcilesLastKnownGoodRoutes(t *testing.T) {
 
 func TestReconcileSkipsRoutesOutsidePortRange(t *testing.T) {
 	t.Parallel()
-
 	publicPort := freeTCPPort(t)
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort + 1, PublicPortEnd: publicPort + 1, DialTimeout: time.Second}
-	route := model.EdgeSSHRoute{
-		AppID:      "app_demo",
-		TenantID:   "tenant_demo",
-		PublicPort: publicPort,
-		TargetHost: "127.0.0.1",
-		TargetPort: 22,
-		Status:     model.AppSSHEndpointStatusReady,
-	}
+	route := model.EdgeSSHRoute{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: "127.0.0.1", TargetPort: 22, Status: model.AppSSHEndpointStatusReady}
 	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile skipped route")
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), 100*time.Millisecond)
 	if err == nil {
@@ -134,26 +99,16 @@ func TestReconcileSkipsRoutesOutsidePortRange(t *testing.T) {
 
 func TestDialFailureIncrementsMetricAndClosesConnection(t *testing.T) {
 	t.Parallel()
-
 	publicPort := freeTCPPort(t)
 	targetPort := freeTCPPort(t)
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	cfg := Config{ListenHost: "127.0.0.1", PublicPortStart: publicPort, PublicPortEnd: publicPort, DialTimeout: 50 * time.Millisecond}
-	route := model.EdgeSSHRoute{
-		AppID:      "app_demo",
-		TenantID:   "tenant_demo",
-		PublicPort: publicPort,
-		TargetHost: "127.0.0.1",
-		TargetPort: targetPort,
-		Status:     model.AppSSHEndpointStatusReady,
-	}
+	route := model.EdgeSSHRoute{AppID: "app_demo", TenantID: "tenant_demo", PublicPort: publicPort, TargetHost: "127.0.0.1", TargetPort: targetPort, Status: model.AppSSHEndpointStatusReady}
 	testkit.NoErr(t, service.reconcile(cfg, []model.EdgeSSHRoute{route}), "reconcile route")
 	defer service.closeAllListeners()
-
 	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(publicPort)), time.Second)
 	testkit.NoErrf(t, err, "dial proxy: %v", err)
 	_ = conn.Close()
-
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		service.mu.Lock()
@@ -172,16 +127,13 @@ func TestDialFailureIncrementsMetricAndClosesConnection(t *testing.T) {
 
 func TestAcquireConnectionAppliesPerIPRateLimit(t *testing.T) {
 	t.Parallel()
-
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
 	cfg := Config{MaxConnectionAttemptsPerIPPerMinute: 1}
 	route := model.EdgeSSHRoute{AppID: "app_demo", TenantID: "tenant_demo"}
 	remote := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 12345}
-
 	release, ok := service.acquireConnection(cfg, route, remote)
 	testkit.Require(t, ok, "expected first connection attempt to be accepted")
 	release()
-
 	if _, ok := service.acquireConnection(cfg, route, remote); ok {
 		t.Fatal("expected second connection attempt in the same rate window to be rejected")
 	}
@@ -192,16 +144,8 @@ func TestAcquireConnectionAppliesPerIPRateLimit(t *testing.T) {
 
 func TestFetchBundleKeepsTokenOutOfError(t *testing.T) {
 	t.Parallel()
-
 	service := NewService(Config{}, log.New(io.Discard, "", 0))
-	cfg := Config{
-		APIURL:       "http://127.0.0.1:1",
-		EdgeToken:    "secret-token",
-		HTTPTimeout:  50 * time.Millisecond,
-		ListenHost:   "127.0.0.1",
-		DialTimeout:  time.Second,
-		SyncInterval: time.Hour,
-	}
+	cfg := Config{APIURL: "http://127.0.0.1:1", EdgeToken: "secret-token", HTTPTimeout: 50 * time.Millisecond, ListenHost: "127.0.0.1", DialTimeout: time.Second, SyncInterval: time.Hour}
 	service.syncAndLog(context.Background(), cfg)
 	service.mu.Lock()
 	defer service.mu.Unlock()

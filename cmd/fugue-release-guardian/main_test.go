@@ -60,11 +60,7 @@ func TestParseArtifactRetentionConfigIsBoundedAndDataDriven(t *testing.T) {
 
 func TestParseCanaryRejectsUnboundedOrMalformedInput(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(parseProbe("edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,10")))
-	for _, value := range []string{
-		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,1",
-		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,healthz,ok,10",
-		"edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok\nleak,10",
-	} {
+	for _, value := range []string{"edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok,1", "edge-control,edge-pool-a,192.0.2.1:443,platform.example,healthz,ok,10", "edge-control,edge-pool-a,192.0.2.1:443,platform.example,/healthz,ok\nleak,10"} {
 		testkit.WantErrf(t, testkit.Err(parseProbe(value)), "accepted %q", value)
 	}
 }
@@ -86,7 +82,6 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 		workloadKnown:    true,
 		authorityGroups:  map[string]struct{}{"edge-pool-a": {}},
 	}
-
 	// Unrelated Pod / Deployment / Warning Event / EndpointSlice do not match any target or authority.
 	if keys, auth := f.matchPodOrEventObject("unrelated-job-pod-123", nil); len(keys) != 0 || auth {
 		t.Fatalf("unrelated pod matched keys=%v auth=%t", keys, auth)
@@ -94,7 +89,6 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	if keys := f.matchWorkloadName("unrelated-deploy"); len(keys) != 0 {
 		t.Fatalf("unrelated deployment matched keys=%v", keys)
 	}
-
 	// Managed workload and Pod route strictly to the owning target key.
 	if keys, auth := f.matchPodOrEventObject("svc-api-deploy-abc123", nil); len(keys) != 1 || keys[0] != apiKey || auth {
 		t.Fatalf("api pod routed to keys=%v auth=%t", keys, auth)
@@ -102,7 +96,6 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	if keys, auth := f.matchPodOrEventObject("svc-worker-daemon-xyz", map[string]string{"fugue.io/edge-group-id": "edge-pool-a"}); len(keys) != 1 || keys[0] != workerKey || !auth {
 		t.Fatalf("worker pod routed to keys=%v auth=%t", keys, auth)
 	}
-
 	// Unchanged Deployment/DaemonSet/Pod/Lease updates are filtered as no-ops.
 	depA := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-deploy", Generation: 3}, Status: appsv1.DeploymentStatus{ObservedGeneration: 3, Replicas: 2, UpdatedReplicas: 2, ReadyReplicas: 2, AvailableReplicas: 2}}
 	depB := depA.DeepCopy()
@@ -110,14 +103,12 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	testkit.Require(t, !deploymentMateriallyChanged(depA, depB), "resourceVersion-only Deployment update treated as material change")
 	depB.Status.ReadyReplicas = 1
 	testkit.Require(t, deploymentMateriallyChanged(depA, depB), "ReadyReplicas change missed")
-
 	podA := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-deploy-1"}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
 	podB := podA.DeepCopy()
 	podB.ResourceVersion = "1000"
 	testkit.Require(t, !podMateriallyChanged(podA, podB), "resourceVersion-only Pod update treated as material change")
 	podB.Status.Conditions[0].Status = corev1.ConditionFalse
 	testkit.Require(t, podMateriallyChanged(podA, podB), "Pod readiness change missed")
-
 	holder := "holder-a"
 	trans := int32(2)
 	leaseA := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "fugue-authority-edge-pool-a"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder, LeaseTransitions: &trans}}
@@ -128,7 +119,6 @@ func TestGuardianEventFilterIgnoresUnrelatedNamespaceChurnAndRoutesTargets(t *te
 	nextHolder := "holder-b"
 	leaseB.Spec.HolderIdentity = &nextHolder
 	testkit.Require(t, leaseOwnershipChanged(leaseA, leaseB), "Lease holder change missed")
-
 	ready := true
 	slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "svc-api-dep-1", Labels: map[string]string{discoveryv1.LabelServiceName: "svc-api-dep"}}, Endpoints: []discoveryv1.Endpoint{{Conditions: discoveryv1.EndpointConditions{Ready: &ready}}}}
 	testkit.Equal(t, endpointSliceReadyCount(slice), 1, "endpointSliceReadyCount")

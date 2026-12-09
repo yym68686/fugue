@@ -56,8 +56,7 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 			}
 			forged := h
 			forged.ConsumerID, forged.Sequence = other, h.Sequence+100
-			forged.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(forged)
-			mustNoErr(t, err)
+			forged.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(forged))(t)
 			testkit.WantErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, forged, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})), "cross-authority heartbeat accepted")
 		}
 		after, _ := json.Marshal(readCursors())

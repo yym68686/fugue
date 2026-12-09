@@ -27,10 +27,8 @@ func (s *placementStore) ListRuntimes(tenant string, admin bool) ([]model.Runtim
 	}
 	return []model.Runtime{
 		{ID: "base", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive},
-		{ID: "location-us", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive,
-			Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}},
-		{ID: "location-de", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive,
-			Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "de"}},
+		{ID: "location-us", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"}},
+		{ID: "location-de", Type: model.RuntimeTypeManagedShared, Status: model.RuntimeStatusActive, Labels: map[string]string{runtimepkg.LocationCountryCodeLabelKey: "de"}},
 	}, nil
 }
 

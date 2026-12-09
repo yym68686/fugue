@@ -22,7 +22,6 @@ func TestAppActionConcurrentRetryCreatesOneOperation(t *testing.T) {
 		mustNoErr(t, s.Init())
 	}
 	defer s.db.Close()
-
 	tenant, _ := s.CreateTenant("Sample tenant")
 	project, _ := s.CreateProject(tenant.ID, "apps", "")
 	rt, _, _ := s.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)

@@ -20,25 +20,19 @@ import (
 
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
-
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Machine != nil, "expected bootstrap control-plane node to expose machine metadata, got %#v", node)
 	testkit.Requiref(t, node.Machine.Scope == model.MachineScopePlatformNode, "expected machine scope %q, got %q", model.MachineScopePlatformNode, node.Machine.Scope)
@@ -48,7 +42,6 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 	testkit.Requiref(t, !node.Policy.AllowSharedPool, "expected bootstrap control-plane node shared-pool to default disabled, got %#v", node.Policy)
 	testkit.Requiref(t, node.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected desired role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.DesiredControlPlaneRole)
 	testkit.Requiref(t, node.Policy.EffectiveControlPlaneRole == model.MachineControlPlaneRoleMember, "expected effective role %q, got %q", model.MachineControlPlaneRoleMember, node.Policy.EffectiveControlPlaneRole)
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	testkit.Requiref(t, machine.Scope == model.MachineScopePlatformNode, "expected persisted machine scope %q, got %q", model.MachineScopePlatformNode, machine.Scope)
 	testkit.Requiref(t, strings.TrimSpace(machine.NodeKeyID) == "", "expected persisted bootstrap machine to have no node key id, got %q", machine.NodeKeyID)
@@ -57,17 +50,13 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 
 func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/status", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		Summary      model.ClusterNodePolicyStatusSummary `json:"summary"`
@@ -81,7 +70,6 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 	testkit.Requiref(t, nodePolicy.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected desired control-plane role backfill, got %+v", nodePolicy.Policy)
 	testkit.Requiref(t, !(nodePolicy.Reconciled || !strings.Contains(strings.Join(nodePolicy.ReconcileReasons, ";"), "node policy labels drift")), "expected unreconciled label drift, got %+v", nodePolicy)
 	testkit.Requiref(t, nodePolicy.Labels["node-role.kubernetes.io/control-plane"] == "", "expected actual labels to include control-plane label, got %+v", nodePolicy.Labels)
-
 	getRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var getResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
@@ -92,35 +80,28 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 
 func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLabels(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
 		nodepolicy.LegacyBuildTierLabelKey: "large",
 		runtimepkg.SharedPoolLabelKey:      runtimepkg.SharedPoolLabelValue,
 	})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
-
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Policy != nil, "expected bootstrap control-plane node policy, got %#v", node)
 	testkit.Requiref(t, node.Policy.AllowBuilds, "expected desired builds to inherit live labels, got %#v", node.Policy)
 	testkit.Requiref(t, node.Policy.EffectiveBuilds, "expected effective builds enabled, got %#v", node.Policy)
 	testkit.Requiref(t, node.Policy.AllowSharedPool, "expected desired shared-pool to inherit live labels, got %#v", node.Policy)
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	testkit.Requiref(t, machine.Policy.AllowBuilds, "expected stored machine builds enabled, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected stored machine shared-pool enabled, got %#v", machine.Policy)
@@ -129,17 +110,13 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 
 func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{nodepolicy.LegacyBuildTierLabelKey: "large"})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	refreshed, changed := testkit.Must2(server.reconcileLegacyBuildTierLabelsFromSnapshots([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "gcp1"}, labels: map[string]string{nodepolicy.LegacyBuildTierLabelKey: "large"}}}))(t)
 	testkit.Require(t, changed, "expected legacy build-tier cleanup to report changes")
 	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
@@ -148,28 +125,22 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 
 func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-
 	seeded := legacyBootstrapControlPlaneMachine()
 	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = seeded
 	}), "seed legacy bootstrap control-plane machine")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	warmersDone := server.StartBackgroundWarmers(ctx)
 	defer func() { cancel(); <-warmersDone }()
-
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
@@ -188,7 +159,6 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	snapshots, snapshotErr := server.fetchClusterNodeInventory(context.Background())
 	testkit.Requiref(t, snapshotErr == nil, "load refreshed cluster node inventory: %v", snapshotErr)
@@ -201,9 +171,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 
 func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	patchStarted := make(chan struct{})
 	allowPatch := make(chan struct{})
 	var patchStartedOnce sync.Once
@@ -215,17 +183,14 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	})
 	defer kubeServer.Close()
 	defer releasePatch()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	warmersDone := server.StartBackgroundWarmers(ctx)
 	defer func() { releasePatch(); cancel(); <-warmersDone }()
-
 	select {
 	case <-patchStarted:
 	case <-time.After(2 * time.Second):
@@ -234,7 +199,6 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	if _, ok := server.clusterNodeInventoryCache.Get(); ok {
 		t.Fatal("cluster inventory became visible before policy reconciliation completed")
 	}
-
 	releasePatch()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -246,16 +210,13 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-
 	t.Fatal("expected reconciled cluster inventory to become visible")
 }
 
 func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRole(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
 	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
@@ -264,28 +225,22 @@ func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRo
 		machine.UpdatedAt = updatedAt
 		machine.LastSeenAt = &updatedAt
 	}), "seed partially backfilled bootstrap control-plane machine")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	snapshots := testkit.Must(server.fetchClusterNodeInventory(context.Background()))(t)
 	mustNoErr(t, server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots))
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected control-plane role backfill %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
 	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
@@ -304,35 +259,27 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 		Metadata:   map[string]string{"cluster_node_name": "gcp1"},
 		CreatedAt:  updatedAt.Add(time.Minute),
 	}), "append cluster node policy audit event")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	snapshots := testkit.Must(server.fetchClusterNodeInventory(context.Background()))(t)
 	mustNoErr(t, server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots))
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleNone, "expected audited control-plane role to remain %q, got %q", model.MachineControlPlaneRoleNone, machine.Policy.DesiredControlPlaneRole)
 }
 
 func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{
 		"allow_app_runtime":          true,
 		"allow_builds":               true,
@@ -343,7 +290,6 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 		"desired_control_plane_role": model.MachineControlPlaneRoleCandidate,
 	})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		ClusterNode    model.ClusterNode `json:"cluster_node"`
 		NodeReconciled bool              `json:"node_reconciled"`
@@ -366,14 +312,12 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	testkit.Requiref(t, response.ClusterNode.Policy.EffectiveSharedPool, "expected effective shared-pool enabled after node reconcile, got %#v", response.ClusterNode.Policy)
 	testkit.Requiref(t, !(!response.ClusterNode.Policy.EffectiveEdge || !response.ClusterNode.Policy.EffectiveDNS || !response.ClusterNode.Policy.EffectiveInternalMaintenance), "expected effective edge/dns/internal maintenance enabled after node reconcile, got %#v", response.ClusterNode.Policy)
 	testkit.Requiref(t, response.ClusterNode.Policy.EffectiveSchedulable, "expected healthy node to be effectively schedulable, got %#v", response.ClusterNode.Policy)
-
 	machine := testkit.Must(stateStore.GetMachineByClusterNodeName("gcp1"))(t)
 	testkit.Requiref(t, machine.Policy.AllowBuilds, "expected stored machine builds enabled, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowAppRuntime, "expected stored machine app-runtime enabled, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected stored machine shared-pool enabled, got %#v", machine.Policy)
 	testkit.Requiref(t, !(!machine.Policy.AllowEdge || !machine.Policy.AllowDNS || !machine.Policy.AllowInternalMaintenance), "expected stored machine edge/dns/internal maintenance enabled, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleCandidate, "expected stored machine role %q, got %q", model.MachineControlPlaneRoleCandidate, machine.Policy.DesiredControlPlaneRole)
-
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
@@ -384,25 +328,17 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 
 func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Edge Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "edge"))(t)
-	labels := map[string]string{
-		runtimepkg.AppRuntimeRoleLabelKey:      runtimepkg.NodeRoleLabelValue,
-		runtimepkg.EdgeRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-	}
+	labels := map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us"}
 	testkit.NoErr(t, testkit.Err2(stateStore.BootstrapClusterNode(nodeSecret, "gcp1", "https://node.example", labels, "edge-node", "edge-fingerprint")), "bootstrap cluster node")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, labels)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{
 		"allow_app_runtime":          false,
 		"allow_builds":               false,
@@ -412,7 +348,6 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 		"allow_internal_maintenance": false,
 	})
 	mustStatus(t, recorder, http.StatusOK)
-
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
@@ -424,7 +359,6 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 
 func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Mixed Role Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "mixed-role"))(t)
@@ -438,42 +372,28 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 		runtimepkg.PublicIPLabelKey:            "203.0.113.10",
 	}
 	testkit.NoErr(t, testkit.Err2(stateStore.BootstrapClusterNode(nodeSecret, "gcp1", "https://node.example", labels, "mixed-node", "mixed-fingerprint")), "bootstrap cluster node")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, labels)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{"allow_app_runtime": true, "allow_edge": false})
 	mustStatus(t, recorder, http.StatusOK)
-
 	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
 	mustDecodeJSON(t, statusRecorder, &statusResponse)
-
 	for _, key := range []string{runtimepkg.EdgeRoleLabelKey, runtimepkg.EdgeGroupIDLabelKey, runtimepkg.EdgeWorkloadLabelKey, runtimepkg.EdgeLocationStatusLabelKey} {
 		testkit.Equal(t, strings.TrimSpace(statusResponse.NodePolicy.Labels[key]), "", "expected edge-only scheduling label")
 	}
-	for key, want := range map[string]string{
-		runtimepkg.AppRuntimeRoleLabelKey:      runtimepkg.NodeRoleLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "us",
-		runtimepkg.PublicIPLabelKey:            "203.0.113.10",
-	} {
+	for key, want := range map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.PublicIPLabelKey: "203.0.113.10"} {
 		if got := statusResponse.NodePolicy.Labels[key]; got != want {
 			t.Fatalf("expected cross-role label %s=%q preserved, got %q in %+v", key, want, got, statusResponse.NodePolicy)
 		}
 	}
-
-	dynamicSelector := map[string]string{
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.EdgeWorkloadLabelKey:    runtimepkg.EdgeWorkloadDynamicValue,
-	}
+	dynamicSelector := map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue}
 	dynamicMatches := true
 	for key, want := range dynamicSelector {
 		if statusResponse.NodePolicy.Labels[key] != want {
@@ -492,24 +412,20 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 
 func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Edge Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "edge"))(t)
 	_, runtimeObj := testkit.Must2(stateStore.BootstrapClusterNode(nodeSecret, "gcp1", "https://node.example", map[string]string{runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}, "edge-node", "edge-fingerprint"))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.SetMachinePolicyByClusterNodeName("gcp1", model.MachinePolicy{AllowAppRuntime: false, AllowBuilds: false, AllowSharedPool: false, AllowEdge: true})), "set machine policy")
-
 	liveLabels := runtimepkg.JoinNodeLabelMap(runtimeObj)
 	liveLabels[runtimepkg.EdgeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
 	liveLabels[runtimepkg.LocationCountryCodeLabelKey] = "us"
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, liveLabels)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	refreshed, _ := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{
 		node:   model.ClusterNode{Name: "gcp1", Conditions: map[string]model.ClusterNodeCondition{clusterNodeConditionReady: {Status: "true"}}},
 		labels: liveLabels,
@@ -520,7 +436,6 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 
 func TestBuildClusterNodePolicyStatusSurfacesFilesystemPressureBeforeDiskPressure(t *testing.T) {
 	t.Parallel()
-
 	imageUsage := 91.2
 	nodeUsage := 12.3
 	snapshot := clusterNodeSnapshot{
@@ -531,7 +446,6 @@ func TestBuildClusterNodePolicyStatusSurfacesFilesystemPressureBeforeDiskPressur
 			ImageFilesystem:  &model.ClusterNodeStorageStats{UsagePercent: &imageUsage},
 		},
 	}
-
 	status := buildClusterNodePolicyStatus(snapshot, nil, nil, nil)
 	testkit.Requiref(t, !(!status.Ready || status.DiskPressure || !status.NodeSchedulable), "expected node to be Ready without DiskPressure, got %+v", status)
 	testkit.Requiref(t, status.FilesystemPressure, "expected filesystem pressure before kubelet DiskPressure, got %+v", status)
@@ -540,29 +454,24 @@ func TestBuildClusterNodePolicyStatusSurfacesFilesystemPressureBeforeDiskPressur
 	}
 	testkit.Requiref(t, !(status.FilesystemReason == "" || !strings.Contains(status.FilesystemReason, "image filesystem") || !strings.Contains(status.FilesystemReason, "image-gc high watermark")), "expected filesystem pressure reason, got %q", status.FilesystemReason)
 	testkit.Requiref(t, !(status.BlockRollout || status.GateReason != ""), "expected filesystem pressure to stay visible without blocking rollout, got block=%v reason=%q", status.BlockRollout, status.GateReason)
-
 	summary := summarizeClusterNodePolicyStatuses([]model.ClusterNodePolicyStatus{status})
 	testkit.Requiref(t, !(summary.FilesystemPressure != 1 || summary.DiskPressure != 0 || summary.Ready != 1), "unexpected filesystem pressure summary: %+v", summary)
 }
 
 func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlaneLabel(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = false
 	}), "seed bootstrap control-plane machine")
-
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue})
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	refreshed, changed := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "gcp1"}, sharedPool: true}}))(t)
 	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
 	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
@@ -571,22 +480,18 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 
 func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLabel(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 	testkit.NoErr(t, seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = true
 	}), "seed bootstrap control-plane machine")
-
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	refreshed, changed := testkit.Must2(server.reconcileSharedPoolPolicyDriftFromSnapshots([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "gcp1"}, sharedPool: false}}))(t)
 	testkit.Require(t, changed, "expected shared-pool policy drift reconciliation to report changes")
 	testkit.Requiref(t, len(refreshed) == 1, "expected one refreshed snapshot, got %d", len(refreshed))
@@ -646,24 +551,17 @@ func newBootstrapControlPlaneKubeServerWithLabels(
 ) *httptest.Server {
 	t.Helper()
 	testkit.Require(t, len(beforePatch) <= 1, "expected at most one before-patch hook")
-
 	var (
 		mu     = sync.Mutex{}
-		labels = map[string]string{
-			"node-role.kubernetes.io/control-plane": "",
-			"topology.kubernetes.io/region":         "us-central1",
-			"topology.kubernetes.io/zone":           "us-central1-a",
-		}
+		labels = map[string]string{"node-role.kubernetes.io/control-plane": "", "topology.kubernetes.io/region": "us-central1", "topology.kubernetes.io/zone": "us-central1-a"}
 		taints []map[string]string
 	)
 	for key, value := range extraLabels {
 		labels[key] = value
 	}
-
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Helper()
 		w.Header().Set("Content-Type", "application/json")
-
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes":
 			mu.Lock()
@@ -726,26 +624,10 @@ func bootstrapControlPlaneKubeNodeJSON(labels map[string]string, taints ...[]map
 	node := map[string]any{
 		"metadata": map[string]any{"name": "gcp1", "creationTimestamp": "2026-04-20T00:00:00Z", "labels": clonedLabels},
 		"status": map[string]any{
-			"addresses": []map[string]string{
-				{"type": "InternalIP", "address": "10.0.0.10"},
-				{"type": "ExternalIP", "address": "203.0.113.10"},
-				{"type": "Hostname", "address": "gcp1-host"},
-			},
+			"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}, {"type": "ExternalIP", "address": "203.0.113.10"}, {"type": "Hostname", "address": "gcp1-host"}},
 			"conditions": []map[string]string{
-				{
-					"type":               "Ready",
-					"status":             "True",
-					"reason":             "KubeletReady",
-					"message":            "kubelet is posting ready status",
-					"lastTransitionTime": "2026-04-20T00:01:00Z",
-				},
-				{
-					"type":               "DiskPressure",
-					"status":             "False",
-					"reason":             "KubeletHasNoDiskPressure",
-					"message":            "kubelet has no disk pressure",
-					"lastTransitionTime": "2026-04-20T00:01:00Z",
-				},
+				{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-04-20T00:01:00Z"},
+				{"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "kubelet has no disk pressure", "lastTransitionTime": "2026-04-20T00:01:00Z"},
 			},
 			"capacity":    map[string]string{"cpu": "4", "memory": "16Gi", "ephemeral-storage": "100Gi"},
 			"allocatable": map[string]string{"cpu": "3900m", "memory": "15Gi", "ephemeral-storage": "90Gi"},

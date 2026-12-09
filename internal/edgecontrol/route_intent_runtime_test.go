@@ -42,7 +42,6 @@ func reconcileRouteIntents(ctx context.Context, source RouteIntentSource, compil
 
 func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 13, 0, 0, 0, time.UTC)
 	keyring, token := routeIntentIdentityFixture(t, now, 5*time.Minute, model.PlatformConsumerComponentEdgeControl)
 	tokenFile := writeRouteIntentIssuerFixture(t, token)
@@ -66,7 +65,6 @@ func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(snapshot)
 	}))
 	defer server.Close()
-
 	client := testkit.Must(NewRouteIntentClient(RouteIntentClientConfig{
 		Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "edge-group-test-a", IssuerFile: tokenFile, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now },
 	}))(t)
@@ -103,18 +101,14 @@ func TestRouteIntentBootstrapBindsLiteralAddressWithoutChangingAuthority(t *test
 	for _, bad := range []string{"other.invalid", "0.0.0.0", "::", "::ffff:10.43.0.12", "ff02::1", "10.43.0.12:443"} {
 		cfg := base
 		cfg.BootstrapIP = bad
-		if err := ValidateRouteIntentClientConfig(cfg); err == nil {
-			t.Errorf("accepted invalid bootstrap address %q", bad)
-		}
+		testkit.CheckWantErrf(t, ValidateRouteIntentClientConfig(cfg), "accepted invalid bootstrap address %q", bad)
 	}
 }
 
 func TestRouteIntentClientCredentialFailuresAreClosedBeforeLedger(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 14, 0, 0, 0, time.UTC)
 	_, valid := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
-
 	for _, test := range []struct {
 		name   string
 		issuer string
@@ -154,7 +148,6 @@ func TestRouteIntentClientCredentialFailuresAreClosedBeforeLedger(t *testing.T) 
 
 func TestRouteIntentClientVersionMismatchesFailClosed(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 15, 0, 0, 0, time.UTC)
 	_, token := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
 	for _, test := range []struct {
@@ -197,15 +190,10 @@ func TestRouteIntentClientVersionMismatchesFailClosed(t *testing.T) {
 
 func TestRouteIntentClientRejectsUnsafeEndpointAndIssuerFile(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 15, 15, 0, 0, time.UTC)
 	caFile, _ := routeIntentTestPKI(t, now, "api.example.test")
-	if _, err := NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "http://api.example.test" + RouteIntentPathV1, IssuerFile: "/tmp/token", IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"}); err == nil {
-		t.Fatal("plain HTTP RouteIntent endpoint unexpectedly accepted")
-	}
-	if _, err := NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test/v1/edge/routes", IssuerFile: "/tmp/token", IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"}); err == nil {
-		t.Fatal("wrong RouteIntent path unexpectedly accepted")
-	}
+	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "http://api.example.test" + RouteIntentPathV1, IssuerFile: "/tmp/token", IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"})), "plain HTTP RouteIntent endpoint unexpectedly accepted")
+	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test/v1/edge/routes", IssuerFile: "/tmp/token", IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"})), "wrong RouteIntent path unexpectedly accepted")
 	path := writeRouteIntentIssuerFixture(t, "fugue_pc_v1.invalid.invalid.invalid")
 	mustNoErr(t, os.Chmod(path, 0o644))
 	client := testkit.Must(NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test" + RouteIntentPathV1, IssuerFile: path, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"}))(t)
@@ -222,7 +210,6 @@ func TestRouteIntentClientRejectsUnsafeEndpointAndIssuerFile(t *testing.T) {
 
 func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 	t.Parallel()
-
 	config := RouteIntentClientConfig{
 		Endpoint:   "https://fugue-api-tls.fugue-system.svc:8443" + RouteIntentPathV1,
 		IssuerFile: "/var/run/secrets/fugue-edge-control/route-intent/token", IdentityNodeID: "edge-control-test",
@@ -230,9 +217,7 @@ func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 		ServerName: "fugue-api-tls.fugue-system.svc",
 	}
 	mustNoErr(t, ValidateRouteIntentClientConfig(config))
-	if _, err := NewRouteIntentClient(config); err == nil {
-		t.Fatal("missing projected RouteIntent CA unexpectedly allowed process startup")
-	}
+	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(config)), "missing projected RouteIntent CA unexpectedly allowed process startup")
 	for name, mutate := range map[string]func(*RouteIntentClientConfig){
 		"missing CA":             func(value *RouteIntentClientConfig) { value.CAFile = "" },
 		"relative CA":            func(value *RouteIntentClientConfig) { value.CAFile = "ca.crt" },
@@ -250,7 +235,6 @@ func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 
 func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 15, 20, 0, 0, time.UTC)
 	_, token := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
 	server, caFile, serverName, dialAddress := newRouteIntentTLSServer(t, now, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -258,23 +242,16 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	}))
 	defer server.Close()
 	base := RouteIntentClientConfig{Endpoint: server.URL + RouteIntentPathV1, IssuerFile: writeRouteIntentIssuerFixture(t, token), IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now }}
-
 	malformed := filepath.Join(t.TempDir(), "ca.crt")
 	mustNoErr(t, os.WriteFile(malformed, []byte("not a certificate\n"), 0o600))
 	candidate := base
 	candidate.CAFile = malformed
-	if _, err := NewRouteIntentClient(candidate); err == nil {
-		t.Fatal("malformed explicit CA unexpectedly accepted")
-	}
-
+	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(candidate)), "malformed explicit CA unexpectedly accepted")
 	worldReadable, _ := routeIntentTestPKI(t, now, serverName)
 	mustNoErr(t, os.Chmod(worldReadable, 0o644))
 	candidate = base
 	candidate.CAFile = worldReadable
-	if _, err := NewRouteIntentClient(candidate); err == nil {
-		t.Fatal("world-readable explicit CA unexpectedly accepted")
-	}
-
+	testkit.WantErr(t, testkit.Err(NewRouteIntentClient(candidate)), "world-readable explicit CA unexpectedly accepted")
 	fsGroupReadable, _ := routeIntentTestPKI(t, now, serverName)
 	mustNoErr(t, os.Chmod(fsGroupReadable, 0o640))
 	candidate = base
@@ -282,7 +259,6 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	if _, err := NewRouteIntentClient(candidate); err != nil {
 		t.Fatalf("kubelet fsGroup-private explicit CA rejected: %v", err)
 	}
-
 	unrelatedCA, _ := routeIntentTestPKI(t, now, "unrelated.test")
 	candidate = base
 	candidate.CAFile = unrelatedCA
@@ -291,7 +267,6 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	if _, err := client.FetchRouteIntents(context.Background()); !errors.Is(err, ErrRouteIntentFetch) {
 		t.Fatalf("untrusted RouteIntent chain error=%v", err)
 	}
-
 	candidate = base
 	candidate.ServerName = "wrong.route-intent.test"
 	candidate.Endpoint = "https://wrong.route-intent.test:" + serverPort(t, server.URL) + RouteIntentPathV1
@@ -311,7 +286,6 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 
 func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 15, 30, 0, 0, time.UTC)
 	firstKeyring, first := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
 	secondKeyring, second := routeIntentIdentityFixture(t, now.Add(time.Second), time.Minute, model.PlatformConsumerComponentEdgeControl)
@@ -326,7 +300,6 @@ func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 	writeVersion("..2026_08_04_15_30_01", second)
 	mustNoErr(t, os.Symlink("..2026_08_04_15_30_00", filepath.Join(root, "..data")))
 	mustNoErr(t, os.Symlink("..data/issuer.json", filepath.Join(root, "issuer.json")))
-
 	client := testkit.Must(NewRouteIntentClient(RouteIntentClientConfig{
 		Endpoint:       "https://api.example.test" + RouteIntentPathV1,
 		IssuerFile:     filepath.Join(root, "issuer.json"),
@@ -354,7 +327,6 @@ func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 
 func TestRouteIntentClientRejectsProjectedSecretEscape(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 15, 45, 0, 0, time.UTC)
 	_, token := routeIntentIdentityFixture(t, now, time.Minute, model.PlatformConsumerComponentEdgeControl)
 	caFile, _ := routeIntentTestPKI(t, now, "api.example.test")

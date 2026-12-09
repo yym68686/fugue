@@ -84,8 +84,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	start := end.Add(-5 * time.Minute)
 	rollups := make([]model.EdgeQualityRollup, 0, 131)
 	for i := 0; i < 130; i++ {
-		rollups = append(rollups, model.EdgeQualityRollup{Window: "5m", WindowStartedAt: start, WindowEndedAt: end,
-			Hostname: fmt.Sprintf("edge-%d.example", i), EdgeGroupID: "worker-test", SampleCount: i + 1})
+		rollups = append(rollups, model.EdgeQualityRollup{Window: "5m", WindowStartedAt: start, WindowEndedAt: end, Hostname: fmt.Sprintf("edge-%d.example", i), EdgeGroupID: "worker-test", SampleCount: i + 1})
 	}
 	latest := rollups[128]
 	latest.WindowStartedAt = start.Add(999 * time.Nanosecond)

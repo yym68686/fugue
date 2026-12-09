@@ -50,17 +50,13 @@ func TestPlatformStateMigrationLive(t *testing.T) {
 			t.Errorf("remove test schema: %v", err)
 		}
 	}()
-
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
 	scoped := u.String()
 	db := testkit.Must(sql.Open("pgx", scoped))(t)
 	defer db.Close()
-	for _, query := range []string{
-		"CREATE TABLE fugue_platform_consumer_instances (consumer_id text PRIMARY KEY)",
-		"INSERT INTO fugue_platform_consumer_instances (consumer_id) VALUES ('legacy-consumer')",
-	} {
+	for _, query := range []string{"CREATE TABLE fugue_platform_consumer_instances (consumer_id text PRIMARY KEY)", "INSERT INTO fugue_platform_consumer_instances (consumer_id) VALUES ('legacy-consumer')"} {
 		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
 	testkit.NoErr(t, MigratePlatformState(ctx, "  "+scoped+"  "), "first schema migration")
@@ -74,10 +70,7 @@ FROM fugue_platform_consumer_instances WHERE consumer_id = 'legacy-consumer'`).S
 }
 
 func TestNormalizeDatabaseURLMatchesStoreDSNCompatibility(t *testing.T) {
-	for _, input := range []string{
-		"  postgresql://user:password@db.example:5432/fugue?sslmode=require\n",
-		"\thost=db.example port=5432 user=fugue password=secret dbname=fugue sslmode=require  ",
-	} {
+	for _, input := range []string{"  postgresql://user:password@db.example:5432/fugue?sslmode=require\n", "\thost=db.example port=5432 user=fugue password=secret dbname=fugue sslmode=require  "} {
 		got, err := normalizeDatabaseURL(input)
 		testkit.NoErrf(t, err, "normalize %q: %v", input, err)
 		testkit.Requiref(t, got == strings.TrimSpace(input), "normalized DSN = %q, want trimmed input", got)
@@ -101,10 +94,7 @@ func TestApplyPlatformStateIsLockedTransactionalAndIdempotent(t *testing.T) {
 		name     string
 		existing *sqlmock.Rows
 		apply    bool
-	}{
-		{name: "missing", existing: sqlmock.NewRows([]string{"column_name", "data_type", "is_nullable", "column_default"}), apply: true},
-		{name: "exact", existing: exactPlatformStateRows()},
-	} {
+	}{{name: "missing", existing: sqlmock.NewRows([]string{"column_name", "data_type", "is_nullable", "column_default"}), apply: true}, {name: "exact", existing: exactPlatformStateRows()}} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, mock := testkit.Must2(sqlmock.New())(t)
 			defer database.Close()

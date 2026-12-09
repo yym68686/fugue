@@ -26,8 +26,7 @@ func captureReceipts(t *testing.T, s *Server) []captureReceipt {
 }
 
 func TestAgentPublicationRecheckDoesNotFabricateObservedBinding(t *testing.T) {
-	source := agentCellSource{parent: model.PlatformArtifact{ID: "private-parent", ContentHash: "private-digest"},
-		release: model.PlatformArtifactRelease{ID: "private-release", ReleaseChannel: "full", FencingToken: 9}}
+	source := agentCellSource{parent: model.PlatformArtifact{ID: "private-parent", ContentHash: "private-digest"}, release: model.PlatformArtifactRelease{ID: "private-release", ReleaseChannel: "full", FencingToken: 9}}
 	for _, tc := range []struct {
 		found      bool
 		err        error
@@ -202,8 +201,7 @@ func TestPublicationEvidenceHashesAndBoundsUntrustedValues(t *testing.T) {
 		t.Fatal("identity hash contract changed", got)
 	}
 	testkit.Require(t, !(captureIdentityHash("") != "" || captureIdentityHash(strings.Repeat("x", 257)) != "identity_exceeds_budget" || len(captureIdentityHash(strings.Repeat("x", 256))) != 71), "identity hash bounds changed")
-	source := agentCellSource{parent: model.PlatformArtifact{ID: "expected-set"}, route: model.PlatformArtifact{ID: "expected-route"},
-		release: model.PlatformArtifactRelease{ID: "expected-release", ReleaseChannel: "gray", FencingToken: 10}}
+	source := agentCellSource{parent: model.PlatformArtifact{ID: "expected-set"}, route: model.PlatformArtifact{ID: "expected-route"}, release: model.PlatformArtifactRelease{ID: "expected-release", ReleaseChannel: "gray", FencingToken: 10}}
 	proof := &model.TrafficReleaseBinding{ReleaseSetID: strings.Repeat("private", 100), RouteArtifactID: "private-route", ReleaseID: "private-release", ReleaseChannel: "private-channel", FencingToken: 11}
 	pair := agentPublicationEvidence(source, proof, true)
 	testkit.Require(t, !(pair.Observed.ReleaseSetHash != "identity_exceeds_budget" || pair.Observed.Channel != "unrecognized"), "wire values exceeded diagnostic bounds", pair.Observed)

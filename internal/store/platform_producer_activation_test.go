@@ -100,6 +100,5 @@ func (f reconfigurationFixture) setBaselineVerification(t *testing.T, verified b
 	if verified {
 		r.VerificationState, r.VerifiedLKGGeneration = model.PlatformArtifactVerificationStateVerified, r.Generation
 	}
-
 	testkit.NoErr(t, testkit.Err(pgUpdatePlatformArtifactReleaseVerification(context.Background(), f.s.db, r)))
 }

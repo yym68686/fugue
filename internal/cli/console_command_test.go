@@ -12,25 +12,10 @@ import (
 
 func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 	t.Parallel()
-
 	server := newConsolePreviewServer(t)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "console", "--plain", "--admin", "--project", "demo", "--mouse", "--log-lines", "20"))(t)
-	for _, want := range []string{
-		"┌ Fugue console",
-		"preview=true",
-		"Projects",
-		"Apps",
-		"Logs",
-		"Runtime",
-		"Admin",
-		"web",
-		"runtime log line",
-		"GitHub Actions ci.yml declarative component lanes",
-		"cancel operation action is not enabled",
-		"mouse=optional",
-	} {
+	for _, want := range []string{"┌ Fugue console", "preview=true", "Projects", "Apps", "Logs", "Runtime", "Admin", "web", "runtime log line", "GitHub Actions ci.yml declarative component lanes", "cancel operation action is not enabled", "mouse=optional"} {
 		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
 	testkit.Requiref(t, !strings.Contains(stdout, "\x1b"), "expected --color never console output without ANSI, got %q", stdout)
@@ -38,10 +23,8 @@ func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 
 func TestConsoleJSONIsMachineReadable(t *testing.T) {
 	t.Parallel()
-
 	server := newConsolePreviewServer(t)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "--json", "console", "--project", "demo"))(t)
 	var view struct {
 		Preview bool `json:"preview"`
@@ -55,10 +38,8 @@ func TestConsoleJSONIsMachineReadable(t *testing.T) {
 
 func TestConsoleDefaultProjectUsesStableID(t *testing.T) {
 	t.Parallel()
-
 	server := newConsolePreviewServer(t)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runConsoleCommand(server.URL, "console", "--plain"))(t)
 	testkit.Requiref(t, !strings.Contains(stdout, "state=error"), "expected default console project to load by id, got %q", stdout)
 	testkit.Requiref(t, !(!strings.Contains(stdout, "Project Pretty Name") || !strings.Contains(stdout, "web")), "expected console to render default project detail, got %q", stdout)

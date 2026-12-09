@@ -143,10 +143,7 @@ func TestRouteIntentWeightedUpstreamsAreCanonicalAndBounded(t *testing.T) {
 
 func TestCompileIsDeterministicAndCarriesLineage(t *testing.T) {
 	request := CompileRequest{
-		Intent: PlatformIntent{
-			Generation: "intent-0001",
-			Routes:     []RouteIntent{{Hostname: "b.example", UpstreamURL: "http://b", Enabled: true}, {Hostname: "a.example", UpstreamURL: "http://a", Enabled: true}},
-		},
+		Intent: PlatformIntent{Generation: "intent-0001", Routes: []RouteIntent{{Hostname: "b.example", UpstreamURL: "http://b", Enabled: true}, {Hostname: "a.example", UpstreamURL: "http://a", Enabled: true}}},
 		Policy: PolicySnapshot{Generation: "policy-0001", MinimumHealthyEdges: 2, DependencyOrder: []string{"route", "tls", "dns"}},
 	}
 	first := testkit.Must(Compile(request))(t)
@@ -162,15 +159,9 @@ func TestCompileIsDeterministicAndCarriesLineage(t *testing.T) {
 }
 
 func TestCompileRejectsDuplicateRoutesAndInvalidDependencyOrder(t *testing.T) {
-	_, err := Compile(CompileRequest{
-		Intent: PlatformIntent{Generation: "intent-0001", Routes: []RouteIntent{{Hostname: "a", UpstreamURL: "http://a"}, {Hostname: "a", UpstreamURL: "http://b"}}},
-		Policy: PolicySnapshot{Generation: "policy-0001"},
-	})
+	_, err := Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent-0001", Routes: []RouteIntent{{Hostname: "a", UpstreamURL: "http://a"}, {Hostname: "a", UpstreamURL: "http://b"}}}, Policy: PolicySnapshot{Generation: "policy-0001"}})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "duplicate route")), "expected duplicate route rejection, got %v", err)
-	_, err = Compile(CompileRequest{
-		Intent: PlatformIntent{Generation: "intent-0001"},
-		Policy: PolicySnapshot{Generation: "policy-0001", DependencyOrder: []string{"route", "route"}},
-	})
+	_, err = Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent-0001"}, Policy: PolicySnapshot{Generation: "policy-0001", DependencyOrder: []string{"route", "route"}}})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "duplicate node")), "expected dependency rejection, got %v", err)
 }
 
@@ -220,13 +211,7 @@ func TestImportEnvironmentAcceptsLegacyEnvelopesAndPreservesRouteState(t *testin
 func TestCompileRejectsConstraintGraphCyclesAndUnknownNodes(t *testing.T) {
 	base := CompileRequest{
 		Intent: PlatformIntent{Generation: "intent-graph-0001"},
-		Policy: PolicySnapshot{
-			Generation: "policy-graph-0001",
-			ConstraintGraph: ConstraintGraph{
-				Nodes: []string{"route", "tls", "dns"},
-				Edges: []ConstraintEdge{{From: "route", To: "tls", Relation: "requires"}, {From: "tls", To: "dns", Relation: "before"}},
-			},
-		},
+		Policy: PolicySnapshot{Generation: "policy-graph-0001", ConstraintGraph: ConstraintGraph{Nodes: []string{"route", "tls", "dns"}, Edges: []ConstraintEdge{{From: "route", To: "tls", Relation: "requires"}, {From: "tls", To: "dns", Relation: "before"}}}},
 	}
 	testkit.NoErr(t, testkit.Err(Compile(base)), "valid constraint graph rejected")
 	base.Policy.ConstraintGraph.Edges = append(base.Policy.ConstraintGraph.Edges, ConstraintEdge{From: "dns", To: "route", Relation: "requires"})

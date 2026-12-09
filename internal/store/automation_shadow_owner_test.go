@@ -24,13 +24,11 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	if _, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowOwnerKey, writeCursor); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("generic checkpoint can change owner: %v", err)
 	}
-
 	tx := testkit.Must(db.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
 	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, AutomationShadowOwnerKey)))
 	testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, AutomationShadowOwnerKey)))
 	mustNoErr(t, tx.Commit())
-
 	if owns, err := db.APIOwnsAutomationShadow(ctx); err != nil || owns {
 		t.Fatalf("API still owns evaluation: owns=%t err=%v", owns, err)
 	}

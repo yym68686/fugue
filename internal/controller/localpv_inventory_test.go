@@ -11,7 +11,6 @@ import (
 
 func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	for _, item := range []struct {
 		node         string
@@ -31,13 +30,10 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 			t.Fatalf("enroll updater %s: %v", item.node, err)
 		}
 	}
-
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{LocalPVInventoryEnabled: true}}
 	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
 	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
-
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
-
 	testkit.Requiref(t, len(tasks) == 2, "expected inventory and protocol upgrade, got %+v", tasks)
 	kinds := map[string]int{}
 	for _, task := range tasks {
@@ -45,12 +41,10 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 		kinds[task.Type]++
 	}
 	testkit.Requiref(t, !(kinds[model.NodeUpdateTaskTypeReportLocalPV] != 1 || kinds[model.NodeUpdateTaskTypeUpgradeUpdater] != 1), "missing or duplicate inventory/upgrade task: %+v", kinds)
-
 }
 
 func TestControllerLocalPVInventoryHasStorageDoesNotInventVolumeGroup(t *testing.T) {
 	t.Parallel()
-
 	testkit.Require(t, !controllerLocalPVInventoryHasStorage(model.LocalPVInventory{
 		VGName:         "fugue-vg",
 		ImagePath:      "/var/lib/fugue/lvm-localpv/fugue-vg.img",

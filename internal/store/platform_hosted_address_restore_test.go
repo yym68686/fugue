@@ -16,11 +16,7 @@ func TestHostedDeclarationHistoryRequiresExactSignedVerifiedFull(t *testing.T) {
 	source := req.PreviousTrafficPublication
 	ref := source.Reference
 	verified := time.Now().UTC()
-	plan := pc.HostedDeclarationRestorePlan{
-		History: ref,
-		Target:  "target.example.test", Family: "A",
-		Held: pc.HostedAddressHold{EdgeID: "worker", EdgeGroupID: "edge-group-one", Address: "1.1.1.1"},
-	}
+	plan := pc.HostedDeclarationRestorePlan{History: ref, Target: "target.example.test", Family: "A", Held: pc.HostedAddressHold{EdgeID: "worker", EdgeGroupID: "edge-group-one", Address: "1.1.1.1"}}
 	exact := model.PlatformArtifactRelease{ID: ref.ReleaseID, ArtifactID: ref.ReleaseSetID, ArtifactKind: model.PlatformArtifactKindReleaseSet,
 		ScopeKey: pc.GlobalScopeKey, Generation: source.Parent.Generation, VerifiedLKGGeneration: source.Parent.Generation,
 		FencingToken: ref.FencingToken, ReleaseChannel: model.PlatformArtifactReleaseChannelFull,

@@ -51,14 +51,12 @@ func TestDNSAnswerExplanationUsesExplicitPhysicalOwnerForHostedZones(t *testing.
 
 func TestDNSAnswerEdgeReadyAllowsDNSTargetInventoryCheck(t *testing.T) {
 	t.Parallel()
-
 	testkit.Require(t, dnsAnswerEdgeReady([]string{"edge-group-country-us"}, nil, true), "expected DNS target answers mapped to an edge group to pass inventory readiness")
 	testkit.Require(t, !dnsAnswerEdgeReady(nil, nil, true), "expected DNS target answers without edge group inventory to fail")
 }
 
 func TestDNSAnswerEdgeReadyRequiresRouteReadyForHTTPRoutes(t *testing.T) {
 	t.Parallel()
-
 	routeReady := map[string]bool{"edge-group-country-de": true}
 	testkit.Require(t, dnsAnswerEdgeReady([]string{"edge-group-country-us", "edge-group-country-de"}, routeReady, false), "expected HTTP route answer to pass when one answer edge group is route-ready")
 	testkit.Require(t, !dnsAnswerEdgeReady([]string{"edge-group-country-us"}, routeReady, false), "expected HTTP route answer to fail when no answer edge group is route-ready")
@@ -66,13 +64,8 @@ func TestDNSAnswerEdgeReadyRequiresRouteReadyForHTTPRoutes(t *testing.T) {
 
 func TestRouteReadyEdgeGroupsExpandsUnpinnedHealthyGroups(t *testing.T) {
 	t.Parallel()
-
 	got := routeReadyEdgeGroups(model.RouteExplainResponse{
-		Route: &model.EdgeRouteBinding{
-			Status:      model.EdgeRouteStatusActive,
-			RoutePolicy: model.EdgeRoutePolicyEnabled,
-			UpstreamURL: "http://fugue-fugue.fugue-system.svc.cluster.local:80",
-		},
+		Route:             &model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://fugue-fugue.fugue-system.svc.cluster.local:80"},
 		HealthyEdgeGroups: map[string]bool{"edge-group-country-de": true, "edge-group-country-us": true},
 	})
 	testkit.Requiref(t, !(!got["edge-group-country-de"] || !got["edge-group-country-us"] || len(got) != 2), "expected unpinned route to expand to both healthy groups, got %+v", got)
@@ -80,7 +73,6 @@ func TestRouteReadyEdgeGroupsExpandsUnpinnedHealthyGroups(t *testing.T) {
 
 func TestDNSAnswerCheckQueryHostnameUsesFugueZoneCNAMECandidate(t *testing.T) {
 	t.Parallel()
-
 	nodes := []model.DNSNode{{Zone: "fugue.pro"}}
 	got := dnsAnswerCheckQueryHostnameFromCandidates("api.example.com", nodes, []string{"api.example.com", "d-shared.dns.fugue.pro."})
 	testkit.Requiref(t, got == "d-shared.dns.fugue.pro", "expected Fugue DNS target query name, got %q", got)
@@ -88,7 +80,6 @@ func TestDNSAnswerCheckQueryHostnameUsesFugueZoneCNAMECandidate(t *testing.T) {
 
 func TestDNSAnswerCheckQueryHostnameKeepsServedHostname(t *testing.T) {
 	t.Parallel()
-
 	nodes := []model.DNSNode{{Zone: "fugue.pro"}}
 	got := dnsAnswerCheckQueryHostnameFromCandidates("d-shared.dns.fugue.pro", nodes, []string{"other.example.com"})
 	testkit.Requiref(t, got == "d-shared.dns.fugue.pro", "expected original served hostname, got %q", got)
@@ -96,7 +87,6 @@ func TestDNSAnswerCheckQueryHostnameKeepsServedHostname(t *testing.T) {
 
 func TestUniqueStringsPreserveOrder(t *testing.T) {
 	t.Parallel()
-
 	got := uniqueStringsPreserveOrder([]string{"51.38.126.103", "15.204.94.71", "51.38.126.103", "", "15.204.94.71"})
 	want := []string{"51.38.126.103", "15.204.94.71"}
 	testkit.Requiref(t, len(got) == len(want), "expected %d values, got %+v", len(want), got)
@@ -107,7 +97,6 @@ func TestUniqueStringsPreserveOrder(t *testing.T) {
 
 func TestSummarizeAuthoritativeAnswerSetsReportsUSDEAnswerSplit(t *testing.T) {
 	t.Parallel()
-
 	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
 		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{}},
 		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}},
@@ -122,7 +111,6 @@ func TestSummarizeAuthoritativeAnswerSetsReportsUSDEAnswerSplit(t *testing.T) {
 
 func TestSummarizeAuthoritativeAnswerSetsIgnoresAnswerOrder(t *testing.T) {
 	t.Parallel()
-
 	consistent, sets, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
 		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: true, Answers: []string{"2001:db8::1", "15.204.94.71"}},
 		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71", "2001:db8::1"}},
@@ -133,7 +121,6 @@ func TestSummarizeAuthoritativeAnswerSetsIgnoresAnswerOrder(t *testing.T) {
 
 func TestSummarizeAuthoritativeAnswerSetsFailsClosedOnQueryFailure(t *testing.T) {
 	t.Parallel()
-
 	consistent, _, reasons := summarizeAuthoritativeAnswerSets([]dnsAnswerCheckNode{
 		{DNSNodeID: "dns-us", EdgeGroupID: "edge-group-country-us", QueryOK: false},
 		{DNSNodeID: "dns-de", EdgeGroupID: "edge-group-country-de", QueryOK: true, Answers: []string{"15.204.94.71"}},
@@ -146,7 +133,6 @@ func TestSummarizeAuthoritativeAnswerSetsFailsClosedOnQueryFailure(t *testing.T)
 
 func TestProbeDNSAnswerHostRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
-
 	probe := probeDNSAnswerHost(t.Context(), "app.example.com", "not-an-ip")
 	testkit.Requiref(t, !(probe.Pass || probe.Message == ""), "expected invalid candidate IP to fail with evidence, got %+v", probe)
 }

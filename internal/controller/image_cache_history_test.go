@@ -41,8 +41,7 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			_, err = s.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node", ClusterNodeName: "worker", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/sample", Target: "old", Digest: "sha256:" + strings.Repeat("a", 64), Present: true, TotalBlobBytes: 100, ReferencedBlobs: []string{"sha256:" + strings.Repeat("b", 64)}, LastSeenAt: now, CreatedAtObserved: &old}})
 			mustNoErr(t, err)
 			if tc.receipt {
-				_, err = s.SaveBuildArtifact(model.BuildArtifact{TenantID: tenant.ID, AppID: app.ID, OperationID: op.ID, JobName: "build", ImageRef: tc.ref, Digest: "sha256:" + strings.Repeat("a", 64), CacheEndpoint: "http://worker:5000", ClusterNodeName: "worker", VerifiedAt: &now})
-				mustNoErr(t, err)
+				testkit.NoErr(t, testkit.Err(s.SaveBuildArtifact(model.BuildArtifact{TenantID: tenant.ID, AppID: app.ID, OperationID: op.ID, JobName: "build", ImageRef: tc.ref, Digest: "sha256:" + strings.Repeat("a", 64), CacheEndpoint: "http://worker:5000", ClusterNodeName: "worker", VerifiedAt: &now})))
 			}
 			svc := &Service{Store: s, registryPushBase: "registry.example", Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 			mustNoErr(t, svc.reconcileHistoricalImageProvenance(context.Background()))

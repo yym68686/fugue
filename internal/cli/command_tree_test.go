@@ -21,11 +21,9 @@ import (
 
 func TestRootHelpListsSemanticCommands(t *testing.T) {
 	t.Parallel()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--help"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"Fugue is a semantic CLI over the Fugue control-plane API.",
@@ -115,20 +113,13 @@ func TestRootHelpListsSemanticCommands(t *testing.T) {
 	} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected help output to contain %q, got %q", want, out)
 	}
-	for _, unwanted := range []string{
-		"\n  template      ",
-		"fugue app continuity enable my-app --app-to runtime-b",
-		"fugue app redeploy my-app",
-		"fugue admin runtime access shared",
-		"fugue project usage",
-	} {
+	for _, unwanted := range []string{"\n  template      ", "fugue app continuity enable my-app --app-to runtime-b", "fugue app redeploy my-app", "fugue admin runtime access shared", "fugue project usage"} {
 		testkit.Requiref(t, !strings.Contains(out, unwanted), "expected help output to omit %q, got %q", unwanted, out)
 	}
 }
 
 func TestSourceUploadChunkTimeoutFlag(t *testing.T) {
 	t.Parallel()
-
 	c := newCLI(io.Discard, io.Discard)
 	cmd := c.newRootCommand()
 	mustNoErr(t, cmd.ParseFlags([]string{"--base-url", "https://api.example.com", "--token", "token", "--source-upload-chunk-timeout", "8m"}))
@@ -144,7 +135,6 @@ func TestSourceUploadChunkTimeoutFlag(t *testing.T) {
 
 func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		name string
 		args []string
@@ -153,11 +143,7 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 		{
 			name: "workflow group",
 			args: []string{"workflow", "--help"},
-			want: []string{
-				"Run declarative HTTP investigation workflows with step-to-step extraction, per-step timing, and stable machine-readable output.",
-				"fugue workflow run ./signup.yaml --json",
-				"./workflow-result.json",
-			},
+			want: []string{"Run declarative HTTP investigation workflows with step-to-step extraction, per-step timing, and stable machine-readable output.", "fugue workflow run ./signup.yaml --json", "./workflow-result.json"},
 		},
 		{
 			name: "workflow run",
@@ -171,11 +157,7 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 		{
 			name: "logs group",
 			args: []string{"logs", "--help"},
-			want: []string{
-				"Collect correlated investigation evidence without dropping into separate runtime, builder, or control-plane log tools.",
-				"fugue logs collect my-app --request-id req_123 --since 30m --json",
-				"./evidence.json",
-			},
+			want: []string{"Collect correlated investigation evidence without dropping into separate runtime, builder, or control-plane log tools.", "fugue logs collect my-app --request-id req_123 --since 30m --json", "./evidence.json"},
 		},
 		{
 			name: "logs collect",
@@ -189,37 +171,18 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 		{
 			name: "logs query",
 			args: []string{"logs", "query", "--help"},
-			want: []string{
-				"Query runtime log entries through the app runtime log stream and normalize them into stable machine-readable fields.",
-				"--request-id",
-				"fugue logs query my-app --request-id req_123 --since 30m --json",
-			},
+			want: []string{"Query runtime log entries through the app runtime log stream and normalize them into stable machine-readable fields.", "--request-id", "fugue logs query my-app --request-id req_123 --since 30m --json"},
 		},
-		{
-			name: "debug group",
-			args: []string{"debug", "--help"},
-			want: []string{
-				"Export shareable investigation bundles and bundle-friendly evidence manifests.",
-				"fugue debug bundle my-app --request-id req_123 --archive ./bundle.zip --json",
-			},
-		},
+		{name: "debug group", args: []string{"debug", "--help"}, want: []string{"Export shareable investigation bundles and bundle-friendly evidence manifests.", "fugue debug bundle my-app --request-id req_123 --archive ./bundle.zip --json"}},
 		{
 			name: "debug bundle",
 			args: []string{"debug", "bundle", "--help"},
-			want: []string{
-				"Create a single zip archive that contains the collected evidence JSON, timeline, snapshots, warnings, and per-source log files for one app investigation.",
-				"--archive",
-				"./bundle-manifest.json",
-			},
+			want: []string{"Create a single zip archive that contains the collected evidence JSON, timeline, snapshots, warnings, and per-source log files for one app investigation.", "--archive", "./bundle-manifest.json"},
 		},
 		{
 			name: "diagnose group",
 			args: []string{"diagnose", "--help"},
-			want: []string{
-				"Run higher-level troubleshooting workflows that combine multiple low-level probes into one diagnosis.",
-				"fugue diagnose timing -- app overview my-app",
-				"fugue diagnose fs my-app --path /workspace/data --json",
-			},
+			want: []string{"Run higher-level troubleshooting workflows that combine multiple low-level probes into one diagnosis.", "fugue diagnose timing -- app overview my-app", "fugue diagnose fs my-app --path /workspace/data --json"},
 		},
 		{
 			name: "diagnose fs",
@@ -231,16 +194,13 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 			},
 		},
 	}
-
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
 			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
-
 			out := stdout.String()
 			for _, want := range tc.want {
 				testkit.Requiref(t, strings.Contains(out, want), "expected help output for %v to contain %q, got %q", tc.args, want, out)
@@ -251,7 +211,6 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 
 func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		name string
 		args []string
@@ -260,20 +219,12 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 		{
 			name: "app move-project",
 			args: []string{"app", "move-project", "--help"},
-			want: []string{
-				"Move an app's project ownership without changing its runtime.",
-				"App-owned backing services, including app-managed postgres,",
-				"fugue app move-project dataocean --to dataocean --create-project --dry-run",
-			},
+			want: []string{"Move an app's project ownership without changing its runtime.", "App-owned backing services, including app-managed postgres,", "fugue app move-project dataocean --to dataocean --create-project --dry-run"},
 		},
 		{
 			name: "service move-project",
 			args: []string{"service", "move-project", "--help"},
-			want: []string{
-				"Move an independently-managed backing service's project ownership without",
-				"App-owned services normally move through \"fugue app move-project\"",
-				"fugue service move-project shared-db --to analytics --dry-run",
-			},
+			want: []string{"Move an independently-managed backing service's project ownership without", "App-owned services normally move through \"fugue app move-project\"", "fugue service move-project shared-db --to analytics --dry-run"},
 		},
 		{
 			name: "project split",
@@ -287,18 +238,13 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 		{
 			name: "project split plan",
 			args: []string{"project", "split", "plan", "--help"},
-			want: []string{
-				"Preview the apps, backing services, binding rewrites, created projects,",
-				"fugue project split plan default --app api=backend --include-bound-services --on-conflict rename",
-			},
+			want: []string{"Preview the apps, backing services, binding rewrites, created projects,", "fugue project split plan default --app api=backend --include-bound-services --on-conflict rename"},
 		},
 	}
-
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
 			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
@@ -312,7 +258,6 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 
 func TestVisibleCommandsHaveLongAndExamples(t *testing.T) {
 	t.Parallel()
-
 	root := newCLI(io.Discard, io.Discard).newRootCommand()
 	missing := undocumentedCommandsReport(root)
 	testkit.Requiref(t, len(missing) == 0, "expected help docs for all visible commands:\n%s", strings.Join(missing, "\n"))
@@ -320,16 +265,8 @@ func TestVisibleCommandsHaveLongAndExamples(t *testing.T) {
 
 func TestVisibleHelpDocsDoNotMentionDeprecatedPrimaryCommands(t *testing.T) {
 	t.Parallel()
-
 	root := newCLI(io.Discard, io.Discard).newRootCommand()
-	unwanted := []string{
-		"fugue app rebuild ",
-		"fugue app redeploy ",
-		"fugue runtime access ",
-		"fugue runtime pool ",
-		"fugue runtime offer ",
-		"fugue project runtime-reservations",
-	}
+	unwanted := []string{"fugue app rebuild ", "fugue app redeploy ", "fugue runtime access ", "fugue runtime pool ", "fugue runtime offer ", "fugue project runtime-reservations"}
 	walkHelpCommands(root, func(cmd *cobra.Command) {
 		if shouldSkipHelpDoc(cmd) {
 			return
@@ -345,17 +282,14 @@ func TestVisibleHelpDocsDoNotMentionDeprecatedPrimaryCommands(t *testing.T) {
 
 func TestRunTenantListShowsVisibleTenants(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/tenants"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme","status":"active","updated_at":"2026-04-02T00:00:00Z"},{"id":"tenant_999","name":"Beta","slug":"beta","status":"active","updated_at":"2026-04-03T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "tenant", "ls"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"TENANT", "SLUG", "Acme", "acme", "Beta", "beta"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -364,14 +298,12 @@ func TestRunTenantListShowsVisibleTenants(t *testing.T) {
 
 func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 	t.Parallel()
-
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	mustNoErr(t, os.WriteFile(configPath, []byte("port: 8080\n"), 0o644))
 	secretPath := filepath.Join(t.TempDir(), "app.env")
 	mustNoErr(t, os.WriteFile(secretPath, []byte("TOKEN=secret\n"), 0o600))
 	settingsPath := filepath.Join(t.TempDir(), "settings.yaml")
 	mustNoErr(t, os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644))
-
 	var gotRequest importImageRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -386,7 +318,6 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -410,7 +341,6 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 		"--postgres-storage-size", "5Gi",
 		"--wait=false",
 	}, &stdout, &stderr))
-
 	testkit.Requiref(t, gotRequest.NetworkMode == model.AppNetworkModeBackground, "expected background network mode, got %+v", gotRequest)
 	if gotRequest.StartupCommand == nil || *gotRequest.StartupCommand != "python app.py" {
 		t.Fatalf("expected startup command to be forwarded, got %+v", gotRequest.StartupCommand)
@@ -440,7 +370,6 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 
 func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -455,17 +384,9 @@ func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "command", "set", "demo",
-		"--command", "python app.py",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["startup_command"] == "python app.py", "expected startup_command patch, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "startup_command=python app.py"} {
@@ -475,7 +396,6 @@ func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 
 func TestRunAppCommandShowRedactsAppSecretsInJSON(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -487,16 +407,9 @@ func TestRunAppCommandShowRedactsAppSecretsInJSON(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "command", "show", "demo",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "show", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	testkit.Requiref(t, !strings.Contains(out, "raw-secret"), "expected app command JSON output to redact env secret, got %s", out)
 	testkit.Requiref(t, strings.Contains(out, `"API_TOKEN": "[redacted]"`), "expected redacted env marker, got %s", out)
@@ -528,7 +441,6 @@ func TestRunAdminEdgeRouteCheckSeparatesPublicationFromServingEvidence(t *testin
 
 func TestRunAppRouteCheckUsesPathPrefix(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -542,16 +454,9 @@ func TestRunAppRouteCheckUsesPathPrefix(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "domain", "primary", "check", "demo", "api",
-		"--path-prefix", "/v1",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "primary", "check", "demo", "api", "--path-prefix", "/v1"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"path_prefix=/v1", "public_url=https://api.example.com/v1"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -560,7 +465,6 @@ func TestRunAppRouteCheckUsesPathPrefix(t *testing.T) {
 
 func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -574,16 +478,9 @@ func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "domain", "primary", "set", "demo", "api",
-		"--path-prefix", "/v1",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "primary", "set", "demo", "api", "--path-prefix", "/v1"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody["hostname"] != "api" || gotBody["path_prefix"] != "/v1"), "unexpected route patch body %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"path_prefix=/v1", "public_url=https://api.example.com/v1"} {
@@ -593,30 +490,19 @@ func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 
 func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		name     string
 		args     []string
 		wantPath string
 	}{
 		{name: "node", args: []string{"admin", "robustness", "check", "node", "node-a"}, wantPath: "/v1/admin/robustness/check/node-a"},
-		{
-			name:     "service",
-			args:     []string{"admin", "robustness", "check", "service", "api.example.com"},
-			wantPath: "/v1/admin/robustness/check/api.example.com",
-		},
-		{
-			name:     "edge",
-			args:     []string{"admin", "robustness", "check", "edge", "edge-us-1"},
-			wantPath: "/v1/admin/robustness/check/edge-us-1",
-		},
+		{name: "service", args: []string{"admin", "robustness", "check", "service", "api.example.com"}, wantPath: "/v1/admin/robustness/check/api.example.com"},
+		{name: "edge", args: []string{"admin", "robustness", "check", "edge", "edge-us-1"}, wantPath: "/v1/admin/robustness/check/edge-us-1"},
 	}
-
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.URL.Path != tc.wantPath {
 					t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -625,7 +511,6 @@ func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
 				_, _ = w.Write([]byte(`{"status":{"generated_at":"2026-04-02T00:00:00Z","pass":true,"block_rollout":false,"checks":[{"name":"typed-check","pass":true,"severity":"info","subject":"demo"}],"incidents":[]}}`))
 			}))
 			defer server.Close()
-
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, tc.args...)
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
@@ -639,7 +524,6 @@ func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
 
 func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 	t.Parallel()
-
 	var createdBody model.PlatformArtifactCreateRequest
 	var releaseBody model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -664,16 +548,9 @@ func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "release", "guard", "signals", "add", "sig_api",
-		"--subject", "app:api",
-		"--reason", "test",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "release", "guard", "signals", "add", "sig_api", "--subject", "app:api", "--reason", "test"}, &stdout, &stderr))
 	testkit.Requiref(t, createdBody.ArtifactKind == model.PlatformArtifactKindReleaseGuardPolicy, "expected release guard policy artifact, got %+v", createdBody)
 	signals, ok := createdBody.Content["signals"].([]any)
 	if !ok || len(signals) != 1 {
@@ -687,7 +564,6 @@ func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 
 func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 	t.Parallel()
-
 	var requests []platformArtifactVerifyLKGWireRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifact-releases/release_123/verify-lkg" {
@@ -699,7 +575,6 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 		_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","status":"validated","content_hash":"sha256:test","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"release":{"id":"release_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","release_channel":"full","status":"active","fencing_token":9,"verification_state":"verified","verified_lkg_generation":"gen_2","released_at":"2026-04-02T00:00:00Z","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"message":{"id":"message_123","release_id":"release_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","release_channel":"full","message_type":"verified_lkg","created_at":"2026-04-02T00:00:00Z","ack_count":0},"lkg":{"id":"lkg_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","content_hash":"sha256:test","verified_by_release_id":"release_123","verification_evidence_hash":"sha256:evidence","expires_at":"2026-04-09T00:00:00Z","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{
@@ -730,7 +605,6 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 	if out := stdout.String(); !strings.Contains(out, "verification_state") || !strings.Contains(out, "verified") || !strings.Contains(out, "release_123") {
 		t.Fatalf("expected verified LKG output, got %q", out)
 	}
-
 	stdout.Reset()
 	stderr.Reset()
 	err = runWithStreams([]string{
@@ -758,25 +632,15 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 		stateRequest.Evidence.WatchWindowState != model.InvariantEvidenceStatePass ||
 		stateRequest.Evidence.BaselineMonotonicState != model.InvariantEvidenceStatePass ||
 		stateRequest.Evidence.DatabaseRollbackState != model.InvariantEvidenceStatePass), "unexpected state-only verification request: %+v", stateRequest)
-
 	stdout.Reset()
 	stderr.Reset()
-	err = runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "artifact", "verify-lkg", "release_123",
-		"--fencing-token", "9",
-		"--reason", "contradictory evidence",
-		"--local-probe=false",
-		"--local-probe-state", "pass",
-	}, &stdout, &stderr)
+	err = runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "verify-lkg", "release_123", "--fencing-token", "9", "--reason", "contradictory evidence", "--local-probe=false", "--local-probe-state", "pass"}, &stdout, &stderr)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "conflicts with legacy pass=false")), "contradictory evidence must fail locally, err=%v", err)
 	testkit.Requiref(t, len(requests) == 2, "contradictory evidence must not send a request, got %+v", requests)
 }
 
 func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 	t.Parallel()
-
 	contentPath := filepath.Join(t.TempDir(), "artifact.json")
 	mustNoErr(t, os.WriteFile(contentPath, []byte(`{"routes":[{"hostname":"api.example.test"}]}`), 0o600))
 	var request model.PlatformArtifactCreateRequest
@@ -788,18 +652,9 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 		_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global","key":"edge:test"},"scope_key":"edge:test","generation":"routes_123","status":"draft","content_hash":"sha256:test","content":{"routes":[{"hostname":"api.example.test"}]},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "artifact", "create",
-		"--kind", "edge_route_bundle",
-		"--scope", "edge:test",
-		"--generation", "routes_123",
-		"--file", contentPath,
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "create", "--kind", "edge_route_bundle", "--scope", "edge:test", "--generation", "routes_123", "--file", contentPath}, &stdout, &stderr))
 	testkit.Requiref(t, !(request.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle ||
 		request.Scope.Key != "edge:test" ||
 		request.Generation != "routes_123" ||
@@ -811,7 +666,6 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 
 func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -830,19 +684,9 @@ func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "command", "set", "demo",
-		"--command", "python app.py",
-		"--arg=--reload",
-		"--arg", "8080",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "command", "set", "demo", "--command", "python app.py", "--arg=--reload", "--arg", "8080", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Join(gotBody.Spec.Command, " ") == "sh -lc python app.py", "expected startup command in deploy spec, got %+v", gotBody.Spec.Command)
 	testkit.Requiref(t, strings.Join(gotBody.Spec.Args, " ") == "--reload 8080", "expected args in deploy spec, got %+v", gotBody.Spec.Args)
 	if out := stdout.String(); !strings.Contains(out, "args=--reload 8080") {
@@ -852,7 +696,6 @@ func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 
 func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -874,7 +717,6 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -888,7 +730,6 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 		"--egress-allow-app", "api:443",
 		"--wait=false",
 	}, &stdout, &stderr))
-
 	testkit.Requiref(t, gotBody.Spec.NetworkMode == model.AppNetworkModeInternal, "expected internal network mode, got %q", gotBody.Spec.NetworkMode)
 	if gotBody.Spec.NetworkPolicy == nil || gotBody.Spec.NetworkPolicy.Egress == nil {
 		t.Fatalf("expected egress policy, got %+v", gotBody.Spec.NetworkPolicy)
@@ -902,7 +743,6 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 
 func TestRunAppNetworkShowReportsAlreadyCurrent(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -914,16 +754,9 @@ func TestRunAppNetworkShowReportsAlreadyCurrent(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "network", "show", "demo",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "network", "show", "demo"}, &stdout, &stderr))
 	var got struct {
 		AlreadyCurrent bool `json:"already_current"`
 	}
@@ -933,7 +766,6 @@ func TestRunAppNetworkShowReportsAlreadyCurrent(t *testing.T) {
 
 func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -952,18 +784,9 @@ func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "env", "generated", "set", "demo", "SESSION_SECRET",
-		"--encoding", "hex",
-		"--length", "48",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "generated", "set", "demo", "SESSION_SECRET", "--encoding", "hex", "--length", "48", "--wait=false"}, &stdout, &stderr))
 	spec, ok := gotBody.Spec.GeneratedEnv["SESSION_SECRET"]
 	if !ok {
 		t.Fatalf("expected generated env spec, got %+v", gotBody.Spec.GeneratedEnv)
@@ -973,10 +796,8 @@ func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 
 func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 	t.Parallel()
-
 	settingsPath := filepath.Join(t.TempDir(), "settings.yaml")
 	mustNoErr(t, os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644))
-
 	var gotBody struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -995,7 +816,6 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -1009,7 +829,6 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 		"--mount-file", "/app/settings.yaml=" + settingsPath,
 		"--wait=false",
 	}, &stdout, &stderr))
-
 	if gotBody.Spec.Workspace != nil {
 		t.Fatalf("expected workspace to be cleared, got %+v", gotBody.Spec.Workspace)
 	}
@@ -1026,7 +845,6 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 
 func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 	t.Parallel()
-
 	const secret = "storage-show-secret-value"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1039,15 +857,9 @@ func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "storage", "show", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "storage", "show", "demo"}, &stdout, &stderr))
 	testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "storage JSON leaked secret: %s", stdout.String())
 	if got := strings.Count(stdout.String(), redactedSecretValue); got < 1 {
 		t.Fatalf("expected app env to be redacted, got %s", stdout.String())
@@ -1057,7 +869,6 @@ func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 
 func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1076,16 +887,9 @@ func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "switchover", "demo", "runtime-b",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "runtime-b", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b"} {
@@ -1095,7 +899,6 @@ func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 
 func TestRunProjectEditPatchesMetadata(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1111,18 +914,9 @@ func TestRunProjectEditPatchesMetadata(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"project", "edit", "demo",
-		"--name", "demo-v2",
-		"--description", "new description",
-		"--default-runtime-id", "runtime_vps",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "edit", "demo", "--name", "demo-v2", "--description", "new description", "--default-runtime-id", "runtime_vps"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody["name"] != "demo-v2" || gotBody["description"] != "new description" || gotBody["default_runtime_id"] != "runtime_vps"), "unexpected project patch body %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"project=demo-v2", "tenant=Acme", "description=new description"} {
@@ -1132,7 +926,6 @@ func TestRunProjectEditPatchesMetadata(t *testing.T) {
 
 func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 	t.Parallel()
-
 	var migrateBodies []map[string]any
 	var serviceMigrateBodies []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1189,17 +982,9 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"project", "move", "demo",
-		"--to", "runtime-b",
-		"--skip-blocked",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "move", "demo", "--to", "runtime-b", "--skip-blocked"}, &stdout, &stderr))
 	testkit.Requiref(t, len(migrateBodies) == 3, "expected three migrate requests, got %d", len(migrateBodies))
 	testkit.Requiref(t, len(serviceMigrateBodies) == 1, "expected one service migrate request, got %d", len(serviceMigrateBodies))
 	testkit.Requiref(t, serviceMigrateBodies[0]["target_runtime_id"] == "runtime_b", "expected service target_runtime_id runtime_b, got %+v", serviceMigrateBodies[0])
@@ -1214,7 +999,6 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 
 func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 	t.Parallel()
-
 	mutations := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1249,7 +1033,6 @@ func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	args := []string{"--base-url", server.URL, "--token", "token", "project", "move", "demo", "--to", "runtime-b"}
 	var stdout, stderr bytes.Buffer
 	mustNoErr(t, runWithStreams(append(append([]string(nil), args...), "--dry-run", "--json"), &stdout, &stderr))
@@ -1270,21 +1053,15 @@ func TestProjectMovePreflightRejectsUnhealthyDatabaseWithoutSubmittingMigration(
 		t.Fatalf("unexpected request for unhealthy database: %s %s", r.Method, r.URL.Path)
 	}))
 	defer server.Close()
-
 	client := &Client{baseURL: server.URL}
 	cli := &CLI{}
-	services := []model.BackingService{{
-		ID:            "service_db",
-		Name:          "main-db",
-		RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "error", DesiredInstances: 1, ReadyInstances: 0},
-	}}
+	services := []model.BackingService{{ID: "service_db", Name: "main-db", RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "error", DesiredInstances: 1, ReadyInstances: 0}}}
 	skipped := cli.preflightProjectMoveServices(client, services, "runtime_b")
 	testkit.Requiref(t, !(len(skipped) != 1 || !strings.Contains(skipped[0].Reason, "source database has no ready instances")), "expected unhealthy database to block migration, got %+v", skipped)
 }
 
 func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T) {
 	t.Parallel()
-
 	var calls []string
 	migrated := false
 	localized := false
@@ -1301,7 +1078,6 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 			return appPayload("runtime_a", "runtime_a")
 		}
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -1340,17 +1116,9 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "move", "web",
-		"--to", "runtime-b",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "move", "web", "--to", "runtime-b", "-o", "json"}, &stdout, &stderr))
 	testkit.Equal(t, strings.Join(calls, ","), "localize,migrate", "expected database localize before app migration, got")
 	testkit.Requiref(t, strings.Contains(stdout.String(), `"current_runtime_id": "runtime_b"`), "expected final app on runtime_b, got %s", stdout.String())
 	var output appCommandResult
@@ -1362,7 +1130,6 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 
 func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 	t.Parallel()
-
 	var moveBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1376,18 +1143,9 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "move-project", "dataocean",
-		"--to", "dataocean",
-		"--create-project",
-		"--confirm",
-		"-o", "json",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "move-project", "dataocean", "--to", "dataocean", "--create-project", "--confirm", "-o", "json"}, &stdout, &stderr))
 	testkit.Requiref(t, moveBody["target_project_name"] == "dataocean", "expected target_project_name dataocean, got %+v", moveBody)
 	testkit.Requiref(t, moveBody["create_project"] == true, "expected create_project true, got %+v", moveBody)
 	testkit.Requiref(t, moveBody["include_owned_services"] == true, "expected include_owned_services true, got %+v", moveBody)
@@ -1399,7 +1157,6 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 
 func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest importGitHubRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1416,17 +1173,9 @@ func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"deploy", "github", "example/demo",
-		"--branch", "main",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo", "--branch", "main", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotRequest.RepoURL == "https://github.com/example/demo", "expected normalized repo url, got %q", gotRequest.RepoURL)
 	testkit.Requiref(t, gotRequest.Branch == "main", "expected branch main, got %q", gotRequest.Branch)
 	testkit.Requiref(t, gotRequest.Name == "demo", "expected default app name demo, got %q", gotRequest.Name)
@@ -1435,7 +1184,6 @@ func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 
 func TestRunDeployGitHubWaitDoesNotClaimSuccessForUnreadyRuntime(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -1542,12 +1290,10 @@ func TestRunDeployGitHubWaitDoesNotClaimSuccessForUnreadyRuntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "github", "example/demo"}, &stdout, &stderr)
 	testkit.Requiref(t, ExitCodeForError(err) == ExitCodeIndeterminate, "unready runtime counted as success: %v", err)
-
 	out := stdout.String()
 	for _, want := range []string{"outcome=unknown"} {
 		testkit.Requiref(t, strings.Contains(out, want), "missing %q in %q", want, out)
@@ -1559,7 +1305,6 @@ func TestRunDeployGitHubWaitDoesNotClaimSuccessForUnreadyRuntime(t *testing.T) {
 
 func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest createAppRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1576,19 +1321,9 @@ func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "create", "demo",
-		"--github", "example/demo",
-		"--branch", "main",
-		"--build", "buildpacks",
-		"--port", "8080",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "create", "demo", "--github", "example/demo", "--branch", "main", "--build", "buildpacks", "--port", "8080"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.Name != "demo" || gotRequest.TenantID != "tenant_123" || gotRequest.ProjectID != ""), "unexpected create request %+v", gotRequest)
 	if gotRequest.Source == nil || gotRequest.Source.Type != model.AppSourceTypeGitHubPublic || gotRequest.Source.RepoURL != "example/demo" || gotRequest.Source.RepoBranch != "main" {
 		t.Fatalf("unexpected staged source %+v", gotRequest.Source)
@@ -1602,7 +1337,6 @@ func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 
 func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotScaleBody map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1617,17 +1351,9 @@ func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "scale", "demo",
-		"--replicas", "3",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "scale", "demo", "--replicas", "3", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotScaleBody["replicas"] == float64(3), "expected replicas=3, got %#v", gotScaleBody["replicas"])
 	output := stdout.String()
 	testkit.Requiref(t, strings.Contains(output, "app=demo"), "expected stdout to contain app name, got %q", output)
@@ -1636,7 +1362,6 @@ func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 
 func TestRunAppScaleWaitJSONRendersFinalOperation(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -1653,17 +1378,9 @@ func TestRunAppScaleWaitJSONRendersFinalOperation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "scale", "demo",
-		"--replicas", "0",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "scale", "demo", "--replicas", "0"}, &stdout, &stderr))
 	var output appCommandResult
 	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &output))
 	if output.Operation == nil || output.Operation.Status != model.OperationStatusCompleted {
@@ -1676,7 +1393,6 @@ func TestRunAppScaleWaitJSONRendersFinalOperation(t *testing.T) {
 
 func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest struct {
 		OriginSource *model.AppSource `json:"origin_source"`
 	}
@@ -1694,16 +1410,9 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "source", "bind-github", "demo", "example/demo",
-		"--branch", "main",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "source", "bind-github", "demo", "example/demo", "--branch", "main"}, &stdout, &stderr))
 	testkit.Require(t, gotRequest.OriginSource != nil, "expected origin_source patch payload")
 	if got := gotRequest.OriginSource.Type; got != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected origin source type %q, got %q", model.AppSourceTypeGitHubPublic, got)
@@ -1719,7 +1428,6 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 	testkit.Equal(t, gotRequest.OriginSource.ComposeService, "gateway", "expected compose service to be preserved, got")
 	testkit.Requiref(t, !(len(gotRequest.OriginSource.ComposeDependsOn) != 1 || gotRequest.OriginSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved, got %+v", gotRequest.OriginSource.ComposeDependsOn)
 	testkit.Equal(t, gotRequest.OriginSource.UploadID, "", "expected bind-github request to avoid stale upload ownership fields, got upload_id")
-
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "origin_source_type=github-public", "origin_source_ref=https://github.com/example/demo"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -1728,7 +1436,6 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 
 func TestRunAppContinuityAuditByNameUsesExplicitCommand(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -1744,26 +1451,17 @@ func TestRunAppContinuityAuditByNameUsesExplicitCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "status", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
-	for _, want := range []string{
-		"app_id=app_123",
-		"classification=ready",
-		"summary=eligible for live transfer",
-		"runtime_type=managed-shared",
-		"backup_readiness=disabled",
-	} {
+	for _, want := range []string{"app_id=app_123", "classification=ready", "summary=eligible for live transfer", "runtime_type=managed-shared", "backup_readiness=disabled"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
 func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody patchAppContinuityRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1780,17 +1478,9 @@ func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "failover", "policy", "set", "demo",
-		"--app-to", "runtime-b",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false"}, &stdout, &stderr))
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
 	}
@@ -1802,7 +1492,6 @@ func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 
 func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 	t.Parallel()
-
 	var gotBody patchAppContinuityRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1817,19 +1506,9 @@ func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "rollout", "policy", "set", "demo",
-		"--zero-downtime", "safe",
-		"--initial-canary-weight", "2",
-		"--min-observation-seconds", "90",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "set", "demo", "--zero-downtime", "safe", "--initial-canary-weight", "2", "--min-observation-seconds", "90", "--wait=false"}, &stdout, &stderr))
 	if gotBody.ZeroDowntime == nil || !gotBody.ZeroDowntime.Enabled || gotBody.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe || gotBody.ZeroDowntime.Strategy != model.AppZeroDowntimeStrategyStableCandidate {
 		t.Fatalf("unexpected zero downtime request %+v", gotBody.ZeroDowntime)
 	}
@@ -1844,7 +1523,6 @@ func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 
 func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 	t.Parallel()
-
 	var gotBody patchAppContinuityRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1859,16 +1537,9 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "rollout", "policy", "clear", "demo",
-		"--zero-downtime",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "clear", "demo", "--zero-downtime", "--wait=false"}, &stdout, &stderr))
 	if gotBody.ZeroDowntime == nil || gotBody.ZeroDowntime.Enabled {
 		t.Fatalf("expected zero downtime disable request, got %+v", gotBody.ZeroDowntime)
 	}
@@ -1880,7 +1551,6 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 
 func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -1892,14 +1562,9 @@ func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "rollout", "policy", "show", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo"}, &stdout, &stderr))
 	for _, want := range []string{"app_id=app_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
@@ -1907,7 +1572,6 @@ func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 
 func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -1919,28 +1583,16 @@ func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "rollout", "policy", "show", "demo",
-	}, &stdout, &stderr))
-	for _, want := range []string{
-		"zero_downtime_enabled=true",
-		"zero_downtime_configured=false",
-		"zero_downtime_effective=true",
-		"zero_downtime_source=service-default",
-		"zero_downtime_mode=service_default",
-	} {
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "rollout", "policy", "show", "demo"}, &stdout, &stderr))
+	for _, want := range []string{"zero_downtime_enabled=true", "zero_downtime_configured=false", "zero_downtime_effective=true", "zero_downtime_source=service-default", "zero_downtime_mode=service_default"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
 	}
 }
 
 func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -1953,18 +1605,9 @@ func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "failover", "policy", "clear", "demo",
-		"--db",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "failover", "policy", "clear", "demo", "--db", "--wait=false"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, leaked := range []string{"raw-secret", "postgres-secret", "restart-secret"} {
 		testkit.Requiref(t, !strings.Contains(out, leaked), "expected JSON output to redact %q, got %s", leaked, out)
@@ -1974,7 +1617,6 @@ func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) 
 
 func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody patchAppContinuityRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -1991,17 +1633,9 @@ func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "failover", "policy", "set", "demo",
-		"--app-to", "runtime-b",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "policy", "set", "demo", "--app-to", "runtime-b", "--wait=false"}, &stdout, &stderr))
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
 	}
@@ -2013,11 +1647,9 @@ func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 
 func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
 	t.Parallel()
-
 	workDir := filepath.Join(t.TempDir(), "demo-stack")
 	mustNoErr(t, os.MkdirAll(workDir, 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(workDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
-
 	var gotRequest importUploadRequest
 	var archiveBytes []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2069,33 +1701,19 @@ func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "inspect", workDir}, &stdout, &stderr))
-
 	testkit.Requiref(t, gotRequest.Name == "demo-stack", "expected request name demo-stack, got %+v", gotRequest)
 	testkit.Require(t, len(archiveBytes) != 0, "expected archive bytes to be uploaded")
 	out := stdout.String()
-	for _, want := range []string{
-		"mode=inspect",
-		"source=upload",
-		"topology=compose_stack",
-		"primary_service=web",
-		"[services]",
-		"BINDINGS",
-		"[persistent_storage_seed_files]",
-		"/workspace/config.yaml",
-		"[warnings]",
-		"[inference_report]",
-	} {
+	for _, want := range []string{"mode=inspect", "source=upload", "topology=compose_stack", "primary_service=web", "[services]", "BINDINGS", "[persistent_storage_seed_files]", "/workspace/config.yaml", "[warnings]", "[inference_report]"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
 func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest inspectGitHubTemplateRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2127,18 +1745,9 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"deploy", "inspect", "example/demo",
-		"--branch", "main",
-		"--private",
-		"--repo-token", "secret",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "deploy", "inspect", "example/demo", "--branch", "main", "--private", "--repo-token", "secret"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.RepoURL != "https://github.com/example/demo" || gotRequest.Branch != "main" || gotRequest.RepoVisibility != "private" || gotRequest.RepoAuthToken != "secret"), "unexpected inspect github request %+v", gotRequest)
 	out := stdout.String()
 	for _, want := range []string{
@@ -2160,14 +1769,12 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 
 func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 	t.Parallel()
-
 	seedPath := filepath.Join(t.TempDir(), "seed.sql")
 	testkit.NoErr(t, os.WriteFile(seedPath, []byte("create table demo();\n"), 0o644), "write seed file")
 	gatewayEnvPath := filepath.Join(t.TempDir(), "gateway.env")
 	mustNoErr(t, os.WriteFile(gatewayEnvPath, []byte("GATEWAY_ONLY=1\nSHARED_MODE=gateway\n"), 0o644))
 	runtimeEnvPath := filepath.Join(t.TempDir(), "runtime.env")
 	mustNoErr(t, os.WriteFile(runtimeEnvPath, []byte("RUNTIME_ONLY=1\n"), 0o644))
-
 	var gotRequest importGitHubRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2188,7 +1795,6 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -2201,7 +1807,6 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		"--service-env-file", "runtime=" + runtimeEnvPath,
 		"--wait=false",
 	}, &stdout, &stderr))
-
 	testkit.Requiref(t, gotRequest.IdempotencyKey == "import-123", "expected idempotency key import-123, got %+v", gotRequest)
 	testkit.Requiref(t, len(gotRequest.PersistentStorageSeedFiles) == 1, "expected one seed file override, got %+v", gotRequest.PersistentStorageSeedFiles)
 	testkit.Requiref(t, !(gotRequest.PersistentStorageSeedFiles[0].Service != "web" || gotRequest.PersistentStorageSeedFiles[0].Path != "/workspace/seed.sql"), "unexpected seed file override %+v", gotRequest.PersistentStorageSeedFiles[0])
@@ -2223,7 +1828,6 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 
 func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest createBackingServiceRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2241,19 +1845,9 @@ func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "postgres", "create", "app-db",
-		"--runtime", "shared",
-		"--database", "app",
-		"--user", "app",
-		"--password", "secret",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "create", "app-db", "--runtime", "shared", "--database", "app", "--user", "app", "--password", "secret"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.Name != "app-db" || gotRequest.ProjectID != "project_default"), "unexpected create request %+v", gotRequest)
 	if gotRequest.Spec.Postgres == nil || gotRequest.Spec.Postgres.RuntimeID != "runtime_managed_shared" {
 		t.Fatalf("expected postgres runtime runtime_managed_shared, got %+v", gotRequest.Spec.Postgres)
@@ -2266,7 +1860,6 @@ func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 
 func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -2293,11 +1886,9 @@ func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "overview", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"project=demo", "lifecycle=live", "[service_status]", "[apps]", "[operations]", "[cluster_nodes]", "[services]", "[domains]", "[databases]"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2306,7 +1897,6 @@ func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
 
 func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
 	t.Parallel()
-
 	var projectPolls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2336,17 +1926,9 @@ func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"project", "delete", "demo",
-		"--wait",
-		"--interval", "1ms",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "delete", "demo", "--wait", "--interval", "1ms"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"delete_requested=true", "queued_operations=1", "remaining_apps=1", "[delete_operations]", "final_state=deleted"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2355,7 +1937,6 @@ func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
 
 func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
 	t.Parallel()
-
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2382,11 +1963,9 @@ func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "verify", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"checks=1", "passed=1", "SERVICE", "web", "/healthz", "200"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2395,7 +1974,6 @@ func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
 
 func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -2407,11 +1985,9 @@ func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "runtime", "enroll", "create", "edge-a"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"secret=super-secret-token", "export_token=export FUGUE_ENROLL_TOKEN=<paste-secret-above>", "join_command=curl -fsSL " + server.URL + "/install/join-cluster.sh | sudo bash"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2421,7 +1997,6 @@ func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
 
 func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest setRuntimePublicOfferRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -2439,20 +2014,9 @@ func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "runtime", "offer", "set", "edge-a",
-		"--cpu", "2000",
-		"--memory", "4096",
-		"--storage", "50",
-		"--monthly-usd", "19.99",
-		"--free-storage",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "offer", "set", "edge-a", "--cpu", "2000", "--memory", "4096", "--storage", "50", "--monthly-usd", "19.99", "--free-storage"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.ReferenceBundle.CPUMilliCores != 2000 || gotRequest.ReferenceBundle.MemoryMebibytes != 4096 || gotRequest.ReferenceBundle.StorageGibibytes != 50), "unexpected reference bundle %+v", gotRequest.ReferenceBundle)
 	testkit.Requiref(t, !(gotRequest.ReferenceMonthlyPriceMicroCents != 19_990_000 || !gotRequest.FreeStorage), "unexpected offer request %+v", gotRequest)
 	out := stdout.String()
@@ -2463,7 +2027,6 @@ func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 
 func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
@@ -2479,11 +2042,9 @@ func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "delete", "edge-a"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"runtime=edge-a", "tenant=Acme", "deleted=true"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2492,7 +2053,6 @@ func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
 
 func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -2525,11 +2085,9 @@ func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "project=demo", "runtime=shared", "domains", "www.example.com", "services", "postgres", "images", "versions=1", "image_tracking", "ghcr.io/acme/demo:main", "last_event=poll", "sync_now=fugue app image tracking sync 'demo'", "pods", "demo-8c9f6d74f7", "operations", "op_123"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -2538,7 +2096,6 @@ func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
 
 func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -2613,11 +2170,9 @@ func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"summary=import build completed",
@@ -2641,7 +2196,6 @@ func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 
 func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -2716,11 +2270,9 @@ func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"job_name=\n",
@@ -2735,7 +2287,6 @@ func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.
 
 func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -2834,11 +2385,9 @@ func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"builder_namespace=fugue-system",
@@ -2862,7 +2411,6 @@ func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
 
 func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -2953,11 +2501,9 @@ func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "build", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"job_name=build-demo-def",
@@ -2972,7 +2518,6 @@ func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
 
 func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3034,11 +2579,9 @@ func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"diagnosis",
@@ -3058,7 +2601,6 @@ func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
 
 func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3119,11 +2661,9 @@ func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"diagnosis", "category=import-failed", "summary=push denied to registry", "build_operation_id=op_import_failed"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3133,7 +2673,6 @@ func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) 
 
 func TestRunOperationListFiltersProjectTypeAndStatus(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -3158,19 +2697,9 @@ func TestRunOperationListFiltersProjectTypeAndStatus(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"operation", "ls",
-		"--project", "demo",
-		"--type", "deploy",
-		"--status", "pending",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls", "--project", "demo", "--type", "deploy", "--status", "pending", "-o", "json"}, &stdout, &stderr))
 	var payload struct {
 		Operations []model.Operation `json:"operations"`
 	}
@@ -3180,7 +2709,6 @@ func TestRunOperationListFiltersProjectTypeAndStatus(t *testing.T) {
 
 func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations":
@@ -3194,17 +2722,9 @@ func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"operation", "ls",
-		"--project", "project_123",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls", "--project", "project_123", "-o", "json"}, &stdout, &stderr))
 	var payload struct {
 		Operations []model.Operation `json:"operations"`
 	}
@@ -3214,21 +2734,11 @@ func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
 
 func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 	t.Parallel()
-
 	operations := make([]model.Operation, 0, 25)
 	for index := 1; index <= 25; index++ {
 		stamp := time.Date(2026, time.April, 2, 0, index, 0, 0, time.UTC)
-		operations = append(operations, model.Operation{
-			ID:        fmt.Sprintf("op_%02d", index),
-			TenantID:  "tenant_123",
-			AppID:     "app_123",
-			Type:      "deploy",
-			Status:    "completed",
-			CreatedAt: stamp,
-			UpdatedAt: stamp,
-		})
+		operations = append(operations, model.Operation{ID: fmt.Sprintf("op_%02d", index), TenantID: "tenant_123", AppID: "app_123", Type: "deploy", Status: "completed", CreatedAt: stamp, UpdatedAt: stamp})
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations":
@@ -3239,11 +2749,9 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"op_25", "op_06"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3256,7 +2764,6 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 
 func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -3273,17 +2780,9 @@ func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "failover", "run", "demo",
-		"--to", "runtime_b",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "failover", "run", "demo", "--to", "runtime_b", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "operation_id=op_123"} {
@@ -3293,7 +2792,6 @@ func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 
 func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3306,11 +2804,9 @@ func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "deploy", "demo", "--wait=false"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "operation_id=op_123"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3319,7 +2815,6 @@ func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
 
 func TestRunAppRebuildCanClearFiles(t *testing.T) {
 	t.Parallel()
-
 	var gotBody rebuildPlanRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -3334,17 +2829,9 @@ func TestRunAppRebuildCanClearFiles(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "build", "demo",
-		"--clear-files",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "build", "demo", "--clear-files", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody.ClearFiles, "expected clear_files request flag, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "source_type=github-public"} {
@@ -3354,7 +2841,6 @@ func TestRunAppRebuildCanClearFiles(t *testing.T) {
 
 func TestRunAppBuildWaitFollowsLinkedDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3373,7 +2859,6 @@ func TestRunAppBuildWaitFollowsLinkedDeployOperation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "build", "demo"}, &stdout, &stderr))
@@ -3386,7 +2871,6 @@ func TestRunAppBuildWaitFollowsLinkedDeployOperation(t *testing.T) {
 
 func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Set    map[string]string `json:"set"`
 		Delete []string          `json:"delete"`
@@ -3404,18 +2888,9 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "env", "set", "demo",
-		"FOO=bar",
-		"DEBUG=1",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "set", "demo", "FOO=bar", "DEBUG=1", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.Set["FOO"] != "bar" || gotBody.Set["DEBUG"] != "1"), "unexpected env set body %+v", gotBody.Set)
 	testkit.Requiref(t, len(gotBody.Delete) == 0, "expected no delete keys, got %+v", gotBody.Delete)
 	out := stdout.String()
@@ -3426,7 +2901,6 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 
 func TestRunEnvListTextShowsSources(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3438,11 +2912,9 @@ func TestRunEnvListTextShowsSources(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "env_count=2", "KEY", "VALUE", "SOURCE", "REF", "DB_HOST", "app", "spec.env", "binding", "postgres"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3451,7 +2923,6 @@ func TestRunEnvListTextShowsSources(t *testing.T) {
 
 func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		SQL       string `json:"sql"`
 		MaxRows   int    `json:"max_rows"`
@@ -3469,16 +2940,9 @@ func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "query", "demo",
-		"--sql", "select status from gateway_request_logs limit 1",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status from gateway_request_logs limit 1"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody.SQL == "select status from gateway_request_logs limit 1", "unexpected sql body %+v", gotBody)
 	testkit.Requiref(t, !(gotBody.MaxRows != 100 || gotBody.TimeoutMS <= 0), "expected default max_rows/timeout_ms, got %+v", gotBody)
 	out := stdout.String()
@@ -3489,7 +2953,6 @@ func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 
 func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		SQL       string `json:"sql"`
 		MaxRows   int    `json:"max_rows"`
@@ -3507,7 +2970,6 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -3523,7 +2985,6 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 		"--column", "status",
 		"--limit", "50",
 	}, &stdout, &stderr))
-
 	for _, want := range []string{
 		`from "gateway_request_logs"`,
 		`"created_at" >= '2026-04-15T00:00:00Z'::timestamptz`,
@@ -3543,7 +3004,6 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 
 func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3555,11 +3015,9 @@ func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "logs", "pods", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"component=app", "group_count=2", "owner=ReplicaSet/demo-8c9f6d74f7", "revision=13", "demo-8c9f6d74f7-abc12", "owner=ReplicaSet/demo-7b7d9f8c5d", "revision=12"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -3568,7 +3026,6 @@ func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
 
 func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Method         string              `json:"method"`
 		Path           string              `json:"path"`
@@ -3587,18 +3044,9 @@ func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "request", "demo", "GET", "/admin/requests",
-		"--query", "page=2",
-		"--header-from-env", "X-Service-Key=SERVICE_KEY",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "request", "demo", "GET", "/admin/requests", "--query", "page=2", "--header-from-env", "X-Service-Key=SERVICE_KEY"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.Method != "GET" || gotBody.Path != "/admin/requests"), "unexpected app request body %+v", gotBody)
 	if got := gotBody.Query["page"]; len(got) != 1 || got[0] != "2" {
 		t.Fatalf("expected page=2 in query body, got %+v", gotBody.Query)
@@ -3615,7 +3063,6 @@ func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 
 func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -3629,15 +3076,9 @@ func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "domain", "add", "demo", "www.example.com",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "domain", "add", "demo", "www.example.com"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["hostname"] == "www.example.com", "expected hostname www.example.com, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "hostname=www.example.com", "route_target=target.example.net", "available=true"} {
@@ -3647,7 +3088,6 @@ func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 
 func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Files []struct {
 			Path    string `json:"path"`
@@ -3669,17 +3109,9 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "config", "put", "demo", "/app/config.yaml",
-		"--content", "port: 8080\n",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "config", "put", "demo", "/app/config.yaml", "--content", "port: 8080\n", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, len(gotBody.Files) == 1, "expected one file in body, got %+v", gotBody.Files)
 	testkit.Requiref(t, gotBody.Files[0].Path == "/app/config.yaml", "expected file path /app/config.yaml, got %+v", gotBody.Files[0])
 	testkit.Requiref(t, gotBody.Files[0].Content == "port: 8080\n", "expected file content to be forwarded, got %+v", gotBody.Files[0])
@@ -3691,7 +3123,6 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 
 func TestRunFilesReadByNameUsesSemanticCommand(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3703,21 +3134,14 @@ func TestRunFilesReadByNameUsesSemanticCommand(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "config", "get", "demo", "/app/config.yaml",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "config", "get", "demo", "/app/config.yaml"}, &stdout, &stderr))
 	testkit.Equal(t, stdout.String(), "port: 8080\n", "unexpected files read stdout")
 }
 
 func TestRunWorkspaceReadUsesRelativePathWithinWorkspace(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3732,21 +3156,14 @@ func TestRunWorkspaceReadUsesRelativePathWithinWorkspace(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "fs", "get", "demo", "notes/hello.txt",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "get", "demo", "notes/hello.txt"}, &stdout, &stderr))
 	testkit.Equal(t, stdout.String(), "hello from fugue\n", "unexpected workspace read stdout")
 }
 
 func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3762,16 +3179,9 @@ func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "fs", "ls", "demo", "/",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"workspace_root": "/"`, `"/tmp"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected live fs output to contain %q, got %q", want, out)
@@ -3780,7 +3190,6 @@ func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
 
 func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3796,17 +3205,9 @@ func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "fs", "ls", "demo", "/",
-		"--source", "persistent",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "fs", "ls", "demo", "/", "--source", "persistent", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"workspace_root": "/workspace"`, `"/workspace/AGENTS.md"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected persistent fs output to contain %q, got %q", want, out)
@@ -3815,7 +3216,6 @@ func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
 
 func TestRunAPIRequestShowsRawResponse(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/apps"), "unexpected request %s %s", r.Method, r.URL.Path)
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "expected bearer token auth, got")
@@ -3825,16 +3225,9 @@ func TestRunAPIRequestShowsRawResponse(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"short and stout"}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"api", "request", "GET", "/v1/apps",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"status_code": 418`, `"server_timing": "app;dur=12.3"`, `short and stout`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected api request output to contain %q, got %q", want, out)
@@ -3843,7 +3236,6 @@ func TestRunAPIRequestShowsRawResponse(t *testing.T) {
 
 func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 	t.Parallel()
-
 	nestedBody := `{"app":{"spec":{"env":{"APP_PUBLIC_URL":"https://app.example.com","OPENAI_API_KEY":"sk-live-secret"},"postgres":{"password":"pg-secret"}}},"operation":{"desired_spec":{"env":{"DATABASE_URL":"postgres://user:pass@db/app"}}}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/apps/app_123"), "unexpected request %s %s", r.Method, r.URL.Path)
@@ -3851,16 +3243,9 @@ func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"body": nestedBody, "ok": true}), "encode response")
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"api", "request", "GET", "/v1/apps/app_123",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "api", "request", "GET", "/v1/apps/app_123"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, leaked := range []string{"https://app.example.com", "sk-live-secret", "pg-secret", "postgres://user:pass@db/app"} {
 		testkit.Requiref(t, !strings.Contains(out, leaked), "expected api request output to redact %q, got %q", leaked, out)
@@ -3870,7 +3255,6 @@ func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 
 func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/workloads/fg/deployment/app"), "unexpected request %s %s", r.Method, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
@@ -3918,16 +3302,9 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"admin", "cluster", "workload", "show", "fg", "deployment", "app",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "admin", "cluster", "workload", "show", "fg", "deployment", "app"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, leaked := range []string{"restart-secret", "bearer-secret", "pod-secret", "runtime-secret", "https://demo.example.com", "db-secret"} {
 		testkit.Requiref(t, !strings.Contains(out, leaked), "expected workload output to redact %q, got %q", leaked, out)
@@ -3935,17 +3312,9 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 	for _, want := range []string{`"name": "FUGUE_TOKEN"`, `"name": "APP_PUBLIC_URL"`, redactedSecretValue} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected workload output to contain %q, got %q", want, out)
 	}
-
 	stdout.Reset()
 	stderr.Reset()
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--redact=false",
-		"--confirm-raw-output",
-		"-o", "json",
-		"admin", "cluster", "workload", "show", "fg", "deployment", "app",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--redact=false", "--confirm-raw-output", "-o", "json", "admin", "cluster", "workload", "show", "fg", "deployment", "app"}, &stdout, &stderr))
 	for _, want := range []string{"restart-secret", "runtime-secret", "https://demo.example.com"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected raw workload output to contain %q, got %q", want, stdout.String())
 	}
@@ -3953,7 +3322,6 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 
 func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -3964,16 +3332,9 @@ func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"diagnose", "timing", "--", "app", "ls",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "diagnose", "timing", "--", "app", "ls"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"command": [`, `/v1/apps`, `"status_code": 200`, `"server_timing": "apps;dur=4.5"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected diagnose timing output to contain %q, got %q", want, out)
@@ -3982,7 +3343,6 @@ func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
 
 func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/fugue/admin/pages/users"), "unexpected request %s %s", r.Method, r.URL.Path)
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "expected bearer token auth, got")
@@ -4012,16 +3372,9 @@ func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--web-base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"admin", "users", "ls",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "-o", "json", "admin", "users", "ls"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"enrichmentState": "pending"`, `"email": "user@example.com"`, `"serviceCount": 2`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected admin users output to contain %q, got %q", want, out)
@@ -4030,22 +3383,14 @@ func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
 
 func TestRunWebDiagnoseUsesAliasTarget(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/fugue/admin/pages/users"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--web-base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"web", "diagnose", "admin-users",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "-o", "json", "web", "diagnose", "admin-users"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`/api/fugue/admin/pages/users`, `"status_code": 200`, `\"ok\":true`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected web diagnose output to contain %q, got %q", want, out)
@@ -4054,7 +3399,6 @@ func TestRunWebDiagnoseUsesAliasTarget(t *testing.T) {
 
 func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
@@ -4070,15 +3414,9 @@ func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "runtime", "access", "show", "runtime-b",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "runtime", "access", "show", "runtime-b"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"runtime=runtime-b", "access_mode=shared", "grants=1", "Acme", "tenant_999"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4087,7 +3425,6 @@ func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
 
 func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 	t.Parallel()
-
 	var gotBody nodeUpdateTaskCreateRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -4104,19 +3441,9 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "node-updater", "task", "create",
-		"--runtime", "runtime-b",
-		"--type", "diagnose-node",
-		"--payload", "reason=manual",
-		"--allow-restart",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--runtime", "runtime-b", "--type", "diagnose-node", "--payload", "reason=manual", "--allow-restart"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.RuntimeID != "runtime_b" || gotBody.Type != model.NodeUpdateTaskTypeDiagnoseNode || gotBody.Payload["reason"] != "manual" || gotBody.Payload["allow_restart"] != "true"), "unexpected node update task request %+v", gotBody)
 	for _, want := range []string{"task=task_123", "runtime=runtime_b", "type=diagnose-node", "status=pending"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected stdout to contain %q, got %q", want, stdout.String())
@@ -4125,7 +3452,6 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 
 func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
 	t.Parallel()
-
 	var gotBody nodeUpdateTaskCreateRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/node-update-tasks"), "unexpected request %s %s", r.Method, r.URL.Path)
@@ -4134,24 +3460,14 @@ func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
 		_, _ = w.Write([]byte(`{"task":{"id":"task_zram","node_updater_id":"updater_123","cluster_node_name":"node-a","type":"reconcile-host-zram","status":"pending","payload":{"allow_restart":"true"},"created_at":"2026-07-29T00:00:00Z","updated_at":"2026-07-29T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "node-updater", "task", "create",
-		"--cluster-node", "node-a",
-		"--type", "reconcile-host-zram",
-		"--allow-restart",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "node-updater", "task", "create", "--cluster-node", "node-a", "--type", "reconcile-host-zram", "--allow-restart"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.ClusterNodeName != "node-a" || gotBody.Type != model.NodeUpdateTaskTypeReconcileHostZRAM || gotBody.Payload["allow_restart"] != "true"), "unexpected node update task request %+v", gotBody)
 }
 
 func TestRunAdminDiscoveryBundleShow(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/discovery/bundle"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{
@@ -4166,11 +3482,9 @@ func TestRunAdminDiscoveryBundleShow(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "discovery", "bundle", "show"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"generation=gen_123", "[api_endpoints]", "https://api.example.com", "[kubernetes]", "https://k8s.example.com"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4179,19 +3493,11 @@ func TestRunAdminDiscoveryBundleShow(t *testing.T) {
 
 func TestRunAppOverviewRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
-
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "overview", "demo",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{
 		`"repo_auth_token": "[redacted]"`,
@@ -4204,35 +3510,18 @@ func TestRunAppOverviewRedactsSecretsByDefault(t *testing.T) {
 	} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected redacted overview output to contain %q, got %q", want, out)
 	}
-	for _, secret := range []string{
-		"repo-token-123",
-		"db-secret-123",
-		"TOKEN=runtime-secret",
-		"seed-secret-123",
-		"service-password-123",
-		"postgres://demo:binding-secret-123@db",
-		"operation-secret-123",
-	} {
+	for _, secret := range []string{"repo-token-123", "db-secret-123", "TOKEN=runtime-secret", "seed-secret-123", "service-password-123", "postgres://demo:binding-secret-123@db", "operation-secret-123"} {
 		testkit.Requiref(t, !strings.Contains(out, secret), "expected overview output to redact %q, got %q", secret, out)
 	}
 }
 
 func TestRunAppOverviewShowSecretsOptIn(t *testing.T) {
 	t.Parallel()
-
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "overview", "demo",
-		"--show-secrets",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "overview", "demo", "--show-secrets", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, secret := range []string{
 		`"repo_auth_token": "repo-token-123"`,
@@ -4249,19 +3538,11 @@ func TestRunAppOverviewShowSecretsOptIn(t *testing.T) {
 
 func TestRunAppSourceShowRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
-
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "source", "show", "demo",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "source", "show", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{
 		`"repo_auth_token": "[redacted]"`,
@@ -4279,20 +3560,11 @@ func TestRunAppSourceShowRedactsSecretsByDefault(t *testing.T) {
 
 func TestRunOperationListRedactsSecretsByDefault(t *testing.T) {
 	t.Parallel()
-
 	server := newOperationSecretFixtureServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"operation", "ls",
-		"--app", "demo",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "ls", "--app", "demo", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"password": "[redacted]"`, `"OP_SECRET": "[redacted]"`, `"repo_auth_token": "[redacted]"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected redacted operation output to contain %q, got %q", want, out)
@@ -4304,20 +3576,11 @@ func TestRunOperationListRedactsSecretsByDefault(t *testing.T) {
 
 func TestRunOperationShowSecretsOptIn(t *testing.T) {
 	t.Parallel()
-
 	server := newOperationSecretFixtureServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"operation", "show", "op_123",
-		"--show-secrets",
-		"-o", "json",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "show", "op_123", "--show-secrets", "-o", "json"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, secret := range []string{`"password": "operation-db-password-123"`, `"OP_SECRET": "operation-secret-123"`, `"repo_auth_token": "operation-repo-token-123"`} {
 		testkit.Requiref(t, strings.Contains(out, secret), "expected operation output to contain %q, got %q", secret, out)
@@ -4326,7 +3589,6 @@ func TestRunOperationShowSecretsOptIn(t *testing.T) {
 
 func TestRunOperationExplainRendersBuilderPlacementDetails(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_123":
@@ -4354,40 +3616,25 @@ func TestRunOperationExplainRendersBuilderPlacementDetails(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "explain", "op_123"}, &stdout, &stderr))
-
 	out := stdout.String()
-	for _, want := range []string{
-		"diagnosis_category=builder-no-eligible-nodes",
-		"evidence=active builder reservations: reservation-a@gcp1",
-		"[builder_reservations]",
-		"reservation-a",
-		"[builder_locks]",
-		"build-demo",
-		"[builder_nodes]",
-		"gcp1",
-		"pressure",
-	} {
+	for _, want := range []string{"diagnosis_category=builder-no-eligible-nodes", "evidence=active builder reservations: reservation-a@gcp1", "[builder_reservations]", "reservation-a", "[builder_locks]", "build-demo", "[builder_nodes]", "gcp1", "pressure"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
 func TestRunAdminClusterNodesShowsPolicyColumns(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"cluster_nodes":[{"name":"gcp1","status":"ready","runtime_id":"runtime_managed_shared","roles":["control-plane"],"region":"us-west1","cpu":{"usage_percent":42},"memory":{"usage_percent":67},"policy":{"allow_builds":true,"allow_shared_pool":false,"node_mode":"managed-owned","desired_control_plane_role":"candidate","effective_builds":false,"effective_shared_pool":true,"effective_control_plane_role":"member"},"created_at":"2026-04-02T00:00:00Z"}]}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "nodes"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"BUILD", "SHARED", "MODE", "CP", "on/off", "off/on", "managed-owned", "candidate/member"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4396,7 +3643,6 @@ func TestRunAdminClusterNodesShowsPolicyColumns(t *testing.T) {
 
 func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 	t.Parallel()
-
 	nodePolicyJSON := `{
 		"node_name":"gcp1",
 		"runtime_id":"runtime_us",
@@ -4441,27 +3687,14 @@ func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	for _, tc := range []struct {
 		name string
 		args []string
 		want []string
 	}{
-		{
-			name: "ls",
-			args: []string{"admin", "cluster", "node-policy", "ls"},
-			want: []string{"NODE", "EDGE", "RECONCILED", "gcp1", "on/on", "node policy labels drift"},
-		},
-		{
-			name: "get",
-			args: []string{"admin", "cluster", "node-policy", "get", "gcp1"},
-			want: []string{"node=gcp1", "[policy]", "edge=on/on", "[labels]", "fugue.io/role.edge=true", "[taints]", "fugue.io/dedicated"},
-		},
-		{
-			name: "status",
-			args: []string{"admin", "cluster", "node-policy", "status"},
-			want: []string{"total=1", "drifted=1", "[node_policies]", "gcp1"},
-		},
+		{name: "ls", args: []string{"admin", "cluster", "node-policy", "ls"}, want: []string{"NODE", "EDGE", "RECONCILED", "gcp1", "on/on", "node policy labels drift"}},
+		{name: "get", args: []string{"admin", "cluster", "node-policy", "get", "gcp1"}, want: []string{"node=gcp1", "[policy]", "edge=on/on", "[labels]", "fugue.io/role.edge=true", "[taints]", "fugue.io/dedicated"}},
+		{name: "status", args: []string{"admin", "cluster", "node-policy", "status"}, want: []string{"total=1", "drifted=1", "[node_policies]", "gcp1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout bytes.Buffer
@@ -4478,7 +3711,6 @@ func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 
 func TestRunRuntimeDoctorManagedSharedIncludesLocationNodes(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
@@ -4494,11 +3726,9 @@ func TestRunRuntimeDoctorManagedSharedIncludesLocationNodes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "runtime", "doctor", "shared"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"runtime=shared", "cluster_nodes=1", "gcp3"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4507,7 +3737,6 @@ func TestRunRuntimeDoctorManagedSharedIncludesLocationNodes(t *testing.T) {
 
 func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/cluster/control-plane":
@@ -4563,11 +3792,9 @@ func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "status"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		"deploy_workflow_repository=acme/fugue",
@@ -4588,7 +3815,6 @@ func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 
 func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/source-uploads/upload_123":
@@ -4625,11 +3851,9 @@ func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "source-upload", "show", "upload_123"}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{"upload_id=upload_123", "archive_sha256=abc123", "OPERATION", "op_import", "demo", "services/runtime"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4638,7 +3862,6 @@ func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
 
 func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/cluster/pods":
@@ -4649,16 +3872,9 @@ func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "cluster", "pods",
-		"--namespace", "kube-system",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "pods", "--namespace", "kube-system"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"kube-system", "coredns-abc", "gcp1", "ReplicaSet/coredns-85f7d9b4"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -4667,7 +3883,6 @@ func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
 
 func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 	t.Parallel()
-
 	var gotBody struct {
 		Namespace    string   `json:"namespace"`
 		Pod          string   `json:"pod"`
@@ -4682,7 +3897,6 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 		_, _ = w.Write([]byte(`{"namespace":"kube-system","pod":"coredns-abc","command":["cat","/etc/resolv.conf"],"output":"10.43.0.10\n","attempt_count":2}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -4697,7 +3911,6 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 		"--",
 		"cat", "/etc/resolv.conf",
 	}, &stdout, &stderr))
-
 	testkit.Requiref(t, !(gotBody.Namespace != "kube-system" || gotBody.Pod != "coredns-abc"), "unexpected exec target %+v", gotBody)
 	testkit.Requiref(t, !(gotBody.Retries != 4 || gotBody.RetryDelayMS != 500 || gotBody.TimeoutMS != 120000), "expected retry fields to be forwarded, got %+v", gotBody)
 	testkit.Equal(t, strings.TrimSpace(stdout.String()), "10.43.0.10", "unexpected exec stdout")
@@ -4706,7 +3919,6 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 
 func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) {
 	t.Parallel()
-
 	var gotBody clusterWebSocketProbeRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -4730,36 +3942,19 @@ func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "cluster", "net", "websocket", "demo",
-		"--path", "/ws",
-		"--header", "Cookie=session=abc",
-		"--timeout", "12s",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "net", "websocket", "demo", "--path", "/ws", "--header", "Cookie=session=abc", "--timeout", "12s"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody.AppID != "app_123" || gotBody.Path != "/ws" || gotBody.TimeoutMS != 12000), "unexpected websocket probe request %+v", gotBody)
 	testkit.Requiref(t, gotBody.Headers["Cookie"] == "session=abc", "expected header to be forwarded, got %+v", gotBody.Headers)
 	out := stdout.String()
-	for _, want := range []string{
-		"conclusion_code=public_route_502_service_ok",
-		"service",
-		"status_code=101",
-		"public_route",
-		"status_code=502",
-		"body_preview=upstream app is unavailable",
-	} {
+	for _, want := range []string{"conclusion_code=public_route_502_service_ok", "service", "status_code=101", "public_route", "status_code=502", "body_preview=upstream app is unavailable"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
 	}
 }
 
 func newAppOverviewSecretFixtureServer(t *testing.T) *httptest.Server {
 	t.Helper()
-
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -4789,7 +3984,6 @@ func newAppOverviewSecretFixtureServer(t *testing.T) *httptest.Server {
 
 func newOperationSecretFixtureServer(t *testing.T) *httptest.Server {
 	t.Helper()
-
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":

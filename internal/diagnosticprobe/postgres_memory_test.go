@@ -85,13 +85,7 @@ func TestPostgresObservationKeepsFailureClassesAndLifecycle(t *testing.T) {
 		truncated  bool
 		commandErr error
 		want       string
-	}{
-		{raw, false, errors.New("private backend failure"), "command failed"},
-		{raw, true, nil, "byte budget"},
-		{[]byte("not JSON"), false, nil, "JSON is invalid"},
-		{missingRaw, false, nil, "metadata missing"},
-		{manyRaw, false, nil, "backend count"},
-	} {
+	}{{raw, false, errors.New("private backend failure"), "command failed"}, {raw, true, nil, "byte budget"}, {[]byte("not JSON"), false, nil, "JSON is invalid"}, {missingRaw, false, nil, "metadata missing"}, {manyRaw, false, nil, "backend count"}} {
 		_, err := decodePostgresObservation(tt.raw, tt.truncated, tt.commandErr)
 		testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "private")), "wrong or unsafe failure class: %v", err)
 	}

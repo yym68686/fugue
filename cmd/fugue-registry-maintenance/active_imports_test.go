@@ -101,7 +101,6 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 	for _, query := range statements {
 		testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, query)))
 	}
-
 	scanDSN := dsn + "&search_path=registryscan"
 	var output bytes.Buffer
 	if err := writeActiveImports(ctx, scanDSN, "count", &output); err != nil || output.String() != "2\n" {
@@ -114,7 +113,6 @@ func TestActiveImportsPostgresReadOnlyProjection(t *testing.T) {
 	testkit.Requiref(t, !(len(operations) != 2 || operations[0].ID != "a" || operations[1].ID != "b" ||
 		operations[0].ConfigBaseSpec == nil || operations[0].ConfigBaseSpec.Image != "registry.example/demo:old" ||
 		operations[1].DesiredSource == nil || operations[1].DesiredSource.ImageRef != "registry.example/demo:legacy"), "unexpected operation wire output: %+v", operations)
-
 	testkit.NoErr(t, testkit.Err(db.ExecContext(ctx, "UPDATE registryscan.fixture SET desired_source_json = '[]' WHERE id = 'a'")))
 	output.Reset()
 	if err := writeActiveImports(ctx, scanDSN, "count", &output); err != nil || output.String() != "2\n" {

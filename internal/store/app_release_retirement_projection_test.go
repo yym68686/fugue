@@ -25,7 +25,6 @@ func TestReleaseRetirementPortRejectsEmptyScope(t *testing.T) {
 func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
-
 	project := mustCreateProject(t, s, tenant.ID, "projection", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "projection", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
 	mustNoErr(t, err)
@@ -68,7 +67,6 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 		}
 	}
 	testkit.Require(t, bound.ID != "", "retired fixture missing")
-
 	full, err = s.ListAppReleases(filter)
 	mustNoErr(t, err)
 	port := s.AppReleaseRetirement(tenant.ID, app.ID)

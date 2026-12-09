@@ -36,11 +36,7 @@ func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 	for _, tc := range []struct {
 		name, owner  string
 		runs, failed int64
-	}{
-		{name: "before handover", runs: 1},
-		{name: "after handover", owner: string(store.EdgeQualityRollupWorkerWriter)},
-		{name: "unknown owner", owner: "invalid", runs: 1, failed: 1},
-	} {
+	}{{name: "before handover", runs: 1}, {name: "after handover", owner: string(store.EdgeQualityRollupWorkerWriter)}, {name: "unknown owner", owner: "invalid", runs: 1, failed: 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
 			const fixture = "writer-ownership"
@@ -67,10 +63,7 @@ func TestCompatibilityWriterHonorsPersistedOwner(t *testing.T) {
 func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, time.September, 5, 12, 3, 0, 0, time.UTC)
-	raw := model.EdgePerformanceSample{
-		ID: "first", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test",
-		TTFBMS: 50, SampleCount: 6, SampledAt: now.Add(-4 * time.Minute),
-	}
+	raw := model.EdgePerformanceSample{ID: "first", EdgeID: "edge-a", EdgeGroupID: "group-a", Hostname: "app.example.test", TTFBMS: 50, SampleCount: 6, SampledAt: now.Add(-4 * time.Minute)}
 	storage := rolluptest.PostgresStore(t, []model.EdgePerformanceSample{raw})
 	api := fixtureBuilder(storage, store.EdgeQualityRollupAPIWriter)
 	worker := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter)
@@ -88,7 +81,6 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 	}); err != nil || !locked {
 		t.Fatalf("legacy writer could not take the shared lock: acquired=%t err=%v", locked, err)
 	}
-
 	inFlight, cancel := context.WithCancel(ctx)
 	defer cancel()
 	old, err := storage.BeginEdgeQualityRollupBuild(inFlight)
@@ -126,7 +118,6 @@ func TestPostgresWriterHandoffFencesOldWriterAndResumes(t *testing.T) {
 	if ok, err := storage.TransferEdgeQualityRollupsToWorker(ctx); err != nil || !ok {
 		t.Fatalf("idempotent handoff failed: transferred=%t err=%v", ok, err)
 	}
-
 	if count, ran, err := fixtureBuilder(storage, store.EdgeQualityRollupWorkerWriter).runOwnedPass(ctx, now); err != nil || !ran || count != 0 {
 		t.Fatalf("restart did not reuse committed windows: count=%d ran=%t err=%v", count, ran, err)
 	}

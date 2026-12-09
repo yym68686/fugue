@@ -24,7 +24,6 @@ func TestNewConfiguredExporterUsesConfiguredExporters(t *testing.T) {
 		ClickHouseDSN:         "http://clickhouse.example.test:8123?database=fugue_observability",
 		OTLPEndpoint:          "otel.example.test:4317",
 	}.Normalize()
-
 	exporters := cfg.Exporters()
 	testkit.Requiref(t, strings.Join(exporters, ",") == "analytics,logs,metrics", "expected configured exporters to be active, got %+v", exporters)
 	testkit.Equal(t, NewConfiguredExporter(cfg, nil).Name(), "analytics,logs,metrics", "unexpected configured exporter name")
@@ -41,7 +40,6 @@ func TestPrometheusRemoteWriteExporterPushesMetricEventsWithAllowedLabels(t *tes
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-
 	exporter := PrometheusRemoteWriteExporter{Client: server.Client(), RemoteWriteURL: server.URL + "/api/v1/write"}
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
 		{
@@ -83,21 +81,13 @@ func TestPrometheusRemoteWriteExporterDropsDuplicateAndOutOfOrderSamples(t *test
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-
 	exporter := PrometheusRemoteWriteExporter{Client: server.Client(), RemoteWriteURL: server.URL}
 	base := time.Unix(100, 0).UTC()
-	events := []Event{
-		prometheusMetricEvent(base.Add(time.Second), "10"),
-		prometheusMetricEvent(base.Add(time.Second), "20"),
-		prometheusMetricEvent(base, "5"),
-		prometheusMetricEvent(base.Add(2*time.Second), "30"),
-	}
+	events := []Event{prometheusMetricEvent(base.Add(time.Second), "10"), prometheusMetricEvent(base.Add(time.Second), "20"), prometheusMetricEvent(base, "5"), prometheusMetricEvent(base.Add(2*time.Second), "30")}
 	mustNoErr(t, exporter.Export(context.Background(), events))
 	testkit.Requiref(t, !(requests != 1 || len(sampleCounts) != 1 || sampleCounts[0] != 3), "expected one request with three deduplicated monotonic samples, requests=%d samples=%+v", requests, sampleCounts)
-
 	mustNoErr(t, exporter.Export(context.Background(), events))
 	testkit.Requiref(t, requests == 1, "expected stale samples to be skipped without a second request, got %d requests", requests)
-
 	mustNoErr(t, exporter.Export(context.Background(), []Event{prometheusMetricEvent(base.Add(3*time.Second), "40")}))
 	testkit.Requiref(t, !(requests != 2 || len(sampleCounts) != 2 || sampleCounts[1] != 1), "expected newer sample to be sent once, requests=%d samples=%+v", requests, sampleCounts)
 }
@@ -106,7 +96,6 @@ func TestMultiExporterRetriesOnlyFailedExporters(t *testing.T) {
 	success := &recordingExporter{name: "analytics"}
 	flaky := &recordingExporter{name: "metrics", failures: 1}
 	multi := MultiExporter{exporters: []Exporter{success, flaky}}
-
 	mustNoErr(t, multi.ExportWithRetry(context.Background(), []Event{{Kind: EventKindLog}}, 3))
 	testkit.Requiref(t, success.calls == 1, "successful exporter should not be retried, got %d calls", success.calls)
 	testkit.Requiref(t, flaky.calls == 2, "failed exporter should be retried until success, got %d calls", flaky.calls)
@@ -118,7 +107,6 @@ func TestMultiExporterTimeoutIsScopedPerExporter(t *testing.T) {
 	multi := MultiExporter{exporters: []Exporter{slow, fast}}
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-
 	err := multi.ExportWithRetryTimeout(ctx, []Event{{Kind: EventKindLog}}, 1, 20*time.Millisecond)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "metrics")), "expected slow exporter error, got %v", err)
 	testkit.Requiref(t, slow.calls == 1, "expected slow exporter to be called once, got %d", slow.calls)
@@ -136,24 +124,14 @@ func TestLokiExporterPushesLogEventsWithAllowedLabels(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
-
 	exporter := LokiExporter{Client: server.Client(), PushURL: normalizeLokiPushURL(server.URL)}
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
 		{
-			Timestamp: time.Unix(10, 20).UTC(),
-			Kind:      EventKindLog,
-			Source:    "runtime",
-			Message:   "request finished",
-			Attributes: map[string]string{
-				"tenant_id":  "tenant_123",
-				"project_id": "project_123",
-				"app_id":     "app_123",
-				"runtime_id": "runtime_123",
-				"namespace":  "fg-tenant",
-				"component":  "runtime",
-				"level":      "info",
-				"trace_id":   "trace-high-cardinality",
-			},
+			Timestamp:  time.Unix(10, 20).UTC(),
+			Kind:       EventKindLog,
+			Source:     "runtime",
+			Message:    "request finished",
+			Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "runtime_id": "runtime_123", "namespace": "fg-tenant", "component": "runtime", "level": "info", "trace_id": "trace-high-cardinality"},
 		},
 		{Timestamp: time.Unix(11, 0).UTC(), Kind: EventKindSpan, Message: "ignored by Loki"},
 	}))
@@ -181,7 +159,6 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-
 	exporter := NewClickHouseExporter(server.URL+"?database=fugue_observability", server.Client())
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{
 		{Timestamp: time.Unix(100, 0).UTC(), Kind: EventKindLog, Message: "plain stdout should stay out of ClickHouse"},
@@ -206,18 +183,10 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 			},
 		},
 		{
-			Timestamp: time.Unix(102, 0).UTC(),
-			Kind:      EventKindSpan,
-			Message:   "stage finished",
-			Attributes: map[string]string{
-				"tenant_id":  "tenant_123",
-				"project_id": "project_123",
-				"app_id":     "app_123",
-				"trace_id":   "trace_123",
-				"span_id":    "span_123",
-				"stage":      "dependency_wait",
-				"stage_ms":   "17",
-			},
+			Timestamp:  time.Unix(102, 0).UTC(),
+			Kind:       EventKindSpan,
+			Message:    "stage finished",
+			Attributes: map[string]string{"tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123", "trace_id": "trace_123", "span_id": "span_123", "stage": "dependency_wait", "stage_ms": "17"},
 		},
 		{
 			Timestamp: time.Unix(103, 0).UTC(),
@@ -247,15 +216,10 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 			},
 		},
 		{
-			Timestamp: time.Unix(105, 0).UTC(),
-			Kind:      EventKindLog,
-			Message:   "edge front tcp connection",
-			Attributes: map[string]string{
-				"event_type":        "edge_front_tcp_connection",
-				"edge_id":           "edge_123",
-				"severity":          "info",
-				"downstream_remote": "203.0.113.10:45678",
-			},
+			Timestamp:  time.Unix(105, 0).UTC(),
+			Kind:       EventKindLog,
+			Message:    "edge front tcp connection",
+			Attributes: map[string]string{"event_type": "edge_front_tcp_connection", "edge_id": "edge_123", "severity": "info", "downstream_remote": "203.0.113.10:45678"},
 		},
 	}))
 	testkit.Requiref(t, len(inserts) == 3, "expected three ClickHouse inserts, got %+v", inserts)
@@ -290,7 +254,6 @@ func TestClickHouseExporterPersistsRouteDecisionAndCorrelationMaterial(t *testin
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-
 	exporter := NewClickHouseExporter(server.URL+"?database=fugue_observability", server.Client())
 	decision := Event{Timestamp: time.Unix(106, 7).UTC(), Kind: EventKindLog, Attributes: map[string]string{
 		"event_type": "edge_route_decision", "tenant_id": "tenant_123", "project_id": "project_123", "app_id": "app_123",
@@ -358,7 +321,6 @@ func TestClickHouseExporterReroutesIncompleteRequestFact(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-
 	exporter := NewClickHouseExporter(server.URL+"?database=fugue_observability", server.Client())
 	testkit.NoErr(t, exporter.Export(context.Background(), []Event{{
 		Timestamp:  time.Unix(200, 0).UTC(),
@@ -391,7 +353,6 @@ func TestClickHouseExporterQueriesJSONEachRow(t *testing.T) {
 		_, _ = w.Write([]byte(`{"trace_id":"trace_123","stage":"stream","stage_ms":34}` + "\n"))
 	}))
 	defer server.Close()
-
 	exporter := NewClickHouseExporter("http://user:pass@"+strings.TrimPrefix(server.URL, "http://")+"?database=fugue_observability", server.Client())
 	rows := testkit.Must(exporter.QueryJSONEachRow(context.Background(), "SELECT * FROM request_spans FORMAT JSONEachRow", DefaultMaxPayloadBytes))(t)
 	testkit.Requiref(t, queryText == "SELECT * FROM request_spans FORMAT JSONEachRow", "unexpected ClickHouse query: %q", queryText)
@@ -405,7 +366,6 @@ func TestClickHouseExporterDetectsTruncatedJSONEachRowResponse(t *testing.T) {
 		_, _ = w.Write([]byte(`{"trace_id":"trace_123","stage":"` + strings.Repeat("x", 128) + `"}` + "\n"))
 	}))
 	defer server.Close()
-
 	exporter := NewClickHouseExporter(server.URL+"?database=fugue_observability", server.Client())
 	_, err := exporter.QueryJSONEachRow(context.Background(), "SELECT * FROM request_spans FORMAT JSONEachRow", 64)
 	testkit.Require(t, err != nil, "expected max payload error")

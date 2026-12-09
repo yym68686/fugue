@@ -9,7 +9,6 @@ import (
 
 func TestDefaultDataBackendWithoutEnvUsesManagedBlobAPI(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
-
 	stateStore := newStoreTestDatabase(t, "")
 	backend := testkit.Must(stateStore.GetDataBackend(stateStore.DefaultDataBackendID(), "", true))(t)
 	testkit.Requiref(t, backend.Provider == model.DataBackendProviderFugueManaged, "expected unmanaged local default to be fugue-managed, got %+v", backend)
@@ -24,7 +23,6 @@ func TestSeedDefaultDataBackendFromEnvStoresEncryptedCredentials(t *testing.T) {
 	t.Setenv("FUGUE_DATA_BACKEND_ACCESS_KEY_ID", "access-key")
 	t.Setenv("FUGUE_DATA_BACKEND_SECRET_ACCESS_KEY", "secret-key")
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "test-encryption-key")
-
 	stateStore := newStoreTestDatabase(t, "")
 	backend := testkit.Must(stateStore.GetDataBackend(stateStore.DefaultDataBackendID(), "", true))(t)
 	testkit.Requiref(t, !(backend.Provider != model.DataBackendProviderCloudflareR2 || backend.Bucket != "fugue-data" || backend.Prefix != "prod"), "unexpected seeded backend: %+v", backend)

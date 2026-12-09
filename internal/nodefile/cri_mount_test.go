@@ -21,8 +21,7 @@ func (f containerStatusFunc) ContainerStatus(ctx context.Context, req *cri.Conta
 func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 	id := strings.Repeat("a", 64)
 	admission := VolumeAdmission{
-		Target: Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns",
-			PodUID: "pod-uid", ContainerID: "containerd://" + id, ContainerName: "app"},
+		Target:  Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + id, ContainerName: "app"},
 		MountID: "business-data", PodName: "pod", VolumeID: "bound-pv-uid", ContainerPath: "/data",
 		VolumeName: "bound-pv", CSIDriver: "volume.example", VolumeHandle: "fixture/handle",
 	}
@@ -71,7 +70,6 @@ func TestObserveCRIMountRejectsUnprovenRuntimeMount(t *testing.T) {
 			}
 		})
 	}
-
 	t.Run("runtime unavailable or empty", func(t *testing.T) {
 		for _, runtimeErr := range []error{errors.New("unavailable"), nil} {
 			runtime := containerStatusFunc(func(context.Context, *cri.ContainerStatusRequest) (*cri.ContainerStatusResponse, error) {

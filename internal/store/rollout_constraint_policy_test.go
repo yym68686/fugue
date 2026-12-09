@@ -56,7 +56,6 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	if _, err := s.CompleteRolloutConstraintPolicyOperation(op, before, "late commit"); !errors.Is(err, ErrConflict) {
 		t.Fatal("replay bypassed operation fence", err)
 	}
-
 	// A concurrent configuration edit cannot be overwritten by the old reader.
 	second := after.Spec
 	second.Continuity = model.CloneAppContinuityPolicy(after.Spec.Continuity)

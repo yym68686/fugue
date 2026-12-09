@@ -77,11 +77,7 @@ func TestBootstrapDiagnosticMaterialSeparatesServingTrustAndSigner(t *testing.T)
 
 func TestBootstrapDiagnosticMaterialRejectsInvalidDestinationAndName(t *testing.T) {
 	base := t.TempDir()
-	for _, tt := range []struct{ dir, service, namespace string }{
-		{"relative", "issuer", "diagnostics"},
-		{filepath.Join(base, "unused"), "*.diagnostics.svc", "diagnostics"},
-		{filepath.Join(base, "unused"), "issuer", "other.diagnostics"},
-	} {
+	for _, tt := range []struct{ dir, service, namespace string }{{"relative", "issuer", "diagnostics"}, {filepath.Join(base, "unused"), "*.diagnostics.svc", "diagnostics"}, {filepath.Join(base, "unused"), "issuer", "other.diagnostics"}} {
 		testkit.Require(t, bootstrapMaterial(tt.dir, tt.service, tt.namespace, time.Now()) != nil, "unexpectedly admitted unbound issuer material")
 	}
 	if _, err := os.Stat(filepath.Join(base, "unused")); !os.IsNotExist(err) {

@@ -29,13 +29,9 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	}
 	v4, v6, sibling := probe("/api", "A"), probe("/api", "AAAA"), probe("/", "A")
 	records := func() []DNSReadinessRecord {
-		t4 := DNSReadinessTarget{EdgeID: v4.EdgeID, EdgeGroupID: group, Address: v4.Address, Family: "A",
-			ProbeIDs: []string{sibling.ID, v4.ID}, FailureDomains: map[string]string{"provider": "alpha"}, RequireSinglePublication: true}
+		t4 := DNSReadinessTarget{EdgeID: v4.EdgeID, EdgeGroupID: group, Address: v4.Address, Family: "A", ProbeIDs: []string{sibling.ID, v4.ID}, FailureDomains: map[string]string{"provider": "alpha"}, RequireSinglePublication: true}
 		t6 := DNSReadinessTarget{EdgeID: v6.EdgeID, EdgeGroupID: group, Address: v6.Address, Family: "AAAA", ProbeIDs: []string{v6.ID}}
-		return []DNSReadinessRecord{
-			{Hostname: host, MinimumHealthyEdges: 1, RequireDualStack: true, Targets: []DNSReadinessTarget{t4, t6}},
-			{Hostname: "alias.example.test", MinimumHealthyEdges: 1, Targets: []DNSReadinessTarget{t4}},
-		}
+		return []DNSReadinessRecord{{Hostname: host, MinimumHealthyEdges: 1, RequireDualStack: true, Targets: []DNSReadinessTarget{t4, t6}}, {Hostname: "alias.example.test", MinimumHealthyEdges: 1, Targets: []DNSReadinessTarget{t4}}}
 	}
 	base := &DNSReadinessPlan{Probes: []DNSReadinessProbe{v4, v6, sibling}, Records: records()}
 	edit := AppVersionReadinessEdit{host, "/api", group, before, after}
@@ -107,7 +103,6 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	got.Records[0].Targets[0].FailureDomains["provider"] = "different"
 	got.Records[1].Targets[0].ProbeIDs[0] = "different"
 	testkit.Require(t, reflect.DeepEqual(base.Records, records()), "mutating the result altered the signed baseline")
-
 	for name, edits := range map[string][]AppVersionReadinessEdit{
 		"wrong predecessor": {{host, "/api", group, after, before}},
 		"extra group":       {edit, {host, "/api", "edge-group-b", before, after}},
@@ -122,7 +117,6 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 			}
 		})
 	}
-
 	// A mixed authority must not inherit the ordinary application's proof.
 	foreign := v6
 	foreign.CellPublicationDigest = before
@@ -145,8 +139,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	route.UpstreamScope = model.EdgeRouteUpstreamScopeCluster
 	route.RuntimeID = "cluster"
 	route.ServicePort = 8080
-	sibling := RouteIntent{Hostname: route.Hostname, PathPrefix: "/", AppID: "sibling", TenantID: route.TenantID,
-		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://sibling:8080"}
+	sibling := RouteIntent{Hostname: route.Hostname, PathPrefix: "/", AppID: "sibling", TenantID: route.TenantID, Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, UpstreamURL: "http://sibling:8080"}
 	compile := func() ([]CompiledRoute, DNSArtifactPayload, CompileResult) {
 		t.Helper()
 		result, err := Compile(req)
@@ -189,10 +182,8 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 		}
 	}
 	req.RuntimeSnapshot.Releases = []ReleaseObservation{
-		{ID: "stable", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive,
-			UpstreamURL: "http://stable:8080", DeploymentGeneration: "stable-image", ObservedAt: now},
-		{ID: "candidate", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive,
-			UpstreamURL: "http://candidate:8080", DeploymentGeneration: "candidate-image", ObservedAt: now},
+		{ID: "stable", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080", DeploymentGeneration: "stable-image", ObservedAt: now},
+		{ID: "candidate", AppID: route.AppID, TenantID: route.TenantID, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080", DeploymentGeneration: "candidate-image", ObservedAt: now},
 	}
 	route.CachePolicyID = "asset-cache"
 	req.Intent.CachePolicies = []model.CachePolicy{{ID: route.CachePolicyID, Kind: model.CachePolicyKindStaticAssets}}
@@ -214,8 +205,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	for _, phase := range []struct {
 		name, epoch string
 		policy      TrafficPolicyConstraint
-	}{{"canary", "candidate-image", canary}, {"adjust", "candidate-image", fullCanary},
-		{"promote", "candidate-image", promoted}, {"rollback", "stable-image", stable}} {
+	}{{"canary", "candidate-image", canary}, {"adjust", "candidate-image", fullCanary}, {"promote", "candidate-image", promoted}, {"rollback", "stable-image", stable}} {
 		t.Run(phase.name, func(t *testing.T) {
 			req.Policy.TrafficConstraints = []TrafficPolicyConstraint{phase.policy}
 			route.DeploymentGeneration, route.CacheNamespace = phase.epoch, route.AppID+"_"+phase.epoch

@@ -12,23 +12,16 @@ import (
 func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 	raw := testkit.Must(os.ReadFile("../../deploy/releases/api/deployment.json"))(t)
 	set := testkit.Must(DecodeResourceSet(bytes.NewReader(raw)))(t)
-
 	service := testkit.Must(ResourceSetItem(mustCanonical(set), ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls"}))(t)
 	serviceSpec := apiTLSObject(t, service, "spec")
 	selector := apiTLSObject(t, serviceSpec, "selector")
-	wantSelector := map[string]any{
-		"app.kubernetes.io/component":            "api",
-		"app.kubernetes.io/instance":             "fugue",
-		"app.kubernetes.io/name":                 "fugue",
-		"fugue.io/edge-control-route-intent-tls": "true",
-	}
+	wantSelector := map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue", "app.kubernetes.io/name": "fugue", "fugue.io/edge-control-route-intent-tls": "true"}
 	testkit.Requiref(t, reflect.DeepEqual(selector, wantSelector), "route-intent TLS selector drifted: %#v", selector)
 	servicePort := apiTLSNamedObject(t, apiTLSArray(t, serviceSpec, "ports"), "name", "https-route-intent")
 	if port, ok := integerField(servicePort["port"]); !ok || port != 8443 ||
 		stringField(servicePort, "targetPort") != "route-intent" || stringField(servicePort, "protocol") != "TCP" {
 		t.Fatalf("route-intent TLS service port drifted: %#v", servicePort)
 	}
-
 	deployment := testkit.Must(ResourceSetItem(mustCanonical(set), ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"}))(t)
 	template := apiTLSObject(t, apiTLSObject(t, deployment, "spec"), "template")
 	podSpec := apiTLSObject(t, template, "spec")

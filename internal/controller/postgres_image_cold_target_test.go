@@ -42,10 +42,7 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 	}
 	for scenario, wantError := range cases {
 		t.Run(scenario, func(t *testing.T) {
-			state := coldPostgresState{
-				Version: 1, ServiceID: serviceID, SourceName: source, SourceUID: "source-uid",
-				TargetName: target, TargetUID: targetUID, Endpoint: endpoint, SystemID: systemID, Phase: "complete",
-			}
+			state := coldPostgresState{Version: 1, ServiceID: serviceID, SourceName: source, SourceUID: "source-uid", TargetName: target, TargetUID: targetUID, Endpoint: endpoint, SystemID: systemID, Phase: "complete"}
 			clusterName, clusterUID := target, targetUID
 			if scenario == "incomplete-phase" {
 				state.Phase = "copying"

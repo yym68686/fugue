@@ -31,11 +31,7 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 	mustNoErr(t, rollback.writeGroupState(path, after))
 	continued, _ := os.ReadFile(path)
 	testkit.Require(t, bytes.HasPrefix(continued, []byte{0x1f, 0x8b}), "rollback silently reverted a committed compressed format")
-	for name, corrupt := range map[string][]byte{
-		"truncated":    compressed[:len(compressed)-8],
-		"trailing":     append(append([]byte(nil), compressed...), 'x'),
-		"concatenated": append(append([]byte(nil), compressed...), compressed...),
-	} {
+	for name, corrupt := range map[string][]byte{"truncated": compressed[:len(compressed)-8], "trailing": append(append([]byte(nil), compressed...), 'x'), "concatenated": append(append([]byte(nil), compressed...), compressed...)} {
 		t.Run(name, func(t *testing.T) {
 			mustNoErr(t, os.WriteFile(path, corrupt, 0o600))
 			testkit.WantErr(t, testkit.Err(rollback.readGroupState(path, groupID)), "invalid compressed state was accepted")

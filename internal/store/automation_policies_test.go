@@ -15,13 +15,11 @@ import (
 func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-
 	tenantA := mustCreateTenant(t, stateStore, "Automation Tenant A")
 	projectA := mustCreateProject(t, stateStore, tenantA.ID, "Project A", "")
 	projectA2 := mustCreateProject(t, stateStore, tenantA.ID, "Project A2", "")
 	tenantB := mustCreateTenant(t, stateStore, "Automation Tenant B")
 	projectB := mustCreateProject(t, stateStore, tenantB.ID, "Project B", "")
-
 	input := testAutomationPolicy(tenantA.ID, projectA.ID, "API Recovery")
 	input.Generation = 99
 	input.CreatedAt = time.Unix(1, 0).UTC()
@@ -37,13 +35,11 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 		selector.StatusCodes[1] != 504 {
 		t.Fatalf("request metric selector was not normalized: %+v", selector)
 	}
-
 	if _, err := stateStore.CreateAutomationPolicy(testAutomationPolicy(tenantA.ID, projectA.ID, " api recovery ")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("case-insensitive duplicate name error=%v, want conflict", err)
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.CreateAutomationPolicy(testAutomationPolicy(tenantA.ID, projectA2.ID, "API Recovery"))), "same name in another project should be valid")
 	tenantBPolicy := testkit.Must(stateStore.CreateAutomationPolicy(testAutomationPolicy(tenantB.ID, projectB.ID, "API Recovery")))(t)
-
 	tenantPolicies := testkit.Must(stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenantA.ID}))(t)
 	testkit.Requiref(t, len(tenantPolicies) == 2, "tenant A policy count=%d, want 2", len(tenantPolicies))
 	projectPolicies := testkit.Must(stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenantA.ID, ProjectID: projectA.ID}))(t)
@@ -59,7 +55,6 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 	if _, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("unscoped non-admin list error=%v, want invalid input", err)
 	}
-
 	update := created
 	update.Name = "API Recovery Shadow"
 	update.Mode = model.GatePolicyModeShadow
@@ -83,7 +78,6 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 	if _, err := stateStore.DeleteAutomationPolicy(updated.ID, tenantA.ID, false, created.Generation); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale delete error=%v, want conflict", err)
 	}
-
 	reopened := newStoreTestDatabase(t, storePath)
 	persisted := testkit.Must(reopened.GetAutomationPolicy(updated.ID, tenantA.ID, false))(t)
 	testkit.Requiref(t, !(persisted.Generation != updated.Generation || persisted.Name != updated.Name), "reopened policy=%+v, want %+v", persisted, updated)
@@ -99,7 +93,6 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 	tenant := mustCreateTenant(t, stateStore, "Automation Validation")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Validation Project", "")
 	otherTenant := mustCreateTenant(t, stateStore, "Automation Validation Other")
-
 	tests := []struct {
 		name   string
 		mutate func(*model.AutomationPolicy)
@@ -230,7 +223,6 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 			}
 		})
 	}
-
 	missingTenant := testAutomationPolicy("tenant_missing", "", "Missing Tenant")
 	missingTenant.Scope.ID = "project_missing"
 	if _, err := stateStore.CreateAutomationPolicy(missingTenant); !errors.Is(err, ErrNotFound) {
@@ -240,7 +232,6 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 	if _, err := stateStore.CreateAutomationPolicy(mismatchedProject); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("mismatched project error=%v, want not found", err)
 	}
-
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "validation-app", "", model.AppSpec{Image: "ghcr.io/example/validation:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	appPolicy := testAutomationPolicy(tenant.ID, project.ID, "Valid App Scope")
 	appPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
@@ -265,7 +256,6 @@ func TestAutomationPolicyPostgresCascadesTenantAndProjectDeletion(t *testing.T) 
 	testkit.NoErr(t, testkit.Err(stateStore.DeleteProject(project.ID)))
 	policies := testkit.Must(stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenant.ID}))(t)
 	testkit.Requiref(t, len(policies) == 0, "project deletion left policies: %+v", policies)
-
 	tenantProject := mustCreateProject(t, stateStore, tenant.ID, "Tenant Delete Project", "")
 	testkit.NoErr(t, testkit.Err(stateStore.CreateAutomationPolicy(testAutomationPolicy(tenant.ID, tenantProject.ID, "Tenant Policy"))))
 	testkit.NoErr(t, testkit.Err(stateStore.DeleteTenant(tenant.ID)))
@@ -282,12 +272,10 @@ func TestAutomationPolicyPostgresFollowsAppProjectMoves(t *testing.T) {
 	policy := testAutomationPolicy(tenant.ID, sourceProject.ID, "API Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created := testkit.Must(stateStore.CreateAutomationPolicy(policy))(t)
-
 	dryRunPlan := testkit.Must(stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID, DryRun: true}))(t)
 	testkit.Requiref(t, strings.Contains(strings.Join(dryRunPlan.Warnings, "\n"), "automation policy API Recovery will move with app api"), "dry-run plan did not disclose policy move: %+v", dryRunPlan.Warnings)
 	unchanged := testkit.Must(stateStore.GetAutomationPolicy(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(unchanged.ProjectID != sourceProject.ID || unchanged.Generation != 1), "dry run changed policy: %+v", unchanged)
-
 	testkit.NoErr(t, testkit.Err(stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID})))
 	moved := testkit.Must(stateStore.GetAutomationPolicy(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(moved.ProjectID != targetProject.ID || moved.Generation != 2 || !moved.UpdatedAt.After(created.UpdatedAt)), "policy did not move with generation CAS boundary: before=%+v after=%+v", created, moved)
@@ -312,7 +300,6 @@ func TestAutomationPolicyPostgresBlocksProjectMoveNameConflict(t *testing.T) {
 	targetPolicy := testAutomationPolicy(tenant.ID, targetProject.ID, "api recovery")
 	targetPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: targetApp.ID}
 	testkit.NoErr(t, testkit.Err(stateStore.CreateAutomationPolicy(targetPolicy)))
-
 	plan, err := stateStore.MoveAppProject(sourceApp.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "move conflict error=%v, want conflict", err)
 	testkit.Requiref(t, strings.Contains(strings.Join(plan.Blockers, "\n"), "automation policy"), "move conflict did not identify automation policies: %+v", plan.Blockers)
@@ -330,7 +317,6 @@ func TestAutomationPolicyPostgresFollowsProjectSplit(t *testing.T) {
 	policy := testAutomationPolicy(tenant.ID, sourceProject.ID, "Worker Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created := testkit.Must(stateStore.CreateAutomationPolicy(policy))(t)
-
 	testkit.NoErr(t, testkit.Err(stateStore.SplitProject(sourceProject.ID, ProjectSplitOptions{Targets: []ProjectSplitTarget{{AppID: app.ID, TargetProjectID: targetProject.ID}}})))
 	moved := testkit.Must(stateStore.GetAutomationPolicy(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(moved.ProjectID != targetProject.ID || moved.Generation != 2), "policy did not follow project split: %+v", moved)
@@ -348,7 +334,6 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Pending Import Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created := testkit.Must(stateStore.CreateAutomationPolicy(policy))(t)
-
 	testkit.NoErr(t, testkit.Err(stateStore.PurgeApp(app.ID)))
 	if _, err := stateStore.GetAutomationPolicy(created.ID, tenant.ID, false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("purged app policy error=%v, want not found", err)
@@ -357,21 +342,14 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 
 func TestDefaultControlPlanePermissionAuditIncludesAutomationPolicyCRUD(t *testing.T) {
 	t.Parallel()
-
 	grants := strings.Join(recoverygrant.Defaults(), "\n")
-	for _, required := range []string{
-		"fugue_automation_policies:select",
-		"fugue_automation_policies:insert",
-		"fugue_automation_policies:update",
-		"fugue_automation_policies:delete",
-	} {
+	for _, required := range []string{"fugue_automation_policies:select", "fugue_automation_policies:insert", "fugue_automation_policies:update", "fugue_automation_policies:delete"} {
 		testkit.Requiref(t, strings.Contains(grants, required), "default permission audit is missing %q", required)
 	}
 }
 
 func TestPostgresSchemaIncludesUserAutomationPolicySafetyBoundary(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS fugue_automation_policies",

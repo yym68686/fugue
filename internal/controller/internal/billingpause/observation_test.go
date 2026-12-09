@@ -8,12 +8,7 @@ import (
 )
 
 func TestBillingPauseObservationKeepsTerminatingNodesUntilQuiescence(t *testing.T) {
-	pods := []PodEvidence{
-		{Node: "b", Phase: "Running", Terminating: true, Ready: true},
-		{Node: "a", Phase: "Running"},
-		{Node: "b", Phase: "Pending"},
-		{Node: "other", Phase: "Succeeded", Ready: true},
-	}
+	pods := []PodEvidence{{Node: "b", Phase: "Running", Terminating: true, Ready: true}, {Node: "a", Phase: "Running"}, {Node: "b", Phase: "Pending"}, {Node: "other", Phase: "Succeeded", Ready: true}}
 	if got := ObservePods(slices.Values(pods)); !got.Running || got.Ready || !slices.Equal(got.Nodes, []string{"a", "b"}) {
 		t.Fatalf("terminating or pending Pods cannot prove readiness: %+v", got)
 	}

@@ -32,24 +32,10 @@ func newManagedPostgresResizeFixture(t *testing.T) managedPostgresResizeFixture 
 		Image:     "ghcr.io/example/original:1",
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
-		Postgres: &model.AppPostgresSpec{
-			Database:    "resize_demo",
-			User:        "resize_demo",
-			Password:    "secret",
-			StorageSize: "1Gi",
-			Resources:   model.CloneResourceSpec(&bootstrap),
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "resize_demo", User: "resize_demo", Password: "secret", StorageSize: "1Gi", Resources: model.CloneResourceSpec(&bootstrap)},
 	}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one owned postgres service, got %+v", app.BackingServices)
-	return managedPostgresResizeFixture{
-		store:     s,
-		path:      path,
-		tenant:    tenant,
-		project:   project,
-		app:       app,
-		service:   app.BackingServices[0],
-		bootstrap: bootstrap,
-	}
+	return managedPostgresResizeFixture{store: s, path: path, tenant: tenant, project: project, app: app, service: app.BackingServices[0], bootstrap: bootstrap}
 }
 
 func managedPostgresResizeTarget() model.ResourceSpec {
@@ -120,12 +106,7 @@ func managedPostgresResizeOperation(f managedPostgresResizeFixture, target model
 			Replicas:  99,
 			RuntimeID: "runtime-attacker",
 			Env:       map[string]string{"MUTATED": "true"},
-			Postgres: &model.AppPostgresSpec{
-				Database:         "attacker",
-				RuntimeID:        "runtime-attacker",
-				Resources:        &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999},
-				RuntimeResources: model.CloneResourceSpec(&target),
-			},
+			Postgres:  &model.AppPostgresSpec{Database: "attacker", RuntimeID: "runtime-attacker", Resources: &model.ResourceSpec{CPUMilliCores: 9999, MemoryMebibytes: 9999}, RuntimeResources: model.CloneResourceSpec(&target)},
 		},
 	}
 }
@@ -160,7 +141,6 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	baselineApp := testkit.Must(f.store.GetApp(f.app.ID))(t)
 	baselineService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	target := managedPostgresResizeTarget()
-
 	created, result := testkit.Must2(f.store.CreateOperationWithResult(managedPostgresResizeOperation(f, target)))(t)
 	testkit.Requiref(t, !(!result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged), "resize operation was not queued for the managed controller: op=%+v result=%+v", created, result)
 	testkit.Requiref(t, !(created.ServiceID != f.service.ID || created.SourceRuntimeID != model.DefaultManagedRuntimeID ||
@@ -178,7 +158,6 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	}
 	queuedService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Requiref(t, reflect.DeepEqual(queuedService.Spec, baselineService.Spec), "queued resize changed persisted service before completion: before=%+v after=%+v", baselineService.Spec, queuedService.Spec)
-
 	malicious := baselineApp.Spec
 	malicious.Image = "ghcr.io/attacker/completion:latest"
 	malicious.Replicas = 77
@@ -198,7 +177,6 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*completed.DesiredSpec.Postgres.RuntimeResources != target), "completion replaced the server-owned resize target: %+v", completed)
-
 	afterService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	if afterService.Spec.Postgres == nil || afterService.Spec.Postgres.RuntimeResources == nil ||
 		*afterService.Spec.Postgres.RuntimeResources != target {
@@ -213,7 +191,6 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterApp.Status, baselineApp.Status) ||
 		!afterApp.UpdatedAt.Equal(baselineApp.UpdatedAt) || !reflect.DeepEqual(afterApp.Source, baselineApp.Source) ||
 		!reflect.DeepEqual(afterApp.BuildSource, baselineApp.BuildSource) || !reflect.DeepEqual(afterApp.OriginSource, baselineApp.OriginSource)), "database resize changed app state: before=%+v after=%+v", baselineApp, afterApp)
-
 	reopened := newStoreTestDatabase(t, f.path)
 	persisted := testkit.Must(reopened.GetBackingService(f.service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeResources == nil ||
@@ -332,7 +309,6 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			want: ErrConflict,
 		},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			f := newManagedPostgresResizeFixture(t)

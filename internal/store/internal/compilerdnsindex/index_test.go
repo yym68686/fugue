@@ -39,7 +39,6 @@ func TestCachedIndexDoesNotShareMutableEvidenceIndexes(t *testing.T) {
 	input.StoredSizes[0]++
 	input.SharedRecipes[0][0]++
 	capture.ranges[0].Summary.Hostname = "changed.example"
-
 	entry := cache.Get("test")
 	witness := entry.ChunkWitness()
 	returnedHash := witness.Hash(0)

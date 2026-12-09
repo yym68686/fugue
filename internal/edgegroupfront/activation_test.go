@@ -123,8 +123,7 @@ func TestReadActiveSlotRejectsAnotherGroupAndPreservesLastGoodActivation(t *test
 	}
 	testkit.WantErr(t, testkit.Err2(readActiveSlot(path, "edge-group-country-de")), "front accepted another group's activation state")
 	service := NewService(Config{}, nil)
-	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true,
-		Slots: map[string]SlotTargets{"a": {}, "b": {}}}
+	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true, Slots: map[string]SlotTargets{"a": {}, "b": {}}}
 	testkit.Equal(t, service.activeSlot(cfg), "b", "front did not load activation state, slot")
 	testkit.NoErr(t, os.WriteFile(path, []byte("a\n"), 0o600))
 	testkit.Equal(t, service.activeSlot(cfg), "b", "plain slot file bypassed required activation CAS, slot")
@@ -151,8 +150,7 @@ func TestActiveSlotWithActivationRefreshesMetadataAfterCASSwitch(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationInit, 0, "a", "a", "bundle-a", 0), now)))
 	service := NewService(Config{}, nil)
 	service.lastActivation = &ActivationState{ActiveSlot: "a", Generation: 1, GroupID: testActivationGroup}
-	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true,
-		Slots: map[string]SlotTargets{"a": {}, "b": {}}}
+	cfg := Config{EdgeGroupID: testActivationGroup, ActiveSlotFile: path, DefaultSlot: "a", RequireActivationState: true, Slots: map[string]SlotTargets{"a": {}, "b": {}}}
 	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(path, activationRequest(ActivationOperationPromote, 1, "a", "b", "bundle-b", 0), now.Add(time.Minute))))
 	slot, activation := service.activeSlotWithActivation(cfg)
 	testkit.Requiref(t, !(slot != "b" || activation == nil || activation.ActiveSlot != "b" || activation.Generation != 2 || activation.BundleGeneration != "bundle-b"), "active slot evidence was not refreshed atomically: slot=%q activation=%+v", slot, activation)
@@ -167,9 +165,7 @@ func TestFrontFailsClosedBeforeBindingPortsWithoutRequiredActivationState(t *tes
 	}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if err := service.Run(ctx); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("front unexpectedly started without its required group activation state")
-	}
+	testkit.ErrIs(t, service.Run(ctx), context.DeadlineExceeded, "front unexpectedly started without its required group activation state")
 }
 
 func activationRequest(operation string, expectedGeneration uint64, expectedSlot, targetSlot, bundle string, rollbackOf uint64) ActivationCASRequest {

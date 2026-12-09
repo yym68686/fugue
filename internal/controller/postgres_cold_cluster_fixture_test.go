@@ -85,9 +85,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := c.deleteObjectWithUID(cleanup, "/api/v1/namespaces/"+ns+"/secrets/"+secret, secretUID); err != nil {
-			t.Error("could not retire the exact synthetic copy credential")
-		}
+		testkit.CheckNoErr(t, c.deleteObjectWithUID(cleanup, "/api/v1/namespaces/"+ns+"/secrets/"+secret, secretUID), "could not retire the exact synthetic copy credential")
 	})
 	scheduling := runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: worker}}
 	var created kubePod

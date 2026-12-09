@@ -71,7 +71,6 @@ func TestNodeUpdateTaskSchedulerIndexPostgres(t *testing.T) {
 	}
 	rows.Close()
 	testkit.Require(t, strings.Contains(plan, nodeTaskSchedulerIndexes[0].name), "scheduler index not used", plan)
-
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_node_update_tasks`).Scan(&count); err != nil || count != 50000 {
 		t.Fatal("migration changed audit history", count, err)

@@ -14,7 +14,6 @@ const prepareScript = "../../../scripts/prepare_fugue_lvm_localpv_node.sh"
 
 func TestPrepareLocalPVNodeRolePolicyDryRun(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -26,34 +25,11 @@ func TestPrepareLocalPVNodeRolePolicyDryRun(t *testing.T) {
 		wantText string
 		envRoles string
 	}{
-		{
-			name:     "storage agent allowed",
-			args:     []string{"--size-gib", "1", "--node-role", "storage-agent", "--dry-run"},
-			wantOK:   true,
-			wantText: "LocalPV preallocation dry-run",
-		},
-		{
-			name:     "edge refused",
-			args:     []string{"--size-gib", "1", "--node-role", "edge", "--dry-run"},
-			wantText: "disabled for edge, DNS, and control-plane-only roles",
-		},
-		{
-			name:     "control plane refused",
-			args:     []string{"--size-gib", "1", "--node-role", "control-plane-only", "--dry-run"},
-			wantText: "disabled for edge, DNS, and control-plane-only roles",
-		},
-		{
-			name:     "env dns refused",
-			args:     []string{"--size-gib", "1", "--dry-run"},
-			envRoles: "dns",
-			wantText: "disabled for edge, DNS, and control-plane-only roles",
-		},
-		{
-			name:     "explicit maintenance override allowed",
-			args:     []string{"--size-gib", "1", "--node-role", "edge", "--allow-localpv", "--dry-run"},
-			wantOK:   true,
-			wantText: "allow_localpv=true",
-		},
+		{name: "storage agent allowed", args: []string{"--size-gib", "1", "--node-role", "storage-agent", "--dry-run"}, wantOK: true, wantText: "LocalPV preallocation dry-run"},
+		{name: "edge refused", args: []string{"--size-gib", "1", "--node-role", "edge", "--dry-run"}, wantText: "disabled for edge, DNS, and control-plane-only roles"},
+		{name: "control plane refused", args: []string{"--size-gib", "1", "--node-role", "control-plane-only", "--dry-run"}, wantText: "disabled for edge, DNS, and control-plane-only roles"},
+		{name: "env dns refused", args: []string{"--size-gib", "1", "--dry-run"}, envRoles: "dns", wantText: "disabled for edge, DNS, and control-plane-only roles"},
+		{name: "explicit maintenance override allowed", args: []string{"--size-gib", "1", "--node-role", "edge", "--allow-localpv", "--dry-run"}, wantOK: true, wantText: "allow_localpv=true"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -71,7 +47,6 @@ func TestPrepareLocalPVNodeRolePolicyDryRun(t *testing.T) {
 
 func TestPrepareLocalPVLoopServiceChecksAssociationOutput(t *testing.T) {
 	t.Parallel()
-
 	scriptPath := prepareScript
 	raw, err := os.ReadFile(scriptPath)
 	testkit.NoErrf(t, err, "read LocalPV preparation script: %v", err)
@@ -83,7 +58,6 @@ func TestPrepareLocalPVLoopServiceChecksAssociationOutput(t *testing.T) {
 
 func TestPrepareLocalPVNodeRecoversExistingBackingMetadataWithoutReinitializingIt(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -100,7 +74,6 @@ fi`
 	const servicePath = `SERVICE_PATH="/etc/systemd/system/fugue-lvm-localpv-loop.service"`
 	testkit.Require(t, strings.Contains(harness, servicePath), "LocalPV preparation service path changed; update executable harness deliberately")
 	harness = strings.Replace(harness, servicePath, `SERVICE_PATH="${TEST_SERVICE_PATH}"`, 1)
-
 	tests := []struct {
 		name             string
 		imageExists      bool
@@ -155,7 +128,6 @@ fi`
 			forbiddenActions: []string{"fallocate ", "losetup ", "pvs ", "pvcreate ", "vgcreate "},
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -168,7 +140,6 @@ fi`
 			if tt.imageExists {
 				testkit.NoErr(t, os.WriteFile(imagePath, []byte("existing LVM metadata"), 0o600), "write existing LocalPV image")
 			}
-
 			writeFakeCommand(t, binDir, "vgs", `#!/bin/sh
 printf '%s\n' "vgs $*" >>"${TEST_ACTIONS}"
 if [ "${1:-}" = "fugue-vg" ]; then
@@ -216,7 +187,6 @@ done
 printf '%s\n' "$(basename "$0") $*" >>"${TEST_ACTIONS}"
 `)
 			}
-
 			// Recreate the installation tree so this exercises the real script's
 			// default renderer lookup, rather than an override for the test.
 			scriptsDir := filepath.Join(tmpDir, "scripts")

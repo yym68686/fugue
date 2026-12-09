@@ -17,7 +17,6 @@ import (
 
 func TestPGLifecycleClaimsAlwaysUseManagedController(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name          string
 		operationType string
@@ -72,7 +71,6 @@ FOR UPDATE SKIP LOCKED`,
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 2, 3, 4, 0, time.UTC)
-
 			mock.ExpectBegin()
 			mock.ExpectQuery(test.firstQuery).
 				WithArgs(test.firstArgs...).
@@ -93,7 +91,6 @@ FOR UPDATE SKIP LOCKED`,
 			mock.ExpectExec(`(?s)UPDATE fugue_apps\s+SET tenant_id = \$2`).
 				WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
-
 			claimed, found := testkit.Must2(test.claim(s, "op_lifecycle"))(t)
 			testkit.Require(t, found, "expected lifecycle operation to be claimed")
 			testkit.Requiref(t, !(claimed.Status != model.OperationStatusRunning || claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != ""), "postgres lifecycle operation escaped managed controller: %+v", claimed)
@@ -110,9 +107,7 @@ func expectPGClaimLifecycleApp(t *testing.T, mock sqlmock.Sqlmock, now time.Time
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs("app_demo").
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			"app_demo", "tenant_demo", "project_demo", "demo", "", []byte("null"), []byte("null"),
 			[]byte(`{"image":"ghcr.io/example/demo:latest","replicas":0,"runtime_id":"runtime_external"}`),
 			[]byte(`{"phase":"disabled","current_runtime_id":"runtime_external","current_replicas":0,"updated_at":"2026-07-15T02:03:04Z"}`),
@@ -135,11 +130,9 @@ ORDER BY b.created_at ASC, s.created_at ASC
 
 func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -147,7 +140,6 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 		serviceID = "service_target"
 	)
 	now := time.Date(2026, time.July, 15, 3, 4, 5, 0, time.UTC)
-
 	mock.ExpectBegin()
 	expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0,
 		pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false),
@@ -187,7 +179,6 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 		WithArgs(PostgresOperationChannel, sqlmock.AnyArg()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID}))(t)
 	testkit.Requiref(t, !(op.Status != model.OperationStatusPending || op.ExecutionMode != model.ExecutionModeManaged), "expected queued managed lifecycle operation, got %+v", op)
 	testkit.Requiref(t, !(op.ServiceID != serviceID || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || !op.DesiredSpec.Postgres.Suspended), "operation lost exact suspended service intent: %+v", op)
@@ -200,7 +191,6 @@ func expectPGNoActiveAppCPUResize(mock sqlmock.Sqlmock, appID string) {
 
 func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation(t *testing.T) {
 	t.Parallel()
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -213,19 +203,11 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 		Image:     "ghcr.io/example/original:1",
 		Replicas:  0,
 		RuntimeID: "runtime_us",
-		Postgres: &model.AppPostgresSpec{
-			Database:    "demo",
-			User:        "demo",
-			Password:    "database-password-must-not-leak-on-conflict",
-			RuntimeID:   "runtime_us",
-			ServiceName: "demo-postgres",
-			Suspended:   true,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "database-password-must-not-leak-on-conflict", RuntimeID: "runtime_us", ServiceName: "demo-postgres", Suspended: true},
 	})
 	mustNoErr(t, err)
 	corruptDesiredSpec, err := json.Marshal(model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime_us", ServiceName: "demo-postgres", Suspended: false}})
 	mustNoErr(t, err)
-
 	type activeOperation struct {
 		id                  string
 		tenantID            string
@@ -240,39 +222,12 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 		wantReuse bool
 		wantErr   error
 	}{
-		{
-			name:      "exact sole retry is reused",
-			active:    []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}},
-			wantReuse: true,
-		},
-		{
-			name:    "opposite direction conflicts",
-			active:  []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseResume}},
-			wantErr: ErrConflict,
-		},
-		{
-			name:    "tenant mismatch conflicts",
-			active:  []activeOperation{{id: opID, tenantID: "tenant_other", appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}},
-			wantErr: ErrConflict,
-		},
-		{
-			name:    "app mismatch conflicts",
-			active:  []activeOperation{{id: opID, tenantID: tenantID, appID: "app_other", serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}},
-			wantErr: ErrConflict,
-		},
-		{
-			name:    "service mismatch conflicts",
-			active:  []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: "service_other", typeName: model.OperationTypeDatabaseSuspend}},
-			wantErr: ErrConflict,
-		},
-		{
-			name: "corrupt desired direction conflicts",
-			active: []activeOperation{{
-				id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend,
-				desiredSpecOverride: corruptDesiredSpec,
-			}},
-			wantErr: ErrConflict,
-		},
+		{name: "exact sole retry is reused", active: []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}}, wantReuse: true},
+		{name: "opposite direction conflicts", active: []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseResume}}, wantErr: ErrConflict},
+		{name: "tenant mismatch conflicts", active: []activeOperation{{id: opID, tenantID: "tenant_other", appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}}, wantErr: ErrConflict},
+		{name: "app mismatch conflicts", active: []activeOperation{{id: opID, tenantID: tenantID, appID: "app_other", serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend}}, wantErr: ErrConflict},
+		{name: "service mismatch conflicts", active: []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: "service_other", typeName: model.OperationTypeDatabaseSuspend}}, wantErr: ErrConflict},
+		{name: "corrupt desired direction conflicts", active: []activeOperation{{id: opID, tenantID: tenantID, appID: appID, serviceID: serviceID, typeName: model.OperationTypeDatabaseSuspend, desiredSpecOverride: corruptDesiredSpec}}, wantErr: ErrConflict},
 		{
 			name: "multiple exact active operations conflict",
 			active: []activeOperation{
@@ -282,14 +237,12 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 			wantErr: ErrConflict,
 		},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 			mock.ExpectBegin()
 			expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0,
 				pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false),
@@ -313,7 +266,6 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 			}
 			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, rows)
 			mock.ExpectRollback()
-
 			returned, result, err := s.CreateOperationWithResult(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 			if test.wantErr != nil {
 				testkit.Requiref(t, errors.Is(err, test.wantErr), "expected %v, got %v", test.wantErr, err)
@@ -329,7 +281,6 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 
 func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirection(t *testing.T) {
 	t.Parallel()
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -343,17 +294,13 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 		operationType string
 		wantFound     bool
 		wantErr       error
-	}{
-		{name: "exact direction", operationType: model.OperationTypeDatabaseSuspend, wantFound: true},
-		{name: "opposite direction", operationType: model.OperationTypeDatabaseResume, wantErr: ErrConflict},
-	}
+	}{{name: "exact direction", operationType: model.OperationTypeDatabaseSuspend, wantFound: true}, {name: "opposite direction", operationType: model.OperationTypeDatabaseResume, wantErr: ErrConflict}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
 			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 			mock.ExpectBegin()
 			expectPGLifecycleAppForUpdate(mock, now, tenantID, projectID, appID, 0,
 				pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false),
@@ -370,7 +317,6 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 			)
 			expectPGActiveLifecycleOperationsForTarget(mock, appID, serviceID, rows)
 			mock.ExpectRollback()
-
 			op, found, err := s.GetActiveManagedPostgresLifecycleOperation(tenantID, appID, serviceID, test.operationType)
 			if test.wantErr != nil {
 				testkit.Requiref(t, !(!errors.Is(err, test.wantErr) || found || op.ID != "" || op.DesiredSpec != nil), "lookup conflict leaked operation: op=%+v found=%t err=%v", op, found, err)
@@ -384,12 +330,10 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 
 func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -409,7 +353,6 @@ func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 			AddRow(tenantID, appID).
 			AddRow(tenantID, "app_unexpected"))
 	mock.ExpectRollback()
-
 	_, err = s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDatabaseSuspend, AppID: appID, ServiceID: serviceID})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected multiple binding conflict, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -417,11 +360,9 @@ func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 
 func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		tenantID      = "tenant_lifecycle"
 		projectID     = "project_lifecycle"
@@ -432,7 +373,6 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 	)
 	now := time.Date(2026, time.July, 15, 4, 5, 6, 0, time.UTC)
 	storedDesired := []byte(`{"image":"ghcr.io/example/original:1","replicas":0,"runtime_id":"runtime_us","postgres":{"database":"demo","user":"demo","password":"secret","service_name":"demo-postgres","runtime_id":"runtime_us","storage_size":"1Gi","instances":1,"suspended":true}}`)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_operations.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(opID).
@@ -479,14 +419,7 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 		).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
-	malicious := model.AppSpec{
-		Image:     "ghcr.io/attacker/replaced:latest",
-		Replicas:  99,
-		RuntimeID: "runtime_attacker",
-		Env:       map[string]string{"MUTATED": "true"},
-		Postgres:  &model.AppPostgresSpec{Suspended: false, RuntimeID: "runtime_attacker"},
-	}
+	malicious := model.AppSpec{Image: "ghcr.io/attacker/replaced:latest", Replicas: 99, RuntimeID: "runtime_attacker", Env: map[string]string{"MUTATED": "true"}, Postgres: &model.AppPostgresSpec{Suspended: false, RuntimeID: "runtime_attacker"}}
 	completed := testkit.Must(s.CompleteManagedOperationWithResult(
 		opID,
 		"/tmp/managed-app.yaml",
@@ -503,12 +436,10 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 
 func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -528,7 +459,6 @@ func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
-
 	one := 1
 	_, err = s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeScale, AppID: appID, DesiredReplicas: &one})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected active lifecycle to block later scale, got %v", err)
@@ -537,24 +467,19 @@ func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 
 func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name              string
 		suspended         bool
 		replicas          int
 		activeLifecycle   bool
 		expectLeaseLookup bool
-	}{
-		{name: "active lifecycle blocks running app bind", replicas: 1, activeLifecycle: true, expectLeaseLookup: true},
-		{name: "suspended database blocks stopped app bind", replicas: 0, suspended: true},
-	}
+	}{{name: "active lifecycle blocks running app bind", replicas: 1, activeLifecycle: true, expectLeaseLookup: true}, {name: "suspended database blocks stopped app bind", replicas: 0, suspended: true}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 5, 7, 8, 0, time.UTC)
-
 			mock.ExpectBegin()
 			expectPGLifecycleAppForUpdate(mock, now, "tenant_lifecycle", "project_lifecycle", "app_consumer", test.replicas)
 			expectPGLifecycleBackingServiceForUpdate(
@@ -569,7 +494,6 @@ func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testin
 					WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(test.activeLifecycle))
 			}
 			mock.ExpectRollback()
-
 			if _, err := s.BindBackingService("tenant_lifecycle", "app_consumer", "service_target", "postgres", nil); !errors.Is(err, ErrConflict) {
 				t.Fatalf("expected bind conflict, got %v", err)
 			}
@@ -580,7 +504,6 @@ func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testin
 
 func TestPGActiveManagedPostgresLifecycleBlocksServiceUpdateAndDelete(t *testing.T) {
 	t.Parallel()
-
 	for _, test := range []struct {
 		name string
 		call func(*Store) error
@@ -615,7 +538,6 @@ func TestPGActiveManagedPostgresLifecycleBlocksServiceUpdateAndDelete(t *testing
 				).
 				WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 			mock.ExpectRollback()
-
 			if err := test.call(s); !errors.Is(err, ErrConflict) {
 				t.Fatalf("expected active lifecycle conflict, got %v", err)
 			}
@@ -626,12 +548,10 @@ func TestPGActiveManagedPostgresLifecycleBlocksServiceUpdateAndDelete(t *testing
 
 func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		tenantID  = "tenant_lifecycle"
 		projectID = "project_lifecycle"
@@ -655,7 +575,6 @@ func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(true))
 	mock.ExpectRollback()
-
 	_, err = s.UnbindBackingService(bindingID)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected active lifecycle to block unbind, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -663,7 +582,6 @@ func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 
 func TestPGSuspendedManagedPostgresPreservesRecoveryBinding(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -684,7 +602,6 @@ func TestPGSuspendedManagedPostgresPreservesRecoveryBinding(t *testing.T) {
 	)
 	expectPGLifecycleBackingServiceForUpdate(mock, now, tenantID, projectID, appID, serviceID, true)
 	mock.ExpectRollback()
-
 	if _, err := s.UnbindBackingService(bindingID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected suspended database recovery binding to be preserved, got %v", err)
 	}
@@ -742,10 +659,7 @@ func pgLifecycleBoundServiceColumns() []string {
 }
 
 func pgLifecycleBoundServiceRow(now time.Time, tenantID, projectID, appID, serviceID string, suspended bool) []driver.Value {
-	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Suspended: suspended,
-	}})
+	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Suspended: suspended}})
 	return []driver.Value{
 		"binding_" + serviceID, tenantID, appID, serviceID, "postgres", []byte(`{}`), now, now,
 		serviceID, tenantID, projectID, appID, "demo-postgres", "", model.BackingServiceTypePostgres,
@@ -756,9 +670,7 @@ func pgLifecycleBoundServiceRow(now time.Time, tenantID, projectID, appID, servi
 func expectPGLifecycleAppForUpdate(mock sqlmock.Sqlmock, now time.Time, tenantID, projectID, appID string, replicas int, serviceRows ...[]driver.Value) {
 	mock.ExpectQuery(`(?s)FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID, tenantID, projectID, "demo", "", []byte("null"), []byte("null"),
 			[]byte(`{"image":"ghcr.io/example/original:1","replicas":`+strconv.Itoa(replicas)+`,"runtime_id":"runtime_us"}`),
 			[]byte(`{"phase":"disabled","current_runtime_id":"runtime_us","current_replicas":0,"updated_at":"2026-07-15T03:04:05Z"}`),
@@ -778,15 +690,10 @@ func expectPGLifecycleAppHydration(mock sqlmock.Sqlmock, appID string, serviceRo
 }
 
 func expectPGLifecycleBackingServiceForUpdate(mock sqlmock.Sqlmock, now time.Time, tenantID, projectID, appID, serviceID string, suspended bool) {
-	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Suspended: suspended,
-	}})
+	spec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1, Suspended: suspended}})
 	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(serviceID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(
 			serviceID, tenantID, projectID, appID, "demo-postgres", "", model.BackingServiceTypePostgres,
 			model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, spec, nil, nil, now, now,
 		))
@@ -805,31 +712,22 @@ func expectPGLifecycleBillingAccrual(mock sqlmock.Sqlmock, now time.Time, tenant
 	priceJSON, _ := json.Marshal(record.PriceBook)
 	mock.ExpectQuery(`(?s)FROM fugue_tenant_billing.*WHERE tenant_id = \$1.*FOR UPDATE`).
 		WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"tenant_id", "managed_cap_json", "managed_image_storage_gibibytes", "balance_microcents", "price_book_json", "last_accrued_at", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "managed_cap_json", "managed_image_storage_gibibytes", "balance_microcents", "price_book_json", "last_accrued_at", "created_at", "updated_at"}).AddRow(
 			record.TenantID, capJSON, record.ManagedImageStorageGibibytes, record.BalanceMicroCents,
 			priceJSON, record.LastAccruedAt, record.CreatedAt, record.UpdatedAt,
 		))
 	mock.ExpectQuery(`(?s)FROM fugue_apps.*WHERE tenant_id = \$1`).
 		WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID, tenantID, projectID, "demo", "", []byte("null"), []byte("null"),
 			[]byte(`{"image":"ghcr.io/example/original:1","replicas":0,"runtime_id":"runtime_us"}`),
 			[]byte(`{"phase":"disabled","current_runtime_id":"runtime_us","current_replicas":0,"updated_at":"2026-07-15T03:04:05Z"}`),
 			now, now,
 		))
-	serviceSpec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-		Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres",
-		RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1,
-	}})
+	serviceSpec, _ := json.Marshal(model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_us", StorageSize: "1Gi", Instances: 1}})
 	mock.ExpectQuery(`(?s)FROM fugue_backing_services.*WHERE b\.tenant_id = \$1`).
 		WithArgs(tenantID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "owner_app_id", "name", "description", "type", "provisioner", "status", "spec_json", "current_runtime_started_at", "current_runtime_ready_at", "created_at", "updated_at"}).AddRow(
 			serviceID, tenantID, projectID, appID, "demo-postgres", "", model.BackingServiceTypePostgres,
 			model.BackingServiceProvisionerManaged, model.BackingServiceStatusActive, serviceSpec, nil, nil, now, now,
 		))

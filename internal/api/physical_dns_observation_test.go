@@ -96,8 +96,7 @@ func TestPhysicalDNSProbeRequiresFreshUniquePublicConsumer(t *testing.T) {
 
 func TestPhysicalDNSObservationBindsExactWireAnswerAndTime(t *testing.T) {
 	now := time.Now().UTC()
-	base := dnsserver.DNSDecisionReceipt{NodeID: "dns-a", Hostname: "app.example.test", QueryID: 17, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true,
-		RRSet: []string{"app.example.test.\t60\tIN\tA\t192.0.2.1"}}
+	base := dnsserver.DNSDecisionReceipt{NodeID: "dns-a", Hostname: "app.example.test", QueryID: 17, QType: dns.TypeA, Transport: "tcp", ObservedAt: now, WriteSucceeded: true, RRSet: []string{"app.example.test.\t60\tIN\tA\t192.0.2.1"}}
 	match := func(receipt dnsserver.DNSDecisionReceipt) bool {
 		return physicalDNSObservationMatches(receipt, base.NodeID, base.Hostname, base.QueryID, dns.RcodeSuccess, base.RRSet, now, now.Add(time.Second))
 	}

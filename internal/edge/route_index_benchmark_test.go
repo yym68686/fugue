@@ -13,14 +13,12 @@ import (
 
 func TestRouteIndexPublishesRouteAndAttestationTogether(t *testing.T) {
 	t.Parallel()
-
 	service := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-default"}, log.New(io.Discard, "", 0))
 	bundle := testBundle("publication-a")
 	publicationA := routePublicationMetadata{CandidateRecord: testEdgeRouteDigestA, ReleaseRecord: testEdgeRouteDigestB, WorkerSlot: model.EdgeSlotA}
 	service.recordSyncSuccessWithPublication(bundle, "a", bundle.GeneratedAt, false, publicationA)
 	route, ok, _, version, gotPublication := service.routeForRequestWithBundle("demo.fugue.pro", "/")
 	testkit.Requiref(t, !(!ok || route.Hostname != "demo.fugue.pro" || version != "publication-a" || gotPublication != publicationA), "first atomic route snapshot mismatch: route=%+v ok=%t version=%q publication=%+v", route, ok, version, gotPublication)
-
 	bundle.Version = "publication-b"
 	publicationB := routePublicationMetadata{CandidateRecord: testEdgeRouteDigestB, ReleaseRecord: testEdgeRouteDigestA, WorkerSlot: model.EdgeSlotB}
 	service.recordSyncSuccessWithPublication(bundle, "b", bundle.GeneratedAt, false, publicationB)
@@ -42,7 +40,6 @@ func BenchmarkRouteForRequest(b *testing.B) {
 			}
 			service.recordSyncSuccess(bundle, "benchmark", bundle.GeneratedAt, false)
 			target := fmt.Sprintf("host-%05d.example.test", routeCount-1)
-
 			b.ReportAllocs()
 			b.ResetTimer()
 			b.RunParallel(func(pb *testing.PB) {

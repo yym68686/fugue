@@ -52,10 +52,7 @@ func TestAuthorityWitnessesUseKubernetesNodeNames(t *testing.T) {
 				WorkerSlot: after.CurrentWorkerSlot, AuthorityEpoch: after.AuthorityEpoch,
 				Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: now.Format(time.RFC3339Nano),
 			}
-			normalization := AuthorityNormalizationReceipt{
-				GroupID: before.GroupID, BaselineReceiptDigest: testDigest, Before: before, After: after,
-				Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: baseline.ObservedAt,
-			}
+			normalization := AuthorityNormalizationReceipt{GroupID: before.GroupID, BaselineReceiptDigest: testDigest, Before: before, After: after, Nodes: []AuthorityBaselineNodeWitness{witness}, ObservedAt: baseline.ObservedAt}
 			journal := AuthorityTransitionJournal{
 				GroupID: before.GroupID, Phase: AuthorityTransitionPrepared, CurrentUID: "authority-uid", CurrentRV: "12",
 				Before: before, Candidate: candidate, CanaryResultDigest: candidate.CanaryResultDigest,
@@ -103,12 +100,7 @@ func TestAuthorityWitnessesUseKubernetesNodeNames(t *testing.T) {
 
 func TestCandidateCohortStillBindsUniqueNodeAndPodIdentity(t *testing.T) {
 	candidate, _, _ := candidateCanaryFixture(t)
-	for _, member := range []CandidateWorkerInstance{
-		{NodeName: "edge-node-a", PodUID: "another-pod-uid"},
-		{NodeName: "7edge", PodUID: "pod-uid-candidate-a"},
-		{NodeName: "7edge", PodUID: ""},
-		{NodeName: "7edge", PodUID: "unsafe\npod-uid"},
-	} {
+	for _, member := range []CandidateWorkerInstance{{NodeName: "edge-node-a", PodUID: "another-pod-uid"}, {NodeName: "7edge", PodUID: "pod-uid-candidate-a"}, {NodeName: "7edge", PodUID: ""}, {NodeName: "7edge", PodUID: "unsafe\npod-uid"}} {
 		cohort := candidateWorkerCohortFixture(t, candidate)
 		cohort.Instances = append(cohort.Instances, member)
 		testkit.WantErrf(t, testkit.Err(cohort.Seal()), "accepted duplicate or invalid identity: %+v", member)

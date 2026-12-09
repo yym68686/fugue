@@ -36,8 +36,7 @@ func TestReplacementWorkerBindsPhysicalNodeAndFreshWorkload(t *testing.T) {
 		Labels: map[string]string{"fugue.io/edge-group-id": hold.EdgeGroupID}, CreationTimestamp: metav1.NewTime(at.Add(time.Second)),
 		OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", UID: "22222222-2222-2222-2222-222222222222", Controller: &yes}},
 	}, Spec: corev1.PodSpec{NodeName: hold.EdgeID, ServiceAccountName: hold.WorkerEnrollment.ServiceAccount}}
-	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: hold.EdgeID, UID: "11111111-1111-1111-1111-111111111111",
-		Labels: map[string]string{"fugue.io/edge-group-id": hold.EdgeGroupID, "fugue.io/role.edge": "true"}}}
+	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: hold.EdgeID, UID: "11111111-1111-1111-1111-111111111111", Labels: map[string]string{"fugue.io/edge-group-id": hold.EdgeGroupID, "fugue.io/role.edge": "true"}}}
 	testkit.Require(t, matchesReplacementWorker(hold, pod, node), "exact replacement workload rejected")
 	for _, mutate := range []func(*corev1.Pod, *corev1.Node){
 		func(p *corev1.Pod, _ *corev1.Node) { p.CreationTimestamp = metav1.NewTime(at) },
@@ -97,30 +96,23 @@ func TestIndependentWorkerPreparationRequiresExactLiveSingletonOwners(t *testing
 		CaddyImage: "registry.example/system/caddy@sha256:" + strings.Repeat("b", 64),
 	}
 	h.WorkerEnrollment.IndependentDeployment = grant
-	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: h.EdgeID, UID: "11111111-1111-1111-1111-111111111111",
-		Labels: map[string]string{"fugue.io/edge-group-id": h.EdgeGroupID, "fugue.io/role.edge": "true"}}}
+	node := corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: h.EdgeID, UID: "11111111-1111-1111-1111-111111111111", Labels: map[string]string{"fugue.io/edge-group-id": h.EdgeGroupID, "fugue.io/role.edge": "true"}}}
 	yes, one := true, int32(1)
 	const ns, rsName = "test-system", "local-worker-live"
 	template := corev1.PodTemplateSpec{
 		ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-group-id": h.EdgeGroupID, "fugue.io/edge-node": h.EdgeID, "component": "worker"}},
-		Spec: corev1.PodSpec{ServiceAccountName: h.WorkerEnrollment.ServiceAccount, NodeSelector: map[string]string{"kubernetes.io/hostname": h.EdgeID},
-			Containers: []corev1.Container{{Name: "edge", Image: grant.EdgeImage}, {Name: "caddy", Image: grant.CaddyImage}}},
+		Spec:       corev1.PodSpec{ServiceAccountName: h.WorkerEnrollment.ServiceAccount, NodeSelector: map[string]string{"kubernetes.io/hostname": h.EdgeID}, Containers: []corev1.Container{{Name: "edge", Image: grant.EdgeImage}, {Name: "caddy", Image: grant.CaddyImage}}},
 	}
 	deployment := appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: grant.Name, Namespace: ns, UID: "33333333-3333-3333-3333-333333333333", ResourceVersion: "20"},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: &one, Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
-			Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"component": "worker"}}, Template: template,
-		},
+		Spec:       appsv1.DeploymentSpec{Replicas: &one, Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"component": "worker"}}, Template: template},
 	}
 	rsTemplate := template.DeepCopy()
 	rsTemplate.Labels[appsv1.DefaultDeploymentUniqueLabelKey] = "new-template"
 	rs := appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{Name: rsName, Namespace: ns, UID: "44444444-4444-4444-4444-444444444444", ResourceVersion: "30",
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: grant.Name, UID: deployment.UID, Controller: &yes}}},
-		Spec: appsv1.ReplicaSetSpec{
-			Replicas: &one, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"component": "worker", appsv1.DefaultDeploymentUniqueLabelKey: "new-template"}}, Template: *rsTemplate,
-		},
+		Spec: appsv1.ReplicaSetSpec{Replicas: &one, Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"component": "worker", appsv1.DefaultDeploymentUniqueLabelKey: "new-template"}}, Template: *rsTemplate},
 	}
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: "local-worker-pod", Namespace: ns, UID: "55555555-5555-5555-5555-555555555555", ResourceVersion: "33",

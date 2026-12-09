@@ -29,19 +29,15 @@ func TestPlatformRuntimeFactsFilteringPostgres(t *testing.T) {
 func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	s := New(dsn)
 	mustNoErr(t, s.Init())
-
 	t.Cleanup(func() { s.db.Close() })
-
 	ctx := context.Background()
 	prefix := model.NewID("facts")
 	parent, baseline := prefix+"-parent", prefix+"-baseline"
 	consumerID, instance := prefix+"-consumer", prefix+"-instance"
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	consumer := model.PlatformConsumerInstance{ID: instance, ConsumerID: consumerID, ArtifactKind: "dns_answer_bundle", ScopeKey: "global", LastHeartbeatAt: at, UpdatedAt: at}
-
 	_, err := s.db.Exec(`INSERT INTO fugue_platform_consumer_instances (id,consumer_id,artifact_kind,scope_key,last_heartbeat_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5)`, instance, consumerID, consumer.ArtifactKind, consumer.ScopeKey, at)
 	mustNoErr(t, err)
-
 	events := []model.AuditEvent{}
 	add := func(id, action, targetType, target string, meta map[string]string, when time.Time) {
 		events = append(events, model.AuditEvent{ID: prefix + id, ActorType: "bootstrap", ActorID: "synthetic", Action: action, TargetType: targetType, TargetID: target, Metadata: meta, CreatedAt: when})
@@ -66,7 +62,6 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	for i := 0; i < 30; i++ {
 		add(fmt.Sprintf("-noise-%02d", i), "app.updated", "app", prefix+"-noise", nil, at.Add(time.Duration(i+1)*time.Second))
 	}
-
 	tx, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	for _, e := range events {
@@ -76,7 +71,6 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 		}
 	}
 	mustNoErr(t, tx.Commit())
-
 	tests := []struct {
 		name    string
 		filter  PlatformRuntimeFactFilter
@@ -93,14 +87,12 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 		{"literal query string", PlatformRuntimeFactFilter{ReleaseSetID: parent + "' OR true --", Limit: 20}, nil},
 		{"unknown", PlatformRuntimeFactFilter{ReleaseSetID: prefix + "-missing", Limit: 20}, nil},
 	}
-
 	mustNoErr(t, schemamigrate.MigratePlatformRuntimeFactIndexes(ctx, dsn))
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_audit_events (id,actor_type,actor_id,action,target_type,target_id,metadata_json,created_at) SELECT $1||n::text,'bootstrap','synthetic','platform_consumer.heartbeat_accepted','platform_consumer','unrelated',jsonb_build_object('release_set_id','unrelated-'||(n/3)),NOW()+n*interval '1 second' FROM generate_series(1,100000)n`, prefix+"-bulk-")))
 	t.Cleanup(func() {
 		_, _ = s.db.Exec(`DELETE FROM fugue_audit_events WHERE left(id,length($1))=$1`, prefix+"-bulk-")
 	})
 	testkit.NoErr(t, testkit.Err(s.db.Exec(`ANALYZE fugue_audit_events`)))
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			queryCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -142,9 +134,7 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	}
 	// Selection cannot rewrite signatures or mutate the historical source.
 	var stored model.AuditEvent
-
 	stored, err = scanAuditEvent(s.db.QueryRow(`SELECT id,tenant_id,actor_type,actor_id,action,target_type,target_id,metadata_json,chain_id,chain_sequence,previous_hash,event_hash,provenance_json,created_at FROM fugue_audit_events WHERE id=$1`, signed.ID))
-
 	stored.CreatedAt = stored.CreatedAt.UTC()
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(stored, signed)), "query rewrote signed event", err)
 }

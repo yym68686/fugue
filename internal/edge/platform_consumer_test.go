@@ -50,10 +50,7 @@ func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing
 }
 
 func TestShadowEdgeGrantsMatchSignedPolicyAndRouteOwner(t *testing.T) {
-	constraint := platformconfig.EdgeSelectionConstraint{
-		TenantID: "tenant-a", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-public"},
-		RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 1, FactMaxAgeSeconds: 60,
-	}
+	constraint := platformconfig.EdgeSelectionConstraint{TenantID: "tenant-a", Hostname: "app.example.test", AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 1, FactMaxAgeSeconds: 60}
 	grant := edgetopology.RouteGrant{
 		TenantID: constraint.TenantID, Hostname: constraint.Hostname, AllowedPoolIDs: constraint.AllowedPoolIDs,
 		RequiredCapabilities: constraint.RequiredCapabilities, MinCandidates: 1, FactMaxAgeSeconds: 60,

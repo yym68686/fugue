@@ -59,10 +59,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	testkit.WantErr(t, testkit.Err(restarted.ProjectNodeWorkerDrain(ctx, f, start)), "older health overwrote a fresh witness")
 	status, err := restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	testkit.Requiref(t, !(err != nil || status.Phase != "claimed" || status.Result == nil || status.FrontDrain != nil), "verified cutover was conflated with completed drain: %+v, %v", status, err)
-	for _, invalid := range []edgegroupfront.WorkerDrainGrant{
-		{Serving: fresh.Serving, FrontUID: "another-front", Deadline: fresh.Deadline},
-		{Serving: fresh.Serving, FrontUID: fresh.FrontUID, Deadline: fresh.Deadline.Add(time.Second)},
-	} {
+	for _, invalid := range []edgegroupfront.WorkerDrainGrant{{Serving: fresh.Serving, FrontUID: "another-front", Deadline: fresh.Deadline}, {Serving: fresh.Serving, FrontUID: fresh.FrontUID, Deadline: fresh.Deadline.Add(time.Second)}} {
 		testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, invalid, 0, now) != nil, "accepted a drain observation from a different Front or deadline")
 	}
 	testkit.Require(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, now) != nil, "accepted a forced drain before the deadline")

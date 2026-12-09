@@ -15,7 +15,6 @@ import (
 
 func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	base := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
@@ -31,7 +30,6 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 			t.Fatalf("create run %d: %v", i, err)
 		}
 	}
-
 	type pageInfo struct {
 		HasNextPage bool   `json:"has_next_page"`
 		Limit       int    `json:"limit"`
@@ -41,7 +39,6 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		Runs     []model.BackupRun `json:"runs"`
 		PageInfo pageInfo          `json:"page_info"`
 	}
-
 	seen := make(map[string]struct{})
 	cursor := ""
 	firstCursor := ""
@@ -71,14 +68,12 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		cursor = payload.PageInfo.NextCursor
 	}
 	testkit.Requiref(t, len(seen) == 6, "pagination omitted runs: got %d", len(seen))
-
 	changedFilter := performJSONRequest(t, server, http.MethodGet, "/v1/backups/runs?limit=2&status=failed&cursor="+url.QueryEscape(firstCursor), "bootstrap-secret", nil)
 	mustStatus(t, changedFilter, http.StatusBadRequest)
 }
 
 func TestBackupListsRejectOversizedServerPageInsteadOfSilentlyTruncating(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	for _, path := range []string{"/v1/backups/runs?limit=501", "/v1/backups/artifacts?limit=501"} {
@@ -88,7 +83,6 @@ func TestBackupListsRejectOversizedServerPageInsteadOfSilentlyTruncating(t *test
 
 func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	base := time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
@@ -102,7 +96,6 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 			t.Fatalf("create artifact %d: %v", i, err)
 		}
 	}
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	seen := make(map[string]struct{})
 	cursor := ""

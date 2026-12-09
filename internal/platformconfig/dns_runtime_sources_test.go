@@ -45,11 +45,7 @@ func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t
 		source platformconfig.CellDNSPlanSource
 		pub    model.PlatformDNSRouteSourcePublication
 		paths  []string
-	}{
-		{"old_dns_observes_shared_source", oldSource, current, []string{"/", "/v1"}},
-		{"new_dns_observes_retained_source", sharedSource, original, []string{"/"}},
-		{"new_dns_observes_shared_source", sharedSource, current, []string{"/", "/v1"}},
-	} {
+	}{{"old_dns_observes_shared_source", oldSource, current, []string{"/", "/v1"}}, {"new_dns_observes_retained_source", sharedSource, original, []string{"/"}}, {"new_dns_observes_shared_source", sharedSource, current, []string{"/", "/v1"}}} {
 		t.Run(test.name, func(t *testing.T) {
 			plan, binding, err := platformconfig.DNSRuntimeSourcePlan(test.source, req.Policy, test.pub, "cell-a")
 			testkit.Requiref(t, !(err != nil || len(plan.Records) != 1 || len(plan.Records[0].Targets) != 1), "original endpoint unavailable: %+v, %v", plan, err)
@@ -82,9 +78,7 @@ func TestDNSRuntimeSourcePlanManagedHostPreservesEndpointAcrossPathTransitions(t
 				pending.TLSStatus = model.AppDomainTLSStatusPending
 				bad.Route.Content["tls_allowlist"] = []model.EdgeTLSAllowlistEntry{pending}
 			}
-			if _, _, err := platformconfig.DNSRuntimeSourcePlan(oldSource, req.Policy, bad, "cell-a"); err == nil {
-				t.Fatal("an unauthorized owner or incomplete path contract was accepted")
-			}
+			testkit.WantErr(t, testkit.Err2(platformconfig.DNSRuntimeSourcePlan(oldSource, req.Policy, bad, "cell-a")), "an unauthorized owner or incomplete path contract was accepted")
 		})
 	}
 }

@@ -9,17 +9,11 @@ import (
 
 func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	failed := testkit.Must(s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID:   "nodeupdater_dns",
 		ClusterNodeName: "node-a",
-		Checks: []model.NodeDeepHealthCheck{{
-			Name:     model.NodeDeepHealthCheckPodDNSToKubeDNSService,
-			Status:   model.NodeDeepHealthStatusFail,
-			HardFail: true,
-			Observed: "lookup timeout",
-		}},
+		Checks:          []model.NodeDeepHealthCheck{{Name: model.NodeDeepHealthCheckPodDNSToKubeDNSService, Status: model.NodeDeepHealthStatusFail, HardFail: true, Observed: "lookup timeout"}},
 	}))(t)
 	testkit.Requiref(t, failed.ObservedOnly, "node deep health must be observe-only before repair automation is enabled")
 	testkit.Requiref(t, !(failed.QuarantineState != model.NodeQuarantineStateDegraded || failed.QuarantineReason != "warning_or_soft_fail" || failed.QuarantineExpiresAt != nil), "expected observed-only DNS hard fail to degrade without quarantine, got %+v", failed)
@@ -29,7 +23,6 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 	}
 	testkit.Requiref(t, !failed.Checks[0].HardFail, "shadow gate must not keep hard_fail=true")
 	testkit.Requiref(t, len(failed.RecoveryConditions) != 0, "expected recovery conditions for degraded result")
-
 	recovered := testkit.Must(s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID:   "nodeupdater_dns",
 		ClusterNodeName: "node-a",
@@ -40,19 +33,11 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 
 func TestRecordNodeDeepHealthUnknownGateCannotEnforce(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	result := testkit.Must(s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID:   "nodeupdater_unknown_gate",
 		ClusterNodeName: "node-a",
-		Checks: []model.NodeDeepHealthCheck{{
-			Name:     "new_experimental_check",
-			GateID:   "node.new_experimental_check",
-			GateMode: model.GatePolicyModeEnforced,
-			Status:   model.NodeDeepHealthStatusFail,
-			HardFail: true,
-			Observed: "failed",
-		}},
+		Checks:          []model.NodeDeepHealthCheck{{Name: "new_experimental_check", GateID: "node.new_experimental_check", GateMode: model.GatePolicyModeEnforced, Status: model.NodeDeepHealthStatusFail, HardFail: true, Observed: "failed"}},
 	}))(t)
 	testkit.Requiref(t, !(result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineExpiresAt != nil), "unknown enforced gate must degrade without quarantine, got %+v", result)
 	check := result.Checks[0]
@@ -62,13 +47,7 @@ func TestRecordNodeDeepHealthUnknownGateCannotEnforce(t *testing.T) {
 
 func TestNodeDeepHealthDecisionQuarantinesOnlyWhenEnforced(t *testing.T) {
 	t.Parallel()
-
-	checks := []model.NodeDeepHealthCheck{{
-		Name:     model.NodeDeepHealthCheckPodDNSToKubeDNSService,
-		Status:   model.NodeDeepHealthStatusFail,
-		HardFail: true,
-		Observed: "lookup timeout",
-	}}
+	checks := []model.NodeDeepHealthCheck{{Name: model.NodeDeepHealthCheckPodDNSToKubeDNSService, Status: model.NodeDeepHealthStatusFail, HardFail: true, Observed: "lookup timeout"}}
 	_, observedState, observedReason := nodeDeepHealthDecision(checks, true)
 	testkit.Requiref(t, !(observedState != model.NodeQuarantineStateDegraded || observedReason != "warning_or_soft_fail"), "expected observed-only hard fail to degrade, got state=%s reason=%s", observedState, observedReason)
 	_, enforcedState, enforcedReason := nodeDeepHealthDecision(checks, false)
@@ -77,7 +56,6 @@ func TestNodeDeepHealthDecisionQuarantinesOnlyWhenEnforced(t *testing.T) {
 
 func TestRecordNodeDeepHealthDetectsStaleManagedIptablesIncidentShape(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	result := testkit.Must(s.RecordNodeDeepHealthResult(model.NodeDeepHealthResult{
 		NodeUpdaterID:   "nodeupdater_iptables",

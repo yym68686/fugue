@@ -80,11 +80,7 @@ func TestThreeVantageQuorumAllowsOneDisagreementButNotTwo(t *testing.T) {
 		name string
 		good int
 		want string
-	}{
-		{name: "two good one bad", good: 2, want: "healthy"},
-		{name: "one good two bad", good: 1, want: "unhealthy"},
-		{name: "one good one bad one missing", good: 1, want: "unknown"},
-	} {
+	}{{name: "two good one bad", good: 2, want: "healthy"}, {name: "one good two bad", good: 1, want: "unhealthy"}, {name: "one good one bad one missing", good: 1, want: "unknown"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			var results []ProbeResult
 			for i := 0; i < 3; i++ {

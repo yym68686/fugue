@@ -14,18 +14,13 @@ import (
 
 func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Runtime Owner")
 	_, ownerKey := mustCreateAPIKey(t, s, tenant.ID, "runtime-owner", []string{"runtime.write"})
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/runtimes/"+runtimeObj.ID, ownerKey, nil, http.StatusOK)
-
 	var response struct {
 		Deleted bool          `json:"deleted"`
 		Runtime model.Runtime `json:"runtime"`
@@ -36,7 +31,6 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 	if _, err := s.GetRuntime(runtimeObj.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected runtime to be deleted, got %v", err)
 	}
-
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
 	testkit.Requiref(t, events[0].Action == "runtime.delete", "expected runtime.delete audit event, got %q", events[0].Action)
@@ -45,26 +39,20 @@ func TestDeleteRuntimeRemovesOwnedOfflineRuntime(t *testing.T) {
 
 func TestDeleteRuntimeRequiresOwner(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	owner := mustCreateTenant(t, s, "Delete Owner")
 	other := mustCreateTenant(t, s, "Delete Other")
 	_, otherKey := mustCreateAPIKey(t, s, other.ID, "other-runtime-writer", []string{"runtime.write"})
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(owner.ID, "owner-offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/runtimes/"+runtimeObj.ID, otherKey, nil, http.StatusForbidden)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "only runtime owner can delete this server"), "expected owner-only error, got %s", recorder.Body.String())
 }
 
 func TestDeleteRuntimeReturnsConflictDetailsForReferencedOfflineRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Runtime Blocked Owner")
 	project := mustCreateProject(t, s, tenant.ID, "blocked-runtime", "blocked runtime project")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024})), "raise billing cap")
@@ -72,9 +60,7 @@ func TestDeleteRuntimeReturnsConflictDetailsForReferencedOfflineRuntime(t *testi
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "blocked-offline-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "blocked-app", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: runtimeObj.ID})), "create app")
 	testkit.NoErr(t, testkit.Err(s.DetachRuntimeOwnership(runtimeObj.ID)), "detach runtime ownership")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/runtimes/"+runtimeObj.ID, ownerKey, nil, http.StatusConflict)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "apps, services, or active operations"), "expected detailed conflict error, got %s", recorder.Body.String())
 }

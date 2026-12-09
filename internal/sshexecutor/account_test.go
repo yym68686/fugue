@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"fugue/internal/managedssh"
+	"fugue/internal/testkit"
 )
 
 func TestAccountLoginShellUsesBoundAccountNotInheritedEnvironment(test *testing.T) {
@@ -26,9 +27,7 @@ func TestAccountLoginShellUsesBoundAccountNotInheritedEnvironment(test *testing.
 		}
 	}
 	for _, content := range []string{"", "workspace:x:1001:1001::/workspace:/bin/bash\n", "workspace:x:1000:1000::/other:/bin/bash\n", "workspace:x:1000:1000::/workspace:bash\n", "workspace:x:1000:1000::/workspace:/bin/../bin/bash\n", "workspace:x:1000:1000::/workspace:/bin/bash\nworkspace:x:1000:1000::/workspace:/bin/sh\n"} {
-		if _, err := readAccountLoginShell(strings.NewReader(content), account); err == nil {
-			test.Fatal("missing, substituted, or ambiguous account was accepted")
-		}
+		testkit.WantErr(test, testkit.Err(readAccountLoginShell(strings.NewReader(content), account)), "missing, substituted, or ambiguous account was accepted")
 	}
 }
 

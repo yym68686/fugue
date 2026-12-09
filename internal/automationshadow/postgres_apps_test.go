@@ -83,7 +83,6 @@ func TestPostgresShadowAppSummaryMatchesAPIAndInvalidatesOnWrite(t *testing.T) {
 		testkit.Requiref(t, !(err != nil || got != want), "worker summary %+v differs from API summary %+v: %v", got, want, err)
 		return got
 	}
-
 	assertMissing()
 	first := refreshAndCompare()
 	testkit.Requiref(t, !(!first.Eligible || first.Readiness != "unknown" || first.Revision == ""), "fixture did not exercise canonical normalization: %+v", first)
@@ -153,14 +152,12 @@ func TestPostgresShadowAppProjectionResumesPastBrokenOrLockedApps(t *testing.T) 
 			}
 		}
 	}
-
 	lock := testkit.Must(admin.BeginTx(ctx, nil))(t)
 	defer lock.Rollback()
 	testkit.NoErr(t, testkit.Err(lock.ExecContext(ctx, "SELECT 1 FROM fugue_automation_shadow.app_observation_scan_v1 FOR UPDATE")))
 	testkit.NoErr(t, peer.ReconcileAutomationShadowApps(ctx))
 	assertIDs(0, nil, nil)
 	testkit.NoErr(t, lock.Rollback())
-
 	appLock := testkit.Must(admin.BeginTx(ctx, nil))(t)
 	defer appLock.Rollback()
 	testkit.NoErr(t, testkit.Err(appLock.ExecContext(ctx, "UPDATE public.fugue_apps SET updated_at=now() WHERE id='app-02'")))

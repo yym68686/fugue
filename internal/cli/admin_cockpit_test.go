@@ -12,10 +12,8 @@ import (
 
 func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	t.Parallel()
-
 	server := newAdminCockpitServer(t, adminCockpitFixtureModeNormal)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "admin", "cockpit"))(t)
 	for _, want := range []string{
 		"┌ Admin cockpit",
@@ -37,12 +35,10 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 
 func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {
 	t.Parallel()
-
 	for _, mode := range []adminCockpitFixtureMode{adminCockpitFixtureModeEmpty, adminCockpitFixtureModeOffline, adminCockpitFixtureModePermission} {
 		t.Run(string(mode), func(t *testing.T) {
 			server := newAdminCockpitServer(t, mode)
 			defer server.Close()
-
 			stdout, _ := testkit.Must2(runAdminCockpitCommand(server.URL, "--json", "admin", "cockpit"))(t)
 			var payload adminCockpitPayload
 			mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))

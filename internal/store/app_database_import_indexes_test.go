@@ -23,7 +23,6 @@ func TestPostgresImportIndexBootstrapWithoutQueueOwnership(t *testing.T) {
 		t.Helper()
 		testkit.NoErr(t, testkit.Err(tx.ExecContext(ctx, query)))
 	}
-
 	// The disposable PostgreSQL template is initialized from the repository's
 	// schema, so exercise the missing-index case against its existing queue
 	// table instead of creating a conflicting replacement.
@@ -33,7 +32,6 @@ func TestPostgresImportIndexBootstrapWithoutQueueOwnership(t *testing.T) {
 	exec(`GRANT SELECT, INSERT ON public.fugue_app_database_import_jobs TO ` + role)
 	exec(`SET LOCAL ROLE ` + role)
 	exec(appDatabaseImportIndexesSQL)
-
 	var canEnqueue bool
 	if err := tx.QueryRowContext(ctx, `SELECT has_table_privilege(current_user,
         'public.fugue_app_database_import_jobs', 'SELECT') AND has_table_privilege(current_user,
@@ -78,7 +76,6 @@ func TestPostgresSchemaReplayWithSeparateImportQueueOwner(t *testing.T) {
 	if applied, err := s.applyPostgresSchemaTx(ctx, tx); err != nil || !applied {
 		t.Fatalf("initialize schema as runtime role: applied=%t err=%v", applied, err)
 	}
-
 	exec(`RESET ROLE;
 ALTER TABLE fugue_app_database_import_jobs OWNER TO ` + ddlRole + `;
 ALTER TABLE fugue_meta OWNER TO ` + ddlRole + `;

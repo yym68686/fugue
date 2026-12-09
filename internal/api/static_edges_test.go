@@ -15,7 +15,6 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	stateStore, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "example.com")
 	digest := "sha256:" + strings.Repeat("a", 64)
 	certificate := strings.Repeat("b", 64)
-
 	created := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges", platformAdminKey, map[string]any{
 		"tenant_id":               app.TenantID,
 		"project_id":              app.ProjectID,
@@ -32,12 +31,10 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	mustDecodeJSON(t, created, &createdResponse)
 	registration := createdResponse.Registration
 	testkit.Requiref(t, !(registration.Status != model.StaticEdgeStatusPending || registration.ProjectID != app.ProjectID || registration.PossessionProofDigest != digest), "unexpected registration: %+v", registration)
-
 	listed := mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges?project_id="+app.ProjectID, platformAdminKey, nil, http.StatusOK)
 	var listResponse model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, listed, &listResponse)
 	testkit.Requiref(t, !(len(listResponse.Registrations) != 1 || listResponse.Registrations[0].ID != registration.ID), "unexpected list response: %+v", listResponse)
-
 	proof := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges/"+registration.ID+"/proof", platformAdminKey, map[string]any{
 		"possession_proof_digest": "sha256:" + strings.Repeat("c", 64),
 		"signing_key_id":          "edge-signing-v2",
@@ -48,7 +45,6 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 	if createdResponse.Registration.Status != model.StaticEdgeStatusReady || createdResponse.Registration.LastProofAt == nil {
 		t.Fatalf("expected ready proof: %+v", createdResponse.Registration)
 	}
-
 	revoked := mustJSONRequest(t, server, http.MethodDelete, "/v1/static-edges/"+registration.ID, platformAdminKey, nil, http.StatusOK)
 	mustDecodeJSON(t, revoked, &createdResponse)
 	testkit.Requiref(t, createdResponse.Registration.Status == model.StaticEdgeStatusRevoked, "expected revoked registration: %+v", createdResponse.Registration)
@@ -58,7 +54,6 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 		"ready":                   true,
 	})
 	mustStatus(t, proofAfterRevoke, http.StatusConflict)
-
 	persisted, err := stateStore.GetStaticEdgeRegistration(registration.ID, app.TenantID, false)
 	testkit.Requiref(t, !(err != nil || persisted.Status != model.StaticEdgeStatusRevoked), "expected revoked state to persist, registration=%+v err=%v", persisted, err)
 }
@@ -85,10 +80,7 @@ func TestStaticEdgeRegistrationTenantCredentialCannotCrossProjects(t *testing.T)
 	otherTenant := mustCreateTenant(t, stateStore, "other-edge-owner")
 	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "other", "")
 	_, otherKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "edge-owner", []string{"static_edge.read", "static_edge.write"})
-	createBody := map[string]any{
-		"project_id": app.ProjectID, "name": "edge", "edge_id": "edge-one", "transport": "mtls",
-		"signing_key_id": "key-one", "possession_proof_digest": "sha256:" + strings.Repeat("a", 64),
-	}
+	createBody := map[string]any{"project_id": app.ProjectID, "name": "edge", "edge_id": "edge-one", "transport": "mtls", "signing_key_id": "key-one", "possession_proof_digest": "sha256:" + strings.Repeat("a", 64)}
 	if response := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges", otherKey, createBody); response.Code != http.StatusForbidden {
 		t.Fatalf("foreign project create: status=%d body=%s", response.Code, response.Body.String())
 	}

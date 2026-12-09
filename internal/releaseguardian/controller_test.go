@@ -167,10 +167,7 @@ func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
 func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
 	now := time.Unix(23, 0).UTC()
 	snapshot := testSnapshot(t, testHealth(HealthHealthy, HealthHealthy, HealthDegraded, now), otherDigest)
-	snapshot.Bundle.Prepared = declarativerelease.ExecutionPlan{
-		Component: snapshot.Key.Component, ConfigSHA: snapshot.Record.ConfigSHA, DegradedPredecessor: true,
-		Forward: declarativerelease.TargetIdentity{ConfigSHA: snapshot.Record.ConfigSHA},
-	}
+	snapshot.Bundle.Prepared = declarativerelease.ExecutionPlan{Component: snapshot.Key.Component, ConfigSHA: snapshot.Record.ConfigSHA, DegradedPredecessor: true, Forward: declarativerelease.TargetIdentity{ConfigSHA: snapshot.Record.ConfigSHA}}
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
@@ -215,10 +212,7 @@ func TestWriteModeStopsAfterKnownRolloutTerminalBeforeRollbackDecision(t *testin
 func TestDegradedPredecessorRolloutRequiresExactRecordBindings(t *testing.T) {
 	now := time.Unix(23, 0).UTC()
 	exact := testSnapshot(t, testHealth(HealthHealthy, HealthHealthy, HealthDegraded, now), otherDigest)
-	exact.Bundle.Prepared = declarativerelease.ExecutionPlan{
-		Component: exact.Key.Component, ConfigSHA: exact.Record.ConfigSHA, DegradedPredecessor: true,
-		Forward: declarativerelease.TargetIdentity{ConfigSHA: exact.Record.ConfigSHA},
-	}
+	exact.Bundle.Prepared = declarativerelease.ExecutionPlan{Component: exact.Key.Component, ConfigSHA: exact.Record.ConfigSHA, DegradedPredecessor: true, Forward: declarativerelease.TargetIdentity{ConfigSHA: exact.Record.ConfigSHA}}
 	testkit.Require(t, degradedPredecessorRolloutEligible(exact), "exact degraded predecessor repair was rejected")
 	for name, mutate := range map[string]func(*Snapshot){
 		"component": func(snapshot *Snapshot) { snapshot.Bundle.Prepared.Component = "other" },
@@ -254,7 +248,6 @@ func TestWriteModeKeepsVerifiedRolloutPendingUntilTargetCanaryArrives(t *testing
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	testkit.Requiref(t, !(executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying ||
 		store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence")), "executor=%+v status=%+v", executor, store.status)
-
 	snapshot.PreviousStatus = &store.status
 	snapshot.Health.Route = testLayer(HealthHealthy, "", now)
 	store.snapshot = snapshot
@@ -318,7 +311,6 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	testkit.Requiref(t, !(executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1), "recovered predecessor retry was not bounded: executor=%+v status=%+v", executor, store.status)
-
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
@@ -411,10 +403,7 @@ func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.
 	snapshot.CurrentRecordDigest = snapshot.Record.RecordDigest
 	snapshot.LastSuccessfulLKG = snapshot.Record.RecordDigest
 	store := &fakeStore{snapshot: snapshot}
-	executor := &fakeExecutor{repair: &ExecutionReceipt{
-		Status: "recovery-required", Reason: "continuous-repair-lkg-unproven",
-		RecordDigest: snapshot.Record.LKGRecordDigest, ReceiptDigest: testDigest,
-	}}
+	executor := &fakeExecutor{repair: &ExecutionReceipt{Status: "recovery-required", Reason: "continuous-repair-lkg-unproven", RecordDigest: snapshot.Record.LKGRecordDigest, ReceiptDigest: testDigest}}
 	controller := testkit.Must(NewController(ModeWrite, store, executor))(t)
 	controller.now = func() time.Time { return now }
 	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))

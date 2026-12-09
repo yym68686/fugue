@@ -13,7 +13,6 @@ import (
 
 func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	bundle := testBundle("route-health-caddy-recovery")
 	bundle.ValidUntil = now.Add(-2 * time.Hour)
@@ -21,10 +20,8 @@ func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
 	service.recordSyncSuccess(bundle, "etag", now, false)
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", errors.New("caddy unavailable"))
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", nil)
-
 	status := service.Status()
 	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy" || !status.MaxStaleExceeded || status.CaddyLastError != ""), "Caddy recovery masked an expired route bundle: %+v", status)
-
 	service.recordNoCandidate(now)
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", errors.New("caddy unavailable"))
 	service.recordCaddyApply(bundle.Version, len(bundle.Routes), "signature", nil)
@@ -35,7 +32,6 @@ func TestCaddyRecoveryPreservesRouteHealthDecision(t *testing.T) {
 
 func TestEvaluateEdgeRouteHealthModes(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name  string

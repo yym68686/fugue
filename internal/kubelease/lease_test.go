@@ -93,12 +93,10 @@ func (c *memoryLeaseClient) Update(_ context.Context, _ string, lease coordinati
 
 func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T) {
 	t.Parallel()
-
 	client := &memoryLeaseClient{}
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	first := newTestManager(client, "backup/run-1", "token-first")
 	second := newTestManager(client, "backup/run-1", "token-second")
-
 	held, err := first.TryAcquireOrRenew(context.Background(), now)
 	testkit.Requiref(t, !(err != nil || !held), "first acquire: held=%v err=%v", held, err)
 	created, found, err := client.Get(context.Background(), "control-plane", "backup")
@@ -115,7 +113,6 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 	if takenOver.Spec.LeaseTransitions == nil || *takenOver.Spec.LeaseTransitions != 1 {
 		t.Fatalf("holder takeover must increment transitions once, got %+v", takenOver.Spec.LeaseTransitions)
 	}
-
 	released, err := first.Release(context.Background(), now.Add(2*time.Minute))
 	testkit.Requiref(t, !(err != nil || released), "old token must not release new execution: released=%v err=%v", released, err)
 	released, err = second.Release(context.Background(), now.Add(2*time.Minute))
@@ -136,7 +133,6 @@ func TestManagerFencesSameHolderExecutionsAndReclaimsExpiredBackup(t *testing.T)
 
 func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.T) {
 	t.Parallel()
-
 	base := &memoryLeaseClient{}
 	client := &releaseRaceClient{memoryLeaseClient: base}
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
@@ -155,7 +151,6 @@ func TestManagerReleaseDoesNotOverwriteReplacementOwnerAfterConflict(t *testing.
 
 func TestManagerNeverTakesExpiredReleaseHolderWhenPolicyRejectsIt(t *testing.T) {
 	t.Parallel()
-
 	client := &memoryLeaseClient{}
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	release := newTestManager(client, "release/123-1", "release-token")
@@ -168,7 +163,6 @@ func TestManagerNeverTakesExpiredReleaseHolderWhenPolicyRejectsIt(t *testing.T) 
 
 func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
 	t.Parallel()
-
 	client := &memoryLeaseClient{}
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	const contenders = 32
@@ -188,7 +182,6 @@ func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
 	wg.Wait()
 	close(results)
 	close(errorsCh)
-
 	winners := 0
 	for held := range results {
 		if held {
@@ -203,7 +196,6 @@ func TestManagerConcurrentCreateHasSingleWinner(t *testing.T) {
 
 func TestManagerSurfacesClientErrors(t *testing.T) {
 	t.Parallel()
-
 	manager := newTestManager(errorLeaseClient{}, "backup/run", "token")
 	if _, err := manager.TryAcquireOrRenew(context.Background(), time.Now()); !errors.Is(err, errTestLeaseClient) {
 		t.Fatalf("expected client error, got %v", err)

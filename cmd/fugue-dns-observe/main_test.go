@@ -35,8 +35,7 @@ func TestDNSObservationProbesBothTransportsOnDeclaredDiagnosticSocket(t *testing
 		t.Cleanup(func() { _ = server.Shutdown() })
 	}
 	defer func() { _ = tcp.Close(); _ = udp.Close(); servers.Wait() }()
-	cfg := configuration{Schema: "fugue.dns-public-observation/v2", Servers: []string{"127.0.0.1"},
-		AuthorityPort: address.Port, TimeoutSeconds: 1, Queries: []queryIntent{{Hostname: "app.example.test", Type: "A", Allowed: []string{"192.0.2.2"}, Minimum: 1}}}
+	cfg := configuration{Schema: "fugue.dns-public-observation/v2", Servers: []string{"127.0.0.1"}, AuthorityPort: address.Port, TimeoutSeconds: 1, Queries: []queryIntent{{Hostname: "app.example.test", Type: "A", Allowed: []string{"192.0.2.2"}, Minimum: 1}}}
 	testkit.NoErr(t, validate(cfg))
 	got, passed := observe(context.Background(), cfg)
 	testkit.Requiref(t, !(!passed || len(got) != 2 || got[0].Transport != "udp" || got[1].Transport != "tcp"), "did not verify both transports on the diagnostic port: %+v", got)

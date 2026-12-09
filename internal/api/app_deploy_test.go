@@ -10,7 +10,6 @@ import (
 
 func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -19,16 +18,13 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 		Env:       map[string]string{"OPENAI_API_KEY": "sk-demo", "LOG_LEVEL": "debug"},
 		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
 	})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"workspace": map[string]any{"mount_path": "/workspace"}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Operation.ID != "", "expected deploy response to include operation id")
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected 1 queued operation, got %d", len(ops))
 	testkit.Require(t, ops[0].DesiredSpec != nil, "expected desired spec on deploy operation")
@@ -47,12 +43,9 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 
 func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"workspace": map[string]any{"mount_path": "/workspace"}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -68,21 +61,17 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
 	}
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered deploy operations, got %d", len(ops))
 }
 
 func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
-
 	nextSpec := cloneAppSpec(app.Spec)
 	nextSpec.Args = []string{"serve"}
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{"spec": nextSpec})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -98,7 +87,6 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 	if got := response.Operation.DesiredSource.ResolvedImageRef; got != recoveredSource.ResolvedImageRef {
 		t.Fatalf("expected resolved image ref %q, got %q", recoveredSource.ResolvedImageRef, got)
 	}
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 3, "expected import, failed deploy, and recovered spec deploy operations, got %d", len(ops))
 }

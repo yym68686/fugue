@@ -18,15 +18,13 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 		t.Run(scenario, func(t *testing.T) {
 			s, app, old, f := newDrainWorkloadFixtureWithOutcome(t, true)
 			last := time.Now().Add(-2 * time.Hour)
-			tracking, err := s.Store.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: app.TenantID, AppID: app.ID,
-				ImageRef: "ghcr.io/example/service:main", Enabled: true, LastQueuedDigest: "sha256:old", LastTriggeredAt: &last})
+			tracking, err := s.Store.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: app.TenantID, AppID: app.ID, ImageRef: "ghcr.io/example/service:main", Enabled: true, LastQueuedDigest: "sha256:old", LastTriggeredAt: &last})
 			mustNoErr(t, err)
 			if scenario == "retired_cleanup_failed" {
 				testkit.NoErr(t, testkit.Err(retireFixtureRelease(t.Context(), s.Store, old)))
 			}
 			if scenario == "unbound_missing" {
-				testkit.NoErr(t, testkit.Err(s.Store.CreateAppRelease(model.AppRelease{ID: "unbound-failure", AppID: app.ID, TenantID: app.TenantID,
-					Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed, DeploymentName: "absent", ServiceName: "absent"})))
+				testkit.NoErr(t, testkit.Err(s.Store.CreateAppRelease(model.AppRelease{ID: "unbound-failure", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusFailed, DeploymentName: "absent", ServiceName: "absent"})))
 			}
 			reads := 0
 			f.extra = func(w http.ResponseWriter, r *http.Request) bool {
@@ -69,8 +67,7 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 func TestImageTrackingConsecutiveFailureBackoffIsBoundedAndNewDigestResetsIt(t *testing.T) {
 	st, tenant, _, app := newImageTrackingSyncTestStore(t)
 	for i := 0; i < 8; i++ {
-		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
-			RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec}))(t)
+		op := testkit.Must(st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec}))(t)
 		if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 			t.Fatal("claim", err)
 		}

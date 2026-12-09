@@ -17,11 +17,8 @@ import (
 
 func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Acme")
-
 	_, readySecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "ready"))(t)
 	_, readyRuntime := testkit.Must2(stateStore.BootstrapClusterNode(readySecret, "cluster-ready", "https://ready.example.com", nil, "cluster-ready", "cluster-ready"))(t)
 	_, notReadySecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "not-ready"))(t)
@@ -39,9 +36,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 	beforeSeenAt := readyRuntime.LastSeenAt
 	beforeHeartbeatAt := readyRuntime.LastHeartbeatAt
 	testkit.Require(t, !(beforeSeenAt == nil || beforeHeartbeatAt == nil), "expected bootstrap runtime timestamps to be set")
-
 	time.Sleep(10 * time.Millisecond)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/nodes" {
 			http.NotFound(w, r)
@@ -50,19 +45,12 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 		w.Header().Set("Content-Type", "application/json")
 		testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 			"items": []map[string]any{
-				{
-					"metadata": map[string]any{"name": readyNodeName},
-					"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
-				},
-				{
-					"metadata": map[string]any{"name": notReadyNodeName},
-					"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "False"}}},
-				},
+				{"metadata": map[string]any{"name": readyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}}}},
+				{"metadata": map[string]any{"name": notReadyNodeName}, "status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "False"}}}},
 			},
 		}), "encode nodes")
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{KubectlApply: true, RuntimeOfflineAfter: time.Hour},
@@ -71,9 +59,7 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	mustNoErr(t, svc.markRuntimeOfflineStale(context.Background()))
-
 	readyRuntime = testkit.Must(stateStore.GetRuntime(readyRuntime.ID))(t)
 	testkit.Requiref(t, readyRuntime.Status == model.RuntimeStatusActive, "expected ready runtime active, got %q", readyRuntime.Status)
 	if readyRuntime.LastSeenAt == nil || !readyRuntime.LastSeenAt.After(*beforeSeenAt) {

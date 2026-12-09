@@ -17,7 +17,6 @@ import (
 
 func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
-
 	blobDir := t.TempDir()
 	stateStore := newStoreTestDatabase(t, "")
 	stateStore.ConfigureDataBlobDir(blobDir)

@@ -17,15 +17,9 @@ import (
 
 func servingMemoryFixture(tb testing.TB) (*Service, model.EdgeRouteBundle, model.EdgeRouteIntentSnapshot) {
 	tb.Helper()
-	req := platformconfig.CompileRequest{
-		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global"},
-		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global"},
-	}
+	req := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global"}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global"}}
 	for i := range 180 {
-		req.Intent.Routes = append(req.Intent.Routes, platformconfig.RouteIntent{
-			Hostname: fmt.Sprintf("route-%03d.example.test", i), Enabled: true,
-			UpstreamURL: "http://origin:8080", TLSPolicy: model.EdgeRouteTLSPolicyPlatform,
-		})
+		req.Intent.Routes = append(req.Intent.Routes, platformconfig.RouteIntent{Hostname: fmt.Sprintf("route-%03d.example.test", i), Enabled: true, UpstreamURL: "http://origin:8080", TLSPolicy: model.EdgeRouteTLSPolicyPlatform})
 	}
 	compiled := testkit.Must(platformconfig.Compile(req))(tb)
 	projection := testkit.Must(routeartifact.Project(compiled.RouteArtifact))(tb)

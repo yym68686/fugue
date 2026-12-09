@@ -10,7 +10,6 @@ import (
 
 func TestInferAuthKindRecognizesPlatformComponentBearer(t *testing.T) {
 	t.Parallel()
-
 	security := openapi3.SecurityRequirements{openapi3.SecurityRequirement{"PlatformComponentBearerAuth": []string{}}}
 	got, err := inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security})
 	testkit.NoErrf(t, err, "infer platform component auth: %v", err)
@@ -19,14 +18,12 @@ func TestInferAuthKindRecognizesPlatformComponentBearer(t *testing.T) {
 
 func TestInferAuthKindRejectsCombinedBearerSchemes(t *testing.T) {
 	t.Parallel()
-
 	security := openapi3.SecurityRequirements{openapi3.SecurityRequirement{"BearerAuth": []string{}, "PlatformComponentBearerAuth": []string{}}}
 	testkit.WantErr(t, testkit.Err(inferAuthKind(&openapi3.T{}, &openapi3.Operation{Security: &security})), "combined bearer schemes must be rejected")
 }
 
 func TestRenderRoutesUsesPlatformComponentMiddleware(t *testing.T) {
 	t.Parallel()
-
 	rendered, err := renderRoutesFile([]routeDefinition{{
 		Method:      "POST",
 		Path:        "/v1/platform-state/consumers/trusted-heartbeat",

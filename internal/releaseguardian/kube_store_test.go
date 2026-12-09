@@ -30,10 +30,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	data, monitor, artifact, target := guardianStableFixture(t, key, now)
 	recordName := monitorRecordNameFromDigest(key.Component, monitor.RecordDigest)
 	immutable := true
-	state := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-" + key.Component, Namespace: "fugue-system"},
-		Data:       map[string]string{"recordName": recordName},
-	}
+	state := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-" + key.Component, Namespace: "fugue-system"}, Data: map[string]string{"recordName": recordName}}
 	recordMap := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: recordName, Namespace: "fugue-system"}, Immutable: &immutable, Data: data}
 	client := fake.NewSimpleClientset(state, recordMap,
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": "broken candidate"}},
@@ -45,10 +42,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 	plan, err := declarativerelease.DecodePlan(bytes.NewReader(candidate["release-plan.json"]))
 	mustNoErr(t, err)
 	release := plan.Releases[0]
-	failures := map[string]error{
-		state.Name:     &url.Error{Op: "Get", URL: "https://cluster.example.test", Err: syscall.ECONNREFUSED},
-		recordMap.Name: apierrors.NewServiceUnavailable("Kubernetes API warming up"),
-	}
+	failures := map[string]error{state.Name: &url.Error{Op: "Get", URL: "https://cluster.example.test", Err: syscall.ECONNREFUSED}, recordMap.Name: apierrors.NewServiceUnavailable("Kubernetes API warming up")}
 	client.PrependReactor("get", "configmaps", func(action kubetest.Action) (bool, runtime.Object, error) {
 		name := action.(kubetest.GetAction).GetName()
 		if err, exists := failures[name]; exists {
@@ -92,8 +86,7 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 
 func TestStableLKGReadTransportClassification(t *testing.T) {
 	resource := schema.GroupResource{Resource: "configmaps"}
-	for _, err := range []error{apierrors.NewForbidden(resource, "release", fmt.Errorf("denied")),
-		apierrors.NewNotFound(resource, "release"), fmt.Errorf("monitor pointer is invalid")} {
+	for _, err := range []error{apierrors.NewForbidden(resource, "release", fmt.Errorf("denied")), apierrors.NewNotFound(resource, "release"), fmt.Errorf("monitor pointer is invalid")} {
 		testkit.Requiref(t, !retryableKubernetesRead(fmt.Errorf("prepare: %w", err)), "permanent error was classified as retryable: %v", err)
 	}
 }
@@ -298,10 +291,7 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 	readyPod := func(name string, podLabels map[string]string, container string) *corev1.Pod {
 		return &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", Labels: podLabels},
-			Status: corev1.PodStatus{
-				Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-				ContainerStatuses: []corev1.ContainerStatus{{Name: container, ImageID: image, Ready: true}},
-			},
+			Status:     corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: container, ImageID: image, Ready: true}}},
 		}
 	}
 	replicas := int32(2)

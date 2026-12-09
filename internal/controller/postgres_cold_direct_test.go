@@ -20,10 +20,7 @@ func TestColdDirectTransportEndToEnd(t *testing.T) {
 	}
 	dir := t.TempDir()
 	files := map[string][]byte{"transport.py": []byte(coldDirectProgram)}
-	grant, certificate, key, err := makeColdDirectGrant(coldFileEvidence{
-		DataPath: "/data/pgdata", ControlDigest: strings.Repeat("a", 64), Bytes: 256 * 1024, Files: 1, MetadataEntries: []coldMetadataEntry{{Path: "PG_VERSION"}},
-	}, time.Now())
-	mustNoErr(t, err)
+	grant, certificate, key := testkit.Must3(makeColdDirectGrant(coldFileEvidence{DataPath: "/data/pgdata", ControlDigest: strings.Repeat("a", 64), Bytes: 256 * 1024, Files: 1, MetadataEntries: []coldMetadataEntry{{Path: "PG_VERSION"}}}, time.Now()))(t)
 	files["cert.pem"], files["key.pem"], files["grant.json"] = certificate, key, grant
 	for name, data := range files {
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
@@ -34,10 +31,8 @@ func TestColdDirectTransportEndToEnd(t *testing.T) {
 func TestColdDirectGrantIsUniqueAndBounded(t *testing.T) {
 	ev := coldFileEvidence{DataPath: "/test/pgdata", ControlDigest: strings.Repeat("a", 64), Bytes: 12, Files: 1, MetadataEntries: []coldMetadataEntry{{Path: "file"}}}
 	now := time.Now()
-	a, _, _, err := makeColdDirectGrant(ev, now)
-	mustNoErr(t, err)
-	b, _, _, err := makeColdDirectGrant(ev, now)
-	mustNoErr(t, err)
+	a, _, _ := testkit.Must3(makeColdDirectGrant(ev, now))(t)
+	b, _, _ := testkit.Must3(makeColdDirectGrant(ev, now))(t)
 	var x, y coldDirectGrant
 	testkit.Require(t, !(json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil ||
 		x.Token == y.Token || x.Certificate == y.Certificate || x.Directory != "pgdata" ||

@@ -128,11 +128,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 
 func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 	reader, target, dir := newNodeReaderFixture(t)
-	for name, line := range map[string]string{
-		"0.log": "2026-01-01T00:00:00Z stderr F previous\n",
-		"1.log": "2026-01-01T00:00:01Z stderr F tail\n2026-01-01T00:00:02Z stdout F now\n",
-		"2.log": "2026-01-01T00:00:03Z stderr F different restart\n",
-	} {
+	for name, line := range map[string]string{"0.log": "2026-01-01T00:00:00Z stderr F previous\n", "1.log": "2026-01-01T00:00:01Z stderr F tail\n2026-01-01T00:00:02Z stdout F now\n", "2.log": "2026-01-01T00:00:03Z stderr F different restart\n"} {
 		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(line), 0600))
 	}
 	file, err := os.Create(filepath.Join(dir, "1.log.20260101-000001.gz"))
@@ -164,10 +160,7 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 	at := time.Now().UTC().Add(-time.Second)
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, "1.log"), []byte(at.Format(time.RFC3339Nano)+" stdout F local\n"), 0600))
 	var remoteReads, unexpectedReads atomic.Int32
-	c, p := coverageCollector(t, Config{
-		Enabled: true, KubernetesLogNodeName: local.pod.Spec.NodeName, KubernetesLogOtherNodesViaAPI: true,
-		KubernetesLogNamespaces: []string{local.pod.Namespace}, QueueSize: 32,
-	}, func(w http.ResponseWriter, r *http.Request) {
+	c, p := coverageCollector(t, Config{Enabled: true, KubernetesLogNodeName: local.pod.Spec.NodeName, KubernetesLogOtherNodesViaAPI: true, KubernetesLogNamespaces: []string{local.pod.Namespace}, QueueSize: 32}, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/pods" {
 			testkit.Check(t, r.URL.Query().Get("fieldSelector") == "", "hybrid discovery excluded remote nodes")
 			w.Header().Set("Content-Type", "application/json")

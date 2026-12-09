@@ -247,10 +247,7 @@ func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testi
 	owner.directory = ""
 	empty := ""
 	const uid types.UID = "other-node-receiver"
-	reservation := &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "receiver", UID: uid, ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}
+	reservation := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "receiver", UID: uid, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}
 	api := &checkpointLeaseAPI{lease: reservation, revision: 1}
 	receiver, err := newLogCheckpoint(api, "system", reservation.Name)
 	mustNoErr(t, err)
@@ -302,10 +299,7 @@ func cohortSeedFixture(t *testing.T, now time.Time) (*checkpointLeaseAPI, *logCh
 	state.ReplayFilter = make([]byte, logCheckpointFilterBytes)
 	logCheckpointMembership(state.ReplayFilter, logCheckpointKey("compacted-container"), true)
 	mustNoErr(t, owner.save(t.Context(), state, now, true))
-	binding := logCheckpointSeedBinding{
-		LeaseUID: lease.lease.UID, ResourceVersion: lease.lease.ResourceVersion,
-		Pointer: lease.lease.Annotations[logCheckpointPointerAnnotation], NodeName: "cohort-a", NodeUID: "node-identity",
-	}
+	binding := logCheckpointSeedBinding{LeaseUID: lease.lease.UID, ResourceVersion: lease.lease.ResourceVersion, Pointer: lease.lease.Annotations[logCheckpointPointerAnnotation], NodeName: "cohort-a", NodeUID: "node-identity"}
 	return lease, owner, state, binding
 }
 

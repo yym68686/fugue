@@ -79,25 +79,11 @@ func TestRollbackSemanticArtifactGenerationMatchesEdgeDNSAPI(t *testing.T) {
 			Reason:              "regional quality",
 			SelectedEdgeGroupID: "edge-group-a",
 			CooldownUntil:       now.Add(time.Minute),
-			Candidates: []model.EdgeDNSAnswerCandidate{{
-				IP:          "192.0.2.11",
-				EdgeID:      "edge-b",
-				EdgeGroupID: "edge-group-b",
-				Weight:      10,
-				Healthy:     true,
-				RouteReady:  true,
-				TLSReady:    true,
-			}},
+			Candidates:          []model.EdgeDNSAnswerCandidate{{IP: "192.0.2.11", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Weight: 10, Healthy: true, RouteReady: true, TLSReady: true}},
 		}},
 	}
 	record.RecordGeneration = edgeDNSRecordGeneration(record)
-	bundle := model.EdgeDNSBundle{
-		SchemaVersion: model.BundleSchemaVersionV1,
-		DNSNodeID:     "dns-a",
-		EdgeGroupID:   "edge-group-a",
-		Zone:          ".EXAMPLE.TEST.",
-		Records:       []model.EdgeDNSRecord{record},
-	}
+	bundle := model.EdgeDNSBundle{SchemaVersion: model.BundleSchemaVersionV1, DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: ".EXAMPLE.TEST.", Records: []model.EdgeDNSRecord{record}}
 	bundle.Version = edgeDNSBundleVersion(bundle)
 	bundle.Generation = bundle.Version
 	artifact := testkit.Must(rollbackpreflight.BuildDNSAnswerBundleArtifact(bundle))(t)

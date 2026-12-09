@@ -14,7 +14,6 @@ import (
 
 func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 	t.Parallel()
-
 	const (
 		envSecret      = "must-not-leak-env-secret"
 		postgresSecret = "must-not-leak-postgres-secret"
@@ -30,15 +29,9 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "backup", "status", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "backup", "status", "demo"}, &stdout, &stderr))
 	output := stdout.String()
 	for _, leaked := range []string{envSecret, postgresSecret} {
 		testkit.Requiref(t, !strings.Contains(output, leaked), "default JSON output leaked %q: %s", leaked, output)
@@ -48,7 +41,6 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 
 func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 	t.Parallel()
-
 	const (
 		basicSecret          = "basic-header-secret"
 		bearerSecret         = "bearer-header-secret"
@@ -72,11 +64,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 			TenantID:  "tenant_public_123",
 			ProjectID: "project_public_123",
 			Name:      "demo",
-			Source: &model.AppSource{
-				Type:      "git",
-				RepoURL:   "https://git-user:" + urlPasswordSecret + "@git.example/repo.git?access_token=" + queryTokenSecret,
-				CommitSHA: "commit_public_123",
-			},
+			Source:    &model.AppSource{Type: "git", RepoURL: "https://git-user:" + urlPasswordSecret + "@git.example/repo.git?access_token=" + queryTokenSecret, CommitSHA: "commit_public_123"},
 			Spec: model.AppSpec{
 				Replicas:          1,
 				RuntimeID:         "runtime_public_123",
@@ -85,14 +73,9 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 				PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "10Gi", ResetToken: storageResetSecret},
 			},
 			Status: model.AppStatus{
-				Phase:       "deployed",
-				LastMessage: "event=backup.failed Authorization: Basic " + basicSecret,
-				LastFailedOperation: &model.AppOperationFailure{
-					ID:            "op_public_123",
-					Type:          "backup",
-					ErrorMessage:  "connect postgresql://backup-user:" + urlPasswordSecret + "@db.example/app",
-					ResultMessage: "AWS_SECRET_ACCESS_KEY=" + awsSecret,
-				},
+				Phase:               "deployed",
+				LastMessage:         "event=backup.failed Authorization: Basic " + basicSecret,
+				LastFailedOperation: &model.AppOperationFailure{ID: "op_public_123", Type: "backup", ErrorMessage: "connect postgresql://backup-user:" + urlPasswordSecret + "@db.example/app", ResultMessage: "AWS_SECRET_ACCESS_KEY=" + awsSecret},
 				SourceSync: &model.AppSourceSyncStatus{
 					Provider:         "github",
 					LastErrorCode:    "webhook_failed",
@@ -120,12 +103,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 				RuntimeStatus: &model.BackingServiceRuntimeStatus{Phase: "ready", Message: "Set-Cookie: session=" + cookieSecret + "; HttpOnly"},
 			}},
 		},
-		Policies: []model.BackupPolicy{{
-			ID:             "policy_public_123",
-			BackendID:      "backend_public_123",
-			Name:           "hourly",
-			DisabledReason: "X-Auth-Token: " + xAuthTokenSecret,
-		}},
+		Policies: []model.BackupPolicy{{ID: "policy_public_123", BackendID: "backend_public_123", Name: "hourly", DisabledReason: "X-Auth-Token: " + xAuthTokenSecret}},
 		Artifacts: []model.BackupArtifact{{
 			ID:                "artifact_public_123",
 			RunID:             "run_public_123",
@@ -145,13 +123,8 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 				Invariants: map[string]string{"upload_event": "Authorization: Bearer " + bearerSecret},
 			},
 		}},
-		Posture: []model.BackupPosture{{
-			PolicyID: "policy_public_123",
-			Status:   "error",
-			Message:  "DATABASE_URL=postgresql://backup-user:" + urlPasswordSecret + "@db.example/app",
-		}},
+		Posture: []model.BackupPosture{{PolicyID: "policy_public_123", Status: "error", Message: "DATABASE_URL=postgresql://backup-user:" + urlPasswordSecret + "@db.example/app"}},
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -163,15 +136,9 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"app", "backup", "status", "demo",
-	}, &stdout, &stderr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "backup", "status", "demo"}, &stdout, &stderr); err != nil {
 		t.Fatalf("run app backup status: %v stderr=%s", err, stderr.String())
 	}
 	output := stdout.String()
@@ -218,7 +185,6 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 
 func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedactingIDs(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name   string
 		input  string
@@ -239,21 +205,10 @@ func TestBackupStatusDiagnosticRedactionCoversCredentialVariantsWithoutRedacting
 			testkit.Requiref(t, strings.Contains(redacted, redactedSecretValue), "credential variant has no redaction marker: %q", redacted)
 		})
 	}
-
 	structured := `{"receipt_id":"receipt_public_123","token_id":"token_record_123","token_prefix":"tok_public","api_key_id":"api_key_record_123","access_key_id":"access_key_record_123","secret_id":"secret_record_123","credential_id":"credential_record_123","event":"backup.completed","callback_url":"https://status.example/receipts/receipt_public_123","token":"raw-token-secret"}`
 	redacted := redactDiagnosticString(structured)
 	testkit.Requiref(t, !strings.Contains(redacted, "raw-token-secret"), "structured token leaked: %s", redacted)
-	for _, preserved := range []string{
-		"receipt_public_123",
-		"token_record_123",
-		"tok_public",
-		"api_key_record_123",
-		"access_key_record_123",
-		"secret_record_123",
-		"credential_record_123",
-		"backup.completed",
-		"https://status.example/receipts/receipt_public_123",
-	} {
+	for _, preserved := range []string{"receipt_public_123", "token_record_123", "tok_public", "api_key_record_123", "access_key_record_123", "secret_record_123", "credential_record_123", "backup.completed", "https://status.example/receipts/receipt_public_123"} {
 		testkit.Requiref(t, strings.Contains(redacted, preserved), "structured redaction removed non-secret value %q: %s", preserved, redacted)
 	}
 }

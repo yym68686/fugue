@@ -113,10 +113,7 @@ func TestPodPublicationScopeMustMatchExplicitAuthority(t *testing.T) {
 		for _, tc := range []struct {
 			authority, scope string
 			valid            bool
-		}{
-			{"cell-a", "authority-cell:cell-a", true}, {"cell-a", "global", true},
-			{"cell-a", "authority-cell:cell-b", false}, {"", "authority-cell:cell-a", false},
-		} {
+		}{{"cell-a", "authority-cell:cell-a", true}, {"cell-a", "global", true}, {"cell-a", "authority-cell:cell-b", false}, {"", "authority-cell:cell-a", false}} {
 			raw := `{"version":"v1","component":"` + component + `","scope_key":"` + tc.scope + `","artifact_kinds":["` + kind + `"],"authority_id":"` + tc.authority + `"}`
 			if _, valid := decodePlatformConsumerIdentityPolicy(raw); valid != tc.valid {
 				t.Fatal(component, tc, valid)

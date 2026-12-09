@@ -22,11 +22,7 @@ func TestOrphanManifestLogicalKeyAllowed(t *testing.T) {
 		key  string
 		want bool
 	}{
-		{
-			name: "current control plane layout",
-			run:  model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}},
-			key:  "control-plane/backup_run_1/manifest.json", want: true,
-		},
+		{name: "current control plane layout", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/backup_run_1/manifest.json", want: true},
 		{
 			name: "legacy control plane component layout",
 			run:  model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Component: "control-plane-postgres"}},
@@ -42,16 +38,8 @@ func TestOrphanManifestLogicalKeyAllowed(t *testing.T) {
 			run:  model.BackupRun{ID: "backup_run_1", TenantID: "tenant_1", ProjectID: "project_1", AppID: "app_1", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}},
 			key:  "apps/tenant_1/project_1/app_other/backup_run_1/manifest.json",
 		},
-		{
-			name: "arbitrary app prefix for platform run",
-			run:  model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}},
-			key:  "apps/not-the-target/backup_run_1/manifest.json",
-		},
-		{
-			name: "path traversal",
-			run:  model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}},
-			key:  "control-plane/../backup_run_1/manifest.json",
-		},
+		{name: "arbitrary app prefix for platform run", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "apps/not-the-target/backup_run_1/manifest.json"},
+		{name: "path traversal", run: model.BackupRun{ID: "backup_run_1", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}, key: "control-plane/../backup_run_1/manifest.json"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

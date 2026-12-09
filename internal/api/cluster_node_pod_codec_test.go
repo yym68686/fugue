@@ -21,12 +21,8 @@ import (
 func inventoryPodFixture() *corev1.PodList {
 	always := corev1.ContainerRestartPolicyAlways
 	containers := []corev1.Container{{
-		Name: "workload",
-		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
-			corev1.ResourceCPU:              resource.MustParse("1.375"),
-			corev1.ResourceMemory:           resource.MustParse("1.5Gi"),
-			corev1.ResourceEphemeralStorage: resource.MustParse("5e8"),
-		}},
+		Name:      "workload",
+		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1.375"), corev1.ResourceMemory: resource.MustParse("1.5Gi"), corev1.ResourceEphemeralStorage: resource.MustParse("5e8")}},
 	}}
 	pod := corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "tenant", Name: "app-a", UID: "fixture-pod-uid", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/name": "app-a"}},

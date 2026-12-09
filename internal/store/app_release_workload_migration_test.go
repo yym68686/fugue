@@ -141,8 +141,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			if status == model.AppReleaseStatusDraining {
 				now := time.Now().UTC()
 				r.PromotedAt = &now
-				r, err = s.UpdateAppRelease(r)
-				mustNoErr(t, err)
+				r = testkit.Must(s.UpdateAppRelease(r))(t)
 			}
 			event := model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: action, TargetType: "app_release", TargetID: r.ID,
 				Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}
@@ -183,8 +182,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 					future := time.Now().Add(time.Hour)
 					r.PromotedAt = &future
 				}
-				r, err = s.UpdateAppRelease(r)
-				mustNoErr(t, err)
+				r = testkit.Must(s.UpdateAppRelease(r))(t)
 			}
 			w := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "dep-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "svc-uid", ReleaseKey: "key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef}
 			id, sourceErr := s.FindAppReleaseWorkloadSource(context.Background(), r)

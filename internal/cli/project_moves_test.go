@@ -12,7 +12,6 @@ import (
 
 func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 	t.Parallel()
-
 	var splitRequest projectSplitRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -29,19 +28,9 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"project", "split", "default",
-		"--apps", "api, worker",
-		"--to", "backend",
-		"--confirm",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "project", "split", "default", "--apps", "api, worker", "--to", "backend", "--confirm"}, &stdout, &stderr))
 	testkit.Requiref(t, len(splitRequest.Targets) == 2, "expected two split targets, got %+v", splitRequest)
 	for _, target := range splitRequest.Targets {
 		testkit.Requiref(t, target.TargetProjectID == "project_backend", "expected target project id, got %+v", splitRequest.Targets)

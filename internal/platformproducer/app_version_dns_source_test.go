@@ -26,7 +26,6 @@ func TestDNSProducerRebindsVersionProofForAliasAndDualStack(t *testing.T) {
 	target.Values, target.Application = nil, nil
 	target.Route = &pc.DNSRouteIntent{DNSApplicationIntent: options, Hostnames: []string{record.Hostname}}
 	src.Intent.DNS = []pc.DNSIntent{record, target}
-
 	rule := src.Policy.DNSAnswerRules[0]
 	selection := src.RuntimeSnapshot.DNSSelections[0]
 	v6Candidates := slices.Clone(selection.Candidates)

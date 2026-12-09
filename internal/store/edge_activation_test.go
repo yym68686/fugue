@@ -32,7 +32,6 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	testkit.NoErr(t, testkit.Err2(s.UpdateEdgeHeartbeat(legacy)))
 	state, err := s.GetEdgeActivationState()
 	testkit.Requiref(t, !(err != nil || state.Phase != model.EdgeActivationPhaseLegacyAuthoritative || state.RouteAuthority != model.EdgeRouteAuthorityLegacy), "default activation drifted: state=%+v err=%v", state, err)
-
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	candidate := healthyEdgeTestInstance("edge-de-1", "edge-group-country-de", model.EdgeSlotB, "pod-b", "release-b")
 	heartbeatEdgeInstanceTwice(t, s, candidate)
@@ -70,7 +69,6 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		strings.Contains(string(raw), "token_") {
 		t.Fatalf("wrong projected legacy inventory: %s, err=%v", raw, err)
 	}
-
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-7")
 	if raw := readProjected(s); raw != nil {
 		t.Fatal("previously selected legacy inventory was still visible after changing authority")
@@ -102,7 +100,6 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil || readProjected(s) == nil {
 		t.Fatalf("failed to refresh expired inventory: %v", err)
 	}
-
 	reopened := newStoreTestDatabase(t, path)
 	replayed, err := reopened.GetEdgeActivationState()
 	testkit.Requiref(t, !(err != nil || replayed.Generation != state.Generation || replayed.Phase != state.Phase || len(replayed.Receipts) != len(state.Receipts)), "durable activation replay drifted: state=%+v err=%v", replayed, err)

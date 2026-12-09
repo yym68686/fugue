@@ -95,8 +95,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				}
 			}))
 			defer api.Close()
-			cfg := config.DNSConfig{APIURL: api.URL, DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
-				CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
+			cfg := config.DNSConfig{APIURL: api.URL, DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 			tokenFile := cfg.CachePath + ".token"
 			mustNoErr(t, os.WriteFile(tokenFile, []byte("pod-token"), 0600))
 			s := NewService(cfg, nil)

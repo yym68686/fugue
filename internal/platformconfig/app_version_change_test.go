@@ -14,15 +14,13 @@ func TestValidateAppVersionRouteEdit(t *testing.T) {
 		Enabled: true, Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled,
 		UpstreamKind: service, UpstreamURL: "http://canonical:8080", ServicePort: 8080,
 		CachePolicyID: "assets", CacheNamespace: "app_previous", DeploymentGeneration: "previous",
-		Upstreams: []UpstreamIntent{{ReleaseID: "old", Role: model.AppReleaseRoleStable, Weight: 100,
-			UpstreamKind: service, UpstreamURL: "http://old:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "old-image"}},
+		Upstreams: []UpstreamIntent{{ReleaseID: "old", Role: model.AppReleaseRoleStable, Weight: 100, UpstreamKind: service, UpstreamURL: "http://old:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "old-image"}},
 	}, ExcludedEdgeIDs: []string{"excluded"}}
 	canary := stable
 	canary.CacheNamespace, canary.DeploymentGeneration = "app_next", "next"
 	canary.Upstreams = append([]UpstreamIntent(nil), stable.Upstreams...)
 	canary.Upstreams[0].Weight = 80
-	canary.Upstreams = append(canary.Upstreams, UpstreamIntent{ReleaseID: "new", Role: model.AppReleaseRoleCandidate, Weight: 20,
-		UpstreamKind: service, UpstreamURL: "http://new:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "new-image"})
+	canary.Upstreams = append(canary.Upstreams, UpstreamIntent{ReleaseID: "new", Role: model.AppReleaseRoleCandidate, Weight: 20, UpstreamKind: service, UpstreamURL: "http://new:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "new-image"})
 	accept := func(generation string, from, to CompiledRoute) {
 		t.Helper()
 		mustNoErr(t, ValidateAppVersionRouteEdit("tenant", "app", "local", generation, []CompiledRoute{from}, []CompiledRoute{to}))

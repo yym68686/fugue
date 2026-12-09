@@ -33,8 +33,7 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 	route.RouteKind = model.EdgeRouteKindCustomDomain
 	route.TLSPolicy = model.EdgeRouteTLSPolicyCustomDomain
 	bundle.Routes = []model.EdgeRouteBinding{route}
-	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: route.AppID,
-		TenantID: route.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
+	bundle.TLSAllowlist = []model.EdgeTLSAllowlistEntry{{Hostname: host, AppID: route.AppID, TenantID: route.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady}}
 	s := NewService(config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret",
 		EdgeGroupID: "edge-group-default", CaddyEnabled: true, CaddyAdminURL: admin.URL,
 		CaddyListenAddr: ":18443", CaddyTLSMode: caddyTLSModePublicOnDemand,

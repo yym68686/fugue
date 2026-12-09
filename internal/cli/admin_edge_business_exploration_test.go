@@ -32,8 +32,7 @@ func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {
 		BucketSeconds: 300, RequiredBuckets: 3, MinimumConnectionsPerBucket: 3, CooldownSeconds: 600, EvidenceMaxAgeSeconds: 600,
 		MinimumCohortCoverageBasisPoints: 9000, RTTAdvantageRatio: .15, DeliveryAdvantageRatio: .2, MaximumRTTRegressionRatio: .1,
 		MaximumDeliveryRegressionRatio: .1, MaximumRetransmissionIncrease: .01, StopRTTMS: 3000, StopRetransmissionRate: .2}
-	input := edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "dynamic_api",
-		Candidates: []edgequality.Candidate{{EdgeID: "edge-a"}, {EdgeID: "edge-b"}}}
+	input := edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{{EdgeID: "edge-a"}, {EdgeID: "edge-b"}}}
 	raw, _ := json.Marshal(input)
 	path := filepath.Join(t.TempDir(), "input.json")
 	mustNoErr(t, os.WriteFile(path, raw, 0600))

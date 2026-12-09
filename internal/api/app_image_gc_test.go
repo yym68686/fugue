@@ -14,7 +14,6 @@ import (
 
 func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 	t.Parallel()
-
 	var updated coordinationv1.Lease
 	kubeAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases/fugue-fugue-registry-gc", "unexpected Kubernetes API path %s", r.URL.Path)
@@ -29,7 +28,6 @@ func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 		}
 	}))
 	defer kubeAPI.Close()
-
 	server := &Server{
 		controlPlaneNamespace: "fugue-system",
 		registryGCLeaseName:   "fugue-fugue-registry-gc",

@@ -71,7 +71,6 @@ func TestPlanDistributedImageRetentionHonorsUserPinAndActiveOperation(t *testing
 
 func TestDistributedImageRetirementSettledRequiresNoActiveWork(t *testing.T) {
 	t.Parallel()
-
 	image := model.Image{ID: "img_settled", LifecycleState: model.ImageLifecycleDeleting}
 	testkit.Require(t, distributedImageRetirementSettled(image, &distributedImageRetirementFacts{
 		replicasByImageID:        map[string][]model.ImageReplica{image.ID: {{ImageID: image.ID, Status: model.ImageReplicaStatusStale}}},

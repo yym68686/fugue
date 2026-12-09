@@ -19,8 +19,7 @@ func TestOfflineContractionDoesNotChangeUnrelatedConsumers(t *testing.T) {
 	offline := map[string]string{"offline": "edge-group-fixture"}
 	assessment := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStateUnknown,
 		Expected: model.PlatformExpectedConsumer{NodeID: "offline", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Component: model.PlatformConsumerComponentEdgeWorker, Cohort: "edge-group-fixture", AuthorityID: platformcontrol.ConsumerAuthorityID("edge-group-fixture")}}
-	survivor := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStatePass,
-		Expected: model.PlatformExpectedConsumer{NodeID: "healthy", Component: model.PlatformConsumerComponentEdgeWorker}}
+	survivor := model.PlatformConsumerEvidenceAssessment{Required: true, State: model.InvariantEvidenceStatePass, Expected: model.PlatformExpectedConsumer{NodeID: "healthy", Component: model.PlatformConsumerComponentEdgeWorker}}
 	st := model.PlatformConsumerConvergenceStatus{RequiredExpected: 2, Assessments: []model.PlatformConsumerEvidenceAssessment{assessment, survivor}}
 	testkit.Require(t, checkOfflineContractionSurvivors(st, offline, nil) == nil, "stale receipts from the withdrawn Worker blocked its own withdrawal")
 	st.Assessments[0].Expected.Component = model.PlatformConsumerComponentDNSServer
@@ -200,8 +199,7 @@ func TestOfflineContractionPreservesDNSDeclarationsExceptProvenAddressWithdrawal
 
 func TestOfflineContractionReadsSameProgramAcrossCompilerGenerations(t *testing.T) {
 	art := func(generation, target string) model.PlatformArtifact {
-		return model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
-			Content: map[string]any{"generation": generation, "lineage": generation, "routes": target, "policy": map[string]any{"generation": generation, "scope": "global"}}}
+		return model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Content: map[string]any{"generation": generation, "lineage": generation, "routes": target, "policy": map[string]any{"generation": generation, "scope": "global"}}}
 	}
 	prior := art("old", "unchanged")
 	testkit.Require(t, sameTrafficProgram(&prior, art("new", "unchanged")), "compiler lineage must not change the comparison of serving programs")

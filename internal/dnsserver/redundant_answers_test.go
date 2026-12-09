@@ -14,10 +14,7 @@ import (
 
 func TestRedundantAvailabilityReturnsCachedRetryAddresses(t *testing.T) {
 	record := declaredOrderTestRecord()
-	record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{
-		Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2,
-		OrderedEdgeIDs: []string{"edge-b", "edge-a"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10,
-	}
+	record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2, OrderedEdgeIDs: []string{"edge-b", "edge-a"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
 	answers, _, _ := rrForEdgeDNSRecordWithGeoAuditAt(record, record.Name, dns.TypeA, dnsGeoHint{}, nil, nil, time.Now())
 	testkit.Requiref(t, len(answers) == 2, "caching client has no address to retry after primary exit: %v", answers)
 	// Existing policies must retain their single-answer semantics.
@@ -28,8 +25,7 @@ func TestRedundantAvailabilityReturnsCachedRetryAddresses(t *testing.T) {
 }
 
 func redundantTestPolicy() *model.DNSAvailabilityPolicy {
-	return &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2,
-		OrderedEdgeIDs: []string{"edge-b", "edge-a"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
+	return &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, MaxAnswers: 2, OrderedEdgeIDs: []string{"edge-b", "edge-a"}, RecoverySuccesses: 2, RecoveryMinSeconds: 10}
 }
 
 func TestRedundantAvailabilityIncludesOnlyAuthorizedHealthyDistinctEdges(t *testing.T) {

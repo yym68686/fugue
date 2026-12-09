@@ -11,13 +11,7 @@ func TestWritePayloadBindsBytesAndMutationOptions(t *testing.T) {
 		data    []byte
 		mode    uint32
 		parents bool
-	}{
-		{[]byte("changed"), 0640, true},
-		{body, 0660, true},
-		{body, 0640, false},
-		{body, 04640, true},
-		{make([]byte, MaxWriteBytes+1), 0640, true},
-	} {
+	}{{[]byte("changed"), 0640, true}, {body, 0660, true}, {body, 0640, false}, {body, 04640, true}, {make([]byte, MaxWriteBytes+1), 0640, true}} {
 		testkit.Require(t, ValidateWrite(binding, tc.data, tc.mode, tc.parents) != nil, "changed file mutation payload passed validation")
 	}
 	empty, err := DescribeWrite(nil, 0600, false)

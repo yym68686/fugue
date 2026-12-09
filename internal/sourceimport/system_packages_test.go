@@ -11,14 +11,12 @@ import (
 
 func TestAnalyzeSystemPackagesInfersGitFromPythonImports(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte(`from git import Repo
 
 def clone(url, dst):
     return Repo.clone_from(url, dst)
 `), 0o644), "write app.py")
-
 	analysis := testkit.Must(analyzeSystemPackages(repoDir, "."))(t)
 	if got, want := analysis.Packages, []string{"git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
@@ -27,7 +25,6 @@ def clone(url, dst):
 
 func TestAnalyzeSystemPackagesInfersKnownCommandsAcrossLanguages(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	testkit.NoErr(t, os.WriteFile(filepath.Join(repoDir, "worker.ts"), []byte(`import { spawn } from "node:child_process";
 
@@ -43,7 +40,6 @@ func main() {
   exec.Command("git", "status")
 }
 `), 0o644), "write sync.go")
-
 	analysis := testkit.Must(analyzeSystemPackages(repoDir, "."))(t)
 	if got, want := analysis.Packages, []string{"ffmpeg", "git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
@@ -52,10 +48,8 @@ func main() {
 
 func TestBuildBuildpacksSystemPackageOverlayFilesGeneratesAptfileWhenMissing(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
-
 	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, !analysis.HasExplicitBuildpackApt, "expected generated overlay path, not explicit Aptfile")
 	testkit.Requiref(t, len(files) == 1, "expected one overlay file, got %d", len(files))
@@ -66,11 +60,9 @@ func TestBuildBuildpacksSystemPackageOverlayFilesGeneratesAptfileWhenMissing(t *
 
 func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("git\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
-
 	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFiles(repoDir, "."))(t)
 	testkit.Require(t, analysis.HasExplicitBuildpackApt, "expected explicit Aptfile to be detected")
 	testkit.Requiref(t, len(files) == 0, "expected no generated overlay files when Aptfile exists, got %d", len(files))
@@ -78,10 +70,8 @@ func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing
 
 func TestBuildBuildpacksSystemPackageOverlayFilesAddsNodeRuntimeContract(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"engines":{"node":">=20"}}`), 0o644))
-
 	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	if got, want := analysis.Packages, []string{"libatomic1"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected Node runtime packages: got %v want %v", got, want)
@@ -91,15 +81,12 @@ func TestBuildBuildpacksSystemPackageOverlayFilesAddsNodeRuntimeContract(t *test
 
 func TestBuildBuildpacksSystemPackageOverlayFilesExtendsExplicitAptfileForNode(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	original := "# application packages\ngit\n"
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte(original), 0o644))
-
 	files, analysis := testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	testkit.Requiref(t, !(!analysis.HasExplicitBuildpackApt || len(files) != 1 || files[0].OnlyIfMissing), "unexpected explicit Aptfile overlay: analysis=%+v files=%+v", analysis, files)
 	testkit.Requiref(t, files[0].Content == original+"libatomic1\n", "explicit Aptfile was not preserved while adding the runtime contract: %q", files[0].Content)
-
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("libatomic1=12.3\n"), 0o644))
 	files, _ = testkit.Must2(buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs"))(t)
 	testkit.Requiref(t, len(files) == 0, "already complete Aptfile was rewritten: %+v", files)

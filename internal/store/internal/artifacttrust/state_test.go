@@ -39,9 +39,7 @@ func TestRotationOwnsKeyringAndRejectsStaleOrExpiredProofs(t *testing.T) {
 	delete(keys.RevokedKeyIDs, "fixture")
 	snapshot := state.Snapshot()
 	delete(snapshot.Keyring().RevokedKeyIDs, "fixture")
-	if _, _, err := state.Snapshot().SignPreparation(TaskPreparation, nil); !errors.Is(err, contract.ErrConflict) {
-		t.Fatal("revoked primary could sign preparation after modifying copied keyrings")
-	}
+	testkit.ErrIs(t, testkit.Err2(state.Snapshot().SignPreparation(TaskPreparation, nil)), contract.ErrConflict, "revoked primary could sign preparation after modifying copied keyrings")
 	state.Configure(keys)
 	current := state.Snapshot()
 	now := time.Now()

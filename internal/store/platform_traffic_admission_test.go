@@ -43,13 +43,9 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			if strings.HasPrefix(scenario, "static ") && !planning {
 				t.Skip("independent static endpoints require consumer readiness")
 			}
-
 			s := New(address)
-
 			s = platformStatePostgresFixture(t)
-
 			configureTestPlatformArtifactSigning(s)
-
 			scope := model.NewID("leased-admission")
 			now := time.Now().UTC()
 			input := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: scope, Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}, ACMEChallenges: []platformconfig.ACMEChallengeIntent{{ID: "challenge", Zone: "example.test", Hostname: "_acme-challenge.example.test", Value: "synthetic-proof", TTL: 60, ExpiresAt: now.Add(time.Hour)}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: scope, TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "test", EdgeGroupIDs: []string{"edge-group-a"}}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now}}
@@ -237,7 +233,6 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(set)))
 			}
 			if scenario == "stale issued" || scenario == "missing issued" || scenario == "stale received" || scenario == "unverified" {
-
 				query := "UPDATE fugue_platform_consumer_instances SET identity_verified=false WHERE scope_key=$1"
 				if scenario == "stale issued" {
 					query = "UPDATE fugue_platform_consumer_instances SET issued_at=now()-interval '3 minutes' WHERE scope_key=$1"
@@ -249,7 +244,6 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 					query = "UPDATE fugue_platform_consumer_instances SET last_heartbeat_at=now()-interval '3 minutes' WHERE scope_key=$1"
 				}
 				testkit.NoErr(t, testkit.Err(s.db.Exec(query, scope)))
-
 			}
 			request := model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=test"}
 			if scenario == "soft override" {
@@ -274,7 +268,6 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 			if scenario == "soft override" {
 				principal = testPlatformSoftOverridePrincipal()
 			}
-
 			publish := func() error {
 				if strings.HasPrefix(scenario, "rollback") {
 					_, _, _, _, err := s.RollbackPlatformArtifact(f.parent.ID, model.PlatformArtifactRollbackRequest{ReleaseChannel: "gray", ToGeneration: f.parent.Generation, CanaryRuleRef: "cohort=test", Reason: "explicit recovery"}, principal)
@@ -337,7 +330,6 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 					t.Fatal("capability admission claimed a positive LKG", kind, err)
 				}
 			}
-
 		})
 	}
 }

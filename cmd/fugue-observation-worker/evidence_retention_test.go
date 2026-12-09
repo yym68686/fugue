@@ -32,8 +32,7 @@ func TestEvidenceRetentionMetricsDoNotManufactureProgress(t *testing.T) {
 		in      []string
 		out     []string
 	}{
-		{"unavailable", evidenceRetentionFixture{err: errors.New("DB failure")},
-			[]string{"fugue_quality_evidence_retention_storage_available 0"}, []string{"DB failure", "retention_completed_timestamp"}},
+		{"unavailable", evidenceRetentionFixture{err: errors.New("DB failure")}, []string{"fugue_quality_evidence_retention_storage_available 0"}, []string{"DB failure", "retention_completed_timestamp"}},
 		{"standby", evidenceRetentionFixture{progress: observationstorage.QualityEvidenceRetentionProgress{Owner: "api"}},
 			[]string{"retention_storage_available 1", `retention_writer_owner{owner="api"} 1`, "retention_completed_passes 0"},
 			[]string{"retention_completed_timestamp"}},
@@ -60,13 +59,7 @@ func TestEvidenceRetentionRetryWaitsOutsideTheWriteTransaction(t *testing.T) {
 		count int64
 		err   error
 		want  time.Duration
-	}{
-		{"busy", 0, nil, 10 * time.Second},
-		{"completed", observationstorage.QualityEvidenceRetentionBatchRows, nil, 10 * time.Second},
-		{"completed", 255, nil, time.Minute},
-		{"standby", 0, nil, time.Minute},
-		{"", 0, errors.New("DB failure"), time.Minute},
-	} {
+	}{{"busy", 0, nil, 10 * time.Second}, {"completed", observationstorage.QualityEvidenceRetentionBatchRows, nil, 10 * time.Second}, {"completed", 255, nil, time.Minute}, {"standby", 0, nil, time.Minute}, {"", 0, errors.New("DB failure"), time.Minute}} {
 		got := evidenceRetentionRetryDelay(observationstorage.QualityEvidenceRetentionPass{State: tc.state, Deleted: tc.count}, tc.err)
 		testkit.Requiref(t, got == tc.want, "state=%q count=%d err=%v: %v != %v", tc.state, tc.count, tc.err, got, tc.want)
 	}

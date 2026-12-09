@@ -15,10 +15,7 @@ import (
 func TestSummarizePreservesEvidenceAndConfigurationWhileBoundingExport(t *testing.T) {
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	raw := json.RawMessage(`{"captured":"` + strings.Repeat("x", 4<<20) + `"}`)
-	original := platformconfig.RuntimeSnapshot{
-		CapturedAt: &now,
-		Facts:      map[string]any{"offline_recovery": map[string]any{"captured_at": now, "admitted": false}, "release_readiness": "unavailable"},
-	}
+	original := platformconfig.RuntimeSnapshot{CapturedAt: &now, Facts: map[string]any{"offline_recovery": map[string]any{"captured_at": now, "admitted": false}, "release_readiness": "unavailable"}}
 	for i := 0; i < 36; i++ {
 		original.DNSSelections = append(original.DNSSelections, platformconfig.DNSSelectionObservation{
 			NodeID: "dns-a", Hostname: "app.example.test", Type: "A", ObservedAt: now, PhysicalEvidence: raw,

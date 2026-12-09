@@ -27,10 +27,7 @@ func TestPassiveFrontExplorationHold(t *testing.T) {
 }
 
 func TestPassiveASNMappingNeedsAgreementAcrossDNSAuthorities(t *testing.T) {
-	policies := []platformconfig.DNSClientPolicy{
-		{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS64496"}}},
-		{NodeID: "dns-b", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}},
-	}
+	policies := []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "AS64496"}}}, {NodeID: "dns-b", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
 	resolve, rules, err := BuildResolver(policies)
 	testkit.Require(t, !(err != nil || rules != 2 || resolve(prefix) != 64496), "shared signed mapping was not used", err)

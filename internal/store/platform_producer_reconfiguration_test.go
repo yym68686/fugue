@@ -158,7 +158,6 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	}
 	u, err := url.Parse(address)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "requires disposable loopback database")
-
 	base, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	schema := model.NewID("reconfiguration")
@@ -171,9 +170,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 		base.Close()
 	})
 	address = postgresIntegrationURLWithSearchPath(t, address, schema)
-
 	s := New(address)
-
 	db, err := sql.Open("pgx", address)
 	mustNoErr(t, err)
 	s = &Store{db: db, databaseURL: address}
@@ -188,29 +185,22 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		testkit.NoErr(t, migrate(ctx, address))
 	}
-
 	s.ConfigurePlatformArtifactSigning(celldns.Keys())
 	mustNoErr(t, s.Init())
 	prepareCompilerInputTestSchema(t, s)
-
 	t.Cleanup(func() { s.db.Close() })
-
 	compiled := celldns.Request(t)
 	var staticSource, projectionSource model.PlatformArtifact
-
 	var inputs []platformconfig.CompileResult
 	compiled, _, _, inputs, _ = celldns.CompletePublication(t, false, false)
 	for _, input := range inputs {
 		prepareCompiledInputPin(t, s, input)
-		policy, _, err := s.EnsurePlatformArtifact(input.PolicyArtifact)
-		mustNoErr(t, err)
+		policy, _ := testkit.Must2(s.EnsurePlatformArtifact(input.PolicyArtifact))(t)
 		if input.PolicyArtifact.Scope.Key == compiled.CellRoutePublications[0].Parent.ScopeKey {
-			staticSource, _, err = s.EnsurePlatformArtifact(input.IntentArtifact)
-			mustNoErr(t, err)
+			staticSource, _ = testkit.Must2(s.EnsurePlatformArtifact(input.IntentArtifact))(t)
 			projectionSource = policy
 		}
 	}
-
 	seedCellDNSRoutePublications(t, s, &compiled)
 	pub := compiled.CellRoutePublications[0]
 	full := celldns.Publication(pub)
@@ -220,15 +210,11 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	// isolate configuration CAS, not the independently tested probe verifier.
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-route", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: full.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, celldns.Keys())
 	mustNoErr(t, err)
-
 	lkg, err = pgUpsertPlatformLKGSnapshot(context.Background(), s.db, lkg)
-
 	mustNoErr(t, err)
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "producer-old", Mode: "shadow", PublicationRole: platformconfig.PublicationRoleCellRoutes, AuthorityCellID: "cell-a", InputSource: "business-static-intent", TargetScope: parent.ScopeKey, IntervalSeconds: 30, RefreshSeconds: 120, RequireApplicationDomains: true, RequireRouteDefaults: true, StaticIntentArtifactID: "static", StaticIntentDigest: "sha256:" + strings.Repeat("b", 64), DNSPolicyArtifactID: "projection", DNSPolicyDigest: "sha256:" + strings.Repeat("c", 64)}
-
 	p.StaticIntentArtifactID, p.StaticIntentDigest = staticSource.ID, staticSource.ContentHash
 	p.DNSPolicyArtifactID, p.DNSPolicyDigest = projectionSource.ID, projectionSource.ContentHash
-
 	f := reconfigurationFixture{s: s, policy: p, lkg: lkg}
 	f.old = f.save(t, p)
 	_, previous, _, _, err := s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
@@ -307,9 +293,7 @@ func testProducerReconfiguration(t *testing.T, address string) {
 					lkg.SnapshotProvenance.Signature = "wrong"
 				}
 				var err error
-
 				_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, lkg)
-
 				mustNoErr(t, err)
 			}
 			before, err := f.s.ListPlatformReleaseMessages(model.PlatformArtifactKindPolicySnapshot, f.old.ScopeKey, time.Time{}, 100)

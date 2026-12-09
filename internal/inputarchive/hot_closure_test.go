@@ -103,11 +103,7 @@ func TestHotClosureValidatesConvergingHashReferencesAfterDeduplication(t *testin
 	child := HotReference{Kind: "artifact", ID: "child"}
 	good, bad := child, child
 	good.ExpectedHash, bad.ExpectedHash = "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
-	nodes := map[string]HotNode{
-		hotReferenceKey(a):     {Identity: a, References: []HotReference{good}},
-		hotReferenceKey(b):     {Identity: b, References: []HotReference{bad}},
-		hotReferenceKey(child): {Identity: child, ContentHash: good.ExpectedHash},
-	}
+	nodes := map[string]HotNode{hotReferenceKey(a): {Identity: a, References: []HotReference{good}}, hotReferenceKey(b): {Identity: b, References: []HotReference{bad}}, hotReferenceKey(child): {Identity: child, ContentHash: good.ExpectedHash}}
 	calls := map[string]int{}
 	report, err := PlanHotClosure(t.Context(), []HotRoot{{"current", "a", a}, {"rollback", "b", b}}, hotFixtureBudget(), hotFixtureResolver(nodes, calls))
 	testkit.Require(t, !(err != nil || report.MetadataComplete || report.LocalCopiesVerified || len(report.Blockers) != 1 || report.Blockers[0].Reason != "declared-hash-mismatch" || report.Blockers[0].Reference != bad || calls[hotReferenceKey(child)] != 1), "deduplication hid a mismatched later edge", report, calls, err)

@@ -142,9 +142,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	for _, r := range third.Intent.Routes {
 		testkit.Require(t, !(r.Hostname == route.Hostname && r.OriginRef != ref), "origin identity depends on route order")
 	}
-	if _, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy", MaxStaleSeconds: 60}, RuntimeSnapshot: first.RuntimeSnapshot}); err == nil {
-		t.Fatal("stale draft compiled as fresh")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy", MaxStaleSeconds: 60}, RuntimeSnapshot: first.RuntimeSnapshot})), "stale draft compiled as fresh")
 }
 
 func TestBusinessRouteDraftPreservesConfiguredPlatformMaintenance(t *testing.T) {

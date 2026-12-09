@@ -56,11 +56,7 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 	}
 	for _, invalid := range []struct {
 		prior, current []HostedAddressHold
-	}{
-		{nil, []HostedAddressHold{held}},
-		{[]HostedAddressHold{held}, nil},
-		{[]HostedAddressHold{held}, []HostedAddressHold{{"different-edge", held.EdgeGroupID, held.Address}}},
-	} {
+	}{{nil, []HostedAddressHold{held}}, {[]HostedAddressHold{held}, nil}, {[]HostedAddressHold{held}, []HostedAddressHold{{"different-edge", held.EdgeGroupID, held.Address}}}} {
 		bad := source
 		bad.PriorHolds, bad.EffectiveHolds = invalid.prior, invalid.current
 		if got, err := BuildHostedScopeProposals(bad, stage, capture); err == nil || len(got) != 0 {

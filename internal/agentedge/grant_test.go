@@ -51,12 +51,7 @@ func TestGrantVerificationBindsAudienceOriginAndAbsoluteEvidenceExpiry(t *testin
 	for _, tc := range []struct {
 		name, audience, origin string
 		at                     time.Time
-	}{
-		{"foreign audience", "other-runtime", g.Origin, now},
-		{"foreign origin", g.Audience, "https://foreign.example.test", now},
-		{"future issuance", g.Audience, g.Origin, now.Add(-time.Minute)},
-		{"expired", g.Audience, g.Origin, g.ValidUntil},
-	} {
+	}{{"foreign audience", "other-runtime", g.Origin, now}, {"foreign origin", g.Audience, "https://foreign.example.test", now}, {"future issuance", g.Audience, g.Origin, now.Add(-time.Minute)}, {"expired", g.Audience, g.Origin, g.ValidUntil}} {
 		t.Run(tc.name, func(t *testing.T) {
 			testkit.WantErr(t, testkit.Err(Verify(raw, keys, tc.audience, tc.origin, nil, tc.at)), "foreign or stale authorization accepted")
 		})

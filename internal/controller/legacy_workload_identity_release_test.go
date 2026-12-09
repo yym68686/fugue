@@ -108,12 +108,7 @@ func TestManagedAppLiveGuardLegacyIdentitySafeHandoffRequiresPromotion(t *testin
 	for _, tc := range []struct {
 		name                              string
 		currentSafe, desiredSafe, handoff bool
-	}{
-		{name: "safe", currentSafe: true, desiredSafe: true},
-		{name: "enabling safe", desiredSafe: true},
-		{name: "disabling safe", currentSafe: true},
-		{name: "handoff marker", handoff: true},
-	} {
+	}{{name: "safe", currentSafe: true, desiredSafe: true}, {name: "enabling safe", desiredSafe: true}, {name: "disabling safe", currentSafe: true}, {name: "handoff marker", handoff: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc := &Service{}
 			safe := &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}}

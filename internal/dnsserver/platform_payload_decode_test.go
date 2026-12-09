@@ -58,9 +58,7 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 			_, got, _, err := cold.decodeDNSCheckpointPayload(raw)
 			testkit.Require(t, !(err != nil || !reflect.DeepEqual(got, want)), "fresh reader changed signed checkpoint behavior or provenance", err)
 			cold.Config.BundleRevokedKeyIDs = []string{cold.Config.BundleSigningKeyID}
-			if _, _, _, err := cold.decodeDNSCheckpointPayload(raw); err == nil {
-				t.Fatal("runtime checkpoint bypassed current signature trust")
-			}
+			testkit.WantErr(t, testkit.Err3(cold.decodeDNSCheckpointPayload(raw)), "runtime checkpoint bypassed current signature trust")
 		})
 	}
 }
@@ -101,9 +99,7 @@ func TestSharedDNSPayloadDecodeRechecksEmbeddedTrust(t *testing.T) {
 				candidate.Artifact = celldns.Sign(t, candidate.Artifact, candidate.Artifact.ID, 1)
 				candidate.Assignment.ContentHash = candidate.Artifact.ContentHash
 			}
-			if _, _, err := s.verifyDNSServingRelease(parent, candidate); err == nil {
-				t.Fatal("accepted changed embedded authority after a warm validation")
-			}
+			testkit.WantErr(t, testkit.Err2(s.verifyDNSServingRelease(parent, candidate)), "accepted changed embedded authority after a warm validation")
 		})
 	}
 }
@@ -148,9 +144,7 @@ func TestDNSCheckpointReturnsExactVerifiedPayload(t *testing.T) {
 	want, wantRoute, err := s.verifiedDNSCheckpointPayload(decoded)
 	testkit.Require(t, !(err != nil || route != wantRoute || !reflect.DeepEqual(got, want)), "checkpoint payload differs after content compaction", err)
 	s.Config.BundleRevokedKeyIDs = []string{s.Config.BundleSigningKeyID}
-	if _, _, _, err := s.decodeDNSCheckpointPayload(raw); err == nil {
-		t.Fatal("checkpoint decode reused revoked trust")
-	}
+	testkit.WantErr(t, testkit.Err3(s.decodeDNSCheckpointPayload(raw)), "checkpoint decode reused revoked trust")
 }
 
 func TestDNSQueryReusesOnlyTransientBoundPayload(t *testing.T) {

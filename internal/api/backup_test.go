@@ -23,7 +23,6 @@ import (
 
 func TestTenantCannotCreateOrRunPlatformBackupTargets(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "backup-writer", []string{"backup.write"})
@@ -31,16 +30,11 @@ func TestTenantCannotCreateOrRunPlatformBackupTargets(t *testing.T) {
 	for _, request := range []struct {
 		path string
 		body map[string]any
-	}{
-		{path: "/v1/backups/policies", body: map[string]any{"target": map[string]any{"type": model.BackupTargetControlPlaneDatabase}}},
-		{path: "/v1/backups/runs", body: map[string]any{"target": map[string]any{"type": model.BackupTargetControlPlaneDatabase}}},
-	} {
+	}{{path: "/v1/backups/policies", body: map[string]any{"target": map[string]any{"type": model.BackupTargetControlPlaneDatabase}}}, {path: "/v1/backups/runs", body: map[string]any{"target": map[string]any{"type": model.BackupTargetControlPlaneDatabase}}}} {
 		mustJSONRequest(t, server, http.MethodPost, request.path, apiKey, request.body, http.StatusForbidden)
 	}
-
 	defaultPolicy := stateStore.DefaultControlPlaneBackupPolicyID()
 	mustJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", apiKey, map[string]any{"policy_id": defaultPolicy}, http.StatusNotFound)
-
 	before := testkit.Must(stateStore.GetBackupPolicy(defaultPolicy, "", true))(t)
 	mustJSONRequest(t, server, http.MethodPatch, "/v1/backups/policies/"+defaultPolicy, apiKey, map[string]any{"enabled": !before.Enabled}, http.StatusNotFound)
 	after := testkit.Must(stateStore.GetBackupPolicy(defaultPolicy, "", true))(t)
@@ -48,33 +42,16 @@ func TestTenantCannotCreateOrRunPlatformBackupTargets(t *testing.T) {
 }
 func TestTenantCannotTargetAnotherTenantsAppOrWorkspaceForBackup(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	requests := []struct {
 		name string
 		path string
 		body map[string]any
 	}{
-		{
-			name: "app policy",
-			path: "/v1/backups/policies",
-			body: map[string]any{"app_id": fixture.victimApp.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.victimApp.ID}},
-		},
-		{
-			name: "app run",
-			path: "/v1/backups/runs",
-			body: map[string]any{"target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.victimApp.ID}},
-		},
-		{
-			name: "workspace policy",
-			path: "/v1/backups/policies",
-			body: map[string]any{"target": map[string]any{"type": model.BackupTargetDataWorkspace, "workspace_id": fixture.victimWorkspace.ID}},
-		},
-		{
-			name: "workspace run",
-			path: "/v1/backups/runs",
-			body: map[string]any{"target": map[string]any{"type": model.BackupTargetDataWorkspace, "workspace_id": fixture.victimWorkspace.ID}},
-		},
+		{name: "app policy", path: "/v1/backups/policies", body: map[string]any{"app_id": fixture.victimApp.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.victimApp.ID}}},
+		{name: "app run", path: "/v1/backups/runs", body: map[string]any{"target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.victimApp.ID}}},
+		{name: "workspace policy", path: "/v1/backups/policies", body: map[string]any{"target": map[string]any{"type": model.BackupTargetDataWorkspace, "workspace_id": fixture.victimWorkspace.ID}}},
+		{name: "workspace run", path: "/v1/backups/runs", body: map[string]any{"target": map[string]any{"type": model.BackupTargetDataWorkspace, "workspace_id": fixture.victimWorkspace.ID}}},
 	}
 	for _, request := range requests {
 		t.Run(request.name, func(t *testing.T) {
@@ -84,12 +61,10 @@ func TestTenantCannotTargetAnotherTenantsAppOrWorkspaceForBackup(t *testing.T) {
 }
 func TestBackupPolicyIDRequiresAuthorizationAndCannotOverwriteExistingPolicy(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	victimPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.victimApp, fixture.victimBackend, "victim-policy")
 	defaultPolicyID := fixture.stateStore.DefaultControlPlaneBackupPolicyID()
 	defaultBefore := testkit.Must(fixture.stateStore.GetBackupPolicy(defaultPolicyID, "", true))(t)
-
 	requests := []struct {
 		name string
 		path string
@@ -123,12 +98,10 @@ func TestBackupPolicyIDRequiresAuthorizationAndCannotOverwriteExistingPolicy(t *
 	}
 	mustDecodeJSON(t, recorder, &upsertResponse)
 	testkit.Requiref(t, !(upsertResponse.Policy.ID != attackerPolicy.ID || upsertResponse.Policy.Name != "attacker-policy-updated"), "expected authorized upsert to retain policy identity, got %+v", upsertResponse.Policy)
-
 	recorder = performJSONRequest(t, fixture.server, http.MethodPatch, "/v1/backups/policies/"+attackerPolicy.ID, fixture.attackerKey, map[string]any{"id": victimPolicy.ID, "enabled": false})
 	testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "id is read-only")), "expected policy id in PATCH body to be rejected, code=%d body=%s", recorder.Code, recorder.Body.String())
 	attackerAfter := testkit.Must(fixture.stateStore.GetBackupPolicy(attackerPolicy.ID, fixture.attacker.ID, false))(t)
 	testkit.Requiref(t, attackerAfter.Enabled, "attacker policy was disabled despite rejected PATCH: %+v", attackerAfter)
-
 	victimAfter := testkit.Must(fixture.stateStore.GetBackupPolicy(victimPolicy.ID, "", true))(t)
 	testkit.Requiref(t, !(victimAfter.TenantID != victimPolicy.TenantID || victimAfter.AppID != victimPolicy.AppID || victimAfter.Target.AppID != victimPolicy.Target.AppID), "victim policy changed after rejected overwrite: before=%+v after=%+v", victimPolicy, victimAfter)
 	defaultAfter := testkit.Must(fixture.stateStore.GetBackupPolicy(defaultPolicyID, "", true))(t)
@@ -138,7 +111,6 @@ func TestManualAppDatabaseBackupRejectsActiveSuspendOperation(t *testing.T) {
 	fixture := newBackupAuthorizationFixture(t)
 	policy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "suspending-postgres")
 	_, suspend := beginManagedPostgresSuspendForBackupTest(t, fixture.stateStore, fixture.attackerApp)
-
 	workerCalled := false
 	fixture.server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
 		workerCalled = true
@@ -147,10 +119,7 @@ func TestManualAppDatabaseBackupRejectsActiveSuspendOperation(t *testing.T) {
 	for _, request := range []struct {
 		path string
 		body map[string]any
-	}{
-		{path: "/v1/backups/runs", body: map[string]any{"policy_id": policy.ID, "wait": true}},
-		{path: "/v1/apps/" + fixture.attackerApp.ID + "/backups/runs", body: map[string]any{"policy_id": policy.ID}},
-	} {
+	}{{path: "/v1/backups/runs", body: map[string]any{"policy_id": policy.ID, "wait": true}}, {path: "/v1/apps/" + fixture.attackerApp.ID + "/backups/runs", body: map[string]any{"policy_id": policy.ID}}} {
 		recorder := mustJSONRequest(t, fixture.server, http.MethodPost, request.path, fixture.attackerKey, request.body, http.StatusConflict)
 		var response struct {
 			Error string `json:"error"`
@@ -166,37 +135,20 @@ func TestManualAppDatabaseBackupRejectsActiveSuspendOperation(t *testing.T) {
 }
 func TestTenantCannotUseAnotherTenantsBackupBackend(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	requests := []struct {
 		name string
 		path string
 		body map[string]any
 	}{
-		{
-			name: "policy",
-			path: "/v1/backups/policies",
-			body: map[string]any{
-				"name":       "victim-backend-policy",
-				"backend_id": fixture.victimBackend.ID,
-				"target":     map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.attackerApp.ID},
-			},
-		},
-		{
-			name: "direct run",
-			path: "/v1/backups/runs",
-			body: map[string]any{
-				"backend_id": fixture.victimBackend.ID,
-				"target":     map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.attackerApp.ID},
-			},
-		},
+		{name: "policy", path: "/v1/backups/policies", body: map[string]any{"name": "victim-backend-policy", "backend_id": fixture.victimBackend.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.attackerApp.ID}}},
+		{name: "direct run", path: "/v1/backups/runs", body: map[string]any{"backend_id": fixture.victimBackend.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.attackerApp.ID}}},
 	}
 	for _, request := range requests {
 		t.Run(request.name, func(t *testing.T) {
 			mustJSONRequest(t, fixture.server, http.MethodPost, request.path, fixture.attackerKey, request.body, http.StatusForbidden)
 		})
 	}
-
 	legacyPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.victimBackend, "legacy-victim-backend")
 	for _, path := range []string{"/v1/backups/runs", "/v1/apps/" + fixture.attackerApp.ID + "/backups/runs"} {
 		mustJSONRequest(t, fixture.server, http.MethodPost, path, fixture.attackerKey, map[string]any{"policy_id": legacyPolicy.ID}, http.StatusForbidden)
@@ -208,22 +160,11 @@ func TestTenantCannotUseAnotherTenantsBackupBackend(t *testing.T) {
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerApp.ProjectID,
 		AppID:     fixture.attackerApp.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetAppDatabase,
-			TenantID:  fixture.attacker.ID,
-			ProjectID: fixture.attackerApp.ProjectID,
-			AppID:     fixture.attackerApp.ID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: fixture.attacker.ID, ProjectID: fixture.attackerApp.ProjectID, AppID: fixture.attackerApp.ID},
 		BackendID: fixture.victimBackend.ID,
 	})
 	testkit.Requiref(t, errors.Is(err, backupworker.ErrBackendNotAuthorized), "expected worker boundary to reject victim backend, got %v", err)
-
-	globalBackend := testkit.Must(fixture.stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "shared-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "shared-bucket",
-		Endpoint: "https://shared.example.r2.cloudflarestorage.com",
-	}))(t)
+	globalBackend := testkit.Must(fixture.stateStore.CreateBackupBackend(model.BackupBackend{Name: "shared-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "shared-bucket", Endpoint: "https://shared.example.r2.cloudflarestorage.com"}))(t)
 	recorder = performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/policies", fixture.attackerKey, map[string]any{
 		"name":       "shared-backend-policy",
 		"backend_id": globalBackend.Name,
@@ -235,27 +176,15 @@ func TestTenantCannotUseAnotherTenantsBackupBackend(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Policy.BackendID == globalBackend.ID, "expected shared backend to be canonicalized to %q, got %+v", globalBackend.ID, response.Policy)
-
 	adminServer := NewServer(fixture.stateStore, auth.New(fixture.stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	for _, request := range []struct {
 		path string
 		body map[string]any
 	}{
-		{
-			path: "/v1/apps/" + fixture.victimApp.ID + "/backups/policies",
-			body: map[string]any{"backend_id": fixture.attackerBackend.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase}},
-		},
+		{path: "/v1/apps/" + fixture.victimApp.ID + "/backups/policies", body: map[string]any{"backend_id": fixture.attackerBackend.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase}}},
 		{
 			path: "/v1/backups/runs",
-			body: map[string]any{
-				"backend_id": fixture.attackerBackend.ID,
-				"target": map[string]any{
-					"type":       model.BackupTargetAppDatabase,
-					"tenant_id":  fixture.victimApp.TenantID,
-					"project_id": fixture.victimApp.ProjectID,
-					"app_id":     fixture.victimApp.ID,
-				},
-			},
+			body: map[string]any{"backend_id": fixture.attackerBackend.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "tenant_id": fixture.victimApp.TenantID, "project_id": fixture.victimApp.ProjectID, "app_id": fixture.victimApp.ID}},
 		},
 	} {
 		mustJSONRequest(t, adminServer, http.MethodPost, request.path, "bootstrap-secret", request.body, http.StatusNotFound)
@@ -263,7 +192,6 @@ func TestTenantCannotUseAnotherTenantsBackupBackend(t *testing.T) {
 }
 func TestTenantCannotMutatePlatformBackupBackend(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	globalBackend := testkit.Must(fixture.stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:        "platform-shared-mutation-test",
@@ -273,21 +201,12 @@ func TestTenantCannotMutatePlatformBackupBackend(t *testing.T) {
 		Credentials: model.DataBackendCredentials{AccessKeyID: "platform-access-key", SecretAccessKey: "platform-secret-key"},
 	}))(t)
 	before := testkit.Must(fixture.stateStore.GetBackupBackendForUse(globalBackend.ID, "", true))(t)
-
 	requests := []struct {
 		method string
 		path   string
 		body   map[string]any
 	}{
-		{
-			method: http.MethodPost,
-			path:   "/v1/backups/backends",
-			body: map[string]any{
-				"name":        globalBackend.ID,
-				"rotate_only": true,
-				"credentials": map[string]any{"access_key_id": "attacker-key", "secret_access_key": "attacker-secret"},
-			},
-		},
+		{method: http.MethodPost, path: "/v1/backups/backends", body: map[string]any{"name": globalBackend.ID, "rotate_only": true, "credentials": map[string]any{"access_key_id": "attacker-key", "secret_access_key": "attacker-secret"}}},
 		{method: http.MethodPost, path: "/v1/backups/backends/" + globalBackend.ID + "/test"},
 		{method: http.MethodDelete, path: "/v1/backups/backends/" + globalBackend.ID},
 	}
@@ -308,13 +227,8 @@ func TestTenantCannotMutatePlatformBackupBackend(t *testing.T) {
 }
 func TestTenantCannotReadOrTriggerPlatformBackupResources(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
-	platformRun := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{
-		Target:  model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		Trigger: model.BackupRunTriggerManual,
-		Status:  model.BackupRunStatusFailed,
-	}))(t)
+	platformRun := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed}))(t)
 	platformArtifact := testkit.Must(fixture.stateStore.CreateBackupArtifact(model.BackupArtifact{
 		RunID:     platformRun.ID,
 		Target:    platformRun.Target,
@@ -324,17 +238,10 @@ func TestTenantCannotReadOrTriggerPlatformBackupResources(t *testing.T) {
 	}))(t)
 	platformPlan := testkit.Must(fixture.stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: platformArtifact.ID, Target: platformArtifact.Target, Status: model.BackupRestoreStatusPlanned}))(t)
 	platformRestoreRun := testkit.Must(fixture.stateStore.CreateBackupRestoreRun(model.BackupRestoreRun{PlanID: platformPlan.ID, Status: model.BackupRestoreStatusPlanned}))(t)
-
-	for _, path := range []string{
-		"/v1/backups/policies/" + fixture.stateStore.DefaultControlPlaneBackupPolicyID(),
-		"/v1/backups/runs/" + platformRun.ID,
-		"/v1/backups/artifacts/" + platformArtifact.ID,
-	} {
+	for _, path := range []string{"/v1/backups/policies/" + fixture.stateStore.DefaultControlPlaneBackupPolicyID(), "/v1/backups/runs/" + platformRun.ID, "/v1/backups/artifacts/" + platformArtifact.ID} {
 		mustJSONRequest(t, fixture.server, http.MethodGet, path, fixture.attackerKey, nil, http.StatusNotFound)
 	}
-
 	mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/restore-runs", fixture.attackerKey, map[string]any{"plan_id": platformPlan.ID}, http.StatusNotFound)
-
 	for _, listing := range []struct {
 		path string
 		key  string
@@ -353,7 +260,6 @@ func TestTenantCannotReadOrTriggerPlatformBackupResources(t *testing.T) {
 
 func TestAppBackupStatusReportsDisabledByDefault(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -367,7 +273,6 @@ func TestAppBackupStatusReportsDisabledByDefault(t *testing.T) {
 		Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"},
 	}))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read", "backup.read"})
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/backups/status", apiKey, nil, http.StatusOK)
 	var response struct {
@@ -412,7 +317,6 @@ func TestAppBackupStatusReportsDisabledByDefault(t *testing.T) {
 
 func TestBackupPolicyFromRequestValidatesSchedule(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{}
 	principal := model.Principal{TenantID: "tenant_a"}
 	for _, schedule := range []string{"not cron", "@daily", "CRON_TZ=UTC 0 * * * *"} {
@@ -420,7 +324,6 @@ func TestBackupPolicyFromRequestValidatesSchedule(t *testing.T) {
 		_, ok := server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Schedule: schedule}, nil)
 		testkit.Requiref(t, !(ok || recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "invalid backup schedule")), "expected schedule %q to return a descriptive 400, code=%d body=%s", schedule, recorder.Code, recorder.Body.String())
 	}
-
 	recorder := httptest.NewRecorder()
 	policy, ok := server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Schedule: "0 */6 * * *"}, nil)
 	testkit.Requiref(t, !(!ok || policy.Schedule != "0 */6 * * *"), "expected documented six-hour schedule to be accepted, policy=%+v body=%s", policy, recorder.Body.String())
@@ -428,7 +331,6 @@ func TestBackupPolicyFromRequestValidatesSchedule(t *testing.T) {
 
 func TestBackupPolicyFromRequestValidatesSnapshotEngine(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{}
 	principal := model.Principal{Scopes: map[string]struct{}{"platform.admin": {}}}
 	for _, tc := range []struct {
@@ -448,7 +350,6 @@ func TestBackupPolicyFromRequestValidatesSnapshotEngine(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	policy, ok := server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Engine: model.BackupEngineLonghornSnapshot}, nil)
 	testkit.Requiref(t, !(!ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired), "expected Longhorn control-plane policy, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
-
 	recorder = httptest.NewRecorder()
 	policy, ok = server.backupPolicyFromRequest(recorder, principal, backupPolicyRequest{Target: model.BackupTarget{Type: model.BackupTargetAppDatabase}, Engine: model.BackupEngineLonghornSnapshot}, nil)
 	testkit.Requiref(t, !(!ok || policy.Engine != model.BackupEngineLonghornSnapshot || !policy.RemoteSnapshotRequired || !policy.Target.RemoteSnapshotRequired), "expected Longhorn policy to require remote snapshot, ok=%v policy=%+v body=%s", ok, policy, recorder.Body.String())
@@ -456,7 +357,6 @@ func TestBackupPolicyFromRequestValidatesSnapshotEngine(t *testing.T) {
 
 func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	appTenant := mustCreateTenant(t, stateStore, "App Tenant")
 	runtimeOwner := mustCreateTenant(t, stateStore, "Runtime Owner")
@@ -480,19 +380,13 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 	visible := testkit.Must(stateStore.RuntimeVisibleToTenant(databaseRuntime.ID, appTenant.ID, false))(t)
 	testkit.Require(t, !visible, "expected the platform-assigned database runtime not to be directly tenant-visible")
 	_, apiKey := mustCreateAPIKey(t, stateStore, appTenant.ID, "backup-writer", []string{"app.read", "backup.write"})
-
 	recorder := httptest.NewRecorder()
 	target, ok := resolveAppBackupTarget(recorder, app, model.BackupTarget{Type: model.BackupTargetAppDatabase})
 	testkit.Requiref(t, ok, "resolve app backup target: code=%d body=%s", recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, target.RuntimeID == databaseRuntime.ID, "expected database runtime %q, got %+v", databaseRuntime.ID, target)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/policies", apiKey, map[string]any{
-		"target": map[string]any{
-			"type":         model.BackupTargetAppDatabase,
-			"runtime_id":   appRuntime.ID,
-			"service_name": "stale-postgres-service",
-			"database":     "stale_database",
-		},
+		"target": map[string]any{"type": model.BackupTargetAppDatabase, "runtime_id": appRuntime.ID, "service_name": "stale-postgres-service", "database": "stale_database"},
 	})
 	mustStatus(t, recorder, http.StatusOK)
 	var policyResponse struct {
@@ -504,7 +398,6 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 	if _, err := server.runBackup(context.Background(), model.BackupRun{TenantID: appTenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target}); err == nil || errors.Is(err, backupworker.ErrTargetNotAuthorized) || !strings.Contains(err.Error(), "backup_backend_missing") {
 		t.Fatalf("expected worker authorization to pass before the missing-backend check, got %v", err)
 	}
-
 	target.RuntimeID = appRuntime.ID
 	target.ServiceName = "stale-postgres-service"
 	target.Database = "stale_database"
@@ -524,13 +417,7 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 		"tenant_id":  appTenant.ID,
 		"project_id": project.ID,
 		"app_id":     app.ID,
-		"target": map[string]any{
-			"type":       model.BackupTargetAppDatabase,
-			"tenant_id":  appTenant.ID,
-			"project_id": project.ID,
-			"app_id":     app.ID,
-			"runtime_id": appRuntime.ID,
-		},
+		"target":     map[string]any{"type": model.BackupTargetAppDatabase, "tenant_id": appTenant.ID, "project_id": project.ID, "app_id": app.ID, "runtime_id": appRuntime.ID},
 	})
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "backup_target_runtime_mismatch")), "expected platform admin stale runtime to return the same precise conflict, code=%d body=%s", recorder.Code, recorder.Body.String())
 	recorder = performJSONRequest(t, adminServer, http.MethodPost, "/v1/backups/policies", "bootstrap-secret", map[string]any{
@@ -546,7 +433,6 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 	}
 	mustDecodeJSON(t, recorder, &adminPolicyResponse)
 	testkit.Requiref(t, !(adminPolicyResponse.Policy.Target.RuntimeID != databaseRuntime.ID || adminPolicyResponse.Policy.Target.ServiceName != "postgres-app-db" || adminPolicyResponse.Policy.Target.Database != "appdb"), "expected platform admin policy to persist the current database placement, got %+v", adminPolicyResponse.Policy.Target)
-
 	legacyPolicy := policyResponse.Policy
 	legacyPolicy.Target = target
 	legacyPolicy.Target.RuntimeID = appRuntime.ID
@@ -577,12 +463,10 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 	if _, err := server.rebindAppDatabaseBackupTarget(model.BackupRun{TenantID: appTenant.ID, ProjectID: project.ID, AppID: app.ID, Target: crossTenantTarget}); !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 		t.Fatalf("expected rebinding to preserve tenant isolation, got %v", err)
 	}
-
 	target.RuntimeID = unrelatedRuntime.ID
 	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, backupworker.ErrTargetRuntimeMismatch) || errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 		t.Fatalf("expected unrelated runtime on the authorized app to report a runtime mismatch, got %v", err)
 	}
-
 	target.RuntimeID = databaseRuntime.ID
 	target.Type = model.BackupTargetDataWorkspace
 	if err := server.validateTenantBackupTarget(appTenant.ID, project.ID, app.ID, target); !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
@@ -592,7 +476,6 @@ func TestTenantBackupAllowsRuntimeAlreadyReferencedByAuthorizedApp(t *testing.T)
 
 func TestTenantCannotRunLegacyPolicyPointingAtAnotherTenant(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	policies := []model.BackupPolicy{
 		{
@@ -617,20 +500,17 @@ func TestTenantCannotRunLegacyPolicyPointingAtAnotherTenant(t *testing.T) {
 		policy, err := fixture.stateStore.UpsertBackupPolicy(policies[i])
 		mustNoErr(t, err)
 		mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/runs", fixture.attackerKey, map[string]any{"policy_id": policy.ID}, http.StatusForbidden)
-
 		_, err = fixture.server.runBackup(context.Background(), model.BackupRun{TenantID: policy.TenantID, ProjectID: policy.ProjectID, AppID: policy.AppID, Target: policy.Target})
 		if !errors.Is(err, backupworker.ErrTargetNotAuthorized) {
 			t.Fatalf("expected execution boundary to reject legacy mismatch policy %s, got %v", policy.Name, err)
 		}
 	}
-
 	runs := testkit.Must(fixture.stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 0, "expected rejected legacy policies to create no runs, got %+v", runs)
 }
 
 func TestAppBackupPolicyUpsertIsIdempotent(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	path := "/v1/apps/" + fixture.attackerApp.ID + "/backups/policies"
 	var firstID string
@@ -654,7 +534,6 @@ func TestAppBackupPolicyUpsertIsIdempotent(t *testing.T) {
 
 func TestAdminBackupPolicyUpsertUpdatesDefaultPolicy(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
-
 	stateStore := newStoreTestDatabase(t, "")
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
 		ID:       stateStore.DefaultBackupBackendID(),
@@ -693,7 +572,6 @@ func TestAdminBackupPolicyUpsertUpdatesDefaultPolicy(t *testing.T) {
 
 func TestGenericBackupRunCanonicalizesAuthorizedPolicyAlias(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	victimPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.victimApp, fixture.victimBackend, "victim-policy")
 	aliasPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, victimPolicy.ID)
@@ -703,7 +581,6 @@ func TestGenericBackupRunCanonicalizesAuthorizedPolicyAlias(t *testing.T) {
 		return nil, nil
 	}
 	startBackupQueueForWaitingRequest(t, fixture.server)
-
 	recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/runs", fixture.attackerKey, map[string]any{"policy_id": victimPolicy.ID, "target": map[string]any{"type": model.BackupTargetControlPlaneDatabase}, "wait": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
@@ -747,7 +624,6 @@ func TestManualAppDatabaseBackupRejectsSuspendedManagedPostgresBeforeCreatingRun
 	fixture := newBackupAuthorizationFixture(t)
 	policy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "suspended-postgres")
 	suspendManagedPostgresForBackupTest(t, fixture.stateStore, fixture.attackerApp)
-
 	workerCalled := false
 	fixture.server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
 		workerCalled = true
@@ -757,10 +633,7 @@ func TestManualAppDatabaseBackupRejectsSuspendedManagedPostgresBeforeCreatingRun
 		name string
 		path string
 		body map[string]any
-	}{
-		{name: "generic backup route", path: "/v1/backups/runs", body: map[string]any{"policy_id": policy.ID, "wait": true}},
-		{name: "app backup route", path: "/v1/apps/" + fixture.attackerApp.ID + "/backups/runs", body: map[string]any{"policy_id": policy.ID}},
-	}
+	}{{name: "generic backup route", path: "/v1/backups/runs", body: map[string]any{"policy_id": policy.ID, "wait": true}}, {name: "app backup route", path: "/v1/apps/" + fixture.attackerApp.ID + "/backups/runs", body: map[string]any{"policy_id": policy.ID}}}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			recorder := mustJSONRequest(t, fixture.server, http.MethodPost, test.path, fixture.attackerKey, test.body, http.StatusConflict)
@@ -784,17 +657,11 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 		runnerCalls++
 		return nil, nil
 	}
-
 	activeRun := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerApp.ProjectID,
 		AppID:     fixture.attackerApp.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetAppDatabase,
-			TenantID:  fixture.attacker.ID,
-			ProjectID: fixture.attackerApp.ProjectID,
-			AppID:     fixture.attackerApp.ID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: fixture.attacker.ID, ProjectID: fixture.attackerApp.ProjectID, AppID: fixture.attackerApp.ID},
 		BackendID: fixture.attackerBackend.ID,
 		Trigger:   model.BackupRunTriggerManual,
 		Status:    model.BackupRunStatusPending,
@@ -802,19 +669,13 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 	fixture.server.executeBackupRun(context.Background(), activeRun.ID)
 	activeRun = testkit.Must(fixture.stateStore.GetBackupRun(activeRun.ID, fixture.attacker.ID, false))(t)
 	testkit.Requiref(t, !(activeRun.Status != model.BackupRunStatusSucceeded || runnerCalls != 1), "active database backup behavior changed: run=%+v runner_calls=%d", activeRun, runnerCalls)
-
 	suspendedApp := suspendManagedPostgresForBackupTest(t, fixture.stateStore, fixture.attackerApp)
 	testkit.Require(t, !backupworker.ManagedPostgresTargetSuspended(suspendedApp, model.BackupTarget{Type: model.BackupTargetPersistentStorage}), "suspended postgres must not block a non-database backup target")
 	suspendedRun := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerApp.ProjectID,
 		AppID:     fixture.attackerApp.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetAppDatabase,
-			TenantID:  fixture.attacker.ID,
-			ProjectID: fixture.attackerApp.ProjectID,
-			AppID:     fixture.attackerApp.ID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: fixture.attacker.ID, ProjectID: fixture.attackerApp.ProjectID, AppID: fixture.attackerApp.ID},
 		BackendID: fixture.attackerBackend.ID,
 		Trigger:   model.BackupRunTriggerScheduled,
 		Status:    model.BackupRunStatusPending,
@@ -825,18 +686,11 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 		suspendedRun.ErrorCode != "managed_postgres_suspended" ||
 		suspendedRun.ErrorMessage != backupworker.ManagedPostgresSuspendedMessage), "expected deterministic suspended database failure, got %+v", suspendedRun)
 	testkit.Requiref(t, runnerCalls == 1, "suspended database backup invoked runner: runner_calls=%d", runnerCalls)
-
 	persistentRun := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerApp.ProjectID,
 		AppID:     fixture.attackerApp.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetPersistentStorage,
-			TenantID:  fixture.attacker.ID,
-			ProjectID: fixture.attackerApp.ProjectID,
-			AppID:     fixture.attackerApp.ID,
-			RuntimeID: fixture.attackerApp.Spec.RuntimeID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetPersistentStorage, TenantID: fixture.attacker.ID, ProjectID: fixture.attackerApp.ProjectID, AppID: fixture.attackerApp.ID, RuntimeID: fixture.attackerApp.Spec.RuntimeID},
 		BackendID: fixture.attackerBackend.ID,
 		Trigger:   model.BackupRunTriggerScheduled,
 		Status:    model.BackupRunStatusPending,
@@ -844,14 +698,12 @@ func TestBackupWorkerGuardsSuspendedManagedPostgresWithoutBlockingOtherTargets(t
 	fixture.server.executeBackupRun(context.Background(), persistentRun.ID)
 	persistentRun = testkit.Must(fixture.stateStore.GetBackupRun(persistentRun.ID, fixture.attacker.ID, false))(t)
 	testkit.Requiref(t, !(persistentRun.Status != model.BackupRunStatusSucceeded || runnerCalls != 2), "suspended postgres guard affected persistent storage backup: run=%+v runner_calls=%d", persistentRun, runnerCalls)
-
 	runs := testkit.Must(fixture.stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 3, "suspended postgres failure must not enqueue retry runs, got %+v", runs)
 }
 
 func TestAppBackupRunRejectsPolicyForAnotherAppOrTenant(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	victimPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.victimApp, fixture.victimBackend, "victim-policy")
 	otherApp := testkit.Must(fixture.stateStore.CreateApp(fixture.attacker.ID, fixture.attackerProject.ID, "other-attacker-app", "", model.AppSpec{
@@ -861,7 +713,6 @@ func TestAppBackupRunRejectsPolicyForAnotherAppOrTenant(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "otherdb"},
 	}))(t)
 	otherAppPolicy := createBackupAuthorizationPolicy(t, fixture.stateStore, otherApp, fixture.attackerBackend, "other-app-policy")
-
 	for _, policyID := range []string{victimPolicy.ID, otherAppPolicy.ID} {
 		recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/apps/"+fixture.attackerApp.ID+"/backups/runs", fixture.attackerKey, map[string]any{"policy_id": policyID})
 		testkit.Requiref(t, !(recorder.Code != http.StatusForbidden && recorder.Code != http.StatusNotFound), "expected app route to reject policy %q, code=%d body=%s", policyID, recorder.Code, recorder.Body.String())
@@ -872,27 +723,19 @@ func TestAppBackupRunRejectsPolicyForAnotherAppOrTenant(t *testing.T) {
 
 func TestAppBackupRunSelectsRequestedTargetPolicy(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	_ = createBackupAuthorizationPolicy(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "app-database-policy")
-	persistentPolicy, err := fixture.stateStore.UpsertBackupPolicy(model.BackupPolicy{
+	persistentPolicy := testkit.Must(fixture.stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerApp.ProjectID,
 		AppID:     fixture.attackerApp.ID,
 		Name:      "persistent-storage-policy",
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetPersistentStorage,
-			TenantID:  fixture.attacker.ID,
-			ProjectID: fixture.attackerApp.ProjectID,
-			AppID:     fixture.attackerApp.ID,
-			RuntimeID: fixture.attackerApp.Spec.RuntimeID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetPersistentStorage, TenantID: fixture.attacker.ID, ProjectID: fixture.attackerApp.ProjectID, AppID: fixture.attackerApp.ID, RuntimeID: fixture.attackerApp.Spec.RuntimeID},
 		BackendID: fixture.attackerBackend.ID,
 		Enabled:   true,
 		Status:    model.BackupPolicyStatusActive,
 		Schedule:  model.BackupDefaultSchedule,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	seenRun := make(chan model.BackupRun, 1)
 	fixture.server.backupRunner = func(ctx context.Context, run model.BackupRun) ([]model.BackupArtifact, error) {
 		seenRun <- run
@@ -929,23 +772,20 @@ func TestAppBackupRunSelectsRequestedTargetPolicy(t *testing.T) {
 
 func TestTenantCannotDeleteAnotherTenantsOrPlatformBackupArtifact(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	victimArtifact := createBackupAuthorizationArtifact(t, fixture.stateStore, fixture.victimApp, fixture.victimBackend, "victim.dump")
-	globalArtifact, err := fixture.stateStore.CreateBackupArtifact(model.BackupArtifact{
+	globalArtifact := testkit.Must(fixture.stateStore.CreateBackupArtifact(model.BackupArtifact{
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 		BackendID: fixture.victimBackend.ID,
 		Kind:      model.BackupArtifactKindControlPlanePGDump,
 		ObjectKey: "platform.dump",
 		Status:    model.BackupArtifactStatusActive,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	for _, artifactID := range []string{victimArtifact.ID, globalArtifact.ID} {
 		mustJSONRequest(t, fixture.server, http.MethodDelete, "/v1/backups/artifacts/"+artifactID, fixture.attackerKey, nil, http.StatusNotFound)
 		artifact := testkit.Must(fixture.stateStore.GetBackupArtifact(artifactID, "", true))(t)
 		testkit.Requiref(t, !(artifact.Status != model.BackupArtifactStatusActive || artifact.DeletedAt != nil), "artifact %q changed after rejected deletion: %+v", artifactID, artifact)
 	}
-
 	attackerArtifact := createBackupAuthorizationArtifact(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "attacker.dump")
 	mustJSONRequest(t, fixture.server, http.MethodDelete, "/v1/backups/artifacts/"+attackerArtifact.ID, fixture.attackerKey, nil, http.StatusOK)
 	deleted := testkit.Must(fixture.stateStore.GetBackupArtifact(attackerArtifact.ID, fixture.attacker.ID, false))(t)
@@ -954,19 +794,13 @@ func TestTenantCannotDeleteAnotherTenantsOrPlatformBackupArtifact(t *testing.T) 
 
 func TestTenantCannotPersistCrossTenantBackupRestoreTarget(t *testing.T) {
 	t.Parallel()
-
 	fixture := newBackupAuthorizationFixture(t)
 	attackerArtifact := createBackupAuthorizationArtifact(t, fixture.stateStore, fixture.attackerApp, fixture.attackerBackend, "attacker-restore.dump")
 	legacyMismatchArtifact := testkit.Must(fixture.stateStore.CreateBackupArtifact(model.BackupArtifact{
 		TenantID:  fixture.attacker.ID,
 		ProjectID: fixture.attackerProject.ID,
 		AppID:     fixture.attackerApp.ID,
-		Target: model.BackupTarget{
-			Type:      model.BackupTargetAppDatabase,
-			TenantID:  fixture.victimApp.TenantID,
-			ProjectID: fixture.victimApp.ProjectID,
-			AppID:     fixture.victimApp.ID,
-		},
+		Target:    model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: fixture.victimApp.TenantID, ProjectID: fixture.victimApp.ProjectID, AppID: fixture.victimApp.ID},
 		BackendID: fixture.attackerBackend.ID,
 		Kind:      model.BackupArtifactKindAppPGDump,
 		ObjectKey: "legacy-mismatch.dump",
@@ -982,30 +816,10 @@ func TestTenantCannotPersistCrossTenantBackupRestoreTarget(t *testing.T) {
 	if _, err := fixture.stateStore.MarkBackupArtifactDeleted(inactiveArtifact.ID, fixture.attacker.ID, false); err != nil {
 		t.Fatalf("mark restore artifact inactive: %v", err)
 	}
-
 	requests := []map[string]any{
-		{
-			"artifact_id": attackerArtifact.ID,
-			"target": map[string]any{
-				"type":       model.BackupTargetAppDatabase,
-				"tenant_id":  fixture.victimApp.TenantID,
-				"project_id": fixture.victimApp.ProjectID,
-				"app_id":     fixture.victimApp.ID,
-			},
-		},
-		{
-			"artifact_id": attackerArtifact.ID,
-			"target": map[string]any{
-				"type":         model.BackupTargetDataWorkspace,
-				"tenant_id":    fixture.victimWorkspace.TenantID,
-				"project_id":   fixture.victimWorkspace.ProjectID,
-				"workspace_id": fixture.victimWorkspace.ID,
-			},
-		},
-		{
-			"artifact_id": attackerArtifact.ID,
-			"target":      map[string]any{"type": model.BackupTargetPersistentStorage, "runtime_id": fixture.victimApp.Spec.RuntimeID},
-		},
+		{"artifact_id": attackerArtifact.ID, "target": map[string]any{"type": model.BackupTargetAppDatabase, "tenant_id": fixture.victimApp.TenantID, "project_id": fixture.victimApp.ProjectID, "app_id": fixture.victimApp.ID}},
+		{"artifact_id": attackerArtifact.ID, "target": map[string]any{"type": model.BackupTargetDataWorkspace, "tenant_id": fixture.victimWorkspace.TenantID, "project_id": fixture.victimWorkspace.ProjectID, "workspace_id": fixture.victimWorkspace.ID}},
+		{"artifact_id": attackerArtifact.ID, "target": map[string]any{"type": model.BackupTargetPersistentStorage, "runtime_id": fixture.victimApp.Spec.RuntimeID}},
 		{"artifact_id": legacyMismatchArtifact.ID},
 	}
 	for _, body := range requests {
@@ -1013,7 +827,6 @@ func TestTenantCannotPersistCrossTenantBackupRestoreTarget(t *testing.T) {
 	}
 	plans := testkit.Must(fixture.stateStore.ListBackupRestorePlans("", true, 100))(t)
 	testkit.Requiref(t, len(plans) == 0, "expected no cross-tenant restore plans to be persisted, got %+v", plans)
-
 	recorder := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/restore-plans", fixture.attackerKey, map[string]any{
 		"artifact_id": platformArtifact.ID,
 		"target":      map[string]any{"type": model.BackupTargetAppDatabase, "app_id": fixture.attackerApp.ID},
@@ -1021,16 +834,11 @@ func TestTenantCannotPersistCrossTenantBackupRestoreTarget(t *testing.T) {
 	mustStatus(t, recorder, http.StatusNotFound)
 	recorder = performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/restore-plans", fixture.attackerKey, map[string]any{
 		"artifact_id": attackerArtifact.ID,
-		"target": map[string]any{
-			"type":       model.BackupTargetPersistentStorage,
-			"app_id":     fixture.attackerApp.ID,
-			"runtime_id": fixture.attackerApp.Spec.RuntimeID,
-		},
+		"target":      map[string]any{"type": model.BackupTargetPersistentStorage, "app_id": fixture.attackerApp.ID, "runtime_id": fixture.attackerApp.Spec.RuntimeID},
 	})
 	mustStatus(t, recorder, http.StatusBadRequest)
 	recorder = performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/restore-plans", fixture.attackerKey, map[string]any{"artifact_id": inactiveArtifact.ID})
 	mustStatus(t, recorder, http.StatusConflict)
-
 	recorder = performJSONRequest(t, fixture.server, http.MethodPost, "/v1/backups/restore-plans", fixture.attackerKey, map[string]any{
 		"artifact_id": attackerArtifact.ID,
 		"target":      map[string]any{"type": model.BackupTargetAppDatabase, "project_id": fixture.attackerApp.ProjectID, "app_id": fixture.attackerApp.ID},
@@ -1075,7 +883,6 @@ func suspendManagedPostgresForBackupTest(t *testing.T, stateStore *store.Store, 
 
 func beginManagedPostgresSuspendForBackupTest(t *testing.T, stateStore *store.Store, app model.App) (model.App, model.Operation) {
 	t.Helper()
-
 	zero := 0
 	scale := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &zero}))(t)
 	if _, err := stateStore.CompleteManagedOperation(scale.ID, "", "app disabled for postgres suspend"); err != nil {
@@ -1099,7 +906,6 @@ func beginManagedPostgresSuspendForBackupTest(t *testing.T, stateStore *store.St
 
 func newBackupAuthorizationFixture(t *testing.T) backupAuthorizationFixture {
 	t.Helper()
-
 	stateStore := newStoreTestDatabase(t, "")
 	attacker := mustCreateTenant(t, stateStore, "Backup Attacker")
 	victim := mustCreateTenant(t, stateStore, "Backup Victim")
@@ -1114,12 +920,7 @@ func newBackupAuthorizationFixture(t *testing.T) backupAuthorizationFixture {
 	}))(t)
 	victimProject := mustCreateProject(t, stateStore, victim.ID, "victim-project", "")
 	victimRuntime, _ := testkit.Must2(stateStore.CreateRuntime(victim.ID, "victim-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
-	victimApp := testkit.Must(stateStore.CreateApp(victim.ID, victimProject.ID, "victim-app", "", model.AppSpec{
-		Image:     "ghcr.io/example/victim:latest",
-		RuntimeID: victimRuntime.ID,
-		Replicas:  1,
-		Postgres:  &model.AppPostgresSpec{Database: "victimdb"},
-	}))(t)
+	victimApp := testkit.Must(stateStore.CreateApp(victim.ID, victimProject.ID, "victim-app", "", model.AppSpec{Image: "ghcr.io/example/victim:latest", RuntimeID: victimRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "victimdb"}}))(t)
 	victimWorkspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: victim.ID, ProjectID: victimProject.ID, Name: "victim-workspace"}))(t)
 	attackerBackend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
 		TenantID: attacker.ID,
@@ -1182,7 +983,6 @@ func createBackupAuthorizationArtifact(t *testing.T, stateStore *store.Store, ap
 
 func TestAppBackupPosturePrefersOperationalPolicyAndUsesPolicyMessage(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{}
 	app := model.App{ID: "app_a", TenantID: "tenant_a", ProjectID: "project_a", Name: "app"}
 	recentSuccess := time.Date(2026, 6, 13, 10, 0, 0, 0, time.UTC)
@@ -1196,7 +996,6 @@ func TestAppBackupPosturePrefersOperationalPolicyAndUsesPolicyMessage(t *testing
 	if got := posture[0]; got.PolicyID != "active" || got.Status != model.BackupPolicyStatusActive || got.Message != "" {
 		t.Fatalf("expected active policy to win and clear disabled messaging, got %+v", got)
 	}
-
 	posture = server.appBackupPosture(app, policies[:2], nil)
 	if got := posture[0]; got.PolicyID != "blocked" || got.Status != model.BackupPolicyStatusBlockedNoBackend || got.Message != "backup backend is not configured" {
 		t.Fatalf("expected blocked policy reason, got %+v", got)
@@ -1205,22 +1004,12 @@ func TestAppBackupPosturePrefersOperationalPolicyAndUsesPolicyMessage(t *testing
 
 func TestPersistentStoragePostureDoesNotReportUnsupportedRuntimeActive(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Runtime Tenant")
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "external", model.RuntimeTypeExternalOwned, "", nil))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	app := model.App{
-		ID:       "app_a",
-		TenantID: tenant.ID,
-		Spec:     model.AppSpec{RuntimeID: runtime.ID, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}},
-	}
-	posture := server.appBackupPosture(app, []model.BackupPolicy{{
-		ID:      "storage",
-		Target:  model.BackupTarget{Type: model.BackupTargetPersistentStorage},
-		Enabled: true,
-		Status:  model.BackupPolicyStatusActive,
-	}}, nil)
+	app := model.App{ID: "app_a", TenantID: tenant.ID, Spec: model.AppSpec{RuntimeID: runtime.ID, Workspace: &model.AppWorkspaceSpec{MountPath: "/workspace"}}}
+	posture := server.appBackupPosture(app, []model.BackupPolicy{{ID: "storage", Target: model.BackupTarget{Type: model.BackupTargetPersistentStorage}, Enabled: true, Status: model.BackupPolicyStatusActive}}, nil)
 	if got := posture[1]; got.Status != "blocked" || !strings.Contains(got.Message, "does not support persistent workspaces") {
 		t.Fatalf("expected unsupported runtime storage policy to be blocked, got %+v", got)
 	}
@@ -1228,14 +1017,12 @@ func TestPersistentStoragePostureDoesNotReportUnsupportedRuntimeActive(t *testin
 
 func TestCreateAppBackupPolicyResolvesManagedPostgresTarget(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "tenant-owned", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "postgres-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb"}}))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read", "backup.write"})
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/policies", apiKey, map[string]any{"target": map[string]any{"type": model.BackupTargetAppDatabase}})
 	mustStatus(t, recorder, http.StatusOK)
@@ -1251,14 +1038,12 @@ func TestCreateAppBackupPolicyResolvesManagedPostgresTarget(t *testing.T) {
 
 func TestCreateAppBackupPolicyRejectsAppWithoutManagedPostgres(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	runtime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "tenant-owned", model.RuntimeTypeManagedOwned, "", nil))(t)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "stateless-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1}))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read", "backup.write"})
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/policies", apiKey, map[string]any{"target": map[string]any{"type": model.BackupTargetAppDatabase}})
 	mustStatus(t, recorder, http.StatusBadRequest)
@@ -1266,14 +1051,8 @@ func TestCreateAppBackupPolicyRejectsAppWithoutManagedPostgres(t *testing.T) {
 
 func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	})
+	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"})
 	mustNoErr(t, err)
 	policy, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "control-plane",
@@ -1309,7 +1088,6 @@ func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 		artifactCh <- artifact
 		return []model.BackupArtifact{artifact}, nil
 	}
-
 	startBackupQueueForWaitingRequest(t, server)
 	runRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", "bootstrap-secret", map[string]any{"policy_id": policy.ID, "wait": true})
 	mustStatus(t, runRecorder, http.StatusOK)
@@ -1319,7 +1097,6 @@ func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 	mustDecodeJSON(t, runRecorder, &runResponse)
 	testkit.Requiref(t, runResponse.Run.Status == model.BackupRunStatusSucceeded, "expected succeeded run, got %+v", runResponse.Run)
 	testkit.Requiref(t, !(runResponse.Run.BytesWritten != 1024 || runResponse.Run.ArtifactCount != 1), "expected backup run output counters, got %+v", runResponse.Run)
-
 	var artifact model.BackupArtifact
 	select {
 	case artifact = <-artifactCh:
@@ -1339,7 +1116,6 @@ func TestControlPlaneBackupRunCreatesRestorePlan(t *testing.T) {
 
 func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
-
 	stateStore := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, testkit.Err(stateStore.CreateBackupBackend(model.BackupBackend{
 		ID:       stateStore.DefaultBackupBackendID(),
@@ -1350,7 +1126,6 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 		Status:   "active",
 	})))
 	mustNoErr(t, stateStore.EnsureDefaultBackupPolicy())
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, nil)
 	seenRun := make(chan model.BackupRun, 1)
@@ -1359,7 +1134,6 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 		return nil, nil
 	}
 	startBackupQueueForWaitingRequest(t, server)
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", "bootstrap-secret", map[string]any{"wait": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
@@ -1369,7 +1143,6 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 	testkit.Requiref(t, response.Run.Status == model.BackupRunStatusSucceeded, "expected succeeded default backup run, got %+v", response.Run)
 	testkit.Requiref(t, response.Run.PolicyID == stateStore.DefaultControlPlaneBackupPolicyID(), "expected default control-plane policy, got %+v", response.Run)
 	testkit.Requiref(t, response.Run.BackendID == stateStore.DefaultBackupBackendID(), "expected default backup backend, got %+v", response.Run)
-
 	select {
 	case run := <-seenRun:
 		if run.PolicyID != stateStore.DefaultControlPlaneBackupPolicyID() || run.BackendID != stateStore.DefaultBackupBackendID() {
@@ -1382,7 +1155,6 @@ func TestAdminBackupRunUsesDefaultControlPlanePolicy(t *testing.T) {
 
 func TestBlockedBackupRunDoesNotStartWorker(t *testing.T) {
 	clearDefaultDataBackendEnv(t)
-
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	workerCalled := make(chan struct{}, 1)
@@ -1390,7 +1162,6 @@ func TestBlockedBackupRunDoesNotStartWorker(t *testing.T) {
 		workerCalled <- struct{}{}
 		return nil, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/runs", "bootstrap-secret", map[string]any{"wait": true})
 	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
@@ -1407,7 +1178,6 @@ func TestBlockedBackupRunDoesNotStartWorker(t *testing.T) {
 
 func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -1415,13 +1185,7 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	mustNoErr(t, err)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "postgres-app", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: runtime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "appdb"}})
 	mustNoErr(t, err)
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		TenantID: tenant.ID,
-		Name:     "tenant-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "tenant-bucket",
-		Endpoint: "https://tenant.r2.cloudflarestorage.com",
-	})
+	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{TenantID: tenant.ID, Name: "tenant-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "tenant-bucket", Endpoint: "https://tenant.r2.cloudflarestorage.com"})
 	mustNoErr(t, err)
 	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read", "backup.read", "backup.write", "backup.restore"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -1450,7 +1214,6 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 		artifactCh <- artifact
 		return []model.BackupArtifact{artifact}, nil
 	}
-
 	policyRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/policies", apiKey, map[string]any{"target": map[string]any{"type": model.BackupTargetAppDatabase}, "backend_id": backend.ID, "version": "before-migration"})
 	mustStatus(t, policyRecorder, http.StatusOK)
 	var policyResponse struct {
@@ -1458,7 +1221,6 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	}
 	mustDecodeJSON(t, policyRecorder, &policyResponse)
 	testkit.Requiref(t, !(policyResponse.Policy.Status != model.BackupPolicyStatusActive || policyResponse.Policy.Target.Database != "appdb"), "expected active resolved app database policy, got %+v", policyResponse.Policy)
-
 	runRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/backups/runs", apiKey, nil, http.StatusAccepted)
 	var runResponse struct {
 		Run model.BackupRun `json:"run"`
@@ -1466,23 +1228,19 @@ func TestAppDatabaseBackupRunCreatesCloneRestorePlan(t *testing.T) {
 	mustDecodeJSON(t, runRecorder, &runResponse)
 	testkit.Requiref(t, !(runResponse.Run.AppID != app.ID || runResponse.Run.Target.Type != model.BackupTargetAppDatabase), "unexpected app backup run target: %+v", runResponse.Run)
 	server.executeBackupRun(t.Context(), runResponse.Run.ID)
-
 	var artifact model.BackupArtifact
 	select {
 	case artifact = <-artifactCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for app database backup artifact")
 	}
-	finalRun, err := stateStore.GetBackupRun(runResponse.Run.ID, tenant.ID, false)
-	mustNoErr(t, err)
+	finalRun := testkit.Must(stateStore.GetBackupRun(runResponse.Run.ID, tenant.ID, false))(t)
 	deadline := time.Now().Add(2 * time.Second)
 	for finalRun.Status != model.BackupRunStatusSucceeded && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
-		finalRun, err = stateStore.GetBackupRun(runResponse.Run.ID, tenant.ID, false)
-		mustNoErr(t, err)
+		finalRun = testkit.Must(stateStore.GetBackupRun(runResponse.Run.ID, tenant.ID, false))(t)
 	}
 	testkit.Requiref(t, !(finalRun.Status != model.BackupRunStatusSucceeded || finalRun.ArtifactCount != 1), "expected succeeded app backup run, got %+v", finalRun)
-
 	planRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/restore-plans", apiKey, map[string]any{"artifact_id": artifact.ID, "mode": model.BackupRestoreModeClone})
 	mustStatus(t, planRecorder, http.StatusCreated)
 	var planResponse struct {
@@ -1500,7 +1258,6 @@ func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
 	mustNoErr(t, os.MkdirAll(filepath.Join(sourceRoot, "data"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(sourceRoot, "data", "hello.txt"), []byte("hello persistent storage\n"), 0o644))
 	t.Setenv("FUGUE_BACKUP_PERSISTENT_STORAGE_ROOT", sourceRoot)
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Storage Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -1534,17 +1291,8 @@ func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
 		Enabled:   true,
 		Status:    model.BackupPolicyStatusActive,
 	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		TenantID:  tenant.ID,
-		ProjectID: project.ID,
-		AppID:     app.ID,
-		Target:    policy.Target,
-		BackendID: backend.ID,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: policy.Target, BackendID: backend.ID, Status: model.BackupRunStatusPending}))(t)
 	run = testkit.Must(stateStore.ClaimBackupRun(run.ID, "persistent-storage-test-worker", time.Now().UTC(), backupRunLeaseTTL))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	artifacts := testkit.Must(server.runPersistentStorageBackup(context.Background(), run))(t)
 	testkit.Requiref(t, len(artifacts) == 1, "expected one artifact, got %+v", artifacts)
@@ -1562,7 +1310,6 @@ func TestPersistentStorageBackupWorkerArchivesMountedRoot(t *testing.T) {
 
 func TestDataWorkspaceBackupWorkerCreatesSnapshotArtifact(t *testing.T) {
 	t.Parallel()
-
 	s3URL, stored := newBackupFakeS3(t)
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
@@ -1571,13 +1318,7 @@ func TestDataWorkspaceBackupWorkerCreatesSnapshotArtifact(t *testing.T) {
 	snapshot := testkit.Must(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "dataset-v1",
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "rows.jsonl",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         128,
-			SHA256:       strings.Repeat("c", 64),
-		}}},
+		Manifest:    model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "rows.jsonl", Kind: model.DataManifestEntryKindFile, Size: 128, SHA256: strings.Repeat("c", 64)}}},
 	}))(t)
 	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
 		TenantID:    tenant.ID,
@@ -1596,7 +1337,6 @@ func TestDataWorkspaceBackupWorkerCreatesSnapshotArtifact(t *testing.T) {
 		Status:    model.BackupRunStatusPending,
 	}))(t)
 	run = testkit.Must(stateStore.ClaimBackupRun(run.ID, "data-workspace-test-worker", time.Now().UTC(), backupRunLeaseTTL))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	artifacts := testkit.Must(server.runDataWorkspaceBackup(context.Background(), run))(t)
 	testkit.Requiref(t, len(artifacts) == 1, "expected one artifact, got %+v", artifacts)
@@ -1611,24 +1351,15 @@ func TestDataWorkspaceBackupWorkerCreatesSnapshotArtifact(t *testing.T) {
 
 func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	})
-	mustNoErr(t, err)
-	artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	artifact := testkit.Must(stateStore.CreateBackupArtifact(model.BackupArtifact{
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
 		BackendID: backend.ID,
 		Kind:      model.BackupArtifactKindControlPlanePGDump,
 		Status:    model.BackupArtifactStatusActive,
-	})
-	mustNoErr(t, err)
-	plan, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: artifact.ID, Mode: model.BackupRestoreModeReplace})
-	mustNoErr(t, err)
+	}))(t)
+	plan := testkit.Must(stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: artifact.ID, Mode: model.BackupRestoreModeReplace}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, nil)
 	protectiveCh := make(chan string, 1)
@@ -1636,7 +1367,6 @@ func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 		protectiveCh <- run.ID
 		return []model.BackupArtifact{}, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backups/restore-runs", "bootstrap-secret", map[string]any{"plan_id": plan.ID, "mode": model.BackupRestoreModeReplace})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -1644,8 +1374,7 @@ func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(len(response.Run.Phases) == 0 || !strings.Contains(response.Run.Phases[0].Message, "queued protective backup run")), "expected protective backup phase, got %+v", response.Run.Phases)
-	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true})
-	mustNoErr(t, err)
+	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(runs) != 1 || runs[0].Trigger != "pre-restore-protective"), "expected protective backup run, got %+v", runs)
 	if runs[0].Status != model.BackupRunStatusPending || runs[0].LeaseOwner != "" {
 		t.Fatalf("protective backup was not left for the worker: %+v", runs[0])
@@ -1669,7 +1398,6 @@ func TestReplaceRestoreRunQueuesProtectiveBackup(t *testing.T) {
 
 func TestPlatformBackupPostureReportsCNPGAndExternalizedComponents(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
 		ControlPlaneCNPGBackupEnabled: true,
@@ -1698,7 +1426,6 @@ func TestPlatformBackupPostureReportsCNPGAndExternalizedComponents(t *testing.T)
 
 func TestBackupMetricsExposePolicyAndBillableStorage(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Billable Backup Metrics")
 	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
@@ -1711,7 +1438,6 @@ func TestBackupMetricsExposePolicyAndBillableStorage(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create artifact: %v", err)
 	}
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
@@ -1724,14 +1450,8 @@ func TestBackupMetricsExposePolicyAndBillableStorage(t *testing.T) {
 
 func TestScheduleBackupRetryCreatesPendingRetryRun(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "control-plane",
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
@@ -1743,20 +1463,10 @@ func TestScheduleBackupRetryCreatesPendingRetryRun(t *testing.T) {
 	dueAt := time.Now().UTC().Add(-time.Minute)
 	policy.NextRunAt = &dueAt
 	policy = testkit.Must(stateStore.UpsertBackupPolicy(policy))(t)
-	failedRun := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:   policy.ID,
-		Target:     policy.Target,
-		BackendID:  backend.ID,
-		Trigger:    model.BackupRunTriggerScheduled,
-		Status:     model.BackupRunStatusFailed,
-		RetryCount: 0,
-		Attempt:    1,
-	}))(t)
-
+	failedRun := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerScheduled, Status: model.BackupRunStatusFailed, RetryCount: 0, Attempt: 1}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	before := time.Now().UTC()
 	server.backupScheduler().ScheduleRetry(failedRun)
-
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{Status: model.BackupRunStatusPending, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 1, "expected one retry run, got %+v", runs)
 	retry := runs[0]
@@ -1768,12 +1478,8 @@ func TestScheduleBackupRetryCreatesPendingRetryRun(t *testing.T) {
 
 func TestRecoverableLonghornLockFailureGetsDurableRetryAfterRollout(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name: "longhorn-r2", Provider: model.DataBackendProviderCloudflareR2,
-		Bucket: "longhorn-bucket", Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "longhorn-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "longhorn-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name: "control-plane", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot},
 		BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: model.BackupDefaultSchedule,
@@ -1788,7 +1494,6 @@ func TestRecoverableLonghornLockFailureGetsDurableRetryAfterRollout(t *testing.T
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	server.backupScheduler().EnqueueRecoverableLonghornLockRetries()
 	server.backupScheduler().EnqueueRecoverableLonghornLockRetries()
-
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{PolicyID: policy.ID, Status: model.BackupRunStatusPending, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 1, "expected exactly one durable recovery retry, got %+v", runs)
 	retry := runs[0]
@@ -1798,7 +1503,6 @@ func TestRecoverableLonghornLockFailureGetsDurableRetryAfterRollout(t *testing.T
 
 func TestScheduleBackupRetryRebindsManagedPostgresPolicyTarget(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Backup Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
@@ -1807,29 +1511,10 @@ func TestScheduleBackupRetryRebindsManagedPostgresPolicyTarget(t *testing.T) {
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "switched-app", "", model.AppSpec{
 		Image:    "ghcr.io/example/app:latest",
 		Replicas: 1,
-		Postgres: &model.AppPostgresSpec{
-			Database:    "current_database",
-			User:        "app",
-			Password:    "test-password",
-			ServiceName: "postgres-current",
-			RuntimeID:   currentRuntime.ID,
-		},
+		Postgres: &model.AppPostgresSpec{Database: "current_database", User: "app", Password: "test-password", ServiceName: "postgres-current", RuntimeID: currentRuntime.ID},
 	}))(t)
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
-	staleTarget := model.BackupTarget{
-		Type:        model.BackupTargetAppDatabase,
-		TenantID:    tenant.ID,
-		ProjectID:   project.ID,
-		AppID:       app.ID,
-		RuntimeID:   oldRuntime.ID,
-		ServiceName: "postgres-old",
-		Database:    "old_database",
-	}
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	staleTarget := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, RuntimeID: oldRuntime.ID, ServiceName: "postgres-old", Database: "old_database"}
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		TenantID:  tenant.ID,
 		ProjectID: project.ID,
@@ -1853,10 +1538,8 @@ func TestScheduleBackupRetryRebindsManagedPostgresPolicyTarget(t *testing.T) {
 		Attempt:    2,
 		RetryCount: 1,
 	}))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	server.backupScheduler().ScheduleRetry(failed)
-
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{Status: model.BackupRunStatusPending, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, !(len(runs) != 1 || runs[0].Target.RuntimeID != currentRuntime.ID || runs[0].Target.ServiceName != "postgres-current" || runs[0].Target.Database != "current_database"), "expected retry target to use current managed postgres placement, got %+v", runs)
 	saved := testkit.Must(stateStore.GetBackupPolicy(policy.ID, "", true))(t)
@@ -1865,27 +1548,15 @@ func TestScheduleBackupRetryRebindsManagedPostgresPolicyTarget(t *testing.T) {
 
 func TestExecuteControlPlaneBackupRunFailsClosedWithoutLeaseConfiguration(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "fail-closed-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "fail-closed-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backend.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "fail-closed-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "fail-closed-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	workerCalled := false
 	server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
 		workerCalled = true
 		return nil, nil
 	}
-
 	server.executeBackupRun(context.Background(), run.ID)
 	got := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, !(got.Status != model.BackupRunStatusPending || got.LeaseOwner != "" || got.StartedAt != nil), "run must remain unclaimed when Lease configuration is absent: %+v", got)
@@ -1894,22 +1565,9 @@ func TestExecuteControlPlaneBackupRunFailsClosedWithoutLeaseConfiguration(t *tes
 
 func TestPendingControlPlaneBackupRunRetriesAfterCoordinationLeaseBecomesAvailable(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backendRecord, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "pending-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "pending-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	})
-	mustNoErr(t, err)
-	run, err := stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backendRecord.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	})
-	mustNoErr(t, err)
+	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "pending-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "pending-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backendRecord.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	backend := &testControlPlaneBackupCoordinationBackend{blocked: true}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, backend)
@@ -1918,17 +1576,14 @@ func TestPendingControlPlaneBackupRunRetriesAfterCoordinationLeaseBecomesAvailab
 		runnerCalled <- struct{}{}
 		return nil, nil
 	}
-
 	server.executeBackupRun(context.Background(), run.ID)
-	blocked, err := stateStore.GetBackupRun(run.ID, "", true)
-	mustNoErr(t, err)
+	blocked := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, !(blocked.Status != model.BackupRunStatusPending || blocked.LeaseOwner != "" || blocked.StartedAt != nil), "contended run must remain pending and unclaimed: %+v", blocked)
 	select {
 	case <-runnerCalled:
 		t.Fatal("runner started while release Lease was unavailable")
 	default:
 	}
-
 	backend.setBlocked(false)
 	server.backupScheduler().EnqueuePendingCoordinatedRuns(context.Background())
 	select {
@@ -1949,14 +1604,8 @@ func TestPendingControlPlaneBackupRunRetriesAfterCoordinationLeaseBecomesAvailab
 
 func TestControlPlaneBackupCoordinationLeaseCoversRetryCreation(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "retry-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "retry-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "retry-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "retry-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "retry-policy",
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
@@ -1968,13 +1617,7 @@ func TestControlPlaneBackupCoordinationLeaseCoversRetryCreation(t *testing.T) {
 	dueAt := time.Now().UTC().Add(-time.Minute)
 	policy.NextRunAt = &dueAt
 	policy = testkit.Must(stateStore.UpsertBackupPolicy(policy))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		Target:    policy.Target,
-		BackendID: backendRecord.ID,
-		Trigger:   model.BackupRunTriggerScheduled,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backendRecord.ID, Trigger: model.BackupRunTriggerScheduled, Status: model.BackupRunStatusPending}))(t)
 	retryVisibleAtRelease := make(chan bool, 1)
 	coordinationBackend := &testControlPlaneBackupCoordinationBackend{}
 	coordinationBackend.onRelease = func() {
@@ -1996,7 +1639,6 @@ func TestControlPlaneBackupCoordinationLeaseCoversRetryCreation(t *testing.T) {
 	server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
 		return nil, errors.New("injected backup failure")
 	}
-
 	server.executeBackupRun(context.Background(), run.ID)
 	select {
 	case visible := <-retryVisibleAtRelease:
@@ -2010,20 +1652,9 @@ func TestControlPlaneBackupCoordinationLeaseCoversRetryCreation(t *testing.T) {
 
 func TestControlPlaneBackupCancelsWhenCoordinationLeaseRenewalIsLost(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "renew-loss-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "renew-loss-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backendRecord.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "renew-loss-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "renew-loss-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backendRecord.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	coordinationBackend := &testControlPlaneBackupCoordinationBackend{denyRenew: true}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, coordinationBackend)
@@ -2032,7 +1663,6 @@ func TestControlPlaneBackupCancelsWhenCoordinationLeaseRenewalIsLost(t *testing.
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-
 	server.executeBackupRun(context.Background(), run.ID)
 	finished := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, !(finished.Status != model.BackupRunStatusRunning || finished.FinishedAt != nil), "lost coordination Lease must cancel without any terminal write: %+v", finished)
@@ -2040,20 +1670,9 @@ func TestControlPlaneBackupCancelsWhenCoordinationLeaseRenewalIsLost(t *testing.
 
 func TestControlPlaneBackupDoesNotFinalizeWhenFinalLeaseVerificationFails(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "final-verify-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "final-verify-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
-	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backendRecord.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
+	backendRecord := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "final-verify-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "final-verify-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
+	run := testkit.Must(stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backendRecord.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	coordinationBackend := &testControlPlaneBackupCoordinationBackend{denyRenew: true}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, coordinationBackend)
@@ -2061,7 +1680,6 @@ func TestControlPlaneBackupDoesNotFinalizeWhenFinalLeaseVerificationFails(t *tes
 	server.backupRunner = func(context.Context, model.BackupRun) ([]model.BackupArtifact, error) {
 		return nil, nil
 	}
-
 	server.executeBackupRun(context.Background(), run.ID)
 	unfinished := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, !(unfinished.Status != model.BackupRunStatusRunning || unfinished.FinishedAt != nil), "failed final Lease verification must fence terminal writes: %+v", unfinished)
@@ -2069,21 +1687,10 @@ func TestControlPlaneBackupDoesNotFinalizeWhenFinalLeaseVerificationFails(t *tes
 
 func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	backendRecord, err := stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "claim-fence-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "claim-fence-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	})
+	backendRecord, err := stateStore.CreateBackupBackend(model.BackupBackend{Name: "claim-fence-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "claim-fence-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"})
 	mustNoErr(t, err)
-	run, err := stateStore.CreateBackupRun(model.BackupRun{
-		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		BackendID: backendRecord.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	})
+	run, err := stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backendRecord.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending})
 	mustNoErr(t, err)
-
 	coordinationBackend := newStaleSameRunCoordinationBackend()
 	t.Cleanup(coordinationBackend.unblock)
 	serverA := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -2097,7 +1704,6 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 		return nil, nil
 	}
 	serverA.backupRunner = runner
-
 	aDone := make(chan struct{})
 	go func() {
 		defer close(aDone)
@@ -2109,7 +1715,6 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 		t.Fatal("worker A did not acquire the initial coordination token")
 	}
 	testkit.Require(t, coordinationBackend.expireFirstLease(), "could not deterministically expire worker A's coordination token")
-
 	bDone := make(chan struct{})
 	go func() {
 		defer close(bDone)
@@ -2137,7 +1742,6 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 	case <-time.After(2 * time.Second):
 		t.Fatal("worker B did not take over the expired same-run coordination token")
 	}
-
 	// A now resumes with its stale successful acquire result. It wins the DB
 	// claim, but the mandatory post-claim token verification must fence it before
 	// the runner. B remains paused with the replacement token until that proof is
@@ -2155,7 +1759,6 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 	runnerMu.Unlock()
 	testkit.Requiref(t, gotRunnerCalls == 0, "stale worker A ran backup side effects before token verification: runner_calls=%d", gotRunnerCalls)
 	testkit.Require(t, !coordinationBackend.firstReleaseSucceeded(), "worker A's stale defer must not release worker B's replacement token")
-
 	coordinationBackend.resumeSecond()
 	select {
 	case <-bDone:
@@ -2175,15 +1778,9 @@ func TestControlPlaneBackupReverifiesFencingTokenAfterClaimBeforeRunner(t *testi
 
 func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	primaryStore := newStoreTestDatabase(t, storePath)
-	backend := testkit.Must(primaryStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "claim-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "claim-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(primaryStore.CreateBackupBackend(model.BackupBackend{Name: "claim-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "claim-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(primaryStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "claim-policy",
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
@@ -2192,14 +1789,7 @@ func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 		Status:    model.BackupPolicyStatusActive,
 		Schedule:  model.BackupDefaultSchedule,
 	}))(t)
-	run := testkit.Must(primaryStore.CreateBackupRun(model.BackupRun{
-		PolicyID:  policy.ID,
-		Target:    policy.Target,
-		BackendID: backend.ID,
-		Trigger:   model.BackupRunTriggerManual,
-		Status:    model.BackupRunStatusPending,
-	}))(t)
-
+	run := testkit.Must(primaryStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusPending}))(t)
 	replicaStore := newStoreTestDatabase(t, storePath)
 	serverA := NewServer(primaryStore, auth.New(primaryStore, ""), nil, ServerConfig{})
 	serverB := NewServer(replicaStore, auth.New(replicaStore, ""), nil, ServerConfig{})
@@ -2226,7 +1816,6 @@ func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 	}
 	serverA.backupRunner = runner
 	serverB.backupRunner = runner
-
 	firstDone := make(chan struct{})
 	go func() {
 		defer close(firstDone)
@@ -2237,7 +1826,6 @@ func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for first replica to claim backup run")
 	}
-
 	secondDone := make(chan struct{})
 	go func() {
 		defer close(secondDone)
@@ -2255,7 +1843,6 @@ func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for claimed backup run to finish")
 	}
-
 	callMu.Lock()
 	gotCalls := runnerCalls
 	callMu.Unlock()
@@ -2266,14 +1853,8 @@ func TestExecuteBackupRunClaimsPendingRunOnceAcrossReplicas(t *testing.T) {
 
 func TestExecuteBackupRunLostLeaseCannotFinalizeOrScheduleRetry(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "fenced-r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "fenced-bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "fenced-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "fenced-bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "fenced-policy",
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
@@ -2294,7 +1875,6 @@ func TestExecuteBackupRunLostLeaseCannotFinalizeOrScheduleRetry(t *testing.T) {
 		RequestedByType: "system",
 		RequestedByID:   "backup-scheduler",
 	}))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	configureTestControlPlaneBackupCoordination(server, nil)
 	server.backupRunner = func(ctx context.Context, claimed model.BackupRun) ([]model.BackupArtifact, error) {
@@ -2303,20 +1883,12 @@ func TestExecuteBackupRunLostLeaseCannotFinalizeOrScheduleRetry(t *testing.T) {
 		code := "lease_recovered"
 		message := "lease transferred after timeout"
 		finishedAt := time.Now().UTC()
-		if _, err := stateStore.UpdateBackupRun(claimed.ID, store.BackupRunUpdate{
-			Status:       &status,
-			LeaseOwner:   &owner,
-			LockedUntil:  timePtrPtr(nil),
-			ErrorCode:    &code,
-			ErrorMessage: &message,
-			FinishedAt:   timePtrPtr(&finishedAt),
-		}); err != nil {
+		if _, err := stateStore.UpdateBackupRun(claimed.ID, store.BackupRunUpdate{Status: &status, LeaseOwner: &owner, LockedUntil: timePtrPtr(nil), ErrorCode: &code, ErrorMessage: &message, FinishedAt: timePtrPtr(&finishedAt)}); err != nil {
 			return nil, err
 		}
 		return nil, errors.New("stale worker resumed")
 	}
 	server.executeBackupRun(context.Background(), run.ID)
-
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 1, "expected lost owner to create no retry, got %+v", runs)
 	if runs[0].Status != model.BackupRunStatusFailed || runs[0].LeaseOwner != "recovery-worker" || runs[0].ErrorCode != "lease_recovered" {
@@ -2326,14 +1898,8 @@ func TestExecuteBackupRunLostLeaseCannotFinalizeOrScheduleRetry(t *testing.T) {
 
 func TestRecoverStaleBackupRunMarksFailedAndSchedulesRetry(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{
-		Name:     "r2",
-		Provider: model.DataBackendProviderCloudflareR2,
-		Bucket:   "bucket",
-		Endpoint: "https://example.r2.cloudflarestorage.com",
-	}))(t)
+	backend := testkit.Must(stateStore.CreateBackupBackend(model.BackupBackend{Name: "r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: "https://example.r2.cloudflarestorage.com"}))(t)
 	policy := testkit.Must(stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name:      "control-plane",
 		Target:    model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
@@ -2358,14 +1924,11 @@ func TestRecoverStaleBackupRunMarksFailedAndSchedulesRetry(t *testing.T) {
 		LockedUntil: &staleLock,
 		HeartbeatAt: &staleHeartbeat,
 	}))(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	server.backupScheduler().RecoverStaleRuns(context.Background())
-
 	recovered := testkit.Must(stateStore.GetBackupRun(run.ID, "", true))(t)
 	testkit.Requiref(t, recovered.Status == model.BackupRunStatusFailed, "expected stale run to fail, got %+v", recovered)
 	testkit.Requiref(t, !(recovered.ErrorCode != "backup_run_lost" || recovered.FinishedAt == nil), "expected stale run recovery metadata, got %+v", recovered)
-
 	runs := testkit.Must(stateStore.ListBackupRuns(store.BackupRunFilter{Status: model.BackupRunStatusPending, PlatformAdmin: true}))(t)
 	testkit.Requiref(t, len(runs) == 1, "expected one retry run, got %+v", runs)
 	retry := runs[0]
@@ -2375,7 +1938,6 @@ func TestRecoverStaleBackupRunMarksFailedAndSchedulesRetry(t *testing.T) {
 
 func TestBackupRunIsStaleDoesNotFailRecentlyDuePendingRetry(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	nextRetryAt := now.Add(-30 * time.Second)
 	run := model.BackupRun{
@@ -2387,13 +1949,11 @@ func TestBackupRunIsStaleDoesNotFailRecentlyDuePendingRetry(t *testing.T) {
 		CreatedAt:   nextRetryAt.Add(-30 * time.Minute),
 		UpdatedAt:   nextRetryAt.Add(-30 * time.Minute),
 	}
-
 	testkit.Requiref(t, !backupRunIsStale(run, now), "recently due retry should not be stale: %+v", run)
 }
 
 func TestBackupRunIsStaleFailsPendingRetryAfterDueGrace(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	nextRetryAt := now.Add(-(backupRunLeaseTTL + time.Minute))
 	run := model.BackupRun{
@@ -2405,7 +1965,6 @@ func TestBackupRunIsStaleFailsPendingRetryAfterDueGrace(t *testing.T) {
 		CreatedAt:   nextRetryAt.Add(-30 * time.Minute),
 		UpdatedAt:   nextRetryAt.Add(-30 * time.Minute),
 	}
-
 	testkit.Requiref(t, backupRunIsStale(run, now), "old due retry should be stale: %+v", run)
 }
 
@@ -2550,14 +2109,7 @@ type staleSameRunCoordinationBackend struct {
 }
 
 func newStaleSameRunCoordinationBackend() *staleSameRunCoordinationBackend {
-	return &staleSameRunCoordinationBackend{
-		tryCalls:       make(map[int]int),
-		releases:       make(map[int]bool),
-		firstAcquired:  make(chan struct{}),
-		secondTookOver: make(chan struct{}),
-		resumeFirstCh:  make(chan struct{}),
-		resumeSecondCh: make(chan struct{}),
-	}
+	return &staleSameRunCoordinationBackend{tryCalls: make(map[int]int), releases: make(map[int]bool), firstAcquired: make(chan struct{}), secondTookOver: make(chan struct{}), resumeFirstCh: make(chan struct{}), resumeSecondCh: make(chan struct{})}
 }
 
 func (b *staleSameRunCoordinationBackend) factory(string) (controlPlaneBackupCoordinationLease, error) {

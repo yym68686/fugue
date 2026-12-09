@@ -431,7 +431,6 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				fullServer.newManagedAppStatusClient = server.newManagedAppStatusClient
 				observed := fullServer.overlayManagedAppStatuses(context.Background(), []model.App{desired})
 				testkit.Require(t, !(observed[0].ObservedStatus == nil || observed[0].ObservedStatus.ServingReleaseID != ""), "canary must not claim a single serving release")
-
 				dnsPolicy, consumers, nodes := pinnedDNSFixture()
 				dnsPolicy.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
 				dnsPolicy.DNSQueryPolicy = &platformconfig.DNSQueryPolicy{RankingMode: "active", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120, OrderedProjection: &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a"}}, Overrides: []platformconfig.DNSOrderOverride{}}}

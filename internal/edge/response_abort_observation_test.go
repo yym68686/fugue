@@ -61,10 +61,7 @@ func TestProxyPreservesObservationWhenResponseCopyAborts(t *testing.T) {
 			bundle := testBundle("response-abort-observation")
 			bundle.Routes[0].UpstreamURL = "http://origin.example.invalid"
 			if name == "origin_truncated_with_policy" {
-				bundle.Routes[0].RequestBodyPolicies = []model.EdgeRequestBodyPolicy{{
-					Name: "upload-bound", Methods: []string{http.MethodPost}, Paths: []string{"/result"},
-					MaxBytes: 1024, MaxConcurrent: 1, TimeoutSeconds: 10,
-				}}
+				bundle.Routes[0].RequestBodyPolicies = []model.EdgeRequestBodyPolicy{{Name: "upload-bound", Methods: []string{http.MethodPost}, Paths: []string{"/result"}, MaxBytes: 1024, MaxConcurrent: 1, TimeoutSeconds: 10}}
 			}
 			service.recordSyncSuccess(bundle, "response-abort-observation", time.Now().UTC(), false)
 			body := &abortObservationBody{body: "partial", err: io.ErrUnexpectedEOF}

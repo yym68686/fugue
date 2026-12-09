@@ -15,11 +15,7 @@ func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 	other := mustCreateTenant(t, s, "other")
 	project := mustCreateProject(t, s, owner.ID, "project", "")
 	otherProject := mustCreateProject(t, s, other.ID, "project", "")
-	registration := model.StaticEdgeRegistration{
-		TenantID: owner.ID, ProjectID: project.ID, Name: "edge", EdgeID: "edge-one",
-		Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one",
-		PossessionProofDigest: "sha256:" + strings.Repeat("a", 64),
-	}
+	registration := model.StaticEdgeRegistration{TenantID: owner.ID, ProjectID: project.ID, Name: "edge", EdgeID: "edge-one", Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one", PossessionProofDigest: "sha256:" + strings.Repeat("a", 64)}
 	if _, err := s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{
 		TenantID: owner.ID, ProjectID: otherProject.ID, Name: "cross-tenant", EdgeID: "cross-tenant",
 		Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one",

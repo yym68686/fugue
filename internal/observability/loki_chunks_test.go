@@ -17,11 +17,7 @@ import (
 )
 
 func TestLokiExporterKeepsOversizedEventsWithinServerLimitWithoutLosingContent(t *testing.T) {
-	for _, oversized := range []Event{
-		{Message: strings.Repeat("log output ", 50000)},
-		{Message: strings.Repeat("界🙂\"\\\n\u0000<>&", 40000)},
-		{Message: "structured output", Attributes: map[string]string{"result": strings.Repeat("data", 100000)}},
-	} {
+	for _, oversized := range []Event{{Message: strings.Repeat("log output ", 50000)}, {Message: strings.Repeat("界🙂\"\\\n\u0000<>&", 40000)}, {Message: "structured output", Attributes: map[string]string{"result": strings.Repeat("data", 100000)}}} {
 		t.Run(fmt.Sprintf("message-%d-attributes-%d", len(oversized.Message), len(oversized.Attributes)), func(t *testing.T) {
 			oversized.Timestamp = time.Unix(10, 20).UTC()
 			oversized.Kind = EventKindLog

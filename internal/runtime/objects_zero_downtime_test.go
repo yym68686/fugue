@@ -27,7 +27,6 @@ func TestZeroDowntimePolicyNeverRendersRecreateForDurableService(t *testing.T) {
 					},
 				},
 			}
-
 			deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 			spec := deployment["spec"].(map[string]any)
 			strategy := spec["strategy"].(map[string]any)
@@ -64,7 +63,6 @@ func TestEnvironmentRolloutIntentHasPreciseReason(t *testing.T) {
 			},
 		},
 	}
-
 	deployment := firstObjectByKind(t, buildAppObjects(app, SchedulingConstraints{}), "Deployment")
 	annotations := deployment["metadata"].(map[string]any)["annotations"].(map[string]string)
 	if got := annotations["fugue.io/rollout-reason"]; got != "environment-only" {

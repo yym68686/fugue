@@ -17,14 +17,10 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 	defer db.Close()
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-
 	for _, scope := range []struct {
 		value string
 		limit int
-	}{
-		{value: "op-retention", limit: operationEvidenceRetentionLimitPerOperation},
-		{value: "app-retention", limit: operationEvidenceRetentionLimitPerApp},
-	} {
+	}{{value: "op-retention", limit: operationEvidenceRetentionLimitPerOperation}, {value: "app-retention", limit: operationEvidenceRetentionLimitPerApp}} {
 		mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
 			WithArgs(scope.value, sqlmock.AnyArg(),
 				model.OperationEvidenceTypeMigrationStarted,
@@ -38,7 +34,6 @@ func TestPostgresOrdinaryEvidencePrunePreservesNinetyDayMigrationLedger(t *testi
 				model.OperationEvidenceTypeMigrationFailed).
 			WillReturnResult(sqlmock.NewResult(0, 0))
 	}
-
 	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{
 		TenantID:    "tenant-retention",
 		AppID:       "app-retention",
@@ -56,7 +51,6 @@ func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 	defer db.Close()
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-
 	mock.ExpectExec(`(?s)DELETE FROM fugue_operation_evidence.*evidence_type IN \(\$3, \$4, \$5\)`).
 		WithArgs("tenant-retention", sqlmock.AnyArg(),
 			model.OperationEvidenceTypeMigrationStarted,
@@ -69,7 +63,6 @@ func TestPostgresTenantEvidencePruneUsesContiguousParameters(t *testing.T) {
 			model.OperationEvidenceTypeMigrationCompleted,
 			model.OperationEvidenceTypeMigrationFailed).
 		WillReturnResult(sqlmock.NewResult(0, 0))
-
 	testkit.NoErr(t, pruneOperationEvidenceTx(context.Background(), tx, model.OperationEvidence{TenantID: "tenant-retention", Type: model.OperationEvidenceTypeRolloutProgress, CollectedAt: time.Now().UTC()}), "prune tenant evidence")
 	mustNoErr(t, mock.ExpectationsWereMet())
 	_ = tx.Rollback()

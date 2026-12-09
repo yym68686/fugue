@@ -118,7 +118,6 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 	snapshot := routeIntentFixture()
 	d := "sha256:" + strings.Repeat("a", 64)
 	snapshot.TrafficRelease = &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "route", RouteArtifactDigest: d, RouteArtifactGeneration: snapshot.Generation, RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "gray", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: trafficbinding.ProjectionDigest(snapshot), CanaryRuleRef: "cohort=first", EdgeGroupIDs: []string{"cell-a"}}
-
 	var exchangeCalls, routeCalls, notModifiedCalls atomic.Int32
 	var rejectToken atomic.Bool
 	server, ca, name, address := newRouteIntentTLSServer(t, currentNow, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +158,6 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	file := filepath.Join(t.TempDir(), "token")
 	mustNoErr(t, os.WriteFile(file, []byte("pod-bound-token"), 0600))
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{
@@ -173,24 +171,20 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, address)
-
 	// 1st call: exchanges token and fetches full 200 snapshot.
 	got1, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got1.Generation != snapshot.Generation), "first fetch failed: got=%+v err=%v", got1, err)
 	testkit.Requiref(t, !(exchangeCalls.Load() != 1 || routeCalls.Load() != 1 || notModifiedCalls.Load() != 0), "unexpected counts after 1st fetch: ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
-
 	// 2nd call within TTL: reuses cached token and hits 304 Not Modified.
 	currentNow = currentNow.Add(30 * time.Second)
 	got2, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got2.Generation != snapshot.Generation), "second fetch failed: got=%+v err=%v", got2, err)
 	testkit.Requiref(t, !(exchangeCalls.Load() != 1 || routeCalls.Load() != 2 || notModifiedCalls.Load() != 1), "expected cached token + 304, got ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
-
 	// 3rd call: cached token rejected with 401 -> clears cache, re-exchanges, succeeds.
 	rejectToken.Store(true)
 	got3, err := client.FetchRouteIntents(context.Background())
 	testkit.Requiref(t, !(err != nil || got3.Generation != snapshot.Generation), "third fetch after 401 failed: got=%+v err=%v", got3, err)
 	testkit.Requiref(t, !(exchangeCalls.Load() != 2 || notModifiedCalls.Load() != 2), "expected re-exchange on 401, got ex=%d 304=%d", exchangeCalls.Load(), notModifiedCalls.Load())
-
 	// 4th call near expiry (within 30s refresh margin): proactively refreshes token.
 	currentNow = currentNow.Add(95 * time.Second)
 	got4, err := client.FetchRouteIntents(context.Background())

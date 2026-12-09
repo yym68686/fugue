@@ -21,7 +21,6 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 	// authorize a nonzero routing signal.
 	managed.Status.ReadyReplicas = 7
 	cause := deployImageBlockedTestCause()
-
 	var patched runtime.ManagedAppStatus
 	getCount := 0
 	patchCount := 0
@@ -44,7 +43,6 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 		}
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
-
 	if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original image guard error, got %v", err)
 	}
@@ -55,10 +53,8 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 		patched.PendingReleaseKey != managed.Status.PendingReleaseKey ||
 		patched.PendingReleaseStartedAt != managed.Status.PendingReleaseStartedAt), "image preflight failure lost release state: %+v", patched)
 	testkit.Requiref(t, !(len(patched.BackingServices) != 1 || !managedAppConditionTrue(patched.Conditions, managedAppDeployImageBlockedConditionType)), "image preflight failure lost serving evidence: %+v", patched)
-
 	overlaid := runtime.OverlayAppStatusFromManagedApp(app, runtime.ManagedAppObject{Status: patched})
 	testkit.Requiref(t, overlaid.Status.CurrentReplicas == 1, "API status overlay would take a verified serving app offline: %+v", overlaid.Status)
-
 	// An unchanged blocked status must still re-read the live Deployment before
 	// suppressing a redundant status PATCH.
 	managed.Status = patched
@@ -68,7 +64,6 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 
 func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeployment(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name     string
 		response *http.Response
@@ -96,11 +91,9 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 			response: deployImageBlockedTestResponse(http.StatusInternalServerError, `{"kind":"Status","status":"Failure","reason":"InternalError","code":500}`),
 		},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			app := deployImageBlockedTestApp()
 			managed := deployImageBlockedTestManagedApp(t, app)
 			cause := deployImageBlockedTestCause()
@@ -108,7 +101,6 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 			managed.Status.Message = cause.Error()
 			managed.Status.ReadyReplicas = 1
 			managed.Status.Conditions = []runtime.ManagedAppCondition{{Type: managedAppDeployImageBlockedConditionType, Status: "True", Reason: "PreflightFailed", Message: cause.Error()}}
-
 			patchCount := 0
 			var patched runtime.ManagedAppStatus
 			transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -129,7 +121,6 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 				}
 			})
 			client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
-
 			if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 				t.Fatalf("expected original image guard error, got %v", err)
 			}
@@ -140,20 +131,14 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 
 func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testing.T) {
 	t.Parallel()
-
 	app := deployImageBlockedTestApp()
-	app.Source = &model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/image-guard",
-		ResolvedImageRef: app.Spec.Image,
-	}
+	app.Source = &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/image-guard", ResolvedImageRef: app.Spec.Image}
 	managed := deployImageBlockedTestManagedApp(t, app)
 	cause := deployImageBlockedTestCause()
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.Message = cause.Error()
 	managed.Status.ReadyReplicas = 1
 	managed.Status.Conditions = []runtime.ManagedAppCondition{{Type: managedAppDeployImageBlockedConditionType, Status: "True", Reason: "PreflightFailed", Message: cause.Error()}}
-
 	var patched runtime.ManagedAppStatus
 	patchCount := 0
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -194,7 +179,6 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 			return false, nil, nil
 		},
 	}
-
 	err := svc.reconcileManagedAppResolvedObject(
 		context.Background(),
 		client,
@@ -210,12 +194,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 }
 
 func deployImageBlockedTestApp() model.App {
-	return model.App{
-		ID:       "app_image_guard",
-		TenantID: "tenant_image_guard",
-		Name:     "image-guard",
-		Spec:     model.AppSpec{Image: "registry.example/image-guard:v1", Replicas: 1, RuntimeID: "runtime_managed_shared"},
-	}
+	return model.App{ID: "app_image_guard", TenantID: "tenant_image_guard", Name: "image-guard", Spec: model.AppSpec{Image: "registry.example/image-guard:v1", Replicas: 1, RuntimeID: "runtime_managed_shared"}}
 }
 
 func deployImageBlockedTestManagedApp(t *testing.T, app model.App) runtime.ManagedAppObject {

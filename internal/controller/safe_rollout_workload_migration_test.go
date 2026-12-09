@@ -40,8 +40,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 			if status == model.AppReleaseStatusDraining {
 				now := time.Now().UTC()
 				r.PromotedAt = &now
-				r, err = st.UpdateAppRelease(r)
-				mustNoErr(t, err)
+				r = testkit.Must(st.UpdateAppRelease(r))(t)
 			}
 			if scenario != "missing_source" {
 				s.appendSafeRolloutAuditEvent(app, action, r.ID, map[string]string{"operation_id": op.ID, "mode": "safe_zero_downtime"})
@@ -66,8 +65,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 					future := op.CompletedAt.Add(time.Hour)
 					r.PromotedAt = &future
 				}
-				r, err = st.UpdateAppRelease(r)
-				mustNoErr(t, err)
+				r = testkit.Must(st.UpdateAppRelease(r))(t)
 			}
 			prepared := s.Renderer.PrepareApp(app)
 			objects := s.Renderer.BuildManagedAppRevisionChildObjects(prepared, runtime.SchedulingForRuntime(rt), nil, nil, safeRolloutCandidateRevision(r.ID))

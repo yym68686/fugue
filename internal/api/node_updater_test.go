@@ -26,14 +26,12 @@ import (
 
 func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater API Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"runtime.attach"})
 	_, platformAdminKey := mustCreateAPIKey(t, s, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	enrollForm := url.Values{}
 	enrollForm.Set("node_key", nodeSecret)
 	enrollForm.Set("node_name", "worker-1")
@@ -52,7 +50,6 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	if updaterID == "" || !strings.HasPrefix(updaterToken, "fugue_nu") {
 		t.Fatalf("expected updater id and token in env response, got %q", enrollRecorder.Body.String())
 	}
-
 	heartbeatForm := url.Values{}
 	heartbeatForm.Set("updater_version", "v2")
 	heartbeatForm.Set("join_script_version", "join-v2")
@@ -67,16 +64,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 		"capabilities":    []string{"heartbeat", "tasks", "diagnose-node", "upgrade-k3s-agent"},
 		"deep_health": map[string]any{
 			"reported_at": time.Now().UTC(),
-			"checks": []map[string]any{
-				{
-					"name":      model.NodeDeepHealthCheckPodDNSToKubeDNSService,
-					"category":  "dns",
-					"status":    model.NodeDeepHealthStatusFail,
-					"hard_fail": true,
-					"observed":  "timeout to 10.43.0.10:53",
-					"expected":  "DNS response",
-				},
-			},
+			"checks":      []map[string]any{{"name": model.NodeDeepHealthCheckPodDNSToKubeDNSService, "category": "dns", "status": model.NodeDeepHealthStatusFail, "hard_fail": true, "observed": "timeout to 10.43.0.10:53", "expected": "DNS response"}},
 		},
 	})
 	mustStatus(t, deepHealthRecorder, http.StatusOK)
@@ -92,7 +80,6 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	mustDecodeJSON(t, healthRecorder, &healthResponse)
 	testkit.Requiref(t, !(healthResponse.Result.QuarantineState != model.NodeQuarantineStateDegraded ||
 		healthResponse.Result.QuarantineReason != "warning_or_soft_fail"), "unexpected stored deep health response: %+v", healthResponse.Result)
-
 	desiredRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/desired-state", updaterToken, nil)
 	mustStatus(t, desiredRecorder, http.StatusOK)
 	var desired struct {
@@ -100,12 +87,10 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 	mustDecodeJSON(t, desiredRecorder, &desired)
 	testkit.Requiref(t, !(desired.DesiredState.NodeUpdater.ID != updaterID || desired.DesiredState.DiscoveryBundle.Generation == ""), "unexpected desired state: %+v", desired.DesiredState)
-
 	forbiddenRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updaters", updaterToken, nil)
 	mustStatus(t, forbiddenRecorder, http.StatusForbidden)
 	forbiddenRecorder = performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks", apiSecret, nil)
 	mustStatus(t, forbiddenRecorder, http.StatusForbidden)
-
 	createRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", apiSecret, map[string]any{
 		"node_updater_id": updaterID,
 		"type":            model.NodeUpdateTaskTypeUpgradeK3SAgent,
@@ -117,7 +102,6 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 	mustDecodeJSON(t, createRecorder, &created)
 	testkit.Requiref(t, !(created.Task.ID == "" || created.Task.NodeUpdaterID != updaterID), "unexpected created task: %+v", created.Task)
-
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
 	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
@@ -127,7 +111,6 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	if taskEnv["FUGUE_NODE_UPDATE_TASK_TARGET_K3S_VERSION"] != "v1.32.0+k3s1" {
 		t.Fatalf("expected target version payload in task env, got %q", pollRecorder.Body.String())
 	}
-
 	claimRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/claim", updaterToken, nil)
 	mustStatus(t, claimRecorder, http.StatusOK)
 	logForm := url.Values{}
@@ -139,7 +122,6 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	completeForm.Set("message", "k3s upgraded")
 	completeRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/complete", updaterToken, completeForm)
 	mustStatus(t, completeRecorder, http.StatusOK)
-
 	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/node-update-tasks?status=completed", apiSecret, nil, http.StatusOK)
 	var listed struct {
 		Tasks []model.NodeUpdateTask `json:"tasks"`
@@ -184,25 +166,14 @@ func TestNodeUpdaterTaskCreateConflictDoesNotQueueDependency(t *testing.T) {
 func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	req := httptest.NewRequest(http.MethodGet, "https://api.fugue.pro/v1/node-updater/desired-state", nil)
 	credential, warnings := testkit.Must2(server.nodeUpdaterEdgeCredential(req, model.NodeUpdater{
 		ClusterNodeName: "dmit",
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:          map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}, &model.ClusterNodePolicyStatus{
 		NodeName: "dmit",
 		Policy:   &model.ClusterNodePolicy{AllowEdge: true, AllowDNS: false, DedicatedMode: "edge"},
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:   map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}))(t)
 	testkit.Requiref(t, credential != nil, "expected edge credential, warnings=%v", warnings)
 	testkit.Requiref(t, !(credential.Token == "" || credential.TokenPrefix == ""), "expected first credential response to include token, got %+v", credential)
@@ -210,41 +181,21 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 	reportedCredential, _ := testkit.Must2(server.nodeUpdaterEdgeCredential(req, model.NodeUpdater{
 		ClusterNodeName:   "dmit",
 		EdgeEnvGeneration: "v2:" + credential.TokenPrefix + ":already-installed",
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:            map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}, &model.ClusterNodePolicyStatus{
 		NodeName: "dmit",
 		Policy:   &model.ClusterNodePolicy{AllowEdge: true, AllowDNS: false, DedicatedMode: "edge"},
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:   map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}))(t)
 	testkit.Requiref(t, !(reportedCredential == nil || reportedCredential.Token != "" || reportedCredential.TokenPrefix != credential.TokenPrefix), "expected installed token prefix to avoid reissue, got %+v", reportedCredential)
 	reissuedCredential, _ := testkit.Must2(server.nodeUpdaterEdgeCredential(req, model.NodeUpdater{
 		ClusterNodeName:   "dmit",
 		EdgeEnvGeneration: "v2:missing:empty-file",
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:            map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}, &model.ClusterNodePolicyStatus{
 		NodeName: "dmit",
 		Policy:   &model.ClusterNodePolicy{AllowEdge: true, AllowDNS: false, DedicatedMode: "edge"},
-		Labels: map[string]string{
-			"fugue.io/public-ip":                   "191.222.213.223",
-			"fugue.io/role.edge":                   "true",
-			runtimepkg.LocationCountryCodeLabelKey: "us",
-			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
-		},
+		Labels:   map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true", runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"},
 	}))(t)
 	testkit.Requiref(t, !(reissuedCredential == nil || reissuedCredential.Token == "" || reissuedCredential.TokenPrefix == credential.TokenPrefix), "expected missing token prefix to reissue credential, got %+v", reissuedCredential)
 	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{
@@ -253,12 +204,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 		Labels:   map[string]string{"fugue.io/public-ip": "191.222.213.223", "fugue.io/role.edge": "true"},
 	}, credential)
 	testkit.Requiref(t, policy != nil, "expected policy labels to be augmented")
-	for key, want := range map[string]string{
-		"fugue.io/location-country-code": "us",
-		"fugue.io/edge-group-id":         "edge-group-public-a",
-		"fugue.io/edge-workload":         "dynamic",
-		"fugue.io/edge-location-status":  "ready",
-	} {
+	for key, want := range map[string]string{"fugue.io/location-country-code": "us", "fugue.io/edge-group-id": "edge-group-public-a", "fugue.io/edge-workload": "dynamic", "fugue.io/edge-location-status": "ready"} {
 		if got := policy.Labels[key]; got != want {
 			t.Fatalf("expected augmented label %s=%s, got %q labels=%v", key, want, got, policy.Labels)
 		}
@@ -270,7 +216,6 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	existingNode, _ := testkit.Must2(s.CreateEdgeNodeToken(model.EdgeNode{
 		ID:           "vps-591f4447",
 		EdgeGroupID:  "edge-group-country-us",
@@ -281,14 +226,8 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		PublicIPv4:   "15.204.94.71",
 		Status:       model.EdgeHealthUnknown,
 	}))(t)
-
 	req := httptest.NewRequest(http.MethodGet, "https://api.fugue.pro/v1/node-updater/desired-state", nil)
-	legacyLabels := map[string]string{
-		"fugue.io/location-country-code": "us",
-		"fugue.io/public-ip":             "15.204.94.71",
-		"fugue.io/role.dns":              "true",
-		"fugue.io/role.edge":             "true",
-	}
+	legacyLabels := map[string]string{"fugue.io/location-country-code": "us", "fugue.io/public-ip": "15.204.94.71", "fugue.io/role.dns": "true", "fugue.io/role.edge": "true"}
 	credential, warnings := testkit.Must2(server.nodeUpdaterEdgeCredential(req, model.NodeUpdater{ClusterNodeName: "vps-591f4447", Labels: legacyLabels}, &model.ClusterNodePolicyStatus{
 		NodeName: "vps-591f4447",
 		Policy:   &model.ClusterNodePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true, DedicatedMode: "none"},
@@ -299,12 +238,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 	testkit.Requiref(t, credential.Token == "", "expected node-updater not to rotate static edge token, got %+v", credential)
 	testkit.Requiref(t, credential.TokenPrefix == existingNode.TokenPrefix, "expected static edge token prefix to stay %q, got %+v", existingNode.TokenPrefix, credential)
 	testkit.Requiref(t, !(credential.EdgeGroupID != "edge-group-country-us" || credential.Country != "us"), "unexpected legacy credential location: %+v", credential)
-
-	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{
-		NodeName: "vps-591f4447",
-		Policy:   &model.ClusterNodePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true, DedicatedMode: "none"},
-		Labels:   legacyLabels,
-	}, credential)
+	policy := edgeidentity.PolicyWithCredentialLabels(&model.ClusterNodePolicyStatus{NodeName: "vps-591f4447", Policy: &model.ClusterNodePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true, DedicatedMode: "none"}, Labels: legacyLabels}, credential)
 	testkit.Requiref(t, !(policy == nil || policy.Labels["fugue.io/edge-workload"] != "static"), "expected legacy node policy to be augmented as static, got %+v", policy)
 	node, _ := testkit.Must2(s.GetEdgeNode("vps-591f4447"))(t)
 	testkit.Requiref(t, node.WorkloadMode == "static", "expected stored legacy edge node to be static, got %+v", node)
@@ -334,7 +268,6 @@ func TestNodeUpdaterEdgeCredentialFailsClosedWhenIdentityIsMissing(t *testing.T)
 
 func TestNodeUpdaterClaimRefusesProtectedImageCacheDeleteTask(t *testing.T) {
 	t.Parallel()
-
 	stateStore, _, updaterToken, server := newImageCacheAdminAPITest(t, "Node Updater Image Cache Claim Tenant")
 	updaters := testkit.Must(stateStore.ListNodeUpdaters("", true))(t)
 	testkit.Requiref(t, len(updaters) == 1, "expected one updater, got %+v", updaters)
@@ -365,7 +298,6 @@ func TestNodeUpdaterClaimRefusesProtectedImageCacheDeleteTask(t *testing.T) {
 
 func TestImageCacheAutomaticDeleteRejectsMissingControlPlaneMetadata(t *testing.T) {
 	t.Parallel()
-
 	if reason := imageCacheAutomaticDeleteUnsafeCandidateReason("missing_control_plane_image"); reason == "" {
 		t.Fatal("missing control-plane metadata must not authorize destructive image-cache pruning")
 	}
@@ -376,7 +308,6 @@ func TestImageCacheAutomaticDeleteRejectsMissingControlPlaneMetadata(t *testing.
 
 func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater LocalPV Audit Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -419,7 +350,6 @@ func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 
 func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Repair Guard Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -432,40 +362,20 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 		"fingerprint-repair-1",
 		"v20",
 		"join-v20",
-		[]string{
-			"heartbeat",
-			"tasks",
-			model.NodeUpdateTaskTypeRepairManagedIPTables,
-			model.NodeUpdateTaskTypeRestartStatelessNodeService,
-			model.NodeUpdateTaskTypeReconcileHostZRAM,
-		},
+		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeRepairManagedIPTables, model.NodeUpdateTaskTypeRestartStatelessNodeService, model.NodeUpdateTaskTypeReconcileHostZRAM},
 	))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	requester := model.Principal{
-		ActorType: model.ActorTypeSystem,
-		ActorID:   "repair-guardian",
-		TenantID:  tenant.ID,
-		Scopes:    map[string]struct{}{"platform.admin": {}},
-	}
-
+	requester := model.Principal{ActorType: model.ActorTypeSystem, ActorID: "repair-guardian", TenantID: tenant.ID, Scopes: map[string]struct{}{"platform.admin": {}}}
 	unsafeRepair := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRepairManagedIPTables, map[string]string{"dry_run": "false", "allow_delete": "false"}))(t)
 	claimUnsafe := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeRepair.ID+"/claim", updaterToken, nil)
 	testkit.Requiref(t, !(claimUnsafe.Code != http.StatusConflict || !strings.Contains(claimUnsafe.Body.String(), "allow_delete=true")), "expected unsafe repair refusal, code=%d body=%s", claimUnsafe.Code, claimUnsafe.Body.String())
-
 	unsafeRestart := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRestartStatelessNodeService, map[string]string{"service": "postgresql.service"}))(t)
 	claimRestart := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeRestart.ID+"/claim", updaterToken, nil)
 	testkit.Requiref(t, !(claimRestart.Code != http.StatusConflict || !strings.Contains(claimRestart.Body.String(), "allowlist")), "expected unsafe restart refusal, code=%d body=%s", claimRestart.Code, claimRestart.Body.String())
-
 	unsafeZRAM := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeReconcileHostZRAM, map[string]string{"allow_restart": "false"}))(t)
 	claimZRAM := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeZRAM.ID+"/claim", updaterToken, nil)
 	testkit.Requiref(t, !(claimZRAM.Code != http.StatusConflict || !strings.Contains(claimZRAM.Body.String(), "allow_restart=true")), "expected unsafe host zram refusal, code=%d body=%s", claimZRAM.Code, claimZRAM.Body.String())
-
-	safePayload := map[string]string{
-		"dry_run":       "true",
-		"repair_id":     "repair-dns-dnat",
-		"repair_action": "stale-managed-dnat-dry-run",
-		"safety_class":  model.NodeRepairSafetyDryRun,
-	}
+	safePayload := map[string]string{"dry_run": "true", "repair_id": "repair-dns-dnat", "repair_action": "stale-managed-dnat-dry-run", "safety_class": model.NodeRepairSafetyDryRun}
 	safeRepair := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRepairManagedIPTables, safePayload))(t)
 	duplicate := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRepairManagedIPTables, safePayload))(t)
 	testkit.Requiref(t, duplicate.ID == safeRepair.ID, "expected duplicate pending repair task to reuse lock/lease task id, first=%s duplicate=%s", safeRepair.ID, duplicate.ID)
@@ -489,13 +399,11 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 
 func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, storePath)
 	tenant := mustCreateTenant(t, s, "Node Updater Stale API Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	enrollForm := url.Values{}
 	enrollForm.Set("node_key", nodeSecret)
 	enrollForm.Set("node_name", "worker-stale")
@@ -515,7 +423,6 @@ func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 	nextTask := testkit.Must(s.CreateNodeUpdateTask(requester, updaterID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"reason": "next"}))(t)
 	testkit.NoErr(t, testkit.Err(s.ClaimNodeUpdateTask(staleTask.ID, updaterID)), "claim stale task")
 	ageNodeUpdateTask(t, storePath, staleTask.ID, time.Now().UTC().Add(-staleNodeUpdateTaskTimeout-time.Minute))
-
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
 	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
@@ -535,7 +442,6 @@ func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 
 func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	nodeTenant := mustCreateTenant(t, s, "Node Tenant")
 	appTenant := mustCreateTenant(t, s, "App Tenant")
@@ -550,7 +456,6 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	})), "create verified image identity")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(nodeTenant.ID, "default"))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
-
 	enrollForm := url.Values{}
 	enrollForm.Set("node_key", nodeSecret)
 	enrollForm.Set("node_name", "worker-image")
@@ -563,7 +468,6 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	enrollRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", enrollForm)
 	mustStatus(t, enrollRecorder, http.StatusCreated)
 	updaterToken := parseEnvResponse(enrollRecorder.Body.String())["FUGUE_NODE_UPDATER_TOKEN"]
-
 	reportForm := url.Values{}
 	reportForm.Set("app_id", app.ID)
 	reportForm.Set("image_ref", "registry.fugue.internal:5000/fugue-apps/web:test")
@@ -577,7 +481,6 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	mustDecodeJSON(t, reportRecorder, &response)
 	testkit.Requiref(t, !(response.ImageLocation.TenantID != appTenant.ID || response.ImageLocation.AppID != app.ID), "expected app tenant image location, got %+v", response.ImageLocation)
 	testkit.Requiref(t, !(response.ImageLocation.ClusterNodeName != "worker-image" || response.ImageLocation.Status != model.ImageLocationStatusPulling), "expected node metadata and pulling status, got %+v", response.ImageLocation)
-
 	presentForm := url.Values{}
 	presentForm.Set("app_id", app.ID)
 	presentForm.Set("image_ref", "registry.fugue.internal:5000/fugue-apps/web:test")
@@ -586,7 +489,6 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	mustStatus(t, presentRecorder, http.StatusOK)
 	mustDecodeJSON(t, presentRecorder, &response)
 	testkit.Requiref(t, response.ImageLocation.CacheEndpoint == "http://worker-image.example.com:5000", "expected inferred cache endpoint, got %+v", response.ImageLocation)
-
 	listRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/image-locations?image_ref=registry.fugue.internal:5000/fugue-apps/web:test&status=present", updaterToken, nil)
 	mustStatus(t, listRecorder, http.StatusOK)
 	var listResponse struct {
@@ -594,18 +496,15 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	}
 	mustDecodeJSON(t, listRecorder, &listResponse)
 	testkit.Requiref(t, !(len(listResponse.ImageLocations) != 1 || listResponse.ImageLocations[0].TenantID != appTenant.ID), "expected cross-tenant app image location, got %+v", listResponse.ImageLocations)
-
 	unfilteredRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/image-locations", updaterToken, nil)
 	mustStatus(t, unfilteredRecorder, http.StatusBadRequest)
 }
 
 func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	for _, want := range []string{
@@ -741,7 +640,6 @@ func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 	}
 	scriptPath := filepath.Join(t.TempDir(), "node-updater.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
-
 	cmd := exec.Command("bash", "-n", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bash -n %s: %v\n%s", scriptPath, err, output)
@@ -750,12 +648,10 @@ func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 
 func TestNodeUpdaterDeepHealthBuildsOnlySafeKubectlCommands(t *testing.T) {
 	t.Parallel()
-
 	pythonPath, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	_, pythonScript, ok := strings.Cut(script, "python3 - <<'PY_NODE_DEEP_HEALTH'\n")
@@ -782,7 +678,6 @@ print(json.dumps({
     ], "127.0.0.1", 6444),
 }, separators=(",", ":")))
 `
-
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
 	mustNoErr(t, os.MkdirAll(binDir, 0o755))
@@ -822,19 +717,16 @@ print(json.dumps({
 
 func TestNodeUpdaterDeepHealthUsesKubernetesIdentityAndExplicitEdgeRole(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 FUGUE_NODE_UPDATER_DESIRED_STATE_FILE="${tmpdir}/desired-state.json"
@@ -883,7 +775,6 @@ if [ "$(node_deep_health_edge_role)" != "edge" ]; then
   exit 1
 fi
 `
-
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-deep-health-identity-test.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
@@ -894,16 +785,13 @@ fi
 
 func TestNodeUpdaterCachedLKGEnvRejectsHashCorruption(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 source_file="${tmpdir}/source.env"
@@ -929,7 +817,6 @@ if [ -n "${FUGUE_TEST_LKG_VALUE:-}" ]; then
   exit 1
 fi
 `
-
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-lkg-cache-corruption.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
@@ -940,16 +827,13 @@ fi
 
 func TestNodeUpdaterEdgeEnvGenerationUsesSecretPrefix(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 FUGUE_NODE_UPDATER_EDGE_NODE_ENV_FILE="${tmpdir}/edge-node.env"
@@ -963,7 +847,6 @@ if [ "${got}" != "abcd1234" ]; then
   exit 1
 fi
 `
-
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-prefix.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
@@ -974,16 +857,13 @@ fi
 
 func TestNodeUpdaterDisablesDNSEscapeHatchByDefault(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 actions="${tmpdir}/actions.log"
@@ -1239,16 +1119,13 @@ func writeFakeNodeUpdaterCommand(t *testing.T, dir, name, body string) {
 
 func TestNodeUpdaterPrepullAppImagesFailsWhenAnyManifestIsMissing(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 reports="${tmpdir}/reports"
@@ -1305,16 +1182,13 @@ grep -q $'registry.example/app:retryable\tfailed' "${reports}"
 
 func TestNodeUpdaterImageCacheFailuresPreserveExitStatus(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 log_task() { :; }
 report_image_replica() {
@@ -1365,16 +1239,13 @@ grep -q $'image-image-integrity\tmissing' "${REPORTS}"
 
 func TestNodeUpdaterImageTasksRequireReplicaReportAcknowledgement(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 log_task() { :; }
 REPORT_CALLS=0
@@ -1441,16 +1312,13 @@ fi
 
 func TestNodeUpdaterRunOnceAcknowledgesFailedTaskUnderErrexit(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 load_cached_env_file() { return 1; }
 restore_node_updater_static_env() { :; }
@@ -1496,13 +1364,11 @@ func ageNodeUpdateTask(t *testing.T, fixture, taskID string, updatedAt time.Time
 
 func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Node Updater API Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
 	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"runtime.attach"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{RegistryPushBase: "fugue-fugue-registry.fugue-system.svc.cluster.local:5000", RegistryPullBase: "registry.fugue.internal:5000"})
-
 	enrollForm := url.Values{}
 	enrollForm.Set("node_key", nodeSecret)
 	enrollForm.Set("node_name", "worker-1")
@@ -1518,7 +1384,6 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 	if updaterID == "" || updaterToken == "" {
 		t.Fatalf("expected updater enrollment env, got %q", enrollRecorder.Body.String())
 	}
-
 	legacyRef := "fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc"
 	createRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", apiSecret, map[string]any{
 		"node_updater_id": updaterID,
@@ -1526,7 +1391,6 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 		"payload":         map[string]string{"images": legacyRef, "image_ref": legacyRef},
 	})
 	mustStatus(t, createRecorder, http.StatusCreated)
-
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
 	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
@@ -1538,7 +1402,6 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 
 func TestJoinClusterInstallScriptIncludesNodeUpdaterInstaller(t *testing.T) {
 	t.Parallel()
-
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
 	for _, want := range []string{
@@ -1566,7 +1429,6 @@ func TestJoinClusterInstallScriptIncludesNodeUpdaterInstaller(t *testing.T) {
 
 func performFormRequest(t *testing.T, server *Server, method, target, token string, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
-
 	var body *strings.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())

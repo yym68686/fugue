@@ -257,7 +257,6 @@ func (builder *edgeDNSLatencyProfileBuilder) finish(decisions []model.EdgeDNSRou
 
 func (builder *edgeDNSLatencyProfileBuilder) finishWithCooldown(decisions []model.EdgeDNSRoutingDecision, now time.Time, cooldown time.Duration, explicit bool) (edgeDNSLatencyProfileCatalog, []model.EdgeDNSRoutingDecision) {
 	byHostnameScope := builder.byHostnameScope
-
 	decisionByKey := make(map[string]model.EdgeDNSRoutingDecision, len(decisions))
 	for _, decision := range decisions {
 		key := edgeDNSRoutingDecisionKey(normalizeExternalAppDomain(decision.Hostname), strings.TrimSpace(decision.ScopeKey))
@@ -265,7 +264,6 @@ func (builder *edgeDNSLatencyProfileBuilder) finishWithCooldown(decisions []mode
 			decisionByKey[key] = decision
 		}
 	}
-
 	catalog := edgeDNSLatencyProfileCatalog{Global: make(map[string]*edgeDNSLatencyProfile), Scoped: make(map[string][]edgeDNSLatencyProfile)}
 	updates := []model.EdgeDNSRoutingDecision{}
 	hostnames := make([]string, 0, len(byHostnameScope))
@@ -565,7 +563,6 @@ func buildEdgeDNSLatencyProfile(hostname string, scope edgeDNSLatencyScope, grou
 	if scoreSpan <= 0 {
 		scoreSpan = minDelta
 	}
-
 	profile := &edgeDNSLatencyProfile{
 		Hostname:        normalizeExternalAppDomain(hostname),
 		Scope:           scope,

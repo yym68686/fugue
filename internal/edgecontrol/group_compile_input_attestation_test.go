@@ -24,9 +24,7 @@ func TestGroupCompileInputAttestationNativeCASAndCurrentTrust(t *testing.T) {
 	mustNoErr(t, err)
 	read, err := reopened.readGroupState(path, group)
 	testkit.Require(t, !(err != nil || !sameGroupCompileValue(read.RetentionInputs[0], input)), "restart changed protected original", err)
-	rotated := groupBundleSigningKey{GroupID: group, generation: 8,
-		PrimaryKeyID: "next-key", PrimaryKey: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 32)),
-		PreviousKeyID: keys.PrimaryKeyID, PreviousKey: keys.PrimaryKey}
+	rotated := groupBundleSigningKey{GroupID: group, generation: 8, PrimaryKeyID: "next-key", PrimaryKey: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x55}, 32)), PreviousKeyID: keys.PrimaryKeyID, PreviousKey: keys.PrimaryKey}
 	testkit.Require(t, verifyGroupCompileInputAttestation(input, rotated), "still trusted original key lost after rotation")
 	rotated.RevokedKeyIDs = []string{keys.PrimaryKeyID}
 	testkit.Require(t, !verifyGroupCompileInputAttestation(input, rotated), "revoked original input key remained trusted")

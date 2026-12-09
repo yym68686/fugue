@@ -3,6 +3,7 @@ package managedssh
 import (
 	"context"
 	"errors"
+	"fugue/internal/testkit"
 	"testing"
 	"time"
 )
@@ -25,12 +26,8 @@ func TestRuntimeVerificationRequiresLiveExecutionCapability(test *testing.T) {
 		test.Fatal("runtime evidence is unbound or claims an unperformed SSH handshake")
 	}
 	executor.validateError = errors.New("target execution unavailable")
-	if _, err := server.VerifyRuntime(context.Background(), "server-pod"); err == nil {
-		test.Fatal("configuration-only readiness reported runtime success")
-	}
-	if _, err := server.VerifyRuntime(context.Background(), ""); err == nil {
-		test.Fatal("unidentified server issued evidence")
-	}
+	testkit.WantErr(test, testkit.Err(server.VerifyRuntime(context.Background(), "server-pod")), "configuration-only readiness reported runtime success")
+	testkit.WantErr(test, testkit.Err(server.VerifyRuntime(context.Background(), "")), "unidentified server issued evidence")
 }
 
 type projectionRaceExecutor struct {

@@ -109,8 +109,7 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 	for _, status := range []string{model.AppReleaseStatusCreating, model.AppReleaseStatusReady, model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed} {
 		t.Run(status, func(t *testing.T) {
 			st, app, _, _ := newSafeRolloutTestState(t)
-			release := testkit.Must(st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
-				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
+			release := testkit.Must(st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status, DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)}))(t)
 			name := runtime.RuntimeAppResourceNameWithOptions(app, runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)})
 			// Include each Kubernetes Secret reference form, including old file
 			// chunks and SSH configuration which are absent from today's App.
@@ -179,10 +178,9 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			meta := objectMapField(dep, "metadata")
 			meta["uid"], meta["generation"] = "revision-uid", float64(1)
 			if scenario != "unbound" {
-				release, err = st.BindAppReleaseWorkload(context.Background(), release, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
+				release = testkit.Must(st.BindAppReleaseWorkload(context.Background(), release, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
 					DeploymentName: release.DeploymentName, DeploymentUID: "revision-uid", DeploymentGeneration: 1, ServiceName: release.ServiceName, ServiceUID: "service-uid",
-					ReleaseKey: objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey], RuntimeID: release.RuntimeID, ImageRef: release.ResolvedImageRef})
-				mustNoErr(t, err)
+					ReleaseKey: objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey], RuntimeID: release.RuntimeID, ImageRef: release.ResolvedImageRef}))(t)
 			}
 			name := release.DeploymentName
 			release.Role, release.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing

@@ -159,8 +159,7 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 			now := time.Now().UTC()
 			pod.Status.ContainerStatuses[0].State.Running.StartedAt = metav1.NewTime(now.Add(-time.Hour))
 			rtt := 12.0
-			sample := model.EdgeClientNetworkSample{ConnectionID: "tcp-a", Slot: "b", Scope: "tcp_peer:198.51.100.0/24",
-				StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), RTTMS: &rtt, TCPInfoAvailable: true}
+			sample := model.EdgeClientNetworkSample{ConnectionID: "tcp-a", Slot: "b", Scope: "tcp_peer:198.51.100.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: now.Add(-time.Second), RTTMS: &rtt, TCPInfoAvailable: true}
 			batch := frontnetwork.PassiveBatch{Schema: frontnetwork.PassiveSchema, EdgeID: node.ID, GroupID: node.EdgeGroupID}
 			switch scenario {
 			case "claimed_backend":

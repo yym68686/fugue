@@ -14,7 +14,6 @@ import (
 
 func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T) {
 	t.Parallel()
-
 	const (
 		directoryBytes = int64(26_900_922_368)
 	)
@@ -27,15 +26,9 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 		"tenant",
 		"demo-pod",
 		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{
-			Name:          "data",
-			PVCRef:        &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"},
-			UsedBytes:     &nodeUsedBytes,
-			CapacityBytes: &nodeCapacity,
-		},
+		kubeNodeSummaryVolume{Name: "data", PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity},
 	)
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{claimKey: {usedBytes: int64Pointer(directoryBytes)}}}
-
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage, ok := overlay.apps[app.ID]
 	testkit.Require(t, ok, "expected app resource usage")
@@ -49,7 +42,6 @@ func TestLocalPathPersistentVolumeUsesDirectoryUsageWithoutCapacity(t *testing.T
 
 func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app-demo", Name: "demo"}
 	nodeUsedBytes := uint64(229_870_346_240)
 	nodeCapacity := uint64(439_634_501_632)
@@ -58,13 +50,8 @@ func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *test
 		"tenant",
 		"demo-pod",
 		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{
-			PVCRef:        &kubeNodeSummaryVolumeRef{Name: "unknown", Namespace: "tenant"},
-			UsedBytes:     &nodeUsedBytes,
-			CapacityBytes: &nodeCapacity,
-		},
+		kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "unknown", Namespace: "tenant"}, UsedBytes: &nodeUsedBytes, CapacityBytes: &nodeCapacity},
 	)
-
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(
 		[]clusterNodeSnapshot{snapshot},
 		[]model.App{app},
@@ -77,7 +64,6 @@ func TestStrictPersistentVolumePoliciesSuppressUnclassifiedKubeletValues(t *test
 
 func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app-demo", Name: "demo"}
 	usedBytes := uint64(3 * 1024 * 1024 * 1024)
 	availableBytes := uint64(16 * 1024 * 1024 * 1024)
@@ -87,15 +73,9 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 		"tenant",
 		"demo-pod",
 		map[string]string{runtime.FugueLabelAppID: app.ID},
-		kubeNodeSummaryVolume{
-			PVCRef:         &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"},
-			UsedBytes:      &usedBytes,
-			AvailableBytes: &availableBytes,
-			CapacityBytes:  &capacityBytes,
-		},
+		kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "demo-data", Namespace: "tenant"}, UsedBytes: &usedBytes, AvailableBytes: &availableBytes, CapacityBytes: &capacityBytes},
 	)
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "demo-data"): {useKubelet: true}}}
-
 	overlay := buildCurrentResourceUsageOverlayWithPolicies([]clusterNodeSnapshot{snapshot}, []model.App{app}, nil, policies)
 	usage := overlay.apps[app.ID]
 	if usage.PersistentStorageUsedBytes == nil || *usage.PersistentStorageUsedBytes != int64(usedBytes) {
@@ -113,22 +93,16 @@ func TestDedicatedPersistentVolumeKeepsKubeletUsageAndCapacity(t *testing.T) {
 
 func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app-demo", Name: "demo"}
 	service := model.BackingService{ID: "service-postgres", Name: "postgres"}
 	usedBytes := uint64(7 * 1024 * 1024 * 1024)
 	capacityBytes := uint64(20 * 1024 * 1024 * 1024)
-	volume := kubeNodeSummaryVolume{
-		PVCRef:        &kubeNodeSummaryVolumeRef{Name: "shared-data", Namespace: "tenant"},
-		UsedBytes:     &usedBytes,
-		CapacityBytes: &capacityBytes,
-	}
+	volume := kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "shared-data", Namespace: "tenant"}, UsedBytes: &usedBytes, CapacityBytes: &capacityBytes}
 	snapshots := []clusterNodeSnapshot{
 		resourceUsageSnapshot("node-a", "tenant", "app-pod", map[string]string{runtime.FugueLabelAppID: app.ID}, volume),
 		resourceUsageSnapshot("node-b", "tenant", "postgres-pod", map[string]string{runtime.FugueLabelBackingServiceID: service.ID}, volume),
 	}
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "shared-data"): {useKubelet: true}}}
-
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, []model.App{app}, []model.BackingService{service}, policies)
 	appUsage := overlay.apps[app.ID]
 	serviceUsage := overlay.services[service.ID]
@@ -142,7 +116,6 @@ func TestPersistentVolumeIsCountedOnceAcrossWorkloads(t *testing.T) {
 
 func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *testing.T) {
 	t.Parallel()
-
 	service := model.BackingService{ID: "service-postgres", Name: "postgres"}
 	oldUsed := uint64(20 << 30)
 	oldAvailable := uint64(6 << 30)
@@ -156,28 +129,17 @@ func TestPersistentVolumeObservationUsesConservativeDuplicatePodCapacity(t *test
 			"tenant",
 			"postgres-old",
 			map[string]string{runtime.FugueLabelBackingServiceID: service.ID},
-			kubeNodeSummaryVolume{
-				PVCRef:         &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"},
-				UsedBytes:      &oldUsed,
-				AvailableBytes: &oldAvailable,
-				CapacityBytes:  &oldCapacity,
-			},
+			kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &oldUsed, AvailableBytes: &oldAvailable, CapacityBytes: &oldCapacity},
 		),
 		resourceUsageSnapshot(
 			"node-b",
 			"tenant",
 			"postgres-new",
 			map[string]string{runtime.FugueLabelBackingServiceID: service.ID},
-			kubeNodeSummaryVolume{
-				PVCRef:         &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"},
-				UsedBytes:      &newUsed,
-				AvailableBytes: &newAvailable,
-				CapacityBytes:  &newCapacity,
-			},
+			kubeNodeSummaryVolume{PVCRef: &kubeNodeSummaryVolumeRef{Name: "postgres-data", Namespace: "tenant"}, UsedBytes: &newUsed, AvailableBytes: &newAvailable, CapacityBytes: &newCapacity},
 		),
 	}
 	policies := fixtureVolumePolicies{strict: true, byClaim: map[string]fixtureVolumePolicy{clusterNamespacedResourceKey("tenant", "postgres-data"): {useKubelet: true}}}
-
 	overlay := buildCurrentResourceUsageOverlayWithPolicies(snapshots, nil, []model.BackingService{service}, policies)
 	volumes := overlay.servicePersistentVolumes[service.ID]
 	testkit.Requiref(t, !(len(volumes) != 1 ||
@@ -210,7 +172,6 @@ func (p fixtureVolumePolicies) ForClaim(key string) (bool, *int64) {
 
 func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	t.Parallel()
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path != "/api/v1/pods" {
@@ -222,16 +183,12 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 				{
 					"metadata": map[string]any{"name": "node-janitor-a", "namespace": "fugue-system"},
 					"spec":     map[string]any{"nodeName": "node-a"},
-					"status": map[string]any{
-						"phase":             "Running",
-						"containerStatuses": []map[string]any{{"name": clusterNodeJanitorContainer, "state": map[string]any{"running": map[string]any{}}}},
-					},
+					"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": clusterNodeJanitorContainer, "state": map[string]any{"running": map[string]any{}}}}},
 				},
 			},
 		})
 	}))
 	defer kubeServer.Close()
-
 	client := &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("0\t26900922368\n")}}
 	server := &Server{filesystemExecRunner: runner}
@@ -257,8 +214,6 @@ func resourceUsageSnapshot(
 	pod.Metadata.Namespace = namespace
 	pod.Metadata.Labels = labels
 	pod.Spec.NodeName = nodeName
-	summary := &kubeNodeSummary{
-		Pods: []kubeNodeSummaryPod{{PodRef: kubeNodeSummaryPodRef{Name: podName, Namespace: namespace}, Volumes: []kubeNodeSummaryVolume{volume}}},
-	}
+	summary := &kubeNodeSummary{Pods: []kubeNodeSummaryPod{{PodRef: kubeNodeSummaryPodRef{Name: podName, Namespace: namespace}, Volumes: []kubeNodeSummaryVolume{volume}}}}
 	return clusterNodeSnapshot{node: model.ClusterNode{Name: nodeName}, pods: []clusterNodePod{pod}, summary: summary}
 }

@@ -74,7 +74,6 @@ func TestRenewalRetainsUsableBundleUntilVerifiedReplacement(t *testing.T) {
 			testkit.Require(t, !(err != nil || !bytes.Equal(initial, current) || client.Ready() != nil), "failed renewal changed or invalidated the previous keypair")
 		})
 	}
-
 	requests := 0
 	renewal, err := NewWorkerRenewal(dir, func(ctx context.Context, csr []byte) ([]byte, error) {
 		requests++

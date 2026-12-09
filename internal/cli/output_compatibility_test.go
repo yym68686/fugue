@@ -14,7 +14,6 @@ import (
 
 func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -28,7 +27,6 @@ func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo")
 	assertNoANSI(t, "app status --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected app status --json stderr to stay quiet, got %q", stderr)
@@ -53,10 +51,8 @@ func TestOutputCompatibilityAppStatusJSONBaseline(t *testing.T) {
 
 func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
 	t.Parallel()
-
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "overview", "demo")
 	assertNoANSI(t, "app overview --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected app overview --json stderr to stay quiet, got %q", stderr)
@@ -74,7 +70,6 @@ func TestOutputCompatibilityAppOverviewJSONBaseline(t *testing.T) {
 
 func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -86,7 +81,6 @@ func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "app", "diagnose", "demo")
 	assertNoANSI(t, "app diagnose --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected app diagnose --json stderr to stay quiet, got %q", stderr)
@@ -104,7 +98,6 @@ func TestOutputCompatibilityAppDiagnoseJSONBaseline(t *testing.T) {
 
 func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_123":
@@ -116,7 +109,6 @@ func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "operation", "explain", "op_123")
 	assertNoANSI(t, "operation explain --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected operation explain --json stderr to stay quiet, got %q", stderr)
@@ -136,7 +128,6 @@ func TestOutputCompatibilityOperationExplainJSONBaseline(t *testing.T) {
 
 func TestOutputCompatibilityProjectOverviewJSONBaseline(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -156,7 +147,6 @@ func TestOutputCompatibilityProjectOverviewJSONBaseline(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "project", "overview", "demo")
 	assertNoANSI(t, "project overview --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected project overview --json stderr to stay quiet, got %q", stderr)
@@ -171,7 +161,6 @@ func TestOutputCompatibilityProjectOverviewJSONBaseline(t *testing.T) {
 
 func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -187,34 +176,24 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 		}
 	}))
 	defer server.Close()
-
 	cases := []struct {
 		name       string
 		args       []string
 		wantStdout []string
 	}{
-		{
-			name:       "env ls",
-			args:       []string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"},
-			wantStdout: []string{"SERVICE_KEY", "svc-secret"},
-		},
+		{name: "env ls", args: []string{"--base-url", server.URL, "--token", "token", "app", "env", "ls", "demo"}, wantStdout: []string{"SERVICE_KEY", "svc-secret"}},
 		{
 			name:       "env export",
 			args:       []string{"--base-url", server.URL, "--token", "token", "app", "env", "export", "demo"},
 			wantStdout: []string{"APP_PUBLIC_URL=https://demo.example.com", `GREETING="hello world"`, "SERVICE_KEY=svc-secret"},
 		},
-		{
-			name:       "app db query",
-			args:       []string{"--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status"},
-			wantStdout: []string{"database=demo", "status", "ok"},
-		},
+		{name: "app db query", args: []string{"--base-url", server.URL, "--token", "token", "app", "db", "query", "demo", "--sql", "select status"}, wantStdout: []string{"database=demo", "status", "ok"}},
 		{
 			name:       "api request",
 			args:       []string{"--base-url", server.URL, "--token", "token", "api", "request", "GET", "/v1/raw"},
 			wantStdout: []string{"status=200 OK", `{"ok":true}`},
 		},
 	}
-
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,10 +208,8 @@ func TestOutputCompatibilityCopySensitiveTextStaysPlainAndRawWhereExpected(t *te
 
 func TestOutputCompatibilityDiagnosticBundleRedactsByDefault(t *testing.T) {
 	t.Parallel()
-
 	server := newDiagnosticEvidenceTestServer(t)
 	defer server.Close()
-
 	archivePath := t.TempDir() + "/bundle.zip"
 	stdout, _ := runOutputCompatibilityCommand(t, "--base-url", server.URL, "--token", "token", "--json", "debug", "bundle", "demo", "--request-id", "req-123", "--archive", archivePath)
 	assertNoANSI(t, "debug bundle --json stdout", stdout)
@@ -248,8 +225,7 @@ func TestOutputCompatibilityDiagnosticBundleRedactsByDefault(t *testing.T) {
 
 func readZipEntryForTest(t *testing.T, archivePath, entryName string) string {
 	t.Helper()
-	reader, err := zip.OpenReader(archivePath)
-	mustNoErr(t, err)
+	reader := testkit.Must(zip.OpenReader(archivePath))(t)
 	defer reader.Close()
 	for _, file := range reader.File {
 		if file.Name != entryName {
@@ -266,11 +242,9 @@ func readZipEntryForTest(t *testing.T, archivePath, entryName string) string {
 
 func TestTerminalModeFlagsValidate(t *testing.T) {
 	t.Parallel()
-
 	stdout, stderr := runOutputCompatibilityCommand(t, "--color", "never", "--interactive", "never", "--json", "version")
 	assertNoANSI(t, "version --json stdout", stdout)
 	testkit.Requiref(t, stderr == "", "expected valid terminal modes to keep stderr quiet, got %q", stderr)
-
 	var invalidStdout bytes.Buffer
 	var invalidStderr bytes.Buffer
 	err := runWithStreams([]string{"--color", "sometimes", "version"}, &invalidStdout, &invalidStderr)
@@ -280,7 +254,6 @@ func TestTerminalModeFlagsValidate(t *testing.T) {
 
 func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string) {
 	t.Helper()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	mustNoErr(t, runWithStreams(args, &stdout, &stderr))
@@ -289,13 +262,11 @@ func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string
 
 func assertNoANSI(t *testing.T, name string, value string) {
 	t.Helper()
-
 	testkit.Requiref(t, !strings.Contains(value, "\x1b"), "expected %s to contain no ANSI/control escape bytes, got %q", name, value)
 }
 
 func decodeJSONOutput(t *testing.T, raw string, target any) {
 	t.Helper()
-
 	mustNoErr(t, json.Unmarshal([]byte(raw), target))
 }
 

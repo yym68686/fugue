@@ -11,7 +11,6 @@ import (
 
 func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T) {
 	t.Parallel()
-
 	legacyPass := true
 	legacyEvidence, legacyStates, err := (platformArtifactVerificationEvidenceHTTPRequest{
 		ConsumerConvergence:        &legacyPass,
@@ -22,19 +21,16 @@ func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T
 		DatabaseRollbackCompatible: &legacyPass,
 	}).modelEvidence()
 	testkit.Requiref(t, !(err != nil || !legacyEvidence.ConsumerConvergence || len(nonPassingPlatformVerificationEvidence(legacyStates)) != 0), "legacy passing evidence must remain accepted: evidence=%+v states=%+v err=%v", legacyEvidence, legacyStates, err)
-
 	stateOnly := passingPlatformVerificationEvidenceHTTPRequest()
 	stateEvidence, stateValues, err := stateOnly.modelEvidence()
 	testkit.Requiref(t, !(err != nil || !stateEvidence.ConsumerConvergence || !stateEvidence.LocalProbe ||
 		!stateEvidence.PlatformEvidence || !stateEvidence.WatchWindow ||
 		!stateEvidence.BaselineMonotonic || !stateEvidence.DatabaseRollbackCompatible ||
 		len(nonPassingPlatformVerificationEvidence(stateValues)) != 0), "state-only passing evidence must be accepted: evidence=%+v states=%+v err=%v", stateEvidence, stateValues, err)
-
 	stateOnly.LocalProbeState = model.InvariantEvidenceStateStale
 	stateEvidence, stateValues, err = stateOnly.modelEvidence()
 	testkit.Requiref(t, !(err != nil || stateEvidence.LocalProbe), "stale evidence must remain non-passing without becoming invalid: evidence=%+v err=%v", stateEvidence, err)
 	testkit.Equal(t, strings.Join(nonPassingPlatformVerificationEvidence(stateValues), ","), "local_probe=stale", "unexpected non-passing evidence")
-
 	legacyFalse := false
 	stateOnly.LocalProbeState = model.InvariantEvidenceStatePass
 	stateOnly.LocalProbe = &legacyFalse
@@ -43,7 +39,6 @@ func TestPlatformVerificationEvidenceWireSupportsLegacyAndFourState(t *testing.T
 
 func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	create := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", platformAdminKey, model.PlatformArtifactCreateRequest{
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
@@ -63,7 +58,6 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
-
 	stale := passingPlatformVerificationEvidenceHTTPRequest()
 	stale.LocalProbeState = model.InvariantEvidenceStateStale
 	blocked := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifact-releases/"+released.Release.ID+"/verify-lkg", platformAdminKey, platformArtifactVerifyLKGHTTPRequest{
@@ -73,7 +67,6 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 		Evidence:        stale,
 	})
 	testkit.Requiref(t, !(blocked.Code != http.StatusConflict || !strings.Contains(blocked.Body.String(), "local_probe=stale")), "stale state must block with attributed conflict: status=%d body=%s", blocked.Code, blocked.Body.String())
-
 	verified := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifact-releases/"+released.Release.ID+"/verify-lkg", platformAdminKey, platformArtifactVerifyLKGHTTPRequest{
 		FencingToken:    released.Release.FencingToken,
 		Reason:          "all explicit evidence passed",

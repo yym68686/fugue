@@ -11,13 +11,7 @@ import (
 func TestProjectNodeDeepHealthFreshnessMarksHistoricalPassStale(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 31, 18, 0, 0, 0, time.UTC)
-	result := model.NodeDeepHealthResult{
-		ObservedOnly:    true,
-		OverallStatus:   model.NodeDeepHealthStatusPass,
-		QuarantineState: model.NodeQuarantineStateClear,
-		ReportedAt:      now.Add(-24 * time.Hour),
-	}
-
+	result := model.NodeDeepHealthResult{ObservedOnly: true, OverallStatus: model.NodeDeepHealthStatusPass, QuarantineState: model.NodeQuarantineStateClear, ReportedAt: now.Add(-24 * time.Hour)}
 	projected := projectNodeDeepHealthFreshness(result, now)
 	testkit.Requiref(t, !(projected.OverallStatus != model.NodeDeepHealthStatusWarning ||
 		projected.QuarantineState != model.NodeQuarantineStateDegraded ||
@@ -30,13 +24,7 @@ func TestProjectNodeDeepHealthFreshnessMarksHistoricalPassStale(t *testing.T) {
 func TestProjectNodeDeepHealthFreshnessPreservesFreshResult(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 8, 31, 18, 0, 0, 0, time.UTC)
-	result := model.NodeDeepHealthResult{
-		ObservedOnly:    true,
-		OverallStatus:   model.NodeDeepHealthStatusPass,
-		QuarantineState: model.NodeQuarantineStateClear,
-		ReportedAt:      now.Add(-5 * time.Minute),
-	}
-
+	result := model.NodeDeepHealthResult{ObservedOnly: true, OverallStatus: model.NodeDeepHealthStatusPass, QuarantineState: model.NodeQuarantineStateClear, ReportedAt: now.Add(-5 * time.Minute)}
 	projected := projectNodeDeepHealthFreshness(result, now)
 	testkit.Requiref(t, !(projected.OverallStatus != model.NodeDeepHealthStatusPass || projected.QuarantineState != model.NodeQuarantineStateClear || len(projected.Checks) != 0), "fresh result changed: %+v", projected)
 }

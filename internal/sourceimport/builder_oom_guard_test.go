@@ -25,9 +25,7 @@ func TestOOMAdmissionUsesRoundedActualAllocation(t *testing.T) {
 		fits := builderDemandFits(allocation, demand)
 		testkit.Requiref(t, !(fits != tc.fits || fits && allocation.MemoryBytes <= failed), "available=%d allocation=%+v fits=%v", tc.available, allocation, fits)
 	}
-	if _, err := builderMemoryAfterOOM(math.MaxInt64); err == nil {
-		t.Fatal("overflow admitted")
-	}
+	testkit.WantErr(t, testkit.Err(builderMemoryAfterOOM(math.MaxInt64)), "overflow admitted")
 }
 
 func TestOOMRecorderRequiresConfirmedCauseAndActualLimit(t *testing.T) {
@@ -71,9 +69,7 @@ func TestConfirmedOOMRequiresKubernetesTerminationReason(t *testing.T) {
 func TestLightBuilderOOMUsesActualLimit(t *testing.T) {
 	policy := defaultBuilderPodPolicy()
 	limit := parseBuilderBytes(policy.Light.Resources.Limits["memory"])
-	if _, err := builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit); err == nil {
-		t.Fatal("equal light allocation admitted")
-	}
+	testkit.WantErr(t, testkit.Err(builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit)), "equal light allocation admitted")
 	policy.Light.Resources.Limits["memory"] = formatBuilderMemoryBytes(limit + 1<<20)
 	if _, err := builderPolicyAfterOOM(policy, builderWorkloadProfileLight, limit); err != nil {
 		t.Fatal(err)

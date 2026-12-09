@@ -13,11 +13,7 @@ func TestAPIAndDNSReleaseQueuesRetainPendingPredecessors(t *testing.T) {
 	var document yaml.Node
 	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
-	for name, group := range map[string]string{
-		"deploy_api":                 "fugue-production-controller",
-		"app_mail_reconcile_handoff": "fugue-production-controller",
-		"deploy_edge_client":         "${{ matrix.concurrency }}",
-	} {
+	for name, group := range map[string]string{"deploy_api": "fugue-production-controller", "app_mail_reconcile_handoff": "fugue-production-controller", "deploy_edge_client": "${{ matrix.concurrency }}"} {
 		t.Run(name, func(t *testing.T) {
 			job := yamlMappingValue(t, jobs, name)
 			concurrency := yamlMappingValue(t, job, "concurrency")

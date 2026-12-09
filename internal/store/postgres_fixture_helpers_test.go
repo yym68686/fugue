@@ -82,10 +82,7 @@ func legacyEdgeInstanceUID(edgeID string) string {
 }
 
 func defaultEdgeActivationState(now time.Time) model.EdgeActivationState {
-	return model.EdgeActivationState{
-		Schema: model.EdgeActivationSchemaV1, Phase: model.EdgeActivationPhaseLegacyAuthoritative,
-		RouteAuthority: model.EdgeRouteAuthorityLegacy, Generation: 1, CreatedAt: now.UTC(), UpdatedAt: now.UTC(),
-	}
+	return model.EdgeActivationState{Schema: model.EdgeActivationSchemaV1, Phase: model.EdgeActivationPhaseLegacyAuthoritative, RouteAuthority: model.EdgeRouteAuthorityLegacy, Generation: 1, CreatedAt: now.UTC(), UpdatedAt: now.UTC()}
 }
 
 func clonePlatformExpectedConsumerSet(in model.PlatformExpectedConsumerSet) model.PlatformExpectedConsumerSet {

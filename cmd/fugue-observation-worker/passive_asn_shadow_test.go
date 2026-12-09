@@ -146,8 +146,7 @@ func TestPassiveASNShadowCountsReadsAndProofSeparately(t *testing.T) {
 	}
 	shadow := &passiveASNShadow{store: store, connect: func() passiveShadowBackends { return backend }}
 	got := shadow.collect(t.Context(), now)
-	if want := (passiveShadowResult{status: "incomplete", classification: "reference_unavailable", frontExpected: 2, frontReady: 1,
-		dnsExpected: 4, dnsReady: 3, dnsWire: 2, dnsASN: 1}); got != want {
+	if want := (passiveShadowResult{status: "incomplete", classification: "reference_unavailable", frontExpected: 2, frontReady: 1, dnsExpected: 4, dnsReady: 3, dnsWire: 2, dnsASN: 1}); got != want {
 		t.Fatalf("result = %+v, want %+v", got, want)
 	}
 	shadow.latest.Store(&got)
@@ -221,8 +220,7 @@ func TestPassiveASNShadowClassifiesAlignedClosedWindowsWithoutWriting(t *testing
 					ID: id, EdgeID: node.ID, EdgeGroupID: node.GroupID, ObservedAt: at, Source: "public_front_tcp_info_v1",
 					Hostname: "private.example.test", PathPrefix: "/", TrafficClass: "streaming",
 					RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: node.RouteBundleVersion,
-					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24",
-						StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
+					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
 				})
 			}
 		}

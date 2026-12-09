@@ -24,10 +24,7 @@ func TestPassiveEdgeNetworkReadIsCrossHostAndEdgeBounded(t *testing.T) {
 	second := makeSample("second", "b.example.test", "edge-a", now)
 	upstream := makeSample("upstream", "b.example.test", "edge-a", now)
 	upstream.Source, upstream.ClientNetwork, upstream.ServiceTarget = "service_endpoint_tcp_info_v1", nil, "fixture.tenant.svc.cluster.local:1234"
-	testkit.NoErr(t, store.RecordEdgeNetworkSamples(t.Context(), []model.EdgeNetworkSample{first, second, upstream,
-		makeSample("other", "a.example.test", "edge-b", now),
-		makeSample("old", "a.example.test", "edge-a", now.Add(-time.Hour)),
-	}, time.Time{}))
+	testkit.NoErr(t, store.RecordEdgeNetworkSamples(t.Context(), []model.EdgeNetworkSample{first, second, upstream, makeSample("other", "a.example.test", "edge-b", now), makeSample("old", "a.example.test", "edge-a", now.Add(-time.Hour))}, time.Time{}))
 	for limit := 1; limit <= 3; limit++ {
 		got, err := store.ListPassiveEdgeNetworkSamples(t.Context(), []string{"edge-a"}, now.Add(-5*time.Minute), now.Add(time.Second), limit)
 		testkit.Requiref(t, !(err != nil || len(got) != min(limit, 2) || got[0].ID != second.ID || limit > 1 && got[1].ID != first.ID), "limit %d: %+v %v", limit, got, err)

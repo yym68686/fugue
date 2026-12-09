@@ -39,8 +39,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	testkit.Require(t, e == nil, e)
 	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: parent.ScopeKey, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, CompatibilityCapabilities: before[0].CompatibilityCapabilities, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 	seal := func(h *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
-		h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h)
-		mustNoErr(t, err)
+		h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h))(t)
 	}
 	preserve := func() {
 		t.Helper()
@@ -76,7 +75,6 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		preserve()
 	}
 	seal(&h)
-
 	proof, _, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
 	testkit.Require(t, !(err != nil || len(proof.inputs) == 0), "shadow input closure unavailable", err)
 	digest := proof.inputs[0]
@@ -103,7 +101,6 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 	s = fresh
-
 	if _, e := s.AcceptPlatformShadowConsumerHeartbeat(claims, h, time.Now().UTC(), bundleauth.Keyring{}); e == nil {
 		t.Fatal("shadow committed without signed audit")
 	}
@@ -159,7 +156,6 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	before = testkit.Must(s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey))(t)
 	preserve()
 	// No shadow facts may satisfy serving convergence, even after a capability read.
-
 	return func() {
 		h.Sequence++
 		h.Nonce = model.NewID("nonce")
@@ -174,5 +170,4 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		testkit.Require(t, !(e != nil || !reflect.DeepEqual(previous, after)), "rejected superseded shadow changed cursor", e)
 		preserve()
 	}
-
 }

@@ -300,8 +300,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				imageObject(cluster["metadata"])["annotations"] = map[string]any{coldMigrationAnnotation: marker}
 				imageObject(cluster["metadata"])["labels"] = map[string]any{runtime.FugueLabelBackingServiceID: service.ID}
 				imageObject(pod["status"])["podIP"] = "10.42.0.7"
-				coldStateJSON, err = json.Marshal(coldPostgresState{Version: 1, ServiceID: service.ID, SourceName: "previous", SourceUID: "previous-uid", TargetName: name, TargetUID: "cluster-uid", Endpoint: endpoint, SystemID: "123456", Phase: "complete"})
-				mustNoErr(t, err)
+				coldStateJSON = testkit.Must(json.Marshal(coldPostgresState{Version: 1, ServiceID: service.ID, SourceName: "previous", SourceUID: "previous-uid", TargetName: name, TargetUID: "cluster-uid", Endpoint: endpoint, SystemID: "123456", Phase: "complete"}))(t)
 			}
 			bootstrapPatch := strings.Contains(scenario, "bootstrap-patch")
 			const retainedAnnotation = "fugue.io/test-retained"

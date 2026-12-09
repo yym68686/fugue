@@ -13,7 +13,6 @@ import (
 
 func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 	t.Parallel()
-
 	var detailCalls, operationCalls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -40,7 +39,6 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "suspend", "main-db"}, &stdout, &stderr))
 	testkit.Requiref(t, !(detailCalls != 2 || operationCalls != 1), "expected default wait and final service refresh, detail_calls=%d operation_calls=%d", detailCalls, operationCalls)
@@ -74,7 +72,6 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 
 func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backing-services":
@@ -91,30 +88,20 @@ func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "resume", "main-db", "--wait=false"}, &stdout, &stderr))
-	for _, want := range []string{
-		"operation_id=op_resume",
-		"operation_status=pending",
-		"desired_suspended=false",
-		"runtime_status_phase=resuming",
-		"runtime_status_instances=0/1",
-		"runtime_status_message=waiting for primary readiness",
-	} {
+	for _, want := range []string{"operation_id=op_resume", "operation_status=pending", "desired_suspended=false", "runtime_status_phase=resuming", "runtime_status_instances=0/1", "runtime_status_message=waiting for primary readiness"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected text output to contain %q, got %s", want, stdout.String())
 	}
 }
 
 func TestRunServicePostgresOrphanList(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/backing-services/orphans"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"orphans":[{"app_id":"app_b","tenant_id":"tenant_b","project_id":"project_b","name":"river","namespace":"tenant-b","managed_app_name":"river","phase":"disabled","message":"retained for audit","actionable":false,"validation_status":"conflict","validation_message":"ownership conflict","backing_services":[{"id":"svc_b","name":"river-postgres","type":"postgres","runtime_id":"runtime_us","service_name":"river-postgres","storage_size":"20Gi","suspended":false,"runtime_phase":"error","ready_instances":1,"desired_instances":1}]},{"app_id":"app_a","tenant_id":"tenant_a","project_id":"project_a","name":"ember","namespace":"tenant-a","managed_app_name":"ember","phase":"disabled","actionable":true,"validation_status":"ready","backing_services":[{"id":"svc_a","name":"ember-postgres","type":"postgres","runtime_id":"runtime_us","service_name":"ember-postgres","storage_size":"1Gi","suspended":true,"runtime_phase":"suspended","ready_instances":0,"desired_instances":1}]}]}`))
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
 	out := stdout.String()
@@ -126,7 +113,6 @@ func TestRunServicePostgresOrphanList(t *testing.T) {
 
 func TestRunServicePostgresOrphanListJSONPreservesObservedZeroInstances(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"orphans":[{"app_id":"app_a","tenant_id":"tenant_a","project_id":"project_a","name":"ember","namespace":"tenant-a","managed_app_name":"ember","phase":"Disabled","backing_services":[{"id":"svc_a","name":"ember-postgres","type":"postgres","suspended":true,"runtime_phase":"suspended","ready_instances":0,"desired_instances":1}]}]}`))
 	}))
@@ -138,20 +124,13 @@ func TestRunServicePostgresOrphanListJSONPreservesObservedZeroInstances(t *testi
 
 func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/backing-services/orphans/app_123/adopt"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"adopted-app","source":{"type":"docker-image"},"spec":{"env":{"APP_SECRET":"app-secret"},"postgres":{"password":"app-db-secret"}},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"adopted-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"password":"nested-service-secret"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"adopted-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"password":"service-secret"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"already_adopted":false}`))
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"service", "postgres", "orphan", "adopt", "app_123",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "adopt", "app_123"}, &stdout, &stderr))
 	for _, secret := range []string{"app-secret", "app-db-secret", "nested-service-secret", "service-secret"} {
 		testkit.Requiref(t, !strings.Contains(stdout.String(), secret), "adopt JSON leaked %q: %s", secret, stdout.String())
 	}
@@ -168,19 +147,13 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 
 func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/backing-services/orphans/app_123/suspend"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{"orphan":{"app_id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"retained","namespace":"tenant-123","managed_app_name":"app-123","phase":"disabled","backing_services":[{"id":"svc_pg","name":"retained-db","type":"postgres","suspended":true,"runtime_phase":"suspending","ready_instances":1,"desired_instances":1}]},"already_current":false}`))
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "postgres", "orphan", "suspend", "app_123", "--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "suspend", "app_123", "--wait=false"}, &stdout, &stderr))
 	for _, want := range []string{"app_id=app_123", "already_current=false", "retained-db", "suspending"} {
 		testkit.Requiref(t, strings.Contains(stdout.String(), want), "expected orphan suspend output to contain %q, got %s", want, stdout.String())
 	}
@@ -188,7 +161,6 @@ func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 
 func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 	t.Parallel()
-
 	listRequests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -202,21 +174,14 @@ func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"service", "postgres", "orphan", "suspend", "app_123",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "suspend", "app_123"}, &stdout, &stderr))
 	testkit.Requiref(t, listRequests == 1, "--wait must observe runtime even when intent is already current, got %d list requests", listRequests)
 	testkit.Requiref(t, !(!strings.Contains(stdout.String(), `"runtime_phase": "suspended"`) || !strings.Contains(stdout.String(), `"ready_instances": 0`)), "expected converged runtime in output, got %s", stdout.String())
 }
 
 func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *testing.T) {
 	t.Parallel()
-
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -227,30 +192,18 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 		_, _ = w.Write([]byte(`{"deleted":false,"deletion_requested":true,"app_id":"app_123"}`))
 	}))
 	defer server.Close()
-
-	for _, args := range [][]string{
-		{"service", "postgres", "orphan", "delete", "app_123", "--backup-artifact-id", "backup_artifact_123"},
-		{"service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123"},
-	} {
+	for _, args := range [][]string{{"service", "postgres", "orphan", "delete", "app_123", "--backup-artifact-id", "backup_artifact_123"}, {"service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123"}} {
 		var stdout, stderr bytes.Buffer
 		testkit.Requiref(t, runWithStreams(append([]string{"--base-url", server.URL, "--token", "token"}, args...), &stdout, &stderr) != nil, "expected unsafe orphan delete arguments %v to fail", args)
 	}
 	testkit.Requiref(t, requests == 0, "unsafe orphan delete must not call API, got %d requests", requests)
-
 	var stdout, stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "postgres", "orphan", "delete", "app_123",
-		"--confirm", "app_123",
-		"--backup-artifact-id", "backup_artifact_123",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "postgres", "orphan", "delete", "app_123", "--confirm", "app_123", "--backup-artifact-id", "backup_artifact_123"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "deletion_requested=true"), "expected deletion request output, got %s", stdout.String())
 }
 
 func TestServiceLifecycleAndOrphanHelp(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		args []string
 		want []string

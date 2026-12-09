@@ -41,12 +41,7 @@ func TestSchedulerUnpairedAndConflictingTransitionsAreExplicit(t *testing.T) {
 }
 
 func TestSchedulerStaleWakeupDoesNotHideCompletedLatencyPairs(t *testing.T) {
-	events := []schedulerEvent{
-		{At: 1, Kind: "sched_wakeup", PID: 42},
-		{At: 5, Kind: "sched_switch", Next: 42},
-		{At: 6, Kind: "sched_wakeup", PID: 42},
-		{At: 7, Kind: "sched_switch", Prev: 42, Runnable: false},
-	}
+	events := []schedulerEvent{{At: 1, Kind: "sched_wakeup", PID: 42}, {At: 5, Kind: "sched_switch", Next: 42}, {At: 6, Kind: "sched_wakeup", PID: 42}, {At: 7, Kind: "sched_switch", Prev: 42, Runnable: false}}
 	out := schedulerLatencies(events, map[int]schedulerThread{42: {PID: 42, Start: "1"}})
 	testkit.Requiref(t, !(out["completed_pairs"] != 1 || out["max_wait_ns"] != int64(4) || out["conflicting_transitions"] != 0 || out["stale_wakeup_transitions"] != 1), "stale wakeup hid a valid wait pair: %+v", out)
 }

@@ -22,7 +22,6 @@ type testBackupPageInfo struct {
 
 func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 	t.Parallel()
-
 	const total = 663
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,15 +60,9 @@ func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"runs": runs, "page_info": page})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"backup", "run", "ls", "--limit", strconv.Itoa(total),
-	}, &stdout, &stderr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "backup", "run", "ls", "--limit", strconv.Itoa(total)}, &stdout, &stderr); err != nil {
 		t.Fatalf("list paginated runs: %v stderr=%s", err, stderr.String())
 	}
 	var payload struct {
@@ -81,7 +74,6 @@ func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 
 func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 	t.Parallel()
-
 	const total = 1019
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -123,15 +115,9 @@ func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"artifacts": artifacts, "page_info": page})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"backup", "artifact", "ls", "--all", "--include-deleted",
-	}, &stdout, &stderr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "backup", "artifact", "ls", "--all", "--include-deleted"}, &stdout, &stderr); err != nil {
 		t.Fatalf("list all paginated artifacts: %v stderr=%s", err, stderr.String())
 	}
 	var payload struct {
@@ -143,7 +129,6 @@ func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 
 func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.T) {
 	t.Parallel()
-
 	requests := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
@@ -158,15 +143,9 @@ func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.
 		_ = json.NewEncoder(w).Encode(map[string]any{"runs": runs})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	err := runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--json",
-		"backup", "run", "ls", "--limit", "501",
-	}, &stdout, &stderr)
+	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "backup", "run", "ls", "--limit", "501"}, &stdout, &stderr)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "omitted backup run pagination metadata")), "expected explicit legacy pagination error, got %v stderr=%s", err, stderr.String())
 	var failure struct {
 		Error struct {
@@ -181,7 +160,6 @@ func TestBackupListFailsLoudlyWhenLegacyServerCannotProveAnotherPage(t *testing.
 
 func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("limit") != "20" {
 			http.Error(w, "expected legacy page limit 20", http.StatusBadRequest)
@@ -194,7 +172,6 @@ func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testin
 		_ = json.NewEncoder(w).Encode(map[string]any{"artifacts": artifacts})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "backup", "artifact", "ls"}, &stdout, &stderr); err != nil {

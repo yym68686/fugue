@@ -152,7 +152,6 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 		t.Fatal("unexpected physical probe")
 		return routeprobe.Proof{}, nil
 	}
-
 	availability := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 10}
 	for _, delta := range []time.Duration{-12 * time.Second, -6 * time.Second, -time.Second} {
 		checkedAt = now.Add(delta)
@@ -196,8 +195,7 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T) {
 	request, policies, activations := celldns.SourceAuthorizedRequest(t, false)
 	artifact := celldns.Compile(t, request).DNSArtifact
-	decoded, err := platformconfig.DecodeDNSArtifact(artifact)
-	mustNoErr(t, err)
+	decoded := testkit.Must(platformconfig.DecodeDNSArtifact(artifact))(t)
 	now := time.Now().UTC()
 	makePlans := func(advance bool) (*dnsroutesource.Plans, dnsServingPayload) {
 		t.Helper()
@@ -356,10 +354,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 				other := compiled.DNSArtifact
 				other.ID += "-shadow"
 				mustNoErr(t, s.observeDNSRouteRecovery(other, plans, []dnsReadinessFact{makeFact()}, policy, at))
-				old := &dnsServingState{payload: dnsServingPayload{
-					routeSources: &dnsroutesource.Context{Snapshot: snapshot}, sourceRecoveryKeys: keys,
-					Policy: platformconfig.PolicySnapshot{DNSReadiness: policy},
-				}}
+				old := &dnsServingState{payload: dnsServingPayload{routeSources: &dnsroutesource.Context{Snapshot: snapshot}, sourceRecoveryKeys: keys, Policy: platformconfig.PolicySnapshot{DNSReadiness: policy}}}
 				s.observeRetainedDNSRouteRecovery(old, []dnsReadinessFact{f}, at, nil)
 			case "unobserved":
 				f := makeFact()

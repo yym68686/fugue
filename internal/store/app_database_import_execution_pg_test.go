@@ -23,17 +23,11 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	tenant := mustCreateTenant(t, s, "Import handoff")
 	testkit.NoErr(t, testkit.Err(s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 2048, StorageGibibytes: 60})))
 	project := mustCreateProject(t, s, tenant.ID, "import", "")
-	app, err := s.CreateApp(tenant.ID, project.ID, "import", "", model.AppSpec{
-		Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
-		Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	})
+	app, err := s.CreateApp(tenant.ID, project.ID, "import", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}})
 	mustNoErr(t, err)
 	upload, err := s.CreateSourceUpload(tenant.ID, "dump.sql", "application/sql", []byte("select 1;"))
 	mustNoErr(t, err)
-	request := model.AppDatabaseImportJob{
-		AppID: app.ID, TenantID: tenant.ID, SourceUploadID: upload.ID,
-		Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending,
-	}
+	request := model.AppDatabaseImportJob{AppID: app.ID, TenantID: tenant.ID, SourceUploadID: upload.ID, Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending}
 	job, err := s.CreateAppDatabaseImportJob(request)
 	mustNoErr(t, err)
 	expire := func() {
@@ -44,7 +38,6 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	if pending, err := apiExecution.ListPending(ctx, 5); err != nil || len(pending) != 1 || pending[0] != job.ID {
 		t.Fatalf("API execution list = %v, %v", pending, err)
 	}
-
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "standby"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("standby claim returned %v", err)
 	}

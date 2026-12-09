@@ -11,14 +11,12 @@ import (
 
 func TestEvaluateRollbackAssetPreflightPassesCompleteFreshInventory(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 8, 0, 0, 0, time.UTC)
 	requirements := rollbackAssetRequirementsForTest()
 	evidence := make([]RollbackAssetEvidence, 0, len(requirements))
 	for _, requirement := range requirements {
 		evidence = append(evidence, passingRollbackAssetEvidenceForTest(requirement, now))
 	}
-
 	result := EvaluateRollbackAssetPreflight(requirements, evidence, now)
 	testkit.Requiref(t, !(!result.Pass || len(result.Checks) != len(requirements)), "complete rollback preflight = %+v", result)
 	for _, check := range result.Checks {
@@ -28,11 +26,9 @@ func TestEvaluateRollbackAssetPreflightPassesCompleteFreshInventory(t *testing.T
 
 func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 8, 0, 0, 0, time.UTC)
 	base := rollbackAssetRequirementsForTest()[0]
 	pass := passingRollbackAssetEvidenceForTest(base, now)
-
 	tests := []struct {
 		name         string
 		requirements []RollbackAssetRequirement
@@ -41,12 +37,7 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 		wantMessage  string
 	}{
 		{name: "empty requirements", wantState: model.InvariantEvidenceStateUnknown, wantMessage: "requirements are empty"},
-		{
-			name:         "missing evidence",
-			requirements: []RollbackAssetRequirement{base},
-			wantState:    model.InvariantEvidenceStateUnknown,
-			wantMessage:  "evidence is missing",
-		},
+		{name: "missing evidence", requirements: []RollbackAssetRequirement{base}, wantState: model.InvariantEvidenceStateUnknown, wantMessage: "evidence is missing"},
 		{
 			name:         "malformed image digest",
 			requirements: []RollbackAssetRequirement{{Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/api", Identity: "sha256:short"}},
@@ -64,13 +55,7 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 			wantState:   model.InvariantEvidenceStateFail,
 			wantMessage: "does not match",
 		},
-		{
-			name:         "duplicate evidence",
-			requirements: []RollbackAssetRequirement{base},
-			evidence:     []RollbackAssetEvidence{pass, pass},
-			wantState:    model.InvariantEvidenceStateFail,
-			wantMessage:  "duplicate evidence",
-		},
+		{name: "duplicate evidence", requirements: []RollbackAssetRequirement{base}, evidence: []RollbackAssetEvidence{pass, pass}, wantState: model.InvariantEvidenceStateFail, wantMessage: "duplicate evidence"},
 		{
 			name:         "unknown evidence state",
 			requirements: []RollbackAssetRequirement{base},
@@ -149,7 +134,6 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 			wantMessage: "source identity is missing",
 		},
 	}
-
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -164,7 +148,6 @@ func TestEvaluateRollbackAssetPreflightFailsClosed(t *testing.T) {
 
 func TestEvaluateRollbackAssetPreflightRejectsDuplicateRequirements(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 8, 0, 0, 0, time.UTC)
 	requirement := rollbackAssetRequirementsForTest()[1]
 	evidence := passingRollbackAssetEvidenceForTest(requirement, now)
@@ -176,9 +159,7 @@ func TestEvaluateRollbackAssetPreflightRejectsDuplicateRequirements(t *testing.T
 
 func rollbackAssetRequirementsForTest() []RollbackAssetRequirement {
 	return []RollbackAssetRequirement{
-		{
-			Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64),
-		},
+		{Kind: RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64)},
 		{Kind: RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7"},
 		{Kind: RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7"},
 		{Kind: RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7"},

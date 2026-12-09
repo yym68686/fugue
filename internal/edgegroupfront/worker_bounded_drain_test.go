@@ -29,10 +29,7 @@ func drainFixture(t *testing.T) (Config, WorkerDrainGrant, *Service) {
 		RequireActivationState: true, WorkerTransport: "fixture-pinned-transport",
 		workerTargets: map[workerImagePin]SlotTargets{workerPin(first.Current): {HTTPSAddress: "127.0.0.1:18443"}, workerPin(next.Current): {HTTPSAddress: "127.0.0.1:28443"}},
 	}
-	g := WorkerDrainGrant{
-		Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID,
-		Previous: first.Current, Serving: next.Current, Start: start, Deadline: start.Add(WorkerDrainLimit), HealthyAt: start,
-	}
+	g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID, Previous: first.Current, Serving: next.Current, Start: start, Deadline: start.Add(WorkerDrainLimit), HealthyAt: start}
 	return cfg, g, NewService(cfg, log.New(io.Discard, "", 0))
 }
 
@@ -100,7 +97,6 @@ func TestWorkerDrainQuietCompletionAndRollbackFence(t *testing.T) {
 	testkit.Require(t, s.workerDrainObservation.Outcome == "", "reported empty before quiet window")
 	testkit.NoErr(t, s.reconcileWorkerDrain(cfg, g.Start.Add(workerDrainQuiet)))
 	testkit.Require(t, s.workerDrainObservation.Outcome == "drained_naturally", "did not finish naturally")
-
 	s = NewService(cfg, log.New(io.Discard, "", 0))
 	old, _, _ := addDrainFixture(t, s, g.Previous, true)
 	testkit.NoErr(t, testkit.Err(ApplyActivationCAS(cfg.ActiveSlotFile, activationRequest(ActivationOperationRollback, 2, "b", "a", "bundle-a", 2), g.Deadline.Add(-time.Second))))

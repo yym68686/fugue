@@ -260,11 +260,9 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	mustNoErr(t, c.applyObject(ctx, secret, nil))
 	clusterName, _ := objectNameAndNamespace(c.namespace, cluster)
 	f.objects[cloudNativePGClusterAPIPath(c.namespace, clusterName)] = cluster
-
 	movedSecret, movedCluster := credentialTestObjects("one", "credential", "first")
 	movedSecret["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
 	movedCluster["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelProjectID] = "project-moved"
-
 	testkit.Require(t, postgresCredentialOwnerMatches(cluster, movedCluster), "expected project move within same tenant/service/owner-app to preserve Cluster ownership")
 	mustNoErr(t, c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}))
 	mustNoErr(t, c.applyObject(ctx, movedSecret, nil))
@@ -272,11 +270,9 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	if got := objectLabels(updated)[runtime.FugueLabelProjectID]; got != "project-moved" {
 		t.Fatalf("expected updated project label %q, got %q", "project-moved", got)
 	}
-
 	foreignTenant, _ := credentialTestObjects("one", "credential", "second")
 	foreignTenant["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelTenantID] = "tenant-other"
 	testkit.Require(t, !postgresCredentialOwnerMatches(cluster, foreignTenant), "different tenant must still be rejected")
-
 	foreignOwnerApp, _ := credentialTestObjects("one", "credential", "second")
 	foreignOwnerApp["metadata"].(map[string]any)["labels"].(map[string]any)[runtime.FugueLabelOwnerAppID] = "app-other"
 	testkit.Require(t, !postgresCredentialOwnerMatches(cluster, foreignOwnerApp), "different owner app must still be rejected")

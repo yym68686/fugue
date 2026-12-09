@@ -53,7 +53,6 @@ ANALYZE fugue_platform_release_messages;`)
  fugue_platform_artifacts, fugue_platform_artifact_contents`)
 		testkit.Check(t, err == nil, err)
 	}()
-
 	writer, err := db.BeginTx(ctx, nil)
 	testkit.NoErr(t, err)
 	defer writer.Rollback()
@@ -113,7 +112,6 @@ DELETE FROM fugue_platform_artifact_contents WHERE content_hash='body-9500';`)
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM fugue_platform_release_messages WHERE artifact_id='artifact-9500'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("FK cascade not preserved: count=%d err=%v", count, err)
 	}
-
 	wrong := platformHistoryFKIndexes[0].name
 	exec("DROP INDEX public." + wrong + "; CREATE INDEX " + wrong + " ON public.fugue_platform_artifacts(id)")
 	wrongOID := oid(wrong)

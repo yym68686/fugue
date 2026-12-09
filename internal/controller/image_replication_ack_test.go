@@ -11,19 +11,12 @@ import (
 
 func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t *testing.T) {
 	t.Parallel()
-
 	const fixture = "image-evidence"
 	s := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant")
 	mustNoErr(t, s.Init())
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	image := testkit.Must(s.UpsertImage(model.Image{
-		TenantID:        "tenant",
-		AppID:           "app",
-		ImageRef:        "registry.example/app:current",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(s.UpsertImage(model.Image{TenantID: "tenant", AppID: "app", ImageRef: "registry.example/app:current", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}))(t)
 	testkit.NoErr(t, testkit.Err(s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ID:                    "replication-1",
 		ImageID:               image.ID,

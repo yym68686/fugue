@@ -14,14 +14,12 @@ import (
 
 func TestSourceUploadConcurrencyLimitReturns429WithRetryAfter(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{sourceUploadSlots: make(chan struct{}, 1)}
 	firstRequest := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", http.NoBody)
 	firstRecorder := httptest.NewRecorder()
 	finish, ok := server.beginSourceUploadRequest(firstRecorder, firstRequest)
 	testkit.Require(t, ok, "expected the first source upload to acquire the slot")
 	defer finish()
-
 	secondRequest := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", http.NoBody)
 	secondRecorder := httptest.NewRecorder()
 	if secondFinish, secondOK := server.beginSourceUploadRequest(secondRecorder, secondRequest); secondOK {
@@ -34,7 +32,6 @@ func TestSourceUploadConcurrencyLimitReturns429WithRetryAfter(t *testing.T) {
 
 func TestParseImportUploadMultipartTimesOutStalledBody(t *testing.T) {
 	t.Parallel()
-
 	reader, writer := io.Pipe()
 	t.Cleanup(func() {
 		_ = reader.Close()
@@ -45,47 +42,37 @@ func TestParseImportUploadMultipartTimesOutStalledBody(t *testing.T) {
 	stopDeadline := startSourceUploadDeadline(req, 10*time.Millisecond)
 	defer stopDeadline()
 	recorder := httptest.NewRecorder()
-
 	err := parseImportUploadMultipart(recorder, req)
 	testkit.Equal(t, importUploadErrorStatus(err), http.StatusRequestTimeout, "expected status")
 }
 
 func TestParseImportUploadMultipartRejectsUnsupportedMediaType(t *testing.T) {
 	t.Parallel()
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", strings.NewReader("{}"))
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
-
 	err := parseImportUploadMultipart(recorder, req)
 	assertImportUploadErrorResponse(t, recorder, err, http.StatusUnsupportedMediaType)
 }
 
 func TestParseImportUploadMultipartRejectsKnownOversizedRequestBeforeReading(t *testing.T) {
 	t.Parallel()
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", http.NoBody)
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=bounded-upload")
 	req.ContentLength = maxSourceUploadRequestBytes + 1
 	recorder := httptest.NewRecorder()
-
 	err := parseImportUploadMultipart(recorder, req)
 	assertImportUploadErrorResponse(t, recorder, err, http.StatusRequestEntityTooLarge)
 }
 
 func TestValidateImportUploadMultipartFieldsRejectsOversizedArchive(t *testing.T) {
 	t.Parallel()
-
-	err := validateImportUploadMultipartFields(&multipart.Form{
-		Value: map[string][]string{"request": {"{}"}},
-		File:  map[string][]*multipart.FileHeader{"archive": {{Filename: "source.tgz", Size: maxSourceUploadArchiveBytes + 1}}},
-	})
+	err := validateImportUploadMultipartFields(&multipart.Form{Value: map[string][]string{"request": {"{}"}}, File: map[string][]*multipart.FileHeader{"archive": {{Filename: "source.tgz", Size: maxSourceUploadArchiveBytes + 1}}}})
 	testkit.Equal(t, importUploadErrorStatus(err), http.StatusRequestEntityTooLarge, "expected status")
 }
 
 func TestDecodeImportUploadMultipartRejectsUnsupportedArchiveAs415(t *testing.T) {
 	t.Parallel()
-
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "invalid-archive"}, "source.zip", []byte("not-a-zip"))
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Content-Type", contentType)
@@ -96,7 +83,6 @@ func TestDecodeImportUploadMultipartRejectsUnsupportedArchiveAs415(t *testing.T)
 			_ = req.MultipartForm.RemoveAll()
 		}
 	})
-
 	_, _, _, err := decodeImportUploadMultipart(req)
 	testkit.Equal(t, importUploadErrorStatus(err), http.StatusUnsupportedMediaType, "expected status")
 }

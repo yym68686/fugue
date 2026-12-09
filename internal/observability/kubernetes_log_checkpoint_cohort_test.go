@@ -46,8 +46,7 @@ func TestScopedLogCohortOnlyWithdrawsNamedNamespacesOnItsNode(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(corev1.PodList{Items: []corev1.Pod{local, newNamespace, remote}})
 		})
-	cohort := logCheckpointCohort{NodeName: "node", NodeUID: "node-uid", PredecessorName: "before", PredecessorUID: "pre-uid",
-		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: strings.Repeat("a", 64), Scope: "fg-a,fg-b"}
+	cohort := logCheckpointCohort{NodeName: "node", NodeUID: "node-uid", PredecessorName: "before", PredecessorUID: "pre-uid", ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: strings.Repeat("a", 64), Scope: "fg-a,fg-b"}
 	c.cohorts = map[string]logCheckpointCohort{"node": cohort}
 	targets, inv, ok := c.kubernetesLogTargets(t.Context(), "")
 	testkit.Requiref(t, !(!ok || inv.matchedPods != 2 || len(targets) != 2 || targets[0].pod.Name != "newns" || targets[1].pod.Name != "remote"), "scoped delegation lost unrelated coverage or selected both sides: targets=%d inventory=%+v complete=%t", len(targets), inv, ok)
@@ -63,10 +62,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	parent, predecessor, oldState, binding := cohortSeedFixture(t, now)
 	const uid types.UID = "cohort-receiver-uid"
 	empty := ""
-	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}}
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parent, parentName: predecessor.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
 	mustNoErr(t, err)
@@ -158,10 +154,7 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 	parent, predecessor, original, binding := cohortSeedFixture(t, now)
 	const uid types.UID = "reserved-receiver-uid"
 	empty := ""
-	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}}
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "cohort-receiver", UID: uid, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}}
 	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
 	mustNoErr(t, err)
 	receiver.directory = t.TempDir()
@@ -209,10 +202,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	mustNoErr(t, predecessor.stageCohortSeed(ctx, b))
 	empty := ""
 	const uid types.UID = "remote-cohort-receiver-uid"
-	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "remote-receiver", UID: uid, ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}}
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "remote-receiver", UID: uid, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parentAPI, parentName: predecessor.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
 	mustNoErr(t, err)
@@ -279,10 +269,7 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	mustNoErr(t, source.stageCohortSeed(ctx, b))
 	empty := ""
 	const uid types.UID = "remote-cancellation-uid"
-	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "remote-cancel", UID: uid, ResourceVersion: "1"},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
-	}}
+	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Name: "remote-cancel", UID: uid, ResourceVersion: "1"}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &empty}}}
 	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
 	mustNoErr(t, err)
 	receiver.directory = t.TempDir()
@@ -313,10 +300,7 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 }
 
 func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
-	c := logCheckpointCohort{
-		NodeName: "node", NodeUID: "node-uid", PredecessorName: "parent", PredecessorUID: "parent-uid",
-		ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: checkpointPayloadDigest([]byte("seed")),
-	}
+	c := logCheckpointCohort{NodeName: "node", NodeUID: "node-uid", PredecessorName: "parent", PredecessorUID: "parent-uid", ReceiverName: "receiver", ReceiverUID: "receiver-uid", Seed: checkpointPayloadDigest([]byte("seed"))}
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, Cohorts: map[string]logCheckpointCohort{"node": c}}
 	raw := testkit.Must(json.Marshal(state))(t)
 	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "accepted a legacy checkpoint with a cohort authority")

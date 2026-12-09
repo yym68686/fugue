@@ -96,11 +96,8 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 			"creationTimestamp": now.Add(-48 * time.Hour).Format(time.RFC3339Nano),
 			"labels":            map[string]any{"fugue.pro/backup-run": "run-1"},
 		},
-		"spec": map[string]any{"snapshotName": "snapshot-error"},
-		"status": map[string]any{
-			"state": "Error", "error": "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore",
-			"url": "", "volumeName": "", "size": "", "progress": 0,
-		},
+		"spec":   map[string]any{"snapshotName": "snapshot-error"},
+		"status": map[string]any{"state": "Error", "error": "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore", "url": "", "volumeName": "", "size": "", "progress": 0},
 	}
 	var deleteOptions map[string]any
 	sourcePresent := false
@@ -108,10 +105,7 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 		if strings.Contains(r.URL.Path, "/snapshots/") {
 			testkit.Require(t, r.Method == http.MethodGet, "failed remote cleanup must preserve its local source")
 			if sourcePresent {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"metadata": map[string]any{"name": "snapshot-error", "uid": "source-uid", "labels": map[string]any{"fugue.pro/backup-run": "run-1"}},
-					"spec":     map[string]any{"volume": "source-volume"},
-				})
+				_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "snapshot-error", "uid": "source-uid", "labels": map[string]any{"fugue.pro/backup-run": "run-1"}}, "spec": map[string]any{"volume": "source-volume"}})
 				return
 			}
 			http.NotFound(w, r)
@@ -134,7 +128,6 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	testkit.Requiref(t, !(preconditions["uid"] != "uid-1" || preconditions["resourceVersion"] != "42"), "expected UID/resourceVersion DeleteOptions preconditions, got %#v", deleteOptions)
 	sourcePresent = true
 	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
-
 	object["status"].(map[string]any)["url"] = "s3://bucket?backup=backup-error&volume=volume-1"
 	deleteOptions = nil
 	if err := deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour); err == nil || !strings.Contains(err.Error(), "no longer eligible") {

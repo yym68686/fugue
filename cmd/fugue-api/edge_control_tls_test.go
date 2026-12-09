@@ -20,7 +20,6 @@ func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}), "fugue-api-tls.fugue-system.svc"))(t)
-
 	request := httptest.NewRequest(http.MethodGet, "https://fugue-api-tls.fugue-system.svc:8443/v1/edge/route-intents", nil)
 	request.Host = "fugue-api-tls.fugue-system.svc:8443"
 	request.TLS = &tls.ConnectionState{ServerName: "fugue-api-tls.fugue-system.svc"}
@@ -44,7 +43,6 @@ func TestEdgeControlRouteIntentTLSHandlerExposesOnlyExactGET(t *testing.T) {
 		handler.ServeHTTP(bad, request)
 		testkit.Requiref(t, bad.Code == http.StatusNotFound, "unexpected TLS query admitted: %s status=%d", query, bad.Code)
 	}
-
 	for _, test := range []struct {
 		method string
 		target string

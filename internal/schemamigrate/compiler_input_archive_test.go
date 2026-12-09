@@ -19,14 +19,7 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 	u, err := url.Parse(dsn)
 	testkit.Require(t, !(err != nil || u.Hostname() != "127.0.0.1" || !strings.Contains(u.Path, "fugue_test")), "disposable loopback only")
 	ctx := context.Background()
-	for _, migrate := range []func(context.Context, string) error{
-		MigrateBoundedContent,
-		MigrateCompilerInputCodec,
-		MigrateCompilerInputShared,
-		MigrateCompilerInputSeparated,
-		MigrateCompilerInputArchive,
-		MigrateCompilerInputArchive,
-	} {
+	for _, migrate := range []func(context.Context, string) error{MigrateBoundedContent, MigrateCompilerInputCodec, MigrateCompilerInputShared, MigrateCompilerInputSeparated, MigrateCompilerInputArchive, MigrateCompilerInputArchive} {
 		testkit.NoErr(t, migrate(ctx, dsn))
 	}
 	db, err := openDatabase(dsn)
@@ -59,7 +52,6 @@ func TestCompilerInputArchiveSchemaCompatibilityAndFences(t *testing.T) {
 	if err = db.QueryRow(`SELECT count(*) FROM pg_trigger WHERE tgrelid='fugue_platform_input_chunks'::regclass AND (tgname='fugue_input_archive_write_fence' OR tgname='fugue_input_archive_source_pin')`).Scan(&triggerCount); err != nil || triggerCount != 0 {
 		t.Fatal("additive archive schema must not add row-level overhead to normal input writes", err)
 	}
-
 	// A pre-existing incompatible table must make the additive migration fail
 	// atomically rather than leave a partially installed ledger behind.
 	for i, ddl := range []string{

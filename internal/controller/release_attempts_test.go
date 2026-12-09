@@ -12,7 +12,6 @@ import (
 
 func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Release Attempt Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
@@ -28,13 +27,11 @@ func TestReleaseAttemptTracksImportDeployRolloutLifecycle(t *testing.T) {
 	deploySource := importSource
 	deploySource.ResolvedImageRef = "registry.push/fugue-apps/api@sha256:new"
 	deployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
-
 	svc.markReleaseAttemptOperationRunning(importOp, app)
 	svc.recordImportQueuedDeployReleaseSteps(importOp, app, deployOp)
 	svc.markReleaseAttemptOperationRunning(deployOp, app)
 	svc.markReleaseAttemptRolloutWaiting(deployOp, app)
 	svc.completeReleaseAttemptForOperation(deployOp, app, "deployment ready")
-
 	updated := testkit.Must(stateStore.GetReleaseAttempt(attempt.ID))(t)
 	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusCompleted || updated.Confidence != model.OperationEvidenceConfidenceConfirmed || updated.FinishedAt == nil), "expected completed release attempt, got %+v", updated)
 	timeline := testkit.Must(stateStore.ListReleaseTimeline(tenant.ID, false, attempt.ID))(t)

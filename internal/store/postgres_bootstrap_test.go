@@ -34,24 +34,18 @@ func TestStoreStartupRequiresPostgres(t *testing.T) {
 
 func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
-
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
 		WithArgs(postgresSchemaFingerprintMetaKey).
 		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(postgresSchemaFingerprint()))
-
 	applied := testkit.Must(s.applyPostgresSchemaTx(context.Background(), tx))(t)
 	testkit.Require(t, !applied, "expected schema bootstrap to skip DDL when fingerprint matches")
-
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -79,15 +73,11 @@ func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
 
 func TestApplyPostgresSchemaTxAppliesDDLAndStoresFingerprintWhenMissing(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
-
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	mock.ExpectBegin()
 	tx := testkit.Must(db.BeginTx(context.Background(), nil))(t)
-
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
@@ -106,10 +96,8 @@ SET value = EXCLUDED.value, updated_at = NOW()
 `)).
 		WithArgs(postgresSchemaFingerprintMetaKey, postgresSchemaFingerprint()).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-
 	applied := testkit.Must(s.applyPostgresSchemaTx(context.Background(), tx))(t)
 	testkit.Require(t, applied, "expected schema bootstrap to apply DDL when fingerprint is missing")
-
 	mock.ExpectRollback()
 	mustNoErr(t, tx.Rollback())
 	mustNoErr(t, mock.ExpectationsWereMet())
@@ -117,29 +105,20 @@ SET value = EXCLUDED.value, updated_at = NOW()
 
 func TestPostgresSchemaIncludesOperationLookupIndexes(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
-	for _, indexName := range []string{
-		"idx_fugue_operations_app_created_at",
-		"idx_fugue_operations_app_status",
-		"idx_fugue_operations_tenant_created_at",
-		"idx_fugue_operations_tenant_app_status",
-		"idx_fugue_operations_oom_right_sizing_event",
-	} {
+	for _, indexName := range []string{"idx_fugue_operations_app_created_at", "idx_fugue_operations_app_status", "idx_fugue_operations_tenant_created_at", "idx_fugue_operations_tenant_app_status", "idx_fugue_operations_oom_right_sizing_event"} {
 		testkit.Requiref(t, strings.Contains(schema, indexName), "postgres schema is missing %s", indexName)
 	}
 }
 
 func TestPostgresSchemaDoesNotRecreateRetiredEdgeDNSCompatibilityStore(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	testkit.Require(t, !strings.Contains(schema, "fugue_edge_dns_bundle_artifacts"), "PostgreSQL bootstrap must not recreate the retired mutable Edge DNS artifact store")
 }
 
 func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, indexName := range []string{
 		"idx_fugue_apps_created_id_desc",
@@ -155,7 +134,6 @@ func TestPostgresSchemaIncludesBoundedAppPaginationIndexes(t *testing.T) {
 
 func TestPostgresSchemaIncludesExpectedConsumerSetPersistence(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS fugue_platform_expected_consumer_sets",
@@ -169,7 +147,6 @@ func TestPostgresSchemaIncludesExpectedConsumerSetPersistence(t *testing.T) {
 
 func TestPostgresSchemaIncludesPlatformConsumerHeartbeatEnvelope(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, required := range []string{
 		"ALTER TABLE fugue_platform_consumer_instances ADD COLUMN IF NOT EXISTS credential_id",
@@ -192,7 +169,6 @@ func TestPostgresSchemaIncludesPlatformConsumerHeartbeatEnvelope(t *testing.T) {
 
 func TestPostgresSchemaIncludesPlatformLKGHistoryRetention(t *testing.T) {
 	t.Parallel()
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS fugue_platform_lkg_snapshot_history",

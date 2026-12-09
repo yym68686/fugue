@@ -5,7 +5,6 @@ import "fugue/internal/testkit"
 
 func TestNormalizeGraphEvidenceIsBounded(t *testing.T) {
 	t.Parallel()
-
 	if got := NormalizeGraphStatus(" INCOMPLETE "); got != GraphStatusIncomplete {
 		t.Fatalf("incomplete status = %q", got)
 	}

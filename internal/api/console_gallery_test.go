@@ -15,14 +15,9 @@ import (
 
 func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	one, yes := 1, true
-	app := model.App{
-		ID: "app_demo", ProjectID: "project_demo",
-		Spec:   model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: one},
-		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: one},
-	}
+	app := model.App{ID: "app_demo", ProjectID: "project_demo", Spec: model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: one}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: one}}
 	ready := runtime.AppRuntimeObservation{
 		Complete: true, Fresh: true, Found: true, ObservedAt: now, ClusterID: "cluster-a",
 		NamespacePresent: &yes, ServicePresent: &yes, EndpointPresent: &yes, EndpointReady: &yes, ImagePresent: &yes,
@@ -71,7 +66,6 @@ func TestConsoleGalleryDistinguishesObservationUnknownFromConfirmedUnavailable(t
 
 func TestConsoleLifecycleDoesNotCallLegacyDeployedStateRunning(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{Spec: model.AppSpec{Replicas: 1}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
 	testkit.Equal(t, consoleLifecyclePhase(app), "unknown", "legacy deployed state without observed evidence must be unknown, got")
 	testkit.Require(t, !hasConsoleLiveRelease(app), "legacy deployed state without observed evidence must not be a live Console release")
@@ -80,10 +74,7 @@ func TestConsoleLifecycleDoesNotCallLegacyDeployedStateRunning(t *testing.T) {
 func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testing.T) {
 	now := time.Now().UTC()
 	op := model.Operation{ID: "deploy-a", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}
-	app := model.App{ObservedStatus: &model.AppObservedStatus{
-		Fresh: true, ObservedAt: now, Phase: "failed",
-		VerifiedHandoffDestinationReleaseID: "release-b", VerifiedHandoffDestinationOperationID: op.ID,
-	}}
+	app := model.App{ObservedStatus: &model.AppObservedStatus{Fresh: true, ObservedAt: now, Phase: "failed", VerifiedHandoffDestinationReleaseID: "release-b", VerifiedHandoffDestinationOperationID: op.ID}}
 	testkit.Require(t, consoleHandoffDestinationVerified(app, &op), "fresh destination confirmation for the active deploy was ignored")
 	if got := buildConsoleProjectLifecycle([]string{consoleHandoffPendingPhase}, 1, 1, false, true, true); got.Label != "Handoff pending" || got.Tone != "warning" {
 		t.Fatal(got)
@@ -100,7 +91,6 @@ func TestConsoleHandoffWarningRequiresFreshEvidenceForTheSameOperation(t *testin
 
 func TestBuildConsoleProjectLifecycleObservationPrecedence(t *testing.T) {
 	t.Parallel()
-
 	for _, tc := range []struct {
 		statuses []string
 		label    string
@@ -120,9 +110,7 @@ func TestBuildConsoleProjectLifecycleObservationPrecedence(t *testing.T) {
 
 func TestBuildConsoleProjectLifecycleUsesUpdatingForMixedLiveAndPending(t *testing.T) {
 	t.Parallel()
-
 	lifecycle := buildConsoleProjectLifecycle([]string{"importing", "building"}, 1, 2, true, true, true)
-
 	testkit.Requiref(t, lifecycle.Label == "Updating", "expected mixed live/pending lifecycle to be Updating, got %q", lifecycle.Label)
 	testkit.Require(t, lifecycle.Live, "expected updating lifecycle to stay live")
 	testkit.Requiref(t, lifecycle.SyncMode == "active", "expected active sync mode, got %q", lifecycle.SyncMode)
@@ -131,18 +119,14 @@ func TestBuildConsoleProjectLifecycleUsesUpdatingForMixedLiveAndPending(t *testi
 
 func TestBuildConsoleProjectLifecycleKeepsBuildingForPendingOnly(t *testing.T) {
 	t.Parallel()
-
 	lifecycle := buildConsoleProjectLifecycle([]string{"building"}, 1, 1, true, false, true)
-
 	testkit.Requiref(t, lifecycle.Label == "Building", "expected pending-only lifecycle to stay Building, got %q", lifecycle.Label)
 }
 
 func TestReadConsoleActiveReleaseOperationIgnoresPendingDeployForFailedApp(t *testing.T) {
 	t.Parallel()
-
 	operation := &model.Operation{ID: "op_demo", Type: model.OperationTypeDeploy, Status: model.OperationStatusRunning}
 	app := model.App{Status: model.AppStatus{Phase: "failed"}}
-
 	if got := readConsoleActiveReleaseOperation(operation, app); got != nil {
 		t.Fatalf("expected failed app to ignore active deploy operation, got %+v", got)
 	}
@@ -150,10 +134,8 @@ func TestReadConsoleActiveReleaseOperationIgnoresPendingDeployForFailedApp(t *te
 
 func TestScopeConsoleActiveOperationsKeepsTenantOwnedOperations(t *testing.T) {
 	t.Parallel()
-
 	principal := model.Principal{TenantID: "tenant_a", Scopes: map[string]struct{}{}}
 	operations := []model.Operation{{ID: "op_owned", TenantID: "tenant_a", AppID: "app_a"}, {ID: "op_other", TenantID: "tenant_b", AppID: "app_b"}}
-
 	filtered := scopeConsoleActiveOperations(principal, operations)
 	testkit.Requiref(t, len(filtered) == 1, "expected 1 tenant-scoped operation, got %d", len(filtered))
 	testkit.Requiref(t, filtered[0].ID == "op_owned", "expected owned operation to remain, got %q", filtered[0].ID)
@@ -161,72 +143,55 @@ func TestScopeConsoleActiveOperationsKeepsTenantOwnedOperations(t *testing.T) {
 
 func TestScopeConsoleActiveOperationsKeepsPlatformAdminView(t *testing.T) {
 	t.Parallel()
-
 	principal := model.Principal{TenantID: "tenant_a", Scopes: map[string]struct{}{"platform.admin": {}}}
 	operations := []model.Operation{{ID: "op_owned", TenantID: "tenant_a", AppID: "app_a"}, {ID: "op_other", TenantID: "tenant_b", AppID: "app_b"}}
-
 	filtered := scopeConsoleActiveOperations(principal, operations)
 	testkit.Requiref(t, len(filtered) == 2, "expected platform admin to keep all active operations, got %d", len(filtered))
 }
 
 func TestConsoleGallerySkipsLiveStatusOverlayByDefault(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Console Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID})), "create app")
-
 	managedStatusCalls := 0
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newManagedAppStatusClient = func() (*managedAppStatusClient, error) {
 		managedStatusCalls++
 		return nil, errors.New("unexpected managed status lookup")
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/console/gallery", apiKey, nil)
 	mustStatus(t, recorder, http.StatusOK)
-
 	testkit.Requiref(t, managedStatusCalls == 0, "expected console gallery to skip live status overlay by default, got %d calls", managedStatusCalls)
 }
 
 func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Console Cache Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID})), "create app")
-
 	clusterInventoryCalls := 0
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		clusterInventoryCalls++
 		return nil, errors.New("unexpected cluster inventory lookup")
 	}
-
 	first := performJSONRequest(t, server, http.MethodGet, "/v1/console/gallery", apiKey, nil)
 	mustStatus(t, first, http.StatusOK)
-
 	second := performJSONRequest(t, server, http.MethodGet, "/v1/console/gallery", apiKey, nil)
 	mustStatus(t, second, http.StatusOK)
-
 	testkit.Requiref(t, clusterInventoryCalls == 0, "expected console gallery summary to skip resource overlay by default, got %d lookups", clusterInventoryCalls)
 }
 
 func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
 	t.Parallel()
 	_, server, key, app := setupSearchTestServer(t)
-
 	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/console/projects/snapshot", key, nil)
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response consoleProjectsSnapshotResponse
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID), "snapshot did not return the visible project: %+v", response.Projects)
@@ -236,9 +201,7 @@ func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
 
 func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Console Hash Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	appRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -254,22 +217,12 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.consoleGalleryCache = newExpiringResponseCache[consoleGalleryResponse](0)
 	principal := model.Principal{TenantID: tenant.ID}
-
 	initialHash := testkit.Must(server.buildConsoleGalleryHash(context.Background(), principal, false))(t)
-
-	op := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDatabaseSwitchover,
-		AppID:           app.ID,
-		TargetRuntimeID: databaseTarget.ID,
-	}))(t)
+	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: app.ID, TargetRuntimeID: databaseTarget.ID}))(t)
 	testkit.NoErr(t, testkit.Err(s.FailOperation(op.ID, "database switchover unavailable")), "fail database switchover operation")
-
 	nextHash := testkit.Must(server.buildConsoleGalleryHash(context.Background(), principal, false))(t)
-
 	testkit.Requiref(t, initialHash == nextHash, "expected hash to ignore inactive database switchover operations, got %q then %q", initialHash, nextHash)
 }

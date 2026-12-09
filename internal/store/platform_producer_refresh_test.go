@@ -77,9 +77,7 @@ func testProducerServingRefresh(t *testing.T, address string) {
 					if _, _, _, _, err := f.s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal()); err != nil {
 						t.Fatal(err)
 					}
-					if _, err := f.release(); err == nil {
-						t.Fatal("stale successful refresh replayed")
-					}
+					testkit.WantErr(t, testkit.Err(f.release()), "stale successful refresh replayed")
 				}
 			} else if err == nil {
 				t.Fatal("unsafe refresh admitted")
@@ -125,7 +123,6 @@ func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, 
 	lkg.ArtifactProvenance = parent.Provenance
 	lkg, err = platformsafety.SignPlatformLKGSnapshot(lkg, celldns.Keys())
 	mustNoErr(t, err)
-
 	metadata, _ := json.Marshal(parent.Metadata)
 	provenance, _ := json.Marshal(parent.Provenance)
 	_, err = f.s.db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=$2::jsonb,provenance_json=$3::jsonb WHERE id=$1`, parent.ID, metadata, provenance)
@@ -135,7 +132,6 @@ func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, 
 	if err == nil {
 		_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, lkg)
 	}
-
 	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
 	testkit.Require(t, !(err != nil || stored == nil), "seeded LKG", err)

@@ -39,7 +39,6 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 	sort.Slice(edge.Groups, func(i, j int) bool { return edge.Groups[i].ID < edge.Groups[j].ID })
 	mustNoErr(t, edge.Validate())
 	registry := testkit.Must(MergeEdgeGroupRegistry(base, edge))(t)
-
 	byID := make(map[string]Component, len(registry.Components))
 	for _, component := range registry.Components {
 		byID[component.ID] = component
@@ -75,13 +74,11 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 }
 
 func TestEdgeGroupRegistryRejectsUnselectedSourceRootNarrowing(t *testing.T) {
-	previous := EdgeGroupRegistry{APIVersion: EdgeGroupRegistryAPIVersion, Kind: EdgeGroupRegistryKind,
-		Groups: []EdgeGroup{edgeGroupFixture("gamma", "edge-group-metro-gamma")}}
+	previous := EdgeGroupRegistry{APIVersion: EdgeGroupRegistryAPIVersion, Kind: EdgeGroupRegistryKind, Groups: []EdgeGroup{edgeGroupFixture("gamma", "edge-group-metro-gamma")}}
 	current := previous
 	current.Groups = append([]EdgeGroup(nil), previous.Groups...)
 	current.Groups[0].Worker.SourceRoots = append([]string(nil), previous.Groups[0].Worker.SourceRoots[1:]...)
 	guardianPlan := Plan{Releases: []PlanRelease{{ComponentID: "release-guardian"}}}
-
 	if err := ValidateEdgeGroupRegistryUpdate(&previous, current, guardianPlan, []string{"deploy/releases/edge-groups.json", "deploy/releases/guardian/intent.json"}); err == nil || !strings.Contains(err.Error(), "unselected component") {
 		t.Fatalf("unselected source-root narrowing was accepted: %v", err)
 	}
@@ -155,8 +152,7 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
 	mustNoErr(t, err)
-	workflow, err := os.ReadFile("../../.github/workflows/ci.yml")
-	mustNoErr(t, err)
+	workflow := testkit.Must(os.ReadFile("../../.github/workflows/ci.yml"))(t)
 	for _, group := range edge.Groups {
 		for _, forbidden := range []string{group.Control.ID, group.Worker.ID} {
 			testkit.Requiref(t, !strings.Contains(string(workflow), forbidden), "workflow contains configured group %q", forbidden)
@@ -398,12 +394,8 @@ func TestEdgeWorkerTemplateSharesCaddyStorageAcrossSlots(t *testing.T) {
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized := testkit.Must(MaterializeManifestTemplate(raw, group.Worker.ManifestVariables))(t)
 	set := testkit.Must(DecodeResourceSet(strings.NewReader(string(materialized))))(t)
-
 	wantCaddyPath := "/var/lib/fugue/edge-owned/edge-group-metro-gamma/caddy-data"
-	wantWorkerPaths := map[string]string{
-		group.Worker.Transition.EdgeGroupAB.WorkerAName: "/var/lib/fugue/edge-owned/edge-group-metro-gamma/slot-a",
-		group.Worker.Transition.EdgeGroupAB.WorkerBName: "/var/lib/fugue/edge-owned/edge-group-metro-gamma/slot-b",
-	}
+	wantWorkerPaths := map[string]string{group.Worker.Transition.EdgeGroupAB.WorkerAName: "/var/lib/fugue/edge-owned/edge-group-metro-gamma/slot-a", group.Worker.Transition.EdgeGroupAB.WorkerBName: "/var/lib/fugue/edge-owned/edge-group-metro-gamma/slot-b"}
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {

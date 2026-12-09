@@ -15,6 +15,7 @@ import (
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
 	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -167,9 +168,7 @@ func TestPublicBindingAddsOnlyVerifiedManagedPortAndPreservesExistingSelection(t
 		test.Fatal("same binding was not idempotent", err)
 	}
 	binding.ID = "other-logical-owner"
-	if _, _, err := projectPublicBinding(desired, edge, pod, binding, state, ack, now); err == nil {
-		test.Fatal("retained public port reassigned to another logical binding")
-	}
+	testkit.WantErr(test, testkit.Err2(projectPublicBinding(desired, edge, pod, binding, state, ack, now)), "retained public port reassigned to another logical binding")
 }
 
 func TestPublicBindingRejectsUnverifiedOwnershipAndStaleSelection(test *testing.T) {

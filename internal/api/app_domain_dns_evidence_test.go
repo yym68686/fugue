@@ -15,8 +15,7 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 	state, server, key, _, app, resolver := setupAppDomainTestServerWithDomains(t, "example.test")
 	host := "customer.test"
 	zone := putHostedDNSZoneForEdgeDNSTest(t, state, app.TenantID, host)
-	record, err := state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP,
-		Values: []string{app.ID}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceUser}, false)
+	record, err := state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{app.ID}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceUser}, false)
 	mustNoErr(t, err)
 	created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key, map[string]any{"hostname": host, "dns_mode": "manual"})
 	mustStatus(t, created, http.StatusOK)

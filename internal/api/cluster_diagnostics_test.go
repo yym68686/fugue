@@ -20,9 +20,7 @@ import (
 
 func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -31,22 +29,13 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}},
-						"spec": map[string]any{
-							"replicas": 1,
-							"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/acme/fugue-api:deadbeef"}}}},
-						},
-						"status": map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
+						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/acme/fugue-api:deadbeef"}}}}},
+						"status":   map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
 					},
 					{
-						"metadata": map[string]any{
-							"name":   "fugue-fugue-controller",
-							"labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"},
-						},
-						"spec": map[string]any{
-							"replicas": 1,
-							"template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/acme/fugue-controller:deadbeef"}}}},
-						},
-						"status": map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
+						"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}},
+						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/acme/fugue-controller:deadbeef"}}}}},
+						"status":   map[string]any{"readyReplicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
 					},
 				},
 			})
@@ -55,7 +44,6 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		}
 	}))
 	defer kubeServer.Close()
-
 	githubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if want := "/repos/acme/fugue/actions/workflows/deploy-control-plane.yml/runs"; r.URL.Path != want {
@@ -78,7 +66,6 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		})
 	}))
 	defer githubServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
 		ControlPlaneNamespace:        "fugue-system",
 		ControlPlaneReleaseInstance:  "fugue",
@@ -90,9 +77,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
 	server.controlPlaneHTTPClient = githubServer.Client()
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/control-plane", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
@@ -105,9 +90,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 
 func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -115,31 +98,15 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"namespace":       "kube-system",
-							"name":            "coredns-abc",
-							"ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "coredns-85f7d9b4"}},
-						},
-						"spec": map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}},
+						"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc", "ownerReferences": []map[string]any{{"kind": "ReplicaSet", "name": "coredns-85f7d9b4"}}},
+						"spec":     map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}},
 						"status": map[string]any{
-							"phase":    "Running",
-							"qosClass": "Burstable",
-							"containerStatuses": []map[string]any{
-								{
-									"name":         "coredns",
-									"image":        "coredns/coredns:v1.11.1",
-									"ready":        true,
-									"restartCount": 1,
-									"state":        map[string]any{"running": map[string]any{}},
-								},
-							},
+							"phase":             "Running",
+							"qosClass":          "Burstable",
+							"containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 1, "state": map[string]any{"running": map[string]any{}}}},
 						},
 					},
-					{
-						"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-failed"},
-						"spec":     map[string]any{"nodeName": "gcp2"},
-						"status":   map[string]any{"phase": "Failed"},
-					},
+					{"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-failed"}, "spec": map[string]any{"nodeName": "gcp2"}, "status": map[string]any{"phase": "Failed"}},
 				},
 			})
 		default:
@@ -147,14 +114,11 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/pods", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		ClusterPods []model.ClusterPod `json:"cluster_pods"`
 	}
@@ -168,14 +132,11 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 
 func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return clusterLogsErrorClient{err: &kubeStatusError{StatusCode: http.StatusBadRequest, Message: "container not-a-container is not valid for pod fugue-api"}}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/logs?namespace=fugue-system&pod=fugue-api&container=not-a-container", "bootstrap-secret", nil, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "container not-a-container is not valid"), "expected Kubernetes error body, got %s", recorder.Body.String())
 }
@@ -206,9 +167,7 @@ func (c clusterLogsErrorClient) streamPodLogs(context.Context, string, string, k
 
 func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -234,14 +193,11 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/events?namespace=kube-system", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		Events []model.ClusterEvent `json:"events"`
 	}
@@ -252,9 +208,7 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 
 func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -266,12 +220,7 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 				"spec": map[string]any{
 					"replicas": 2,
 					"selector": map[string]any{"matchLabels": map[string]any{"k8s-app": "kube-dns"}},
-					"template": map[string]any{
-						"spec": map[string]any{
-							"nodeSelector": map[string]any{"kubernetes.io/os": "linux"},
-							"containers":   []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}},
-						},
-					},
+					"template": map[string]any{"spec": map[string]any{"nodeSelector": map[string]any{"kubernetes.io/os": "linux"}, "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}}},
 				},
 				"status": map[string]any{"replicas": 2, "readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 			})
@@ -285,17 +234,9 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 						"metadata": map[string]any{"namespace": "kube-system", "name": "coredns-abc"},
 						"spec":     map[string]any{"nodeName": "gcp1", "containers": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1"}}},
 						"status": map[string]any{
-							"phase":      "Running",
-							"conditions": []map[string]any{{"type": "Ready", "status": "True"}},
-							"containerStatuses": []map[string]any{
-								{
-									"name":         "coredns",
-									"image":        "coredns/coredns:v1.11.1",
-									"ready":        true,
-									"restartCount": 0,
-									"state":        map[string]any{"running": map[string]any{}},
-								},
-							},
+							"phase":             "Running",
+							"conditions":        []map[string]any{{"type": "Ready", "status": "True"}},
+							"containerStatuses": []map[string]any{{"name": "coredns", "image": "coredns/coredns:v1.11.1", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{}}}},
 						},
 					},
 				},
@@ -305,14 +246,11 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/workloads/kube-system/deployment/coredns", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		Workload model.ClusterWorkloadDetail `json:"workload"`
 	}
@@ -323,16 +261,12 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 
 func TestExecClusterPodUsesExecRunner(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("10.43.0.10\n")}}
 	server.filesystemExecRunner = runner
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/cluster/exec", "bootstrap-secret", map[string]any{"namespace": "kube-system", "pod": "coredns-abc", "container": "coredns", "command": []string{"cat", "/etc/resolv.conf"}})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Output string `json:"output"`
 	}
@@ -343,13 +277,10 @@ func TestExecClusterPodUsesExecRunner(t *testing.T) {
 
 func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	runner := &fakeFilesystemExecRunner{errs: []error{io.EOF}, outputs: [][]byte{[]byte("ok\n")}}
 	server.filesystemExecRunner = runner
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/cluster/exec", "bootstrap-secret", map[string]any{
 		"namespace":      "kube-system",
 		"pod":            "coredns-abc",
@@ -358,7 +289,6 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 		"retry_delay_ms": 1,
 	})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Output       string `json:"output"`
 		AttemptCount int    `json:"attempt_count"`
@@ -389,7 +319,6 @@ func (r *freshAttemptTimeoutExecRunner) Run(ctx context.Context, namespace, podN
 
 func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 	runner := &freshAttemptTimeoutExecRunner{}
-
 	output, attempts := testkit.Must2(runClusterExecWithRetries(
 		context.Background(),
 		runner,
@@ -408,9 +337,7 @@ func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 
 func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "WebSocket Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	app := testkit.Must(stateStore.CreateImportedApp(
@@ -422,7 +349,6 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 		model.AppSource{Type: model.AppSourceTypeUpload},
 		model.AppRoute{Hostname: "demo.apps.example.com", PublicURL: "http://public.example.test", ServicePort: 3000},
 	))(t)
-
 	serviceHost := appproxy.ServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/ws", "unexpected probe path %q", r.URL.Path)
@@ -442,19 +368,15 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 		}
 	}))
 	defer probeServer.Close()
-
 	transport := probeServer.Client().Transport.(*http.Transport).Clone()
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, network, probeServer.Listener.Addr().String())
 	}
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.dnsResolver = fakeServiceResolver{ips: map[string][]net.IPAddr{serviceHost: {{IP: net.IPv4(127, 0, 0, 1)}}}}
 	server.appRequestHTTPClient = &http.Client{Transport: transport}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/cluster/net/websocket", "bootstrap-secret", map[string]any{"app_id": app.ID, "path": "/ws"})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response model.ClusterWebSocketProbeResult
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.ConclusionCode == "public_route_502_service_ok", "unexpected conclusion %+v", response)

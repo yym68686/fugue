@@ -18,7 +18,6 @@ import (
 
 func TestLiveManagedImageReferencesPreserveDesiredRefsWhenKubernetesUnavailable(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{
 		registryPushBase: "registry.push.example",
 		registryPullBase: "registry.pull.example",
@@ -36,7 +35,6 @@ func TestLiveManagedImageReferencesPreserveDesiredRefsWhenKubernetesUnavailable(
 
 func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 	t.Parallel()
-
 	const (
 		pushBase = "registry.push.example"
 		pullBase = "registry.pull.example"
@@ -59,11 +57,7 @@ func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(appsv1.DaemonSetList{Items: []appsv1.DaemonSet{{
 				ObjectMeta: metav1.ObjectMeta{Namespace: "apps", Name: "sidecar"},
 				Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{Containers: []corev1.Container{{
-						Name:  "sidecar",
-						Image: "example.invalid/sidecar:latest",
-						Env:   []corev1.EnvVar{{Name: "APP_IMAGE", Value: pushBase + "/fugue-apps/demo:env"}},
-					}}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "sidecar", Image: "example.invalid/sidecar:latest", Env: []corev1.EnvVar{{Name: "APP_IMAGE", Value: pushBase + "/fugue-apps/demo:env"}}}}},
 				}},
 			}}})
 		default:
@@ -71,7 +65,6 @@ func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 		}
 	}))
 	t.Cleanup(kubeAPI.Close)
-
 	server := &Server{
 		registryPushBase: pushBase,
 		registryPullBase: pullBase,
@@ -79,7 +72,6 @@ func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 			return &clusterNodeClient{client: kubeAPI.Client(), baseURL: kubeAPI.URL, bearerToken: "test"}, nil
 		},
 	}
-
 	refs := server.liveManagedImageRefSet(context.Background(), nil)
 	for _, expected := range []string{pushBase + "/fugue-apps/demo:current", pushBase + "/fugue-apps/demo@" + digest, pushBase + "/fugue-apps/demo:env"} {
 		if _, ok := refs[expected]; !ok {
@@ -90,13 +82,9 @@ func TestLiveManagedImageReferencesScansAllWorkloadKinds(t *testing.T) {
 
 func TestManagedImageDigestInUseMatchesPinnedWorkloadDigest(t *testing.T) {
 	t.Parallel()
-
 	const candidate = "registry.push.example/fugue-apps/demo:old"
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	server := &Server{
-		appImageRegistry: &fakeAppImageRegistry{images: map[string]appImageRegistryInspectResult{candidate: {ImageRef: candidate, Digest: digest, Exists: true}}},
-	}
-
+	server := &Server{appImageRegistry: &fakeAppImageRegistry{images: map[string]appImageRegistryInspectResult{candidate: {ImageRef: candidate, Digest: digest, Exists: true}}}}
 	inUse := testkit.Must(server.managedImageDigestInUse(context.Background(), candidate, map[string]struct{}{"registry.push.example/fugue-apps/demo@" + digest: {}}))(t)
 	testkit.Require(t, inUse, "expected digest-pinned workload reference to protect candidate tag")
 }

@@ -32,13 +32,7 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 		Spec:     runtime.ManagedAppSpec{Source: &model.AppSource{ComposeDependsOn: []string{"db"}}},
 		Status:   runtime.ManagedAppStatus{Conditions: []runtime.ManagedAppCondition{{Type: "Ready"}}},
 	}
-	input := appobservation.ListEntry{
-		Items:     map[string]runtime.ManagedAppObject{id: managed},
-		Evidence:  map[string]appobservation.Evidence{id: observed},
-		OK:        true,
-		ClusterID: "cluster",
-		ExpiresAt: time.Now().Add(time.Minute),
-	}
+	input := appobservation.ListEntry{Items: map[string]runtime.ManagedAppObject{id: managed}, Evidence: map[string]appobservation.Evidence{id: observed}, OK: true, ClusterID: "cluster", ExpiresAt: time.Now().Add(time.Minute)}
 	cache.SetApp(id, appobservation.AppEntry{Managed: managed, Evidence: observed, OK: true, ExpiresAt: input.ExpiresAt})
 	// Mutating results must leave both the original input and the cached state intact.
 	app, hit, _ := cache.GetApp(id)
@@ -54,7 +48,6 @@ func TestCacheDetachesInputsAndReads(t *testing.T) {
 	namespacePresent = false
 	delete(input.Items, id)
 	delete(input.Evidence, id)
-
 	snapshot, ok, expired := cache.GetObservedList()
 	testkit.Requiref(t, !(!ok || expired || snapshot.ManagedCount() != 1), "expected a fresh list snapshot: ok=%v expired=%v count=%d", ok, expired, snapshot.ManagedCount())
 	app = snapshot.App(id)

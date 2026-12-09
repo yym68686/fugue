@@ -18,10 +18,7 @@ func candidateCanaryFixture(t *testing.T) (CandidateAuthority, CurrentAuthority,
 		State: CandidateAuthorityLoaded, Generation: 7,
 	}
 	candidate = bindCandidatePromotionWitness(candidate)
-	current := CurrentAuthority{
-		APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 11,
-	}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 11}
 	return candidate, current, now
 }
 

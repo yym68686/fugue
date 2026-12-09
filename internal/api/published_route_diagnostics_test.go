@@ -77,11 +77,7 @@ func TestPublishedRouteDiagnosticDistinguishesUnverifiedFromFailedProbe(t *testi
 	for _, tc := range []struct {
 		evidence, status, mode string
 		healthy                bool
-	}{
-		{"unverified", model.EdgeRouteStatusUnverified, "unverified", false},
-		{"probe_failed", model.EdgeRouteStatusUnavailable, "degraded", false},
-		{"confirmed", model.EdgeRouteStatusActive, "edge", true},
-	} {
+	}{{"unverified", model.EdgeRouteStatusUnverified, "unverified", false}, {"probe_failed", model.EdgeRouteStatusUnavailable, "degraded", false}, {"confirmed", model.EdgeRouteStatusActive, "edge", true}} {
 		r := model.EdgeRouteBinding{Status: model.EdgeRouteStatusActive, RoutePolicy: model.EdgeRoutePolicyEnabled, PolicyEdgeGroupID: "required", UpstreamURL: "http://test.invalid"}
 		requirePublishedRouteServingEvidence(&r, map[string]bool{"required": tc.healthy, "other": true}, map[string]string{"required": tc.evidence})
 		testkit.Requiref(t, !(r.Status != tc.status || routeServingMode(r) != tc.mode || (r.UpstreamURL != "") != tc.healthy), "evidence %s: %+v", tc.evidence, r)

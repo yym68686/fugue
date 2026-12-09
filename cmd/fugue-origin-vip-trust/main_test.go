@@ -29,20 +29,17 @@ func TestDedicatedAuthorityTrust(t *testing.T) {
 }
 
 func TestDeclarationAcceptsExactCellAuthorityScopes(t *testing.T) {
-	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111",
-		"22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "cell-test"}}}
+	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "cell-test"}}}
 	testkit.Require(t, d.valid(), "an exact cell authority must be accepted")
 	d.Authorities[0].GroupID = "test"
 	testkit.Require(t, !d.valid(), "an unscoped authority must be rejected")
 }
 
 func TestProvisionPreservesImmutableTrust(t *testing.T) {
-	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111",
-		"22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "edge-group-test"}}}
+	d := declaration{"fugue.origin-vip-trust/v1", "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222", "r1", []authority{{"edge-control-test", "33333333-3333-3333-3333-333333333333", "10.43.1.1", "edge-group-test"}}}
 	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: d.Authorities[0].Name, Namespace: namespace, UID: types.UID(d.Authorities[0].UID)},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ClusterIP: d.Authorities[0].ClusterIP,
-			Selector: map[string]string{"app.kubernetes.io/component": "edge-control", "app.kubernetes.io/name": "fugue-edge-control",
-				"app.kubernetes.io/instance": d.Authorities[0].Name, "fugue.io/edge-group-id": d.Authorities[0].GroupID}}}
+			Selector: map[string]string{"app.kubernetes.io/component": "edge-control", "app.kubernetes.io/name": "fugue-edge-control", "app.kubernetes.io/instance": d.Authorities[0].Name, "fugue.io/edge-group-id": d.Authorities[0].GroupID}}}
 	f := fake.NewSimpleClientset(svc,
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: types.UID(d.ClusterUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}},
 		&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace, UID: types.UID(d.NamespaceUID)}, Status: corev1.NamespaceStatus{Phase: corev1.NamespaceActive}})

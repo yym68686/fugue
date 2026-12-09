@@ -59,17 +59,14 @@ func reportTrafficLKGFixture(t *testing.T, s *Store, f promotionFixture) {
 			now := time.Now().UTC()
 			keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-serving-identity"}}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: consumer.Component, NodeID: consumer.NodeID, ScopeKey: consumer.ScopeKey, ArtifactKinds: []string{consumer.ArtifactKind}}
-			token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-			mustNoErr(t, err)
-			claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-			mustNoErr(t, err)
+			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute))(t)
+			claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keys, token, now))(t)
 			heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: consumer.ConsumerID, Component: consumer.Component, NodeID: consumer.NodeID, ArtifactKind: consumer.ArtifactKind, ScopeKey: consumer.ScopeKey, ReleaseSetID: f.parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: f.release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: consumer.Sequence + 1, IssuedAt: now, Nonce: fmt.Sprintf("%032d", now.UnixNano()), GenerationSequence: consumer.GenerationSequence, DesiredGeneration: consumer.DesiredGeneration, ActualGeneration: consumer.ActualGeneration, LKGGeneration: consumer.LKGGeneration, ApplyStatus: "applied", ProbeStatus: "passed"}
 			if f.release.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow {
 				heartbeat.ApplyStatus, heartbeat.ProbeStatus = "staged", "shadow_validated"
 				heartbeat.CandidateGeneration, heartbeat.ActualGeneration, heartbeat.LKGGeneration = heartbeat.DesiredGeneration, "", ""
 			}
-			heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-			mustNoErr(t, err)
+			heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 			testkit.NoErr(t, testkit.Err(s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 		}
 	}
@@ -82,12 +79,9 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				t.Skip("Postgres concurrency")
 			}
 			s := New(address)
-
 			db, isolated, _ := hotInventoryTestDatabase(t)
 			s = &Store{db: db, databaseURL: isolated}
-
 			configureTestPlatformArtifactSigning(s)
-
 			scope := "recovery-" + model.NewID("test")
 			channel := "gray"
 			if scenario == "shadow" {
@@ -131,7 +125,6 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				changed.TopologyRevision += "-new"
 				testkit.NoErr(t, testkit.Err(s.CreatePlatformExpectedConsumerSet(changed)))
 			}
-
 			queries := map[string]string{
 				"missing member":  `DELETE FROM fugue_platform_expected_consumer_sets WHERE scope_key=$1 AND artifact_kind='caddy_route_config'`,
 				"failed probe":    `UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE scope_key=$1`,
@@ -145,7 +138,6 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 			if query := queries[scenario]; query != "" {
 				testkit.NoErr(t, testkit.Err(s.db.Exec(query, scope)))
 			}
-
 			verify := func() error {
 				_, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(f.release.ID, request, testPlatformPrincipal())
 				return err

@@ -234,9 +234,7 @@ func TestLogCheckpointRejectsCorruptionStorageFailureAndOverflowWithoutWriting(t
 		t.Fatal("unknown schema reset the frontier")
 	}
 	for _, raw := range []string{`{}`, `{"v":1,"s":null}`, `{"v":1,"s":{"invalid":[1,0,1]}}`, strings.Repeat(" ", logCheckpointLimit+1)} {
-		if _, err := decodeLogCheckpoint(raw); err == nil {
-			t.Fatal("invalid checkpoint accepted")
-		}
+		testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(raw)), "invalid checkpoint accepted")
 	}
 }
 
@@ -462,9 +460,7 @@ func TestLogCheckpointEnforcesByteBoundAndRetainsUndiscoveredSources(t *testing.
 	state.Sources[logCheckpointKey("source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix(), Boundary: boundary}
 	raw, _ := json.Marshal(state)
 	testkit.Require(t, len(raw) > logCheckpointLimit, "fixture did not exceed byte bound")
-	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
-		t.Fatal("unbounded boundary accepted")
-	}
+	testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "unbounded boundary accepted")
 	fresh, expired := logCheckpointKey("fresh"), logCheckpointKey("expired")
 	c := &kubernetesLogCollector{clock: func() time.Time { return now }, restored: map[string]logCheckpointPosition{
 		fresh:   {Time: now.Add(-20 * time.Minute).UnixNano(), Visited: now.Unix()},
@@ -666,9 +662,7 @@ func TestLogCheckpointCompactionPreservesMembershipAcrossChurnAndSaturation(t *t
 	for _, filter := range [][]byte{nil, make([]byte, 1)} {
 		state.ReplayFilter = filter
 		raw, _ := json.Marshal(state)
-		if _, err := decodeLogCheckpoint(string(raw)); err == nil {
-			t.Fatal("compacted floor accepted without fixed membership")
-		}
+		testkit.WantErr(t, testkit.Err(decodeLogCheckpoint(string(raw))), "compacted floor accepted without fixed membership")
 	}
 }
 
@@ -683,10 +677,7 @@ func TestLogCheckpointCompactsAcknowledgedCompleteSourcesWithoutReplayFloor(t *t
 }
 
 func TestLogCheckpointConfigurationRequiresPairAndDelivery(t *testing.T) {
-	for _, cfg := range []Config{
-		{LogCheckpointName: "positions"}, {LogCheckpointNamespace: "system"},
-		{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions"},
-	} {
+	for _, cfg := range []Config{{LogCheckpointName: "positions"}, {LogCheckpointNamespace: "system"}, {KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions"}} {
 		testkit.Require(t, cfg.Validate() != nil, "invalid durable collection config accepted")
 	}
 	mustNoErr(t, (Config{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions", LokiURL: "http://logs.example.test"}).Validate())

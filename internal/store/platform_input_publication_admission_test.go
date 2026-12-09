@@ -21,9 +21,7 @@ func TestPublicationInputSelectorCanonicalBounds(t *testing.T) {
 		}
 	}
 	for _, key := range []string{`["route", "global"]`, `["route"]`, `["route",""]`, compilerInputLKGSelectorKey(kind+"k", scope), compilerInputLKGSelectorKey(kind, scope+"s")} {
-		if _, _, err := compilerInputLKGSelector(key); err == nil {
-			t.Fatal("malformed or oversized selector accepted")
-		}
+		testkit.WantErr(t, testkit.Err2(compilerInputLKGSelector(key)), "malformed or oversized selector accepted")
 	}
 }
 

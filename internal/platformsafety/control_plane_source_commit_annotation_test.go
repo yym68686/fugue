@@ -44,7 +44,6 @@ func TestControlPlanePodTemplatesRejectReservedSourceCommitOverride(t *testing.T
 	valuesPath := filepath.Join(t.TempDir(), "reserved-annotation.yaml")
 	values := []byte("podAnnotations:\n  fugue.pro/source-commit: attacker\n")
 	testkit.NoErr(t, os.WriteFile(valuesPath, values, 0o600))
-
 	cmd := exec.Command("helm", "template", "fugue", chartDir, "-f", valuesPath)
 	output, err := cmd.CombinedOutput()
 	testkit.Require(t, err != nil, "helm template accepted a caller override of reserved fugue.pro/source-commit")

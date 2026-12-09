@@ -22,8 +22,7 @@ func passiveASNFixtureSample(at time.Time) model.EdgeNetworkSample {
 		ObservedAt: at, Source: model.EdgeNetworkPassiveFrontSource,
 		ClientNetwork: &model.EdgeClientNetworkSample{
 			ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at, ObservedAt: at,
-			Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1",
-				ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
+			Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1", ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
 		},
 	}
 }

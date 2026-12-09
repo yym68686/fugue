@@ -15,11 +15,9 @@ import (
 )
 
 func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {
-	key, private, err := ed25519.GenerateKey(rand.Reader)
-	mustNoErr(t, err)
+	key, private := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
 	now := time.Now().UTC()
-	original := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64),
-		Fence: 42, Issued: now.Unix(), Expires: now.Add(10 * time.Minute).Unix(), Values: []string{strings.Repeat("a", 43)}}
+	original := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64), Fence: 42, Issued: now.Unix(), Expires: now.Add(10 * time.Minute).Unix(), Values: []string{strings.Repeat("a", 43)}}
 	sign := func(value any, purpose string, alter bool) []byte {
 		t.Helper()
 		payload := testkit.Must(json.Marshal(value))(t)
@@ -69,8 +67,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	view, plan, policy, _, now := queryExecutionFixture()
 	const name = "_acme-challenge.example.test."
 	view.Records[1].RecordKind = model.EdgeDNSRecordKindACMEChallenge
-	lease := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64),
-		Fence: 42, Issued: now.Unix(), Expires: now.Add(12 * time.Second).Unix(), Values: []string{strings.Repeat("a", 43)}}
+	lease := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64), Fence: 42, Issued: now.Unix(), Expires: now.Add(12 * time.Second).Unix(), Values: []string{strings.Repeat("a", 43)}}
 	st := testkit.Must(buildDNSServingState(dnsServingCheckpoint{
 		AppliedAt: now, Positive: true, Signature: "verified fixture", Parent: model.PlatformArtifact{ContentHash: lease.ParentHash},
 		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: lease.ReleaseID, FencingToken: lease.Fence}},
@@ -101,8 +98,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 	update.Opcode = dns.OpcodeUpdate
 	foreign := query(name, dns.TypeTXT)
 	foreign.Question[0].Qclass = dns.ClassCHAOS
-	for _, q := range []*dns.Msg{req, query(name, dns.TypeA), query(name, dns.TypeAAAA),
-		query(name, dns.TypeANY), query(name, dns.TypeCNAME), query("other.example.test.", dns.TypeTXT), update, foreign} {
+	for _, q := range []*dns.Msg{req, query(name, dns.TypeA), query(name, dns.TypeAAAA), query(name, dns.TypeANY), query(name, dns.TypeCNAME), query("other.example.test.", dns.TypeTXT), update, foreign} {
 		testkit.Requiref(t, s.withPlatformACMELease(st, q, now) == st, "unexpected overlay for %s", q)
 	}
 	for _, changed := range []func(*dnsServingState){

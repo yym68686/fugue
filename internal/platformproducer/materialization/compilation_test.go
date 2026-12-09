@@ -43,10 +43,7 @@ func TestMaterializerPreservesTrustedAppVersionBinding(t *testing.T) {
 	encoded, err := want.Encode()
 	testkit.NoErr(t, err)
 	compiled := platformconfig.CompileResult{
-		InputSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{
-			"configuration_producer":                     map[string]any{"policy_release_id": "policy", "source_digest": digest},
-			platformconfig.AppVersionPublicationMetadata: encoded,
-		}},
+		InputSnapshot: platformconfig.RuntimeSnapshot{Facts: map[string]any{"configuration_producer": map[string]any{"policy_release_id": "policy", "source_digest": digest}, platformconfig.AppVersionPublicationMetadata: encoded}},
 		ReleaseSet:    platformconfig.ReleaseSet{Scope: "global", Generation: "fixture"},
 		RouteArtifact: model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle},
 		DNSArtifact:   model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle},

@@ -14,7 +14,6 @@ import (
 
 func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/search"), "unexpected request %s %s", r.Method, r.URL.Path)
 		testkit.Equal(t, r.URL.Query().Get("q"), "sample-api-web", "expected query sample-api-web, got")
@@ -44,16 +43,9 @@ func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"find", "sample-api-web",
-		"--type", "app,project",
-		"--limit", "10",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "find", "sample-api-web", "--type", "app,project", "--limit", "10"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{"sample-api-web-api", "https://sample-api.example.com", "http://app-123.tenant-123.svc.cluster.local:8000", "next_commands", "fugue --tenant 'Ming Workspace' --project 'sample-api-web' app overview 'sample-api-web-api'"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected stdout to contain %q, got %q", want, out)
@@ -62,7 +54,6 @@ func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 
 func TestRunAppListSearchSendsServerSideFilters(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -79,24 +70,14 @@ func TestRunAppListSearchSendsServerSideFilters(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "ls",
-		"--all-tenants",
-		"--search", "uni",
-		"--domain", "uni.example.com",
-		"--source-ref", "github.com/example/uni",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "ls", "--all-tenants", "--search", "uni", "--domain", "uni.example.com", "--source-ref", "github.com/example/uni"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "sample-api-web-api"), "expected app list output, got %q", stdout.String())
 }
 
 func TestRunProjectOverviewSearchesAllProjectsWhenTenantIsAmbiguous(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
@@ -113,23 +94,14 @@ func TestRunProjectOverviewSearchesAllProjectsWhenTenantIsAmbiguous(t *testing.T
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"project", "overview", "sample-api-web",
-		"--with-services=false",
-		"--with-domains=false",
-		"--with-db=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "project", "overview", "sample-api-web", "--with-services=false", "--with-domains=false", "--with-db=false"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "project=sample-api-web"), "expected project overview output, got %q", stdout.String())
 }
 
 func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 	t.Parallel()
-
 	var querySQL string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -147,14 +119,9 @@ func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "tables", "demo", "users",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "tables", "demo", "users"}, &stdout, &stderr))
 	testkit.Requiref(t, !(!strings.Contains(querySQL, "information_schema.tables") || !strings.Contains(querySQL, "users")), "expected catalog query with users filter, got %q", querySQL)
 	testkit.Requiref(t, !(!strings.Contains(stdout.String(), "public") || !strings.Contains(stdout.String(), "users")), "expected table output, got %q", stdout.String())
 }

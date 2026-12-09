@@ -11,7 +11,6 @@ import (
 
 func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 	t.Parallel()
-
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(nil)
 	testkit.NoErrf(t, err, "first reconcile failed: %v\n%s", err, out)
@@ -20,7 +19,6 @@ func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 	if got := mustReadHostJournaldTestFile(t, fixture.policyFile); got != wantPolicy {
 		t.Fatalf("unexpected policy:\n%s", got)
 	}
-
 	out, err = fixture.run(nil)
 	testkit.NoErrf(t, err, "second reconcile failed: %v\n%s", err, out)
 	testkit.Requiref(t, !(!strings.Contains(out, "state=applied") || !strings.Contains(out, "changed=false")), "unexpected second result: %s", out)
@@ -32,7 +30,6 @@ func TestHostJournaldPolicyShellLibraryAppliesIdempotently(t *testing.T) {
 
 func TestHostJournaldPolicyShellLibraryDryRunDoesNotMutate(t *testing.T) {
 	t.Parallel()
-
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_JOURNALD_DRY_RUN": "true"})
 	testkit.NoErrf(t, err, "dry-run failed: %v\n%s", err, out)
@@ -48,7 +45,6 @@ func TestHostJournaldPolicyShellLibraryDryRunDoesNotMutate(t *testing.T) {
 
 func TestHostJournaldPolicyShellLibraryRejectsInvalidIntent(t *testing.T) {
 	t.Parallel()
-
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_JOURNALD_MAX_RETENTION_SEC": "30day;reboot"})
 	testkit.Requiref(t, err != nil, "expected invalid intent to fail: %s", out)
@@ -60,7 +56,6 @@ func TestHostJournaldPolicyShellLibraryRejectsInvalidIntent(t *testing.T) {
 
 func TestHostJournaldPolicyShellLibraryRollsBackRestartFailure(t *testing.T) {
 	t.Parallel()
-
 	fixture := newHostJournaldPolicyShellFixture(t)
 	oldPolicy := "[Journal]\nMaxRetentionSec=7day\nSystemMaxUse=512M\n"
 	testkit.NoErr(t, os.MkdirAll(filepath.Dir(fixture.policyFile), 0o755))
@@ -75,7 +70,6 @@ func TestHostJournaldPolicyShellLibraryRollsBackRestartFailure(t *testing.T) {
 
 func TestHostJournaldPolicyShellLibraryRollsBackIneffectivePolicy(t *testing.T) {
 	t.Parallel()
-
 	fixture := newHostJournaldPolicyShellFixture(t)
 	out, err := fixture.run(map[string]string{"FUGUE_TEST_EFFECTIVE_OVERRIDE": "true"})
 	testkit.Requiref(t, err != nil, "expected overridden policy to fail: %s", out)
@@ -98,13 +92,7 @@ func newHostJournaldPolicyShellFixture(t *testing.T) hostJournaldPolicyShellFixt
 	dir := t.TempDir()
 	binDir := filepath.Join(dir, "bin")
 	testkit.NoErr(t, os.MkdirAll(binDir, 0o755))
-	fixture := hostJournaldPolicyShellFixture{
-		t:          t,
-		dir:        dir,
-		binDir:     binDir,
-		policyFile: filepath.Join(dir, "etc", "systemd", "journald.conf.d", "90-fugue-retention.conf"),
-		callsFile:  filepath.Join(dir, "calls.log"),
-	}
+	fixture := hostJournaldPolicyShellFixture{t: t, dir: dir, binDir: binDir, policyFile: filepath.Join(dir, "etc", "systemd", "journald.conf.d", "90-fugue-retention.conf"), callsFile: filepath.Join(dir, "calls.log")}
 	fixture.writeCommand("systemctl", `
 printf 'systemctl %s\n' "$*" >>"${FUGUE_TEST_CALLS_FILE}"
 if [ "${1:-}" = "restart" ] && [ "${FUGUE_TEST_FAIL_RESTART:-false}" = "true" ]; then

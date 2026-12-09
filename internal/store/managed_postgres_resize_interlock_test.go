@@ -15,7 +15,6 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 	consumer, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "resize-consumer", "", model.AppSpec{Image: "ghcr.io/example/consumer:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget()))), "create active resize")
-
 	baselineApp, err := f.store.GetApp(f.app.ID)
 	mustNoErr(t, err)
 	baselineService, err := f.store.GetBackingService(f.service.ID)
@@ -82,7 +81,6 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 			}
 		})
 	}
-
 	afterApp := testkit.Must(f.store.GetApp(f.app.ID))(t)
 	afterService := testkit.Must(f.store.GetBackingService(f.service.ID))(t)
 	testkit.Requiref(t, !(!reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec)), "rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v", baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
@@ -93,7 +91,6 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 
 func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.T) {
 	t.Parallel()
-
 	t.Run("resize first rejects restore without mutating plan", func(t *testing.T) {
 		f := newManagedPostgresResizeFixture(t)
 		plan := seedResizeRestorePlan(t, f)
@@ -107,7 +104,6 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 		runs, err := f.store.ListBackupRestoreRuns(f.tenant.ID, false, 100)
 		testkit.Requiref(t, !(err != nil || len(runs) != 0), "rejected restore leaked run: runs=%+v err=%v", runs, err)
 	})
-
 	t.Run("restore first rejects resize with exact reason", func(t *testing.T) {
 		f := newManagedPostgresResizeFixture(t)
 		plan := seedResizeRestorePlan(t, f)
@@ -117,16 +113,10 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 			t.Fatalf("resize during restore error = %v, want exact restore conflict", err)
 		}
 	})
-
 	t.Run("restore run cannot override plan identity or status", func(t *testing.T) {
 		f := newManagedPostgresResizeFixture(t)
 		plan := seedResizeRestorePlan(t, f)
-		for _, run := range []model.BackupRestoreRun{
-			{PlanID: plan.ID, AppID: "app-attacker"},
-			{PlanID: plan.ID, TenantID: "tenant-attacker"},
-			{PlanID: plan.ID, ArtifactID: "artifact-attacker"},
-			{PlanID: plan.ID, Status: model.BackupRestoreStatusSucceeded},
-		} {
+		for _, run := range []model.BackupRestoreRun{{PlanID: plan.ID, AppID: "app-attacker"}, {PlanID: plan.ID, TenantID: "tenant-attacker"}, {PlanID: plan.ID, ArtifactID: "artifact-attacker"}, {PlanID: plan.ID, Status: model.BackupRestoreStatusSucceeded}} {
 			if _, err := f.store.CreateBackupRestoreRun(run); !errors.Is(err, ErrInvalidInput) {
 				t.Fatalf("restore identity/status override was accepted: run=%+v err=%v", run, err)
 			}
@@ -136,10 +126,7 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 
 func TestBackupRestorePlanTargetScopeCannotBypassAppFence(t *testing.T) {
 	t.Parallel()
-	plan := model.BackupRestorePlan{
-		TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-exact",
-		Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-bypass"},
-	}
+	plan := model.BackupRestorePlan{TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-exact", Target: model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant-exact", ProjectID: "project-exact", AppID: "app-bypass"}}
 	if err := reconcileBackupRestorePlanTargetScope(&plan); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("mismatched restore target app error = %v, want invalid input", err)
 	}

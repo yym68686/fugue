@@ -28,9 +28,7 @@ func TestNameOnlyListNegotiatesMetadataAndPreservesFallbackAndErrors(t *testing.
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			names, err := client.listNamespacedResourceNames(context.Background(), "/api/v1/namespaces/sample/secrets", "owner=sample")
 			testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(names, []string{"first", "second"})), "metadata/fallback result changed: names=%v err=%v", names, err)
-			if _, err := client.listNamespacedResourceNames(context.Background(), "/missing", "owner=sample"); err == nil {
-				t.Fatal("metadata request hid API failure")
-			}
+			testkit.WantErr(t, testkit.Err(client.listNamespacedResourceNames(context.Background(), "/missing", "owner=sample")), "metadata request hid API failure")
 		})
 	}
 }
@@ -39,12 +37,7 @@ func TestReplicaSetMetadataSelectionPreservesOrderingAndFullEvidenceStatus(t *te
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Checkf(t, !(r.Method != http.MethodGet || r.URL.Query().Get("labelSelector") != "owner=sample" || r.URL.Query().Has("resourceVersion")), "changed read semantics: %s %s", r.Method, r.URL)
 		var items []map[string]any
-		for _, item := range []struct{ name, revision, created string }{
-			{"old", "8", "2026-01-01T00:00:00Z"},
-			{"later", "9", "2026-01-02T00:00:00Z"},
-			{"z", "9", "2026-01-03T00:00:00Z"},
-			{"a", "9", "2026-01-03T00:00:00Z"},
-		} {
+		for _, item := range []struct{ name, revision, created string }{{"old", "8", "2026-01-01T00:00:00Z"}, {"later", "9", "2026-01-02T00:00:00Z"}, {"z", "9", "2026-01-03T00:00:00Z"}, {"a", "9", "2026-01-03T00:00:00Z"}} {
 			v := map[string]any{"metadata": map[string]any{"name": item.name, "creationTimestamp": item.created, "annotations": map[string]string{"deployment.kubernetes.io/revision": item.revision}}}
 			if r.Header.Get("Accept") == "application/json" {
 				v["status"] = map[string]int{"readyReplicas": 2}

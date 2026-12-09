@@ -24,11 +24,7 @@ func (r addressResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPA
 }
 
 func TestDomainDNSObservationIPsBelongToMatchedTarget(t *testing.T) {
-	service := Service{Resolver: addressResolver{
-		"customer.test":       {{IP: net.ParseIP("192.0.2.25")}},
-		"first.example.test":  {{IP: net.ParseIP("192.0.2.10")}},
-		"second.example.test": {{IP: net.ParseIP("192.0.2.25")}},
-	}}
+	service := Service{Resolver: addressResolver{"customer.test": {{IP: net.ParseIP("192.0.2.25")}}, "first.example.test": {{IP: net.ParseIP("192.0.2.10")}}, "second.example.test": {{IP: net.ParseIP("192.0.2.25")}}}}
 	observation, err := service.InspectExternal(t.Context(), "customer.test", []string{"first.example.test", "second.example.test"})
 	testkit.Requiref(t, !(err != nil || !observation.Verified || observation.MatchedTarget != "second.example.test" ||
 		!reflect.DeepEqual(observation.TargetIPs, []string{"192.0.2.25"})), "matched target and IP evidence disagree: %+v %v", observation, err)

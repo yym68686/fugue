@@ -41,8 +41,7 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	mustNoErr(t, err)
 	next, _, err := model.AppSpecWithoutPersistentMount(app.Spec, "/catalog.conf")
 	mustNoErr(t, err)
-	req := model.AppStorageUnmountRequest{Path: "/catalog.conf", AuthorizeOverlap: true,
-		Probe: model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "CATALOG_KEY", ExpectedBodyContains: "catalog_version"}}
+	req := model.AppStorageUnmountRequest{Path: "/catalog.conf", AuthorizeOverlap: true, Probe: model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "CATALOG_KEY", ExpectedBodyContains: "catalog_version"}}
 	op, err := s.CreateOperationForAppSpec(model.Operation{AppID: app.ID, TenantID: tenant, Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
 	mustNoErr(t, err)
 	claimed, ok, err := s.TryClaimPendingOperation(op.ID)

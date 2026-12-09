@@ -25,19 +25,15 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 	})
 	testkit.Require(t, !(err != nil || len(set.Consumers) != 1), set, err)
 	keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "neutral", Keys: map[string]string{"neutral": "synthetic-component-secret"}}
-	token, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
+	token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "neutral-credential", Component: set.Consumers[0].Component, NodeID: set.Consumers[0].NodeID, ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind},
-	}, now.Add(-time.Second), time.Minute)
-	mustNoErr(t, err)
-	claims, err := platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-	mustNoErr(t, err)
-	h, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
+	}, now.Add(-time.Second), time.Minute))(t)
+	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keys, token, now))(t)
+	h := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
 		FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: now,
 		Nonce: model.NewID("nonce"), GenerationSequence: a.GenerationSequence, ActualGeneration: a.Generation, LKGGeneration: a.Generation, ApplyStatus: "applied", ProbeStatus: "passed",
-	})
-	mustNoErr(t, err)
-	h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-	mustNoErr(t, err)
+	}))(t)
+	h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
 	return set, claims, h
 }
 

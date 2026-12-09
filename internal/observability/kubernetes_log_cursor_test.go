@@ -322,7 +322,6 @@ func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) 
 		budget.Store(10)
 		c.collectCursorTarget(t.Context(), target, &budget)
 	}
-
 	for i := 0; i < 4; i++ {
 		poll()
 		now = now.Add(5 * time.Minute)

@@ -16,7 +16,6 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	databaseURL := requireEdgePostgresTestURL(t)
 	pg := New(databaseURL)
 	mustNoErr(t, pg.Init())
-
 	suffix := model.NewID("edgeexclusionpg")
 	tenant := mustCreateTenant(t, pg, "edge exclusion "+suffix)
 	project := mustCreateProject(t, pg, tenant.ID, "edge exclusion", "")
@@ -29,15 +28,12 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 		resetPostgresEdgeActivationTestState(t, pg, groupID)
 		_, _ = pg.db.Exec(`DELETE FROM fugue_tenants WHERE id = $1`, tenant.ID)
 	})
-
 	now := testkit.Must(pg.EdgeRoutePolicyTime())(t)
 	expires := now.Add(30 * time.Minute)
 	input := model.EdgeRoutePolicy{Hostname: app.Route.Hostname, AppID: app.ID, TenantID: tenant.ID, ExcludedEdgeGroupIDs: []string{groupID}, ExclusionReason: "signature failure", ExclusionOwnerDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExclusionExpiresAt: &expires, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled}
 	pgCreated := testkit.Must(pg.PutEdgeRoutePolicyCAS(input, 0, ""))(t)
-
 	testkit.Requiref(t, !(pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 ||
 		pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason), "unexpected initial exclusion: %+v", pgCreated)
-
 	second := New(databaseURL)
 	mustNoErr(t, second.Init())
 	clockA := testkit.Must(pg.EdgeRoutePolicyTime())(t)
@@ -45,7 +41,6 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	if delta := clockA.Sub(clockB); delta < -2*time.Second || delta > 2*time.Second {
 		t.Fatalf("database lifecycle clocks diverged: %s vs %s", clockA, clockB)
 	}
-
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {

@@ -40,12 +40,9 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
     image: postgres:17.6-alpine
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
-
 	topology := testkit.Must(inspectImportableTopologyFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"}))(t)
-
 	appHosts := map[string]string{"api": "demo-api", "worker": "demo-worker"}
 	managedPostgresByOwner := map[string]model.AppPostgresSpec{"api": {ServiceName: "demo-api-postgres", Database: "demo", User: "demo", Password: "secret-pass"}}
-
 	workerSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil))(t)
 	if got := workerSuggestion.Env["API_BASE_URL"]; got != "http://demo-api:8000/v1" {
 		t.Fatalf("expected worker API_BASE_URL rewrite, got %q", got)
@@ -56,7 +53,6 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	if got := workerSuggestion.Env["ARGUS_FUGUE_RUNTIME_COMPOSE_SERVICE"]; got != "api" {
 		t.Fatalf("expected logical compose service selector to be preserved, got %q", got)
 	}
-
 	apiSuggestion := testkit.Must(suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil))(t)
 	if got := apiSuggestion.Env["DB_HOST"]; got != "demo-api-postgres" {
 		t.Fatalf("expected api DB_HOST rewrite, got %q", got)
@@ -84,16 +80,13 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 
 func TestValidateNoMissingRequiredComposeEnvRejectsUnresolvedRequiredValue(t *testing.T) {
 	env := parseComposeEnvironment(map[string]any{"API_KEY": "${API_KEY:?API_KEY is required}"}, nil)
-
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
 	testkit.Require(t, err != nil, "expected missing required env error")
 	testkit.Equal(t, err.Error(), `compose service "api" env "API_KEY" requires API_KEY, but it was not provided`, "unexpected error")
 }
 
 func TestManagedPostgresRewritesRequiredInterpolationCredentials(t *testing.T) {
-	env := parseComposeEnvironment(map[string]any{
-		"DATABASE_URL": "postgres://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@demo-postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}",
-	}, nil)
+	env := parseComposeEnvironment(map[string]any{"DATABASE_URL": "postgres://${POSTGRES_USER:?POSTGRES_USER is required}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@demo-postgres:5432/${POSTGRES_DB:?POSTGRES_DB is required}"}, nil)
 	spec := model.AppPostgresSpec{ServiceName: "demo-postgres", Database: "demo", User: "demo", Password: "generated-password"}
 	if got := replaceComposeRequiredSentinels(env["DATABASE_URL"], func(name string) string {
 		if name == "POSTGRES_USER" {
@@ -113,7 +106,6 @@ func TestManagedPostgresRewritesRequiredInterpolationCredentials(t *testing.T) {
 
 func TestValidateNoMissingRequiredComposeEnvRejectsEmbeddedRequiredValue(t *testing.T) {
 	env := parseComposeEnvironment(map[string]any{"API_URL": "https://${API_HOST:?API_HOST is required}/v1"}, nil)
-
 	err := ValidateNoMissingRequiredComposeEnv("api", env)
 	testkit.Require(t, err != nil, "expected missing required env error")
 	testkit.Equal(t, err.Error(), `compose service "api" env "API_URL" requires API_HOST, but it was not provided`, "unexpected error")

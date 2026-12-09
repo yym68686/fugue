@@ -11,10 +11,7 @@ import (
 
 func TestReleaseRetirementTargetsDeduplicateAppsAndExcludeServingHistory(t *testing.T) {
 	s, _, _, app := newAppImageTrackingTestStore(t)
-	for _, r := range []model.AppRelease{
-		{Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing},
-		{Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusServing},
-	} {
+	for _, r := range []model.AppRelease{{Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing}, {Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusServing}} {
 		r.TenantID, r.AppID = app.TenantID, app.ID
 		testkit.NoErr(t, testkit.Err(s.CreateAppRelease(r)))
 	}

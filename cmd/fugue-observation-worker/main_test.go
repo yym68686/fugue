@@ -13,8 +13,7 @@ import (
 
 func TestProgressMetricsOnlyReportReadbackFromStorage(t *testing.T) {
 	var output bytes.Buffer
-	progress := observationstorage.EdgeQualityRollupWorkerProgress{Owner: observationstorage.EdgeQualityRollupWorkerWriter,
-		Watermarks: map[string]time.Time{"5m": time.Unix(1795788000, 0), "unexpected": time.Now()}}
+	progress := observationstorage.EdgeQualityRollupWorkerProgress{Owner: observationstorage.EdgeQualityRollupWorkerWriter, Watermarks: map[string]time.Time{"5m": time.Unix(1795788000, 0), "unexpected": time.Now()}}
 	writeProgressMetrics(&output, progress, nil)
 	for _, sample := range []string{
 		`fugue_edge_quality_rollup_progress_storage_available 1.000000`,

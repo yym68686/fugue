@@ -13,9 +13,7 @@ import (
 
 func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -24,28 +22,13 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "fugue-fugue-api", "labels": map[string]any{"app.kubernetes.io/component": "api", "app.kubernetes.io/instance": "fugue"}},
-						"spec": map[string]any{
-							"replicas": 2,
-							"template": map[string]any{
-								"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
-							},
-						},
-						"status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
+						"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}},
+						"status":   map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 					},
 					{
-						"metadata": map[string]any{
-							"name":   "fugue-fugue-controller",
-							"labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"},
-						},
-						"spec": map[string]any{
-							"replicas": 2,
-							"template": map[string]any{
-								"spec": map[string]any{
-									"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
-								},
-							},
-						},
-						"status": map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
+						"metadata": map[string]any{"name": "fugue-fugue-controller", "labels": map[string]any{"app.kubernetes.io/component": "controller", "app.kubernetes.io/instance": "fugue"}},
+						"spec":     map[string]any{"replicas": 2, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}}}},
+						"status":   map[string]any{"readyReplicas": 2, "updatedReplicas": 2, "availableReplicas": 2},
 					},
 				},
 			})
@@ -70,15 +53,8 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 					"items": []map[string]any{
 						{
 							"metadata": map[string]any{"name": "fugue-fugue-api-abc", "creationTimestamp": "2026-04-14T00:00:00Z"},
-							"spec": map[string]any{
-								"nodeName":   "gcp2",
-								"containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
-							},
-							"status": map[string]any{
-								"phase":             "Running",
-								"startTime":         "2026-04-14T00:00:05Z",
-								"containerStatuses": []map[string]any{{"name": "api", "ready": true}},
-							},
+							"spec":     map[string]any{"nodeName": "gcp2", "containers": []map[string]any{{"name": "api", "image": "ghcr.io/yym68686/fugue-api:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
+							"status":   map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:05Z", "containerStatuses": []map[string]any{{"name": "api", "ready": true}}},
 						},
 					},
 				})
@@ -87,15 +63,8 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 					"items": []map[string]any{
 						{
 							"metadata": map[string]any{"name": "fugue-fugue-controller-xyz", "creationTimestamp": "2026-04-14T00:00:00Z"},
-							"spec": map[string]any{
-								"nodeName":   "gcp3",
-								"containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}},
-							},
-							"status": map[string]any{
-								"phase":             "Running",
-								"startTime":         "2026-04-14T00:00:06Z",
-								"containerStatuses": []map[string]any{{"name": "controller", "ready": true}},
-							},
+							"spec":     map[string]any{"nodeName": "gcp3", "containers": []map[string]any{{"name": "controller", "image": "ghcr.io/yym68686/fugue-controller:6518ea4fd994ef90cb29c12f2e7a09b69751b158"}}},
+							"status":   map[string]any{"phase": "Running", "startTime": "2026-04-14T00:00:06Z", "containerStatuses": []map[string]any{{"name": "controller", "ready": true}}},
 						},
 					},
 				})
@@ -107,20 +76,15 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system", ControlPlaneReleaseInstance: "fugue"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/v1/cluster/control-plane", nil)
 	req.Header.Set("Authorization", "Bearer bootstrap-secret")
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
@@ -144,19 +108,14 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 
 func TestGetControlPlaneStatusRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Control Plane Tenant")
 	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"project.write"})
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	req := httptest.NewRequest(http.MethodGet, "/v1/cluster/control-plane", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusForbidden)
 }
 
@@ -174,7 +133,6 @@ func TestControlPlaneSourceCommitAnnotationOverridesDigestImage(t *testing.T) {
 	deployment.Status.AvailableReplicas = 2
 	component := buildControlPlaneComponent(controlPlaneComponentAPI, &deployment, nil)
 	testkit.Requiref(t, component.ImageTag == commit, "expected source annotation to override digest image, got %q", component.ImageTag)
-
 	var pod kubePodInfo
 	mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"fugue-api-0","annotations":{"fugue.pro/source-commit":"890e4a161418366cd6f77dae2949249e339cc8cf"}},"spec":{"containers":[{"name":"api","image":"ghcr.io/fugue/api@sha256:deadbeef"}]}}`), &pod))
 	converted := controlPlanePodFromKube(controlPlaneComponentAPI, pod)

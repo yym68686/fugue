@@ -54,9 +54,7 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	mustNoErr(t, json.Unmarshal(raw, &networkCopy))
 	testkit.Require(t, networkCopy.verifiedProducer == nil, "local producer provenance leaked into the wire format")
 	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, networkCopy, true, now)), "an aggregate from outside the authenticated store authorized bootstrap")
-	if _, err := validateGroupInventory(group, snapshot, true, now); err != nil {
-		t.Fatal("mutating a cloned read changed the original provenance")
-	}
+	testkit.NoErr(t, testkit.Err(validateGroupInventory(group, snapshot, true, now)), "mutating a cloned read changed the original provenance")
 }
 
 func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testing.T) {
@@ -111,7 +109,6 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 
 func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	now := time.Date(2026, 8, 16, 23, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
@@ -123,7 +120,6 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	first.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("1", 40)
 	first.Inventory.Instances[0].ReleaseEpoch = first.Inventory.ActiveEpoch.ReleaseEpoch
 	testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now)), "store first heartbeat")
-
 	second := authorityInventoryHeartbeatFixture(groupID, nodeID, 1, 2, now.Add(time.Second), "release-audit-second-0002")
 	second.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("2", 40)
 	second.Inventory.Instances[0].ReleaseEpoch = second.Inventory.ActiveEpoch.ReleaseEpoch
@@ -137,7 +133,6 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 
 func TestInventoryProducerRejectsSlotChangeAtSameServingFence(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	now := time.Date(2026, 8, 16, 23, 5, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
@@ -146,7 +141,6 @@ func TestInventoryProducerRejectsSlotChangeAtSameServingFence(t *testing.T) {
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
 	first := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "serving-fence-first-0001")
 	testkit.NoErr(t, testkit.Err(store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now)), "store first heartbeat")
-
 	second := authorityInventoryHeartbeatFixture(groupID, nodeID, 1, 2, now.Add(time.Second), "serving-fence-second-0002")
 	second.Inventory.ActiveEpoch.Slot = model.EdgeSlotA
 	second.Inventory.Instances[0].Slot = model.EdgeSlotA

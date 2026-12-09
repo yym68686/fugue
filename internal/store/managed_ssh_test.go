@@ -23,7 +23,6 @@ func verifyManagedSSHIntentCAS(test *testing.T, stateStore *Store, app model.App
 			go func() {
 				defer group.Done()
 				independent := stateStore
-
 				_, err := independent.PutManagedSSHIntent(app.TenantID, app.ID, expected, spec)
 				results <- err
 			}()

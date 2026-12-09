@@ -13,11 +13,9 @@ import (
 
 func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	createdAt := time.Date(2026, time.July, 15, 1, 2, 3, 0, time.UTC)
 	snapshot := model.App{
 		ID:          "app_orphan",
@@ -36,27 +34,11 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 			Type:        model.BackingServiceTypePostgres,
 			Provisioner: model.BackingServiceProvisionerManaged,
 			Status:      model.BackingServiceStatusActive,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-				Database:    "orphan",
-				User:        "orphan",
-				Password:    "preserved-secret",
-				ServiceName: "orphan-postgres",
-				RuntimeID:   model.DefaultManagedRuntimeID,
-				StorageSize: "1Gi",
-				Instances:   1,
-			}},
-			CreatedAt: createdAt,
-			UpdatedAt: createdAt,
+			Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "orphan", User: "orphan", Password: "preserved-secret", ServiceName: "orphan-postgres", RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi", Instances: 1}},
+			CreatedAt:   createdAt,
+			UpdatedAt:   createdAt,
 		}},
-		Bindings: []model.ServiceBinding{{
-			ID:        "binding_orphan",
-			TenantID:  "tenant_orphan",
-			AppID:     "app_orphan",
-			ServiceID: "service_orphan",
-			Alias:     "postgres",
-			CreatedAt: createdAt,
-			UpdatedAt: createdAt,
-		}},
+		Bindings:  []model.ServiceBinding{{ID: "binding_orphan", TenantID: "tenant_orphan", AppID: "app_orphan", ServiceID: "service_orphan", Alias: "postgres", CreatedAt: createdAt, UpdatedAt: createdAt}},
 		CreatedAt: createdAt,
 		UpdatedAt: createdAt,
 	}
@@ -67,7 +49,6 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	statusJSON := testkit.Must(marshalJSON(prepared.App.Status))(t)
 	serviceSpecJSON := testkit.Must(marshalJSON(prepared.Services[0].Spec))(t)
 	bindingEnvJSON := testkit.Must(marshalNullableJSON(prepared.Bindings[0].Env))(t)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS (SELECT 1 FROM fugue_tenants WHERE id = $1)`)).
 		WithArgs(prepared.App.TenantID).
@@ -110,9 +91,7 @@ WHERE app_id = $1
 WHERE id = $1
  FOR UPDATE`)).
 		WithArgs(prepared.App.ID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			prepared.App.ID,
 			prepared.App.TenantID,
 			prepared.App.ProjectID,
@@ -162,7 +141,6 @@ ORDER BY b.created_at ASC, s.created_at ASC
 			prepared.Services[0].UpdatedAt,
 		))
 	mock.ExpectRollback()
-
 	adopted, already := testkit.Must2(s.AdoptOrphanManagedApp(snapshot))(t)
 	testkit.Requiref(t, !(!already || adopted.ID != snapshot.ID || len(adopted.BackingServices) != 1 || len(adopted.Bindings) != 1), "expected hydrated exact repeat to be idempotent, already=%v app=%+v", already, adopted)
 	mustNoErr(t, mock.ExpectationsWereMet())

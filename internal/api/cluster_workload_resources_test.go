@@ -17,11 +17,7 @@ func TestClusterWorkloadResourcesAreNodeLocalAndPreserveMissingMetrics(t *testin
 		return pod
 	}
 	sample := func(pod clusterNodePod, cpu, memory uint64) kubeNodeSummaryPod {
-		return kubeNodeSummaryPod{
-			PodRef: kubeNodeSummaryPodRef{Name: pod.Metadata.Name, Namespace: pod.Metadata.Namespace, UID: pod.Metadata.UID},
-			CPU:    kubeNodeSummaryCPU{UsageNanoCores: &cpu},
-			Memory: kubeNodeSummaryMem{WorkingSetBytes: &memory},
-		}
+		return kubeNodeSummaryPod{PodRef: kubeNodeSummaryPodRef{Name: pod.Metadata.Name, Namespace: pod.Metadata.Namespace, UID: pod.Metadata.UID}, CPU: kubeNodeSummaryCPU{UsageNanoCores: &cpu}, Memory: kubeNodeSummaryMem{WorkingSetBytes: &memory}}
 	}
 	podA, podB, remote := makePod("pod-a", "uid-a"), makePod("pod-b", "uid-b"), makePod("pod-remote", "uid-remote")
 	statsA, statsB := sample(podA, 600_000, 1<<20), sample(podB, 600_000, 2<<20)

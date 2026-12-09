@@ -13,23 +13,18 @@ import (
 
 func TestPGUpsertAppImageTrackingCreatesMissingRow(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
-
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		appID     = "app_123"
 		imageRef  = "ghcr.io/acme/web:latest"
 		projectID = "project_123"
 		tenantID  = "tenant_123"
 	)
-
 	now := time.Date(2026, time.May, 17, 10, 30, 0, 0, time.UTC)
 	appSpecJSON := `{"image":"registry.example/acme/web@sha256:old","ports":[80],"replicas":1,"runtime_id":"runtime_managed_shared"}`
 	appStatusJSON := `{"phase":"deployed","current_runtime_id":"runtime_managed_shared","current_replicas":1,"updated_at":"2026-05-17T10:30:00Z"}`
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`
 	SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
@@ -37,19 +32,7 @@ func TestPGUpsertAppImageTrackingCreatesMissingRow(t *testing.T) {
 WHERE id = $1
 `)).
 		WithArgs(appID).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"id",
-			"tenant_id",
-			"project_id",
-			"name",
-			"description",
-			"source_json",
-			"route_json",
-			"spec_json",
-			"status_json",
-			"created_at",
-			"updated_at",
-		}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID,
 			tenantID,
 			projectID,
@@ -129,7 +112,6 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 			now,
 		))
 	mock.ExpectCommit()
-
 	tracking := testkit.Must(s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenantID, AppID: appID, ImageRef: imageRef, Enabled: true}))(t)
 	testkit.Requiref(t, !(tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef), "unexpected tracking row: %+v", tracking)
 	mustNoErr(t, mock.ExpectationsWereMet())

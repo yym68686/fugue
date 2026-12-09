@@ -29,10 +29,7 @@ func TestRunnerLimitsClaimsAndSchedulesToOwnedJobs(t *testing.T) {
 		{"API before backup handoff", true, true, []string{"retention", "longhorn-reconcile", "transfer-expiry"}, []string{"backup-cleanup", "data-gc", "retention", "longhorn-reconcile", "transfer-expiry"}, discoveryErr},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			db := &laneFixture{jobs: map[string]model.StorageMaintenanceJob{
-				"backup-cleanup": {ID: "backup-cleanup", Kind: "backup-cleanup", Status: "queued"},
-				"data-gc":        {ID: "data-gc", Kind: "data-gc", Status: "queued"},
-			}}
+			db := &laneFixture{jobs: map[string]model.StorageMaintenanceJob{"backup-cleanup": {ID: "backup-cleanup", Kind: "backup-cleanup", Status: "queued"}, "data-gc": {ID: "data-gc", Kind: "data-gc", Status: "queued"}}}
 			var completed []string
 			runner := Runner{
 				Store: db,

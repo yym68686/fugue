@@ -57,10 +57,7 @@ func TestManagedPostgresCPULimitUsageFreshAndSustained(t *testing.T) {
 }
 
 func TestManagedPostgresCPULimitTargetFence(t *testing.T) {
-	enrollment := config.ManagedPostgresCPULimitTarget{
-		ManagedPostgresCPURequestTarget: config.ManagedPostgresCPURequestTarget{ServiceID: "svc", Namespace: "test", Cluster: "db", ClusterUID: "cluster-uid", SystemID: "123"},
-		MaxLimitMilliCores:              500,
-	}
+	enrollment := config.ManagedPostgresCPULimitTarget{ManagedPostgresCPURequestTarget: config.ManagedPostgresCPURequestTarget{ServiceID: "svc", Namespace: "test", Cluster: "db", ClusterUID: "cluster-uid", SystemID: "123"}, MaxLimitMilliCores: 500}
 	var snapshot managedPostgresResizeSnapshot
 	snapshot.Cluster.Metadata.Name, snapshot.Cluster.Metadata.UID = enrollment.Cluster, enrollment.ClusterUID
 	snapshot.Cluster.Status.SystemID, snapshot.Cluster.Spec.Instances = enrollment.SystemID, 1

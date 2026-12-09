@@ -30,11 +30,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 	testkit.Require(t, !(token.ID == "" || runtimeKey == ""), "expected enrollment token and runtime key")
 	desired := app.Spec
 	desired.RuntimeID = target.ID
-	op, err := s.CreateOperation(model.Operation{
-		TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID,
-		TargetRuntimeID: target.ID, DesiredSpec: &desired,
-		RequestedByType: model.ActorTypeAPIKey, RequestedByID: "operator-test",
-	})
+	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "operator-test"})
 	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
 	testkit.Requiref(t, !(err != nil || !found || claimed.ID != op.ID), "claim migration operation: found=%v claimed=%+v err=%v", found, claimed, err)

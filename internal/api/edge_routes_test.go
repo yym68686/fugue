@@ -15,7 +15,6 @@ import (
 
 func TestEdgePodLiveServingStateSuppressesRecentCaddyRestart(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 5, 28, 9, 37, 0, 0, time.UTC)
 	finishedAt := now.Add(-30 * time.Second)
 	pod := kubePodInfo{}
@@ -30,14 +29,12 @@ func TestEdgePodLiveServingStateSuppressesRecentCaddyRestart(t *testing.T) {
 		State:     kubeRuntimeState{Running: &struct{}{}},
 		LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "OOMKilled", ExitCode: 137, FinishedAt: &finishedAt}},
 	}}
-
 	state := edgePodLiveServingState(pod, now)
 	testkit.Requiref(t, !(state.Serving || !strings.Contains(state.Reason, "restarted recently")), "expected recent caddy restart to suppress serving, got %+v", state)
 }
 
 func TestEdgePodLiveServingStateRequiresExpectedCaddyStatus(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 5, 28, 9, 37, 0, 0, time.UTC)
 	pod := kubePodInfo{}
 	pod.Spec.Containers = []struct {
@@ -46,26 +43,16 @@ func TestEdgePodLiveServingStateRequiresExpectedCaddyStatus(t *testing.T) {
 	}{{Name: "edge"}, {Name: "caddy"}}
 	pod.Status.Phase = "Running"
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "edge", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
-
 	state := edgePodLiveServingState(pod, now)
 	testkit.Requiref(t, !(state.Serving || !strings.Contains(state.Reason, "status is missing")), "expected missing caddy status to suppress serving, got %+v", state)
 }
 
 func TestEdgeNodeRouteServingCapableUsesLiveCaddyState(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 5, 28, 9, 37, 0, 0, time.UTC)
-	node := model.EdgeNode{
-		ID:                 "edge-node-a",
-		Status:             model.EdgeHealthHealthy,
-		Healthy:            true,
-		RouteBundleVersion: "routegen_a",
-		LastHeartbeatAt:    &now,
-	}
+	node := model.EdgeNode{ID: "edge-node-a", Status: model.EdgeHealthHealthy, Healthy: true, RouteBundleVersion: "routegen_a", LastHeartbeatAt: &now}
 	live := edgeLiveServingEvidence{State: edgeLiveServingEvidenceObserved, ByNode: map[string]edgeLiveServingState{"edge-node-a": {Serving: false, Reason: "caddy container restarted recently"}}}
-
 	testkit.Require(t, !edgeNodeRouteServingCapableWithLive(node, now, live), "expected live caddy state to make the edge node non-serving")
-
 	unknown := edgeLiveServingEvidence{State: edgeLiveServingEvidenceUnknown}
 	testkit.Require(t, edgeNodeRouteServingCapableWithLive(node, now, unknown), "expected unknown live evidence to preserve heartbeat-derived serving state")
 	observedEmpty := edgeLiveServingEvidence{State: edgeLiveServingEvidenceObserved, ByNode: map[string]edgeLiveServingState{}}
@@ -74,7 +61,6 @@ func TestEdgeNodeRouteServingCapableUsesLiveCaddyState(t *testing.T) {
 
 func TestEdgeLiveServingInventoryPropagatesCancellation(t *testing.T) {
 	t.Parallel()
-
 	requestStarted := make(chan struct{})
 	requestCanceled := make(chan struct{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +69,6 @@ func TestEdgeLiveServingInventoryPropagatesCancellation(t *testing.T) {
 		close(requestCanceled)
 	}))
 	defer api.Close()
-
 	server := &Server{
 		controlPlaneNamespace: "fugue-system",
 		edgeLiveServingCache:  newExpiringResponseCache[map[string]edgeLiveServingState](5 * time.Second),
@@ -108,11 +93,9 @@ func TestEdgeLiveServingInventoryPropagatesCancellation(t *testing.T) {
 
 func TestDerivedEdgeGroupIDForRuntimeRequiresExplicitIdentity(t *testing.T) {
 	t.Parallel()
-
 	runtimeObj := model.Runtime{ID: "runtime_us", Type: model.RuntimeTypeManagedOwned}
 	edgeGroupID := derivedEdgeGroupIDForRuntime(runtimeObj, true, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US"})
 	testkit.Requiref(t, edgeGroupID == defaultEdgeGroupID, "country label must not become edge identity, got %q", edgeGroupID)
-
 	runtimeObj.Labels = map[string]string{runtimepkg.LocationCountryCodeLabelKey: "HK", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-b"}
 	edgeGroupID = derivedEdgeGroupIDForRuntime(runtimeObj, true, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "US", runtimepkg.EdgeGroupIDLabelKey: "edge-group-public-a"})
 	testkit.Requiref(t, edgeGroupID == "edge-group-public-b", "expected explicit runtime group to take precedence over node labels, got %q", edgeGroupID)
@@ -120,21 +103,12 @@ func TestDerivedEdgeGroupIDForRuntimeRequiresExplicitIdentity(t *testing.T) {
 
 func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 	t.Parallel()
-
 	server := &Server{}
 	ctx := context.Background()
 	runtimes := map[string]model.Runtime{model.DefaultManagedRuntimeID: {ID: model.DefaultManagedRuntimeID, Status: model.RuntimeStatusActive}}
-
-	disabledApp := model.App{
-		ID:       "app_disabled",
-		TenantID: "tenant_demo",
-		Name:     "disabled",
-		Route:    &model.AppRoute{Hostname: "disabled.fugue.pro", ServicePort: 8080},
-		Spec:     model.AppSpec{Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID},
-	}
+	disabledApp := model.App{ID: "app_disabled", TenantID: "tenant_demo", Name: "disabled", Route: &model.AppRoute{Hostname: "disabled.fugue.pro", ServicePort: 8080}, Spec: model.AppSpec{Replicas: 0, RuntimeID: model.DefaultManagedRuntimeID}}
 	disabled := server.compileTrafficEpochRouteBinding(ctx, disabledApp, "disabled.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(disabled.Status != model.EdgeRouteStatusDisabled || disabled.UpstreamURL != ""), "expected disabled route without upstream, got %+v", disabled)
-
 	missingRuntimeApp := model.App{
 		ID:       "app_missing_runtime",
 		TenantID: "tenant_demo",
@@ -145,7 +119,6 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 	}
 	missingRuntime := server.compileTrafficEpochRouteBinding(ctx, missingRuntimeApp, "missing-runtime.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(missingRuntime.Status != model.EdgeRouteStatusRuntimeMissing || missingRuntime.UpstreamURL != ""), "expected runtime-missing route without upstream, got %+v", missingRuntime)
-
 	unavailableApp := model.App{
 		ID:       "app_unavailable",
 		TenantID: "tenant_demo",
@@ -156,7 +129,6 @@ func TestEdgeRouteBindingDerivesNonActiveStatuses(t *testing.T) {
 	}
 	unavailable := server.compileTrafficEpochRouteBinding(ctx, unavailableApp, "unavailable.fugue.pro", model.EdgeRouteKindPlatform, model.EdgeRouteTLSPolicyPlatform, time.Time{}, time.Time{}, runtimes, nil)
 	testkit.Requiref(t, !(unavailable.Status != model.EdgeRouteStatusUnavailable || unavailable.UpstreamURL != ""), "expected unavailable route without upstream, got %+v", unavailable)
-
 	nonHTTPApp := model.App{
 		ID:       "app_redis",
 		TenantID: "tenant_demo",

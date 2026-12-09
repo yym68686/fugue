@@ -62,9 +62,7 @@ func TestCompilerInputRetentionPostgres(t *testing.T) {
 func testCompilerInputRetention(t *testing.T, dsn string) {
 	s := New(dsn)
 	mustNoErr(t, s.Init())
-
 	defer s.db.Close()
-
 	now := time.Now().UTC()
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: model.NewID("intent"), PolicyGeneration: "policy", CapturedAt: &now, Facts: map[string]any{"source": "fixed", "weight": 0.25}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
@@ -80,11 +78,9 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 	testkit.NoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest), "retry failed")
 	after, err := s.GetPlatformArtifactContent(digest)
 	testkit.Require(t, !(err != nil || !before.CreatedAt.Equal(after.CreatedAt) || !before.UpdatedAt.Equal(after.UpdatedAt)), "retry mutated input", err)
-
 	result := testkit.Must(s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=data || ' '::bytea WHERE content_hash=$1`, digest))(t)
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		t.Fatal("corruption fixture did not change current stored input", rows, err)
 	}
-
 	testkit.Require(t, s.EnsurePlatformCompilerInput(snapshot, digest) != nil, "corrupt input silently replaced")
 }

@@ -28,7 +28,6 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 		return
 	}
 	defer cleanupR2IntegrationPrefix(t, cfg)
-
 	stateStore := newStoreTestDatabase(t, "")
 	testkit.NoErr(t, stateStore.Init(), "init store")
 	tenant, err := stateStore.CreateTenant("R2 Data Tenant")
@@ -50,21 +49,14 @@ func TestCloudflareR2DataWorkspacePushPullIntegration(t *testing.T) {
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	sourceDir := filepath.Join(t.TempDir(), "r2-training-project")
 	testkit.NoErr(t, os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755), "create source data dir")
 	testkit.NoErr(t, os.WriteFile(filepath.Join(sourceDir, "data", "sample.txt"), []byte("training-data-r2-e2e"), 0o644), "write source file")
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "./data")
-	_, err = stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "r2-training-project",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	})
+	_, err = stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "r2-training-project", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
 	pushOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", "r2-e2e")
 	testkit.Requiref(t, strings.Contains(pushOut, "r2-e2e"), "expected push output to mention r2-e2e, got %s", pushOut)
-
 	targetDir := filepath.Join(t.TempDir(), "r2-target")
 	testkit.NoErr(t, os.MkdirAll(targetDir, 0o755), "create target dir")
 	runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "use", "r2-training-project")
@@ -106,24 +98,12 @@ func r2IntegrationConfigFromEnv(t *testing.T) (r2IntegrationConfig, bool) {
 	}
 	prefix := strings.Trim(strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_PREFIX")), "/")
 	prefix = path.Join(prefix, "integration", fmt.Sprintf("cli-e2e-%d", time.Now().UnixNano()))
-	return r2IntegrationConfig{
-		bucket:          bucket,
-		endpoint:        endpoint,
-		prefix:          prefix,
-		accessKeyID:     accessKey,
-		secretAccessKey: secretKey,
-		sessionToken:    strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_SESSION_TOKEN")),
-	}, true
+	return r2IntegrationConfig{bucket: bucket, endpoint: endpoint, prefix: prefix, accessKeyID: accessKey, secretAccessKey: secretKey, sessionToken: strings.TrimSpace(os.Getenv("FUGUE_DATA_BACKEND_SESSION_TOKEN"))}, true
 }
 
 func cleanupR2IntegrationPrefix(t *testing.T, cfg r2IntegrationConfig) {
 	t.Helper()
-	client := s3.New(s3.Options{
-		Region:       "auto",
-		Credentials:  credentials.NewStaticCredentialsProvider(cfg.accessKeyID, cfg.secretAccessKey, cfg.sessionToken),
-		UsePathStyle: true,
-		BaseEndpoint: aws.String(cfg.endpoint),
-	})
+	client := s3.New(s3.Options{Region: "auto", Credentials: credentials.NewStaticCredentialsProvider(cfg.accessKeyID, cfg.secretAccessKey, cfg.sessionToken), UsePathStyle: true, BaseEndpoint: aws.String(cfg.endpoint)})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var token *string

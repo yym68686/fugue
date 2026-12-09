@@ -54,13 +54,7 @@ func TestGatePolicyOverrideCanTightenCompiledSafetyFloor(t *testing.T) {
 		MinimumFailureDomains: 1,
 		BlastRadius:           model.GateBlastRadiusPolicy{MaxNodes: 1},
 	}
-	merged := mergePolicy(base, model.GatePolicy{
-		Mode:                  model.GatePolicyModeCanary,
-		SoakMinDuration:       "24h",
-		MinimumSamples:        10,
-		MinimumFailureDomains: 3,
-		CanaryFailureDomains:  []string{"node:c", "node:a", "node:b"},
-	})
+	merged := mergePolicy(base, model.GatePolicy{Mode: model.GatePolicyModeCanary, SoakMinDuration: "24h", MinimumSamples: 10, MinimumFailureDomains: 3, CanaryFailureDomains: []string{"node:c", "node:a", "node:b"}})
 	testkit.Requiref(t, !(merged.Mode != model.GatePolicyModeCanary ||
 		merged.SoakMinDuration != "10m" ||
 		merged.MinimumSamples != 10 ||
@@ -76,12 +70,7 @@ func TestGatePolicyObservationDurationIsBoundedAtTenMinutes(t *testing.T) {
 }
 
 func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
-	policies := merge(nil, []model.GatePolicy{{
-		ID:         "extension.unreviewed",
-		Mode:       model.GatePolicyModeEnforced,
-		Scope:      model.GatePolicyScopeNode,
-		RunbookRef: "docs/runbooks/extension.md",
-	}})
+	policies := merge(nil, []model.GatePolicy{{ID: "extension.unreviewed", Mode: model.GatePolicyModeEnforced, Scope: model.GatePolicyScopeNode, RunbookRef: "docs/runbooks/extension.md"}})
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
 	policy := policies[0]
 	testkit.Requiref(t, !(policy.Mode != model.GatePolicyModeShadow || policy.DefaultMode != model.GatePolicyModeShadow), "new uncompiled gate must start in shadow: %+v", policy)
@@ -89,12 +78,7 @@ func TestUnknownGatePolicyIsForcedToShadow(t *testing.T) {
 }
 
 func TestAppGatePolicyReceivesOneAppCompiledBlastCap(t *testing.T) {
-	policies := merge(nil, []model.GatePolicy{{
-		ID:         "extension.app-restart",
-		Mode:       model.GatePolicyModeEnforced,
-		Scope:      model.GatePolicyScopeApp,
-		RunbookRef: "docs/runbooks/app-automation-restart.md",
-	}})
+	policies := merge(nil, []model.GatePolicy{{ID: "extension.app-restart", Mode: model.GatePolicyModeEnforced, Scope: model.GatePolicyScopeApp, RunbookRef: "docs/runbooks/app-automation-restart.md"}})
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %+v", policies)
 	testkit.Requiref(t, !(policies[0].Mode != model.GatePolicyModeShadow ||
 		policies[0].Scope != model.GatePolicyScopeApp ||

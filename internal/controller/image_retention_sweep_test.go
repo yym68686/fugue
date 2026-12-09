@@ -14,52 +14,24 @@ import (
 
 func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Retention Sweep Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
-
 	const (
 		pushBase = "registry.push.example"
 		pullBase = "registry.pull.example"
 	)
-
-	currentSource := model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current",
-	}
-	currentSpec := model.AppSpec{
-		Image:            pullBase + "/fugue-apps/example-demo:git-current",
-		ImageMirrorLimit: 1,
-		Ports:            []int{80},
-		Replicas:         1,
-		RuntimeID:        "runtime_managed_shared",
-	}
+	currentSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-current"}
+	currentSpec := model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-current", ImageMirrorLimit: 1, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", currentSpec, currentSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
-
 	oldSource := currentSource
 	oldSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-old"
 	oldSpec := currentSpec
 	oldSpec.Image = pullBase + "/fugue-apps/example-demo:git-old"
-	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &oldSpec,
-		DesiredSource: &oldSource,
-	}))(t)
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
-	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &currentSpec,
-		DesiredSource: &currentSource,
-	}))(t)
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &currentSpec, DesiredSource: &currentSource}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource)), "complete current deploy operation")
-
 	existingRefs := map[string]bool{pushBase + "/fugue-apps/example-demo:git-old": true, pushBase + "/fugue-apps/example-demo:git-current": true}
 	deletedRefs := make([]string, 0, 1)
 	gcRequests := 0
@@ -83,39 +55,23 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 			return nil, errors.New("kube disabled in test")
 		},
 	}
-
 	mustNoErr(t, svc.sweepManagedAppImageRetention(context.Background()))
-
 	testkit.Requiref(t, !(len(deletedRefs) != 0 || gcRequests != 0), "deleted or GC'd images despite incomplete live reference scan: refs=%v gc=%d", deletedRefs, gcRequests)
 }
 
 func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Retention Cancel Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
-
 	const (
 		pushBase = "registry.push.example"
 		pullBase = "registry.pull.example"
 	)
-
 	createImportedAppWithHistory := func(name string) {
 		t.Helper()
-		currentSource := model.AppSource{
-			Type:             model.AppSourceTypeGitHubPublic,
-			RepoURL:          "https://github.com/example/" + name,
-			ResolvedImageRef: pushBase + "/fugue-apps/" + name + ":git-current",
-		}
-		currentSpec := model.AppSpec{
-			Image:            pullBase + "/fugue-apps/" + name + ":git-current",
-			ImageMirrorLimit: 1,
-			Ports:            []int{80},
-			Replicas:         1,
-			RuntimeID:        "runtime_managed_shared",
-		}
+		currentSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/" + name, ResolvedImageRef: pushBase + "/fugue-apps/" + name + ":git-current"}
+		currentSpec := model.AppSpec{Image: pullBase + "/fugue-apps/" + name + ":git-current", ImageMirrorLimit: 1, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 		app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, name, "", currentSpec, currentSource, model.AppRoute{
 			Hostname:    name + ".apps.example.com",
 			BaseDomain:  "apps.example.com",
@@ -126,21 +82,13 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 		oldSource.ResolvedImageRef = pushBase + "/fugue-apps/" + name + ":git-old"
 		oldSpec := currentSpec
 		oldSpec.Image = pullBase + "/fugue-apps/" + name + ":git-old"
-		oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-			TenantID:      tenant.ID,
-			Type:          model.OperationTypeDeploy,
-			AppID:         app.ID,
-			DesiredSpec:   &oldSpec,
-			DesiredSource: &oldSource,
-		}))(t)
+		oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
 		if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/"+name+"-old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 			t.Fatalf("complete old deploy operation for %s: %v", name, err)
 		}
 	}
-
 	createImportedAppWithHistory("demo-one")
 	createImportedAppWithHistory("demo-two")
-
 	ctx, cancel := context.WithCancel(context.Background())
 	inspectCalls := 0
 	svc := &Service{
@@ -161,7 +109,6 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 			return nil, errors.New("kube disabled in test")
 		},
 	}
-
 	testkit.NoErr(t, svc.sweepManagedAppImageRetention(ctx))
 	testkit.Requiref(t, inspectCalls == 0, "expected scan gate before registry inspect, got %d", inspectCalls)
 }

@@ -154,8 +154,7 @@ func TestDiskIndexRotationRestartAndApplicationLookup(t *testing.T) {
 		testkit.Require(t, !(err != nil || !out.DiskScanComplete || len(out.Records) != 0), "rotated evidence resurrected", phase, out, err)
 		if phase == 0 {
 			s.Close()
-			s, err = NewStore(cfg)
-			testkit.NoErr(t, err)
+			s = testkit.Must(NewStore(cfg))(t)
 		}
 	}
 	defer s.Close()
@@ -190,8 +189,7 @@ func TestCompactedIndexPreservesHistoricalWindowAndRestart(t *testing.T) {
 	dir := t.TempDir()
 	os.Chmod(dir, 0700)
 	cfg := StoreConfig{NodeID: "edge-a", Directory: dir, MaxRecords: 1}
-	s, err := NewStore(cfg)
-	testkit.NoErr(t, err)
+	s := testkit.Must(NewStore(cfg))(t)
 	defer func() { s.Close() }()
 	at := time.Now().Add(-time.Minute)
 	r := queryFixture(t, 1, at, 2000)
@@ -218,8 +216,7 @@ func TestCompactedIndexPreservesHistoricalWindowAndRestart(t *testing.T) {
 		testkit.Require(t, !(e != nil || !out.DiskScanComplete || len(out.Records) != 1 || out.Records[0].Sequence != 11), "recent in-flight query window missing", phase, out, e)
 		if phase == 0 {
 			s.Close()
-			s, err = NewStore(cfg)
-			testkit.NoErr(t, err)
+			s = testkit.Must(NewStore(cfg))(t)
 		}
 	}
 }

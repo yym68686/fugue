@@ -34,7 +34,6 @@ func TestFailureSequencesTrackTheirOwnStreams(t *testing.T) {
 	var ledger Ledger[testReceipt, testReceipt, testReceipt, testReceipt]
 	ledger.CompleteDNSPreflight(0, true)
 	ledger.CompleteDNSPreflight(0, false)
-
 	var workers sync.WaitGroup
 	for range TrafficLimit + 1 {
 		workers.Go(func() {

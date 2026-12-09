@@ -16,10 +16,7 @@ func TestCompilerInputArchiveBarrierDoesNotRetryUnknownOrUnconfirmedRollback(t *
 		name     string
 		code     string
 		rollback error
-	}{
-		{name: "unknown-database-error", code: "XX000"},
-		{name: "rollback-not-confirmed", code: "55P03", rollback: errors.New("connection lost")},
-	} {
+	}{{name: "unknown-database-error", code: "XX000"}, {name: "rollback-not-confirmed", code: "55P03", rollback: errors.New("connection lost")}} {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock := testkit.Must2(sqlmock.New())(t)
 			defer db.Close()

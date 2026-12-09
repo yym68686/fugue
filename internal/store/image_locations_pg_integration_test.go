@@ -18,11 +18,9 @@ func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testin
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run image location demotion Postgres integration test")
 	}
 	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run image location demotion integration test against non-test database URL %q", databaseURL)
-
 	stateStore := New(databaseURL)
 	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() { _ = stateStore.db.Close() })
-
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	suffix := model.NewID("image_location_demotion")
 	legacyID := suffix + "_legacy"
@@ -61,7 +59,6 @@ VALUES
 			t.Errorf("delete Postgres image locations: %v", err)
 		}
 	})
-
 	const reason = "superseded by canonical-digest image location"
 	refreshedUpdatedAt := expectedUpdatedAt.Add(time.Second)
 	testkit.NoErr(t, testkit.Err(stateStore.db.ExecContext(context.Background(), `UPDATE fugue_image_locations SET updated_at = $2 WHERE id = $1`, legacyID, refreshedUpdatedAt)), "advance Postgres concurrent refresh fence")
@@ -77,7 +74,6 @@ WHERE id = $1
 `, legacyID).Scan(&refreshedDigest, &refreshedStatus, &observedRefreshedUpdatedAt), "read concurrently refreshed Postgres location")
 	testkit.Requiref(t, !(refreshedDigest != "" || refreshedStatus != model.ImageLocationStatusPresent ||
 		!observedRefreshedUpdatedAt.Equal(refreshedUpdatedAt)), "concurrently refreshed Postgres location changed: digest=%q status=%q updated_at=%v", refreshedDigest, refreshedStatus, observedRefreshedUpdatedAt)
-
 	demoted := testkit.Must(stateStore.DemoteLegacyImageLocationIfUnchanged(legacyID, refreshedUpdatedAt, observedAt, reason))(t)
 	testkit.Requiref(t, !(demoted.ID != legacyID || demoted.AppID != legacyAppID || demoted.ImageRef != imageRef || demoted.Digest != "" ||
 		demoted.Status != model.ImageLocationStatusMissing || demoted.LastError != reason), "unexpected Postgres demoted location: %+v", demoted)
@@ -87,7 +83,6 @@ WHERE id = $1
 	if err := stateStore.db.QueryRowContext(context.Background(), `SELECT digest FROM fugue_image_locations WHERE id=$1`, legacyID).Scan(&storedLegacyDigest); err != nil || storedLegacyDigest != "" {
 		t.Fatal("demotion changed stored legacy identity", storedLegacyDigest, err)
 	}
-
 	var observedCanonicalAppID, canonicalDigest, canonicalStatus, canonicalLastError string
 	var canonicalUpdatedAt time.Time
 	testkit.NoErr(t, stateStore.db.QueryRowContext(context.Background(), `

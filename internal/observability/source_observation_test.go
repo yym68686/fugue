@@ -113,7 +113,6 @@ func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
 	c.observeSelectedLogInventory([]kubernetesLogTarget{current})
 	// A late read result preserves absent membership and its failure evidence.
 	p.observeLogSource(logSourceObservation{Identity: logTargetKey(retired), ObservedAt: now, Outcome: "drained"})
-
 	value = testkit.Must(p.DiagnosticSources(t.Context()))(t)
 	result := value.(map[string]any)
 	rows := result["sources"].([]logSourceObservation)
@@ -258,8 +257,7 @@ func TestSourceRecoveryRetainsGapAndHTTPStatusWithoutCountingBackoffAsRead(t *te
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
 	lower, upper := now.Add(-time.Hour), now.Add(-time.Minute)
-	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "open_error", ErrorClass: "forbidden", HTTPStatus: 403,
-		GapEvents: 1, GapReason: "retention_window", GapLowerBound: lower, GapUpperBound: upper})
+	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "open_error", ErrorClass: "forbidden", HTTPStatus: 403, GapEvents: 1, GapReason: "retention_window", GapLowerBound: lower, GapUpperBound: upper})
 	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "node_backoff"})
 	p.observeLogSource(logSourceObservation{Identity: "source", Node: "node-a", ObservedAt: now, Outcome: "drained"})
 	value, _ := p.DiagnosticSources(t.Context())
@@ -274,10 +272,8 @@ func TestSameGapWideningPreservesCountAndUpdatedCoverageBounds(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
 	lower, firstUpper, secondUpper := now.Add(-time.Hour), now.Add(-time.Minute), now
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "queue_rejected",
-		GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: lower, GapUpperBound: firstUpper})
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "queue_rejected",
-		GapReason: "rotation_boundary_missing", GapLowerBound: lower, GapUpperBound: secondUpper})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "queue_rejected", GapEvents: 1, GapReason: "rotation_boundary_missing", GapLowerBound: lower, GapUpperBound: firstUpper})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "queue_rejected", GapReason: "rotation_boundary_missing", GapLowerBound: lower, GapUpperBound: secondUpper})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "node_backoff"})
 	row := p.sourceObservations["source"]
 	testkit.Require(t, !(row.GapEvents != 1 || row.GapReason != "rotation_boundary_missing" || !row.GapLowerBound.Equal(lower) || !row.GapUpperBound.Equal(secondUpper)), "same-gap extension lost coverage or fabricated another event", row)
@@ -287,8 +283,7 @@ func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
 	read := &logReadTransportObservation{Phase: "rotation_inventory_before", HTTPExchange: logHTTPExchangeObservation{RoundTrips: 1, Status: 404, AuditID: "11111111-1111-4111-8111-111111111111", AuditState: "present"}}
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "rotation_recovery_error",
-		ErrorClass: "not_found", HTTPStatus: 404, LastErrorRead: read, GapEvents: 1, GapReason: "retention_window"})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "rotation_recovery_error", ErrorClass: "not_found", HTTPStatus: 404, LastErrorRead: read, GapEvents: 1, GapReason: "retention_window"})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(time.Second), Outcome: "node_backoff", GapEvents: 1, GapReason: "retention_window"})
 	view := func() []logGapObservation {
 		value := testkit.Must(p.DiagnosticSources(t.Context()))(t)

@@ -17,7 +17,6 @@ func TestHostnameWriteChecksTenantWhileHoldingTheAppLock(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	testkit.NoErr(t, err)
 	defer db.Close()
-
 	locked := false
 	repository := New(db, func(ctx context.Context, tx *sql.Tx, appID string) (string, error) {
 		var tenant string

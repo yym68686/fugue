@@ -25,8 +25,7 @@ func (c *dnsRecheckContext) Err() error {
 }
 
 func TestDNSAuthorityRecheckPreservesEveryPredicateAndShortCircuit(t *testing.T) {
-	initial := dnsFactSource{consumer: model.PlatformConsumerInstance{CredentialID: "private-original-credential"},
-		parent: model.PlatformArtifact{ContentHash: "private-original-digest"}, group: "private-original-group"}
+	initial := dnsFactSource{consumer: model.PlatformConsumerInstance{CredentialID: "private-original-credential"}, parent: model.PlatformArtifact{ContentHash: "private-original-digest"}, group: "private-original-group"}
 	reasons := []string{"source_unavailable", "credential", "parent_digest", "assignment", "group", "context"}
 	for _, contextErr := range []error{context.Canceled, context.DeadlineExceeded} {
 		for mask := 0; mask < 1<<len(reasons); mask++ {

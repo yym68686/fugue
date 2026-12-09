@@ -46,7 +46,6 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	if got := objectKinds(objects); !reflect.DeepEqual(got, wantKinds) {
 		t.Fatalf("rendered objects = %v, want %v\n%s", got, wantKinds, output)
 	}
-
 	var deployment appsv1.Deployment
 	decodeTyped(t, objectByKind(t, objects, "Deployment"), &deployment)
 	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 ||
@@ -70,11 +69,7 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	container := pod.Containers[0]
 	testkit.Requiref(t, !(container.Name != "edge-control" || container.Image != "registry.example.test/fugue/edge-control@"+testDigest ||
 		container.ImagePullPolicy != corev1.PullIfNotPresent || len(container.EnvFrom) != 0 || len(container.VolumeMounts) != 0), "unexpected container identity/capability: %+v", container)
-	wantEnv := map[string]string{
-		"FUGUE_EDGE_CONTROL_ENABLED":          "true",
-		"FUGUE_EDGE_CONTROL_BIND_ADDR":        "0.0.0.0:8092",
-		"FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "10s",
-	}
+	wantEnv := map[string]string{"FUGUE_EDGE_CONTROL_ENABLED": "true", "FUGUE_EDGE_CONTROL_BIND_ADDR": "0.0.0.0:8092", "FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "10s"}
 	gotEnv := make(map[string]string, len(container.Env))
 	for _, variable := range container.Env {
 		testkit.Requiref(t, variable.ValueFrom == nil, "edge-control boundary must not project credentials: %+v", variable)
@@ -105,7 +100,6 @@ func TestEnabledBoundaryIsHardenedAndNonAuthoritative(t *testing.T) {
 	if got := deployment.Spec.Template.Annotations["fugue.pro/edge-control-publication"]; got != "disabled" {
 		t.Fatalf("publication annotation = %q, want disabled", got)
 	}
-
 	var service corev1.Service
 	decodeTyped(t, objectByKind(t, objects, "Service"), &service)
 	testkit.Requiref(t, !(service.Spec.Type != corev1.ServiceTypeClusterIP || len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != 8092), "service escaped cluster-local boundary: %+v", service.Spec)
@@ -154,12 +148,7 @@ func TestEnabledChartRejectsMutableOrAmbiguousValues(t *testing.T) {
 }
 
 func enabledArgs() []string {
-	return []string{
-		"--set", "enabled=true",
-		"--set-string", "image.repository=registry.example.test/fugue/edge-control",
-		"--set-string", "image.digest=" + testDigest,
-		"--set-string", "image.sourceCommit=" + testSource,
-	}
+	return []string{"--set", "enabled=true", "--set-string", "image.repository=registry.example.test/fugue/edge-control", "--set-string", "image.digest=" + testDigest, "--set-string", "image.sourceCommit=" + testSource}
 }
 
 func render(t *testing.T, extra ...string) ([]byte, error) {

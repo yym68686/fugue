@@ -17,6 +17,7 @@ import (
 	"fugue/internal/managedssh"
 	"fugue/internal/sshidentity"
 
+	"fugue/internal/testkit"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
@@ -87,9 +88,7 @@ func TestProcessTargetAndUserBinding(test *testing.T) {
 	}
 	other = target
 	other.User = strconv.Itoa(os.Geteuid() + 10000)
-	if _, err := NewProcess(other, "/bin/sh"); err == nil {
-		test.Fatal("executor silently changed operating-system user")
-	}
+	testkit.WantErr(test, testkit.Err(NewProcess(other, "/bin/sh")), "executor silently changed operating-system user")
 }
 
 func TestManagedSSHWithRealProcessAndSFTP(test *testing.T) {

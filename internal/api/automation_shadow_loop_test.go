@@ -21,7 +21,6 @@ import (
 
 func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
@@ -36,7 +35,6 @@ func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
 	) ([]model.AutomationRequestOutcomeAggregate, string, error) {
 		return []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "app:test"}}, "app", nil
 	}
-
 	window := 2 * time.Minute
 	now := time.Now().UTC()
 	latest := now.Add(-automationShadowLoopSettleDelay).Truncate(window)
@@ -48,7 +46,6 @@ func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
 
 func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
@@ -57,10 +54,8 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
-
 	fixture.server.automationShadowLoopConfig = AutomationShadowLoopConfig{Enabled: true, Interval: 30 * time.Second}
 	fixture.server.observabilityConfig = observability.Config{Enabled: true, ClickHouseDSN: "http://clickhouse.example.test"}.Normalize()
-
 	now := time.Now().UTC().Truncate(time.Second).Add(987654321 * time.Nanosecond)
 	var queryCount int
 	fixture.server.automationRequestOutcomeQuery = func(
@@ -77,7 +72,6 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 			endedAt.After(now.Add(-automationShadowLoopSettleDelay))), "query window start=%s end=%s now=%s", startedAt, endedAt, now)
 		return []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge:edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge:edge-us"}}, "edge", nil
 	}
-
 	operationsBefore, err := fixture.store.ListOperations(fixture.app.TenantID, false)
 	mustNoErr(t, err)
 	cursor := automationShadowLoopCursor{}
@@ -92,11 +86,9 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		first.DispatchesCreated != 1 ||
 		first.DispatchesReused != 0 ||
 		first.Errors != 0), "unexpected first run summary: %+v", first)
-
 	repeated, _, err := fixture.server.runAutomationShadowLoopOnce(context.Background(), now, cursor)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(repeated.Evaluations != 0 || queryCount != 1), "same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
-
 	testkit.NoErr(t, testkit.Err(automationshadow.SaveCursor(t.Context(), fixture.server.store, cursor, nil)))
 	resumed, _, err := automationshadow.LoadCursor(t.Context(), fixture.server.store)
 	testkit.Requiref(t, !(err != nil || len(resumed) != 1), "reload completed shadow cursor: %v, %v", resumed, err)
@@ -105,7 +97,6 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	if _, err := automationshadow.SaveCursor(t.Context(), fixture.server.store, automationShadowLoopCursor{}, nil); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("stale leader replaced the committed automation cursor: %v", err)
 	}
-
 	failover, _ := testkit.Must2(fixture.server.runAutomationShadowLoopOnce(context.Background(), now, automationShadowLoopCursor{}))(t)
 	testkit.Requiref(t, !(failover.Evaluations != 1 ||
 		failover.Matches != 1 ||
@@ -114,7 +105,6 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		failover.DispatchesCreated != 0 ||
 		failover.DispatchesReused != 1 ||
 		queryCount != 2), "leader replay was not idempotent: summary=%+v queries=%d", failover, queryCount)
-
 	intents := testkit.Must(fixture.server.store.ListAutomationActionIntents(automationIntentFilterForTest(policy, fixture.app)))(t)
 	testkit.Requiref(t, len(intents) == 1, "control loop intent count=%d, want 1", len(intents))
 	intent := intents[0]
@@ -125,7 +115,6 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		intent.ProductionMutationAllowed ||
 		intent.Decision.ProductionMutationAllowed), "control loop crossed observe-only boundary: %+v", intent)
 	testkit.Requiref(t, intent.Decision.EvaluatedAt.Nanosecond()%1_000 == 0, "control-loop decision timestamp is not PostgreSQL-canonical: %s", intent.Decision.EvaluatedAt)
-
 	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
 	controlLoopAudits := 0
 	for _, event := range events {
@@ -147,10 +136,8 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		dispatch.FencingToken != 1 ||
 		dispatch.SafetyDecision.ProductionMutationAllowed ||
 		dispatch.SafetyDecision.EffectiveMode == model.GatePolicyModeEnforced), "shadow action dispatch crossed safety boundary: %+v", dispatch)
-
 	operationsAfter := testkit.Must(fixture.store.ListOperations(fixture.app.TenantID, false))(t)
 	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "shadow loop created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
-
 	fixture.server.recordAutomationShadowLoopRun(now, 25*time.Millisecond, first, nil)
 	var metrics bytes.Buffer
 	fixture.server.writeAutomationShadowLoopMetrics(&metrics)
@@ -170,7 +157,6 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 
 func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	for index, app := range []model.App{fixture.app, fixture.otherApp} {
 		request := automationCreateRequest(app)
@@ -179,7 +165,6 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 		response := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.platformAdminKey, request)
 		mustStatus(t, response, http.StatusCreated)
 	}
-
 	fixture.server.automationShadowLoopConfig = AutomationShadowLoopConfig{Enabled: true, Interval: 30 * time.Second}
 	fixture.server.automationRequestOutcomeQuery = func(
 		_ context.Context,
@@ -193,7 +178,6 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 		}
 		return []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "runtime:runtime-a"}}, "app", nil
 	}
-
 	summary, _, err := fixture.server.runAutomationShadowLoopOnce(context.Background(), time.Now().UTC(), automationShadowLoopCursor{})
 	testkit.Requiref(t, !(err == nil || summary.Errors != 1), "expected one isolated query error, summary=%+v err=%v", summary, err)
 	testkit.Requiref(t, !(summary.Evaluations != 1 ||
@@ -205,7 +189,6 @@ var errorsForAutomationShadowLoopTest = fmt.Errorf("synthetic analytics failure"
 
 func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	request := automationCreateRequest(fixture.app)
 	request.Mode = model.GatePolicyModeShadow
@@ -215,7 +198,6 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 	request.Rules = append(request.Rules, secondRule)
 	response := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, request)
 	mustStatus(t, response, http.StatusCreated)
-
 	app := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
 	app.Spec.Replicas = 0
 	disableOperation := testkit.Must(fixture.server.store.CreateOperation(model.Operation{
@@ -239,7 +221,6 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		queryCount++
 		return nil, "none", nil
 	}
-
 	cursor := automationShadowLoopCursor{}
 	summary, _ := testkit.Must2(fixture.server.runAutomationShadowLoopOnce(context.Background(), time.Date(2026, 7, 29, 3, 20, 7, 0, time.UTC), cursor))(t)
 	testkit.Requiref(t, !(summary.IneligiblePolicies != 1 ||
@@ -252,12 +233,5 @@ func automationIntentFilterForTest(
 	policy model.AutomationPolicy,
 	app model.App,
 ) store.AutomationActionIntentFilter {
-	return store.AutomationActionIntentFilter{
-		TenantID:  app.TenantID,
-		ProjectID: app.ProjectID,
-		PolicyID:  policy.ID,
-		AppID:     app.ID,
-		Source:    model.AutomationIntentSourceControlLoop,
-		Limit:     100,
-	}
+	return store.AutomationActionIntentFilter{TenantID: app.TenantID, ProjectID: app.ProjectID, PolicyID: policy.ID, AppID: app.ID, Source: model.AutomationIntentSourceControlLoop, Limit: 100}
 }

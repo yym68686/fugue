@@ -35,13 +35,10 @@ func TestScaleAppIfMatchGuardsCommittedSpec(t *testing.T) {
 
 func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 	t.Parallel()
-
 	s, server, _, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
 	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 2})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -60,13 +57,10 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 
 func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 3})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -82,7 +76,6 @@ func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 
 func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Unrecoverable Import Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -90,7 +83,6 @@ func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *t
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:1.2.3"}, model.AppRoute{}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "scaler", []string{"app.scale"})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{"replicas": 1})
 	mustStatus(t, recorder, http.StatusBadRequest)
 }

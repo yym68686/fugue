@@ -20,11 +20,7 @@ func fleetDefaultFixture(t *testing.T) (platformIntentProjectionResponse, platfo
 	order := model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{nodes[0].ID, nodes[1].ID}}
 	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{FleetDefault: "active", FleetDefaultHosts: []string{host}}
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: order}
-	input := fleetDefaultInput{
-		ready: map[string]map[fleetDefaultQuery]map[edgequality.PassiveEndpoint]time.Time{},
-		ranks: map[string]fleetDefaultRankInput{},
-		holds: map[edgequality.PassiveEndpoint]bool{},
-	}
+	input := fleetDefaultInput{ready: map[string]map[fleetDefaultQuery]map[edgequality.PassiveEndpoint]time.Time{}, ranks: map[string]fleetDefaultRankInput{}, holds: map[edgequality.PassiveEndpoint]bool{}}
 	rank := passiveFleetSnapshot{At: now.Add(-time.Hour)}
 	var candidates []platformconfig.DNSSelectionCandidate
 	for index, node := range nodes {
@@ -34,9 +30,7 @@ func fleetDefaultFixture(t *testing.T) (platformIntentProjectionResponse, platfo
 	}
 	input.ranks["A"] = fleetDefaultRankInput{historical: rank}
 	for _, authority := range []string{"dns-a", "dns-b"} {
-		projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{
-			NodeID: authority, Hostname: host, Type: "A", TTLSeconds: 60, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &order,
-		})
+		projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, platformconfig.DNSAnswerRule{NodeID: authority, Hostname: host, Type: "A", TTLSeconds: 60, SelectionMode: model.DNSAnswerPolicyKindPhysicalOrder, PhysicalOrder: &order})
 		projection.RuntimeSnapshot.DNSSelections = append(projection.RuntimeSnapshot.DNSSelections, platformconfig.DNSSelectionObservation{NodeID: authority, Hostname: host, Type: "A", Candidates: slices.Clone(candidates), ObservedAt: now, Reason: "bootstrap"})
 		ready := map[edgequality.PassiveEndpoint]time.Time{}
 		for _, row := range rank.Ranks {
@@ -172,11 +166,7 @@ func TestFleetDefaultNeedsTwoIndependentLiveWindowsAndKeepsTies(t *testing.T) {
 		spacing time.Duration
 		tie     bool
 		want    string
-	}{
-		{"overlap", time.Minute, false, ""},
-		{"disjoint", edgequality.PassiveASNWindow, false, order[1]},
-		{"tie retains incumbent", edgequality.PassiveASNWindow, true, order[0]},
-	} {
+	}{{"overlap", time.Minute, false, ""}, {"disjoint", edgequality.PassiveASNWindow, false, order[1]}, {"tie retains incumbent", edgequality.PassiveASNWindow, true, order[0]}} {
 		t.Run(tc.name, func(t *testing.T) {
 			signed := ranks
 			signed.previous.At = signed.recent.At.Add(-tc.spacing)

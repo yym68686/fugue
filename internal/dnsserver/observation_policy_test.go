@@ -225,8 +225,7 @@ func TestObservationPolicyQualityAndRedundantMembershipStayWithinTheirPools(t *t
 	record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs = []string{"edge-b"}
 	values, err := observationRecordAddresses(record, now)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.11"})), values, err)
-	record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion,
-		OrderedEdgeIDs: []string{"edge-a", "unranked"}, MaxAnswers: 2, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
+	record.AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityRedundantVersion, OrderedEdgeIDs: []string{"edge-a", "unranked"}, MaxAnswers: 2, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	values, err = observationRecordAddresses(record, now)
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(values, []string{"192.0.2.10", "192.0.2.12"})), values, err)
 	record.AnswerPolicy.AllowedEdgeGroups = []string{"shared"}

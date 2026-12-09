@@ -15,7 +15,6 @@ func TestPeerDirectorySignatureRoundTrip(t *testing.T) {
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.Requiref(t, directory.Signature != "", "expected signature")
 	testkit.NoErr(t, VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)), "verify directory")
-
 	directory.Nodes[0].MeshIP = "100.64.0.11"
 	if err := VerifyPeerDirectory(directory, "signing-key", "key-1", now.Add(30*time.Second)); !errors.Is(err, ErrInvalidSignature) {
 		t.Fatalf("expected invalid signature after tamper, got %v", err)
@@ -40,7 +39,6 @@ func TestEd25519PeerDirectorySignatureUsesPublicKeyVerification(t *testing.T) {
 	testkit.NoErrf(t, err, "generate key: %v", err)
 	privateValue := "ed25519-private:" + base64.RawURLEncoding.EncodeToString(privateKey)
 	publicValue := "ed25519-public:" + base64.RawURLEncoding.EncodeToString(publicKey)
-
 	directory, err := SignPeerDirectory(PeerDirectory{Generation: "meshgen-ed25519", Nodes: []MeshNode{{NodeID: "node-a"}}}, privateValue, "key-ed25519", time.Minute, now)
 	testkit.NoErrf(t, err, "sign directory: %v", err)
 	testkit.NoErr(t, VerifyPeerDirectory(directory, publicValue, "key-ed25519", now), "verify directory with public key")

@@ -14,11 +14,9 @@ import (
 
 func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-dispatch-test", dbReady: true}
-
 	now := time.Date(2026, 7, 29, 1, 0, 0, 123456789, time.UTC)
 	policy, app := postgresAutomationIntentFixture(t, now)
 	intent := testObservedAutomationIntent(t, policy, app, now)
@@ -34,7 +32,6 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	dispatch.UpdatedAt = now
 	dispatch.WALHash = automationActionDispatchWALHash(dispatch)
 	decisionJSON := testkit.Must(json.Marshal(dispatch.SafetyDecision))(t)
-
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).
 		WithArgs(dispatch.IdempotencyKey).
@@ -65,10 +62,8 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 		).
 		WillReturnRows(automationActionDispatchSQLRows(t, dispatch))
 	mock.ExpectCommit()
-
 	created, wasCreated := testkit.Must2(stateStore.CreateAutomationActionDispatch(dispatch))(t)
 	testkit.Requiref(t, !(!wasCreated || created.ID != dispatch.ID || created.FencingToken != 1), "unexpected created dispatch: %+v created=%t", created, wasCreated)
-
 	// A replay is serialized on the idempotency key and the intent row, so it
 	// cannot consume another fencing token.
 	mock.ExpectBegin()
@@ -86,7 +81,6 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	replay.SafetyDecision.GeneratedAt = replay.SafetyDecision.GeneratedAt.Add(time.Second)
 	reused, wasCreated := testkit.Must2(stateStore.CreateAutomationActionDispatch(replay))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != dispatch.ID || reused.FencingToken != 1), "unexpected replay dispatch: %+v created=%t", reused, wasCreated)
-
 	claimedAt := now.Add(2 * time.Second)
 	leaseExpires := claimedAt.Add(10 * time.Second)
 	claimed := dispatch
@@ -98,7 +92,6 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	claimed.ClaimedAt = &claimedAt
 	claimed.UpdatedAt = claimedAt
 	claimed.WALHash = automationActionDispatchWALHash(claimed)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_dispatches\s+WHERE id = \$1\s+FOR UPDATE`).
 		WithArgs(dispatch.ID).
@@ -119,10 +112,8 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 		).
 		WillReturnRows(automationActionDispatchSQLRows(t, claimed))
 	mock.ExpectCommit()
-
 	gotClaim, didClaim := testkit.Must2(stateStore.ClaimAutomationActionDispatch(dispatch.ID, "executor-a", claimedAt, 10*time.Second))(t)
 	testkit.Requiref(t, !(!didClaim || gotClaim.FencingToken != 2 || gotClaim.Version != 2), "unexpected claim: %+v claimed=%t", gotClaim, didClaim)
-
 	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
 		WithArgs(dispatch.ID).
 		WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(
@@ -130,7 +121,6 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 			claimed.ExpiresAt, claimed.LeaseExpiresAt, claimed.FencingToken,
 		))
 	testkit.NoErr(t, stateStore.ValidateAutomationActionDispatchFence(claimed.ID, claimed.FencingToken, claimed.Version, claimedAt.Add(time.Second)), "validate current fence")
-
 	mock.ExpectQuery(`(?s)SELECT d\.tenant_id .*FROM fugue_automation_action_dispatches d\s+WHERE d\.id = \$1`).
 		WithArgs(dispatch.ID).
 		WillReturnRows(sqlmock.NewRows([]string{"subject_key", "status", "fencing_token", "version", "expires_at", "lease_expires_at", "last_token"}).AddRow(
@@ -140,7 +130,6 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	if err := stateStore.ValidateAutomationActionDispatchFence(claimed.ID, 1, 1, claimedAt.Add(time.Second)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale fence error=%v, want conflict", err)
 	}
-
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 

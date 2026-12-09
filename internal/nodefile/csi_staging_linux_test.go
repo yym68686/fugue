@@ -168,10 +168,7 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 	enrollment := live.Enrollment
 	doc, err := json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: live.Claim.Name, Volume: enrollment})
 	testkit.NoErr(t, err)
-	policy := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "fixture-policy", ResourceVersion: "1"},
-		Data:       map[string]string{csiEnrollmentDataKey: string(doc)},
-	}
+	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "fixture-policy", ResourceVersion: "1"}, Data: map[string]string{csiEnrollmentDataKey: string(doc)}}
 	var revoked, replaced atomic.Bool
 	resolver.Source = volumeSourceFunc(func(context.Context, Target, string) (CSILiveVolume, error) {
 		seen := live
@@ -193,8 +190,7 @@ func testMountedReadService(t *testing.T, resolver CSIReadMountResolver, live CS
 		},
 	}
 	roots, issue := fileTLSFixture(t)
-	server, err := s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots,
-		Certificates: []tls.Certificate{issue(2, node, x509.ExtKeyUsageServerAuth)}})
+	server, err := s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots, Certificates: []tls.Certificate{issue(2, node, x509.ExtKeyUsageServerAuth)}})
 	testkit.NoErr(t, err)
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	testkit.NoErr(t, err)

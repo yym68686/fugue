@@ -120,7 +120,6 @@ func TestTransferExpiryPostgreSQLAdapterFencesAndRetries(t *testing.T) {
 	denied("SELECT fugue_workspace_transfer_expiry.claim_v1(NULL,NULL,NULL,true)")
 	denied("SELECT placement_sha256 FROM fugue_workspace_upload_origin.uploads")
 	denied("SELECT fugue_workspace_upload_origin.record_v1(NULL,NULL,'[]')")
-
 	readTransfer := func() (state, code string, handles int) {
 		t.Helper()
 		testkit.NoErr(t, admin.QueryRowContext(ctx, `SELECT status,error_code,jsonb_array_length(plan_blobs_json)

@@ -71,12 +71,7 @@ func TestQualityEvidenceCacheEvictionAndLRU(t *testing.T) {
 
 func TestVerifyQualityEvidenceDigestFastAndFallbackPaths(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	snapshot := platformconfig.RuntimeSnapshot{
-		IntentGeneration: "intent-1",
-		PolicyGeneration: "policy-1",
-		CapturedAt:       &now,
-		DNSSelections:    []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A"}},
-	}
+	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-1", PolicyGeneration: "policy-1", CapturedAt: &now, DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", Type: "A"}}}
 	digest := testkit.Must(platformconfig.RuntimeSnapshotDigest(snapshot))(t)
 	canonicalRaw := testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 	testkit.Require(t, verifyQualityEvidenceDigest(canonicalRaw, snapshot, digest), "expected canonical raw bytes to pass digest verification")

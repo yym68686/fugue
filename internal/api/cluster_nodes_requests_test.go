@@ -10,7 +10,6 @@ func TestClusterNodeSinglePodRequestsCountsRestartableInitSidecars(t *testing.T)
 		{RestartPolicy: "Always", Resources: clusterNodeResourceRequirements{Requests: map[string]string{"cpu": "5m", "memory": "16Mi"}}},
 		{Resources: clusterNodeResourceRequirements{Requests: map[string]string{"cpu": "25m", "memory": "64Mi"}}},
 	}
-
 	got := clusterNodeSinglePodRequests(pod)
 	testkit.Requiref(t, got.cpuMilliCores == 105, "cpu request = %d, want 105m", got.cpuMilliCores)
 	wantMemory := int64((128 + 16) * 1024 * 1024)

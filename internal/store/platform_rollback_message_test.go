@@ -35,7 +35,6 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 					return e
 				}
 			}
-
 			write := func(m model.PlatformReleaseMessage) {
 				t.Helper()
 				mustNoErr(t, put(m))
@@ -77,7 +76,6 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 				t.Fatalf("unknown scope field lost: %v %v", m, err)
 			}
 			testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `UPDATE fugue_platform_release_messages SET scope_json=scope_json - 'future-scope' WHERE id=$1`, original.ID)))
-
 			duplicate.ID = "duplicate"
 			write(duplicate)
 			if m, err := s.CurrentFullRollbackMessage(ctx, r); m != nil || !errors.Is(err, ErrConflict) {

@@ -21,12 +21,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 		desired int
 		pending bool
 		hardErr bool
-	}{
-		{"start after offline move", 0, 1, true, false},
-		{"scale up", 1, 2, true, false},
-		{"stop with unavailable cache", 1, 0, false, false},
-		{"ordinary inspection failure", 0, 1, true, true},
-	} {
+	}{{"start after offline move", 0, 1, true, false}, {"scale up", 1, 2, true, false}, {"stop with unavailable cache", 1, 0, false, false}, {"ordinary inspection failure", 0, 1, true, true}} {
 		t.Run(test.name, func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
 			tenant := mustCreateTenant(t, st, "Scale Image Tenant")

@@ -16,7 +16,6 @@ func TestPlatformComponentIdentityKeyringDoesNotReuseBundleKey(t *testing.T) {
 	t.Setenv("FUGUE_BUNDLE_SIGNING_KEY_ID", "bundle-key-1")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "")
-
 	keyring := platformComponentIdentityKeyringFromEnv()
 	testkit.Requiref(t, !(keyring.ActiveKeyID != "" || len(keyring.Keys) != 0), "bundle key must not populate component identity keyring: %+v", keyring)
 	if _, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformComponentIdentityConfigTestClaims(), time.Now().UTC(), time.Minute); !errors.Is(err, platformcontrol.ErrPlatformComponentIdentityInvalid) {
@@ -29,7 +28,6 @@ func TestCompromisedBundleKeyCannotForgePlatformComponentIdentity(t *testing.T) 
 	t.Setenv("FUGUE_BUNDLE_SIGNING_KEY_ID", "bundle-key-1")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "dedicated-component-key")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "component-key-1")
-
 	now := time.Now().UTC()
 	forgedKeyring := platformcontrol.DerivePlatformComponentIdentityKeyring("widely-distributed-bundle-key", "bundle-key-1", "", "", nil)
 	forgedToken, err := platformcontrol.IssuePlatformComponentIdentity(forgedKeyring, platformComponentIdentityConfigTestClaims(), now, time.Minute)
@@ -49,7 +47,6 @@ func TestPlatformComponentIdentityKeyringUsesDedicatedRotatingKeys(t *testing.T)
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "dedicated-component-key-previous")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "component-key-previous")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "revoked-1; revoked-2\nrevoked-3")
-
 	keyring := platformComponentIdentityKeyringFromEnv()
 	testkit.Requiref(t, !(keyring.ActiveKeyID != "component-key-current" || len(keyring.Keys) != 2), "unexpected dedicated component keyring: %+v", keyring)
 	for _, keyID := range []string{"revoked-1", "revoked-2", "revoked-3"} {
@@ -81,14 +78,12 @@ func TestPlatformConsumerHeartbeatAuditKeyringIsDedicatedRotatableAndRevocable(t
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "")
-
 	identityKeyring := platformComponentIdentityKeyringFromEnv()
 	previousAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
 	testkit.Requiref(t, !(previousAudit.PrimaryKeyID != "heartbeat-audit:component-key-v1" ||
 		previousAudit.PrimaryKey == "" ||
 		previousAudit.PrimaryKey == identityKeyring.Keys[identityKeyring.ActiveKeyID] ||
 		previousAudit.PrimaryKey == "widely-distributed-bundle-key"), "heartbeat audit key must be dedicated and domain-separated: identity=%+v audit=%+v", identityKeyring, previousAudit)
-
 	event, err := platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{
 		ID:            "audit-heartbeat-1",
 		ActorType:     "platform_component",
@@ -101,7 +96,6 @@ func TestPlatformConsumerHeartbeatAuditKeyringIsDedicatedRotatableAndRevocable(t
 		CreatedAt:     now,
 	}, previousAudit)
 	testkit.NoErrf(t, err, "sign heartbeat audit event: %v", err)
-
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY", "component-secret-v2")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_SIGNING_KEY_ID", "component-key-v2")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "component-secret-v1")
@@ -110,7 +104,6 @@ func TestPlatformConsumerHeartbeatAuditKeyringIsDedicatedRotatableAndRevocable(t
 	testkit.Requiref(t, !(rotatedAudit.PrimaryKeyID != "heartbeat-audit:component-key-v2" ||
 		rotatedAudit.PreviousKeyID != "heartbeat-audit:component-key-v1"), "rotated heartbeat audit keyring has wrong key ids: %+v", rotatedAudit)
 	testkit.NoErr(t, platformsafety.VerifyTamperEvidentAuditEvent(event, rotatedAudit), "rotation overlap must verify an audit event signed by the previous key")
-
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "component-key-v1")
 	revokedAudit := platformConsumerHeartbeatAuditKeyringFromEnv()
 	testkit.Require(t, platformsafety.VerifyTamperEvidentAuditEvent(event, revokedAudit) != nil, "revoked previous component identity key must not verify heartbeat audit events")
@@ -124,7 +117,6 @@ func TestPlatformConsumerHeartbeatAuditKeyringDoesNotFallBackToBundleKey(t *test
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY", "")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_PREVIOUS_SIGNING_KEY_ID", "")
 	t.Setenv("FUGUE_PLATFORM_COMPONENT_IDENTITY_REVOKED_KEY_IDS", "")
-
 	auditKeyring := platformConsumerHeartbeatAuditKeyringFromEnv()
 	testkit.Requiref(t, !(auditKeyring.PrimaryKey != "" || auditKeyring.PrimaryKeyID != ""), "bundle key must not populate heartbeat audit keyring: %+v", auditKeyring)
 	testkit.WantErr(t, testkit.Err(platformsafety.SignTamperEvidentAuditEvent(model.AuditEvent{ChainID: "platform-consumer-heartbeat", ChainSequence: 1}, auditKeyring)), "missing dedicated component identity secret must fail heartbeat audit signing closed")

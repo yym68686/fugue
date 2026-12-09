@@ -148,9 +148,7 @@ func TestGroupAuthorityRestoreNeverMutatesControlPublication(t *testing.T) {
 func TestNewGroupAuthorityActivatorBudgetsPersistentMutationAndReplay(t *testing.T) {
 	group := "edge-group-country-de"
 	front := &frontAuthorityActivator{config: frontAuthorityConfig{GroupID: group}}
-	activator := testkit.Must(newGroupAuthorityActivator(front, groupAuthorityConfig{GroupID: group,
-		Endpoint: "http://127.0.0.1:8080", KeyringFile: filepath.Join(t.TempDir(), "keyring.json"),
-		SlotA: "192.0.2.10:18443", SlotB: "192.0.2.10:28443"}))(t)
+	activator := testkit.Must(newGroupAuthorityActivator(front, groupAuthorityConfig{GroupID: group, Endpoint: "http://127.0.0.1:8080", KeyringFile: filepath.Join(t.TempDir(), "keyring.json"), SlotA: "192.0.2.10:18443", SlotB: "192.0.2.10:28443"}))(t)
 	testkit.Requiref(t, !(activator.client.Timeout != authorityMutationTimeout || authorityMutationTimeout+authorityReconcileTimeout >= authorityRequestTTL), "authority mutation budget cannot complete an exact signed replay: timeout=%s reconcile=%s ttl=%s", activator.client.Timeout, authorityReconcileTimeout, authorityRequestTTL)
 }
 
@@ -305,8 +303,7 @@ func TestGroupAuthorityPromotionTypesOnlyExplicitConflictAsPrewriteCAS(t *testin
 func TestGroupAuthorityRecoveryUsesReadOnlyReconcileBeforePosting(t *testing.T) {
 	now := time.Date(2026, 8, 13, 5, 30, 0, 0, time.UTC)
 	target := groupAuthorityTargetFixture()
-	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1,
-		RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
+	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1, RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
 	posts, gets := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.Method {
@@ -332,8 +329,7 @@ func TestGroupAuthorityRecoveryUsesReadOnlyReconcileBeforePosting(t *testing.T) 
 func TestGroupAuthorityRecoveryRefreshesExpiredExactLKGAtPublishedCAS(t *testing.T) {
 	now := time.Date(2026, 8, 13, 5, 35, 0, 0, time.UTC)
 	target := groupAuthorityTargetFixture()
-	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1,
-		RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
+	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1, RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
 	posts, gets := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		switch request.Method {
@@ -364,8 +360,7 @@ func TestGroupAuthorityRecoveryRefreshesExpiredExactLKGAtPublishedCAS(t *testing
 func TestGroupAuthorityRecoveryAcceptsMonotonicAuditTailReceipt(t *testing.T) {
 	now := time.Date(2026, 8, 13, 5, 45, 0, 0, time.UTC)
 	target := groupAuthorityTargetFixture()
-	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1,
-		RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
+	promotion := edgecontrol.GroupPromotionReceipt{GroupID: target.GroupID, PublicationSequence: target.AuthoritySequence + 1, RecoveryEpoch: target.RecoveryEpoch, PreviousBundleGeneration: target.PreviousServingGeneration}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(edgecontrol.GroupRecoveryReceipt{Schema: edgecontrol.GroupRecoveryReceiptSchemaV1,
 			GroupID: target.GroupID, PublicationSequence: promotion.PublicationSequence + 4, RecoveryEpoch: promotion.RecoveryEpoch + 1,
@@ -433,8 +428,7 @@ func groupAuthorityActivatorFixture(t *testing.T, endpoint, group string, now ti
 	t.Helper()
 	directory := t.TempDir()
 	keyring := authorityRecoveryKeyring{Schema: edgecontrol.GroupRecoveryKeyringSchemaV1, Generation: 1, GroupID: group,
-		Keys: []authorityRecoveryKey{{KeyID: "recovery-de-1", Secret: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)),
-			NotBeforeUnix: now.Add(-time.Hour).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}}}
+		Keys: []authorityRecoveryKey{{KeyID: "recovery-de-1", Secret: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)), NotBeforeUnix: now.Add(-time.Hour).Unix(), NotAfterUnix: now.Add(time.Hour).Unix()}}}
 	raw, _ := json.Marshal(keyring)
 	path := filepath.Join(directory, "keyring.json")
 	testkit.NoErr(t, os.WriteFile(path, raw, 0o600))

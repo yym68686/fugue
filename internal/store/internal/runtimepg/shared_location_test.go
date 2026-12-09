@@ -14,19 +14,15 @@ import (
 
 func TestPGListManagedSharedLocationRuntimesTxScansPublicOfferColumn(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	testkit.NoErrf(t, err, "create sqlmock db: %v", err)
 	defer db.Close()
-
 	now := time.Date(2026, time.April, 8, 9, 30, 0, 0, time.UTC)
 	labelsJSON := `{"managed":"true","fugue.io/internal-cluster-location-key":"region:us-west1","topology.kubernetes.io/region":"us-west1"}`
 	publicOfferJSON := `{"reference_bundle":{"cpu_millicores":2000,"memory_mebibytes":4096,"storage_gibibytes":30},"reference_monthly_price_microcents":123456789,"free_storage":true,"price_book":{"currency":"USD","hours_per_month":730,"cpu_microcents_per_millicore_hour":77,"memory_microcents_per_mib_hour":12,"storage_microcents_per_gib_hour":0},"updated_at":"2026-04-08T09:30:00Z"}`
-
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
 	testkit.NoErrf(t, err, "begin tx: %v", err)
-
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
 FROM fugue_runtimes
@@ -83,11 +79,9 @@ FOR UPDATE
 			now,
 			now,
 		))
-
 	runtimes, err := listManagedSharedLocations(context.Background(), tx)
 	testkit.NoErrf(t, err, "pgListManagedSharedLocationRuntimesTx: %v", err)
 	testkit.Requiref(t, len(runtimes) == 1, "expected 1 runtime, got %d", len(runtimes))
-
 	runtimeObj := runtimes[0]
 	testkit.Requiref(t, runtimeObj.ID == managedSharedLocationRuntimeID("region:us-west1"), "expected runtime id %q, got %q", managedSharedLocationRuntimeID("region:us-west1"), runtimeObj.ID)
 	testkit.Require(t, runtimeObj.PublicOffer != nil, "expected managed shared location runtime to decode public offer")
@@ -98,7 +92,6 @@ FOR UPDATE
 	if got := runtimeObj.Labels[managedSharedLocationKeyLabelKey]; got != "region:us-west1" {
 		t.Fatalf("expected managed shared location label %q, got %q", "region:us-west1", got)
 	}
-
 	mock.ExpectRollback()
 	testkit.NoErr(t, tx.Rollback(), "rollback tx")
 	testkit.NoErr(t, mock.ExpectationsWereMet(), "sqlmock expectations")

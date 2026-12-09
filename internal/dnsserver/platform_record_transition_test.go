@@ -135,10 +135,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 					if incomplete && (probe.Path != "/" || scenario == "join" && probe.EdgeID == "edge-a") {
 						continue
 					}
-					facts = append(facts, dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{
-						Digest: probe.RouteDigest, Version: "serving", EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID,
-						CheckedAt: now, ValidUntil: now.Add(30 * time.Second),
-					}})
+					facts = append(facts, dnsReadinessFact{ProbeID: probe.ID, Ready: true, Proof: routeprobe.Proof{Digest: probe.RouteDigest, Version: "serving", EdgeID: probe.EdgeID, GroupID: probe.EdgeGroupID, CheckedAt: now, ValidUntil: now.Add(30 * time.Second)}})
 				}
 				next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, newPayload, "route", view.NodeID, view.EdgeGroupID, facts, now)
 				mustNoErr(t, err)
@@ -222,8 +219,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 			if scenario != "deployment" {
 				return
 			}
-			old, err := buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, nil, now)
-			mustNoErr(t, err)
+			old = testkit.Must(buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, nil, now))(t)
 			nextFacts := append([]dnsReadinessFact(nil), facts...)
 			for i := range nextFacts {
 				nextFacts[i].ProbeID = remap[nextFacts[i].ProbeID]
@@ -358,10 +354,8 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 				}
 				r.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{constraint}
 				r.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{
-					{ID: "stable-a", AppID: constraint.AppID, TenantID: constraint.TenantID, ObservedAt: stamp,
-						Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", DeploymentGeneration: "stable-code", UpstreamURL: "http://stable:8080"},
-					{ID: "candidate-a", AppID: constraint.AppID, TenantID: constraint.TenantID, ObservedAt: stamp,
-						Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", DeploymentGeneration: "candidate-code", UpstreamURL: "http://candidate:8080"},
+					{ID: "stable-a", AppID: constraint.AppID, TenantID: constraint.TenantID, ObservedAt: stamp, Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", DeploymentGeneration: "stable-code", UpstreamURL: "http://stable:8080"},
+					{ID: "candidate-a", AppID: constraint.AppID, TenantID: constraint.TenantID, ObservedAt: stamp, Status: model.EdgeRouteStatusActive, RuntimeID: "runtime-a", DeploymentGeneration: "candidate-code", UpstreamURL: "http://candidate:8080"},
 				}
 			}
 			other := r.Intent.Routes[0]

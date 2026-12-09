@@ -61,8 +61,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			if scenario == "stale-replica" {
 				req.RetireReplicaPodUID = "old-uid"
 			}
-			op, err := db.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: service.ID,
-				Type: model.OperationTypeDatabaseReplicaRetire, DesiredSpec: &model.AppSpec{Postgres: &req}})
+			op, err := db.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseReplicaRetire, DesiredSpec: &model.AppSpec{Postgres: &req}})
 			mustNoErr(t, err)
 			op, claimed, err := db.TryClaimPendingOperation(op.ID)
 			testkit.Requiref(t, !(err != nil || !claimed), "claim retirement: %v, claimed=%v", err, claimed)
@@ -77,9 +76,8 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			}
 			pod := func(n, uid, node, role, ip, serial string) map[string]any {
 				return map[string]any{
-					"metadata": map[string]any{"uid": uid, "resourceVersion": "1", "name": n, "ownerReferences": owner,
-						"annotations": map[string]any{"cnpg.io/nodeSerial": serial}, "labels": map[string]any{"cnpg.io/instanceRole": role}},
-					"spec": map[string]any{"nodeName": node, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": n}}}},
+					"metadata": map[string]any{"uid": uid, "resourceVersion": "1", "name": n, "ownerReferences": owner, "annotations": map[string]any{"cnpg.io/nodeSerial": serial}, "labels": map[string]any{"cnpg.io/instanceRole": role}},
+					"spec":     map[string]any{"nodeName": node, "volumes": []any{map[string]any{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": n}}}},
 					"status": map[string]any{"phase": "Running", "podIP": ip, "conditions": healthy, "containerStatuses": []any{map[string]any{
 						"name": "postgres", "ready": true, "restartCount": 0, "state": map[string]any{"running": map[string]any{"startedAt": "2026-01-01T00:00:00Z"}}}}},
 				}
@@ -87,14 +85,12 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			primary := pod(p1, "pod-1", "node-main", "primary", "192.0.2.10", "1")
 			standby := pod(p2, "pod-2", "node-standby", "replica", "192.0.2.11", "2")
 			pvc := func(n, id string) any {
-				return map[string]any{"metadata": map[string]any{"name": n, "resourceVersion": "1", "uid": "claim-" + id, "ownerReferences": owner},
-					"spec": map[string]any{"volumeName": "pv-" + id}, "status": map[string]any{"phase": "Bound"}}
+				return map[string]any{"metadata": map[string]any{"name": n, "resourceVersion": "1", "uid": "claim-" + id, "ownerReferences": owner}, "spec": map[string]any{"volumeName": "pv-" + id}, "status": map[string]any{"phase": "Bound"}}
 			}
 			pv := func(n, id, node, policy, phase string) any {
 				terms := []any{map[string]any{"matchExpressions": []any{map[string]any{"key": kubeHostnameLabelKey, "operator": "In", "values": []any{node}}}}}
 				return map[string]any{"metadata": map[string]any{"name": "pv-" + id, "resourceVersion": "1", "uid": "volume-" + id},
-					"spec": map[string]any{"nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": terms}}, "persistentVolumeReclaimPolicy": policy,
-						"claimRef": map[string]any{"namespace": ns, "name": n, "uid": "claim-" + id}}, "status": map[string]any{"phase": phase}}
+					"spec": map[string]any{"nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": terms}}, "persistentVolumeReclaimPolicy": policy, "claimRef": map[string]any{"namespace": ns, "name": n, "uid": "claim-" + id}}, "status": map[string]any{"phase": phase}}
 			}
 			clusterPath := cloudNativePGClusterAPIPath(ns, name)
 			var mutations, sqlProbes atomic.Int32

@@ -35,13 +35,11 @@ func TestAuthorityGroupReadyPreservesStrictInventoryCursorContract(t *testing.T)
 
 func TestAuthorityStatusReadsEachGroupStateExactlyOnce(t *testing.T) {
 	t.Parallel()
-
 	groups := []string{"edge-group-country-de", "edge-group-country-us", "edge-group-region-test"}
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
 	counted := &countingAuthorityStatusStore{AuthorityStatusStore: store, calls: make(map[string]int)}
 	now := time.Date(2026, 8, 9, 7, 0, 0, 0, time.UTC)
 	handler := testkit.Must(NewAuthorityStatusHandler(counted, groups, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now }))(t)
-
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "authority status code = %d, want %d", recorder.Code, http.StatusOK)

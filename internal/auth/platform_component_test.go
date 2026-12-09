@@ -14,7 +14,6 @@ import (
 
 func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 	t.Parallel()
-
 	keyring := platformComponentAuthTestKeyring()
 	now := time.Now().UTC()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
@@ -25,7 +24,6 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
 	}, now, time.Minute)
 	testkit.NoErrf(t, err, "issue platform component identity: %v", err)
-
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: keyring}
 	handler := authenticator.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := PlatformComponentIdentityFromContext(r.Context())
@@ -36,7 +34,6 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 			claims.ScopeKey != "global"), "unexpected platform component claims: %+v", claims)
 		w.WriteHeader(http.StatusNoContent)
 	}))
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	recorder := httptest.NewRecorder()
@@ -46,12 +43,10 @@ func TestRequirePlatformComponentBindsVerifiedClaims(t *testing.T) {
 
 func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {
 	t.Parallel()
-
 	authenticator := &Authenticator{PlatformComponentIdentityKeyring: platformComponentAuthTestKeyring()}
 	handler := authenticator.RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("handler must not run for a non-component bearer credential")
 	}))
-
 	for _, token := range []string{"tenant-api-key", "runtime-key", "node-updater-key", ""} {
 		req := httptest.NewRequest(http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", nil)
 		if token != "" {
@@ -74,7 +69,6 @@ func TestRequirePlatformComponentRejectsOtherBearerCredentials(t *testing.T) {
 
 func TestRequirePlatformComponentIsFailClosedWithoutKeyring(t *testing.T) {
 	t.Parallel()
-
 	handler := (&Authenticator{}).RequirePlatformComponent(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("handler must not run without a configured keyring")
 	}))
@@ -87,7 +81,6 @@ func TestRequirePlatformComponentIsFailClosedWithoutKeyring(t *testing.T) {
 
 func TestEdgeRouteIntentKeyringCannotAuthenticateTheGeneralComponentSurface(t *testing.T) {
 	t.Parallel()
-
 	routeKeyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "route-key", Keys: map[string]string{"route-key": "route-secret"}}
 	generalKeyring := platformComponentAuthTestKeyring()
 	now := time.Now().UTC()

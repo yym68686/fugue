@@ -19,9 +19,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	app, err := s.CreateApp(tenant.ID, project.ID, "certificate-test", "", model.AppSpec{Image: "ghcr.io/example/certificate-test:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	host := "certificate-" + strings.ToLower(model.NewID("test")) + ".external.test"
-	_, err = s.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant.ID, AppID: app.ID,
-		Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual,
-		DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusPending})
+	_, err = s.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant.ID, AppID: app.ID, Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusPending})
 	mustNoErr(t, err)
 	now := time.Now().UTC()
 	firstExpiry := now.Add(30 * 24 * time.Hour)

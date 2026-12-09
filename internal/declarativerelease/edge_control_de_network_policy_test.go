@@ -26,10 +26,7 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	deIngress := materializedNetworkPolicyIngress(t, de.Control.ManifestPath, de.Control.ManifestVariables)
 	sharedIngress := materializedNetworkPolicyIngress(t, "internal/edgecontrol/component/resources.authority.group.json", de.Control.ManifestVariables)
 	importerRule := map[string]any{
-		"from": []any{map[string]any{
-			"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}},
-			"podSelector":       map[string]any{"matchLabels": map[string]any{"fugue.io/edge-authority-importer": "true"}},
-		}},
+		"from":  []any{map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"kubernetes.io/metadata.name": "fugue-system"}}, "podSelector": map[string]any{"matchLabels": map[string]any{"fugue.io/edge-authority-importer": "true"}}}},
 		"ports": []any{map[string]any{"port": float64(8092), "protocol": "TCP"}},
 	}
 	importerRules := 0

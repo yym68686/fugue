@@ -23,7 +23,6 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	mustNoErr(t, err)
 	receipt, err := executor.Rollout(context.Background(), snapshot)
 	testkit.Requiref(t, !(err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest || receipt.ReceiptDigest != verified.ReceiptDigest), "rollout receipt=%+v err=%v", receipt, err)
-
 	noWrite := processResult(t, "failed-no-write", "forward-apply-rejected-before-commit")
 	noWrite.FailureClass, noWrite.FailureDetail = "forward_apply", "Front still serves active connections"
 	noWrite = resealProcessResult(t, noWrite)
@@ -33,28 +32,24 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	receipt, err = executor.Rollout(context.Background(), snapshot)
 	testkit.Requiref(t, !(err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass ||
 		receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest), "known no-write result was lost or reported as success: receipt=%+v err=%v", receipt, err)
-
 	compensated := processResult(t, "compensated", "continuous-health-threshold-lkg-restored")
 	binary = writeExecutorFixture(t, "restore-monitor", snapshot.Record.RecordDigest, compensated)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Rollback(context.Background(), snapshot)
 	testkit.Requiref(t, !(err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest), "rollback receipt=%+v err=%v", receipt, err)
-
 	repaired := processResult(t, "verified", "continuous-stable-forward-repaired")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, repaired)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
 	testkit.Requiref(t, !(err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest), "repair receipt=%+v err=%v", receipt, err)
-
 	compensatedRepair := processResult(t, "compensated", "continuous-repair-forward-unhealthy-lkg-restored")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, compensatedRepair)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
 	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
 	testkit.Requiref(t, !(err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest), "compensated repair receipt=%+v err=%v", receipt, err)
-
 	degradedLKG := processResult(t, "recovery-required", "continuous-repair-lkg-unproven")
 	degradedLKG.LKGApplyCount = 1
 	degradedLKG.FailureDetail = "LKG route health: public canary failed"
@@ -239,11 +234,7 @@ func processSnapshot(t *testing.T) Snapshot {
 		files[name] = []byte("{}")
 	}
 	monitor, _, _, _ := guardianStableFixture(t, key, time.Now().UTC())
-	return Snapshot{
-		Key: key, Record: record,
-		Bundle:             ExecutionBundle{Prepared: declarativerelease.ExecutionPlan{Component: key.Component, ConfigSHA: testSHA}, Files: files},
-		CurrentMonitorData: monitor, LKGMonitorRecordDigest: testDigest,
-	}
+	return Snapshot{Key: key, Record: record, Bundle: ExecutionBundle{Prepared: declarativerelease.ExecutionPlan{Component: key.Component, ConfigSHA: testSHA}, Files: files}, CurrentMonitorData: monitor, LKGMonitorRecordDigest: testDigest}
 }
 
 func processResult(t *testing.T, status, reason string) declarativerelease.ExecutionResult {

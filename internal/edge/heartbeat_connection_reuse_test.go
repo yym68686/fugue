@@ -78,11 +78,7 @@ func TestHeartbeatAcknowledgmentSurvivesBoundedResponseDiscard(t *testing.T) {
 		length   int64
 		err      error
 		wantRead int
-	}{
-		{"known oversized", heartbeatResponseDrainLimit + 100, nil, 0},
-		{"unknown endless", -1, nil, heartbeatResponseDrainLimit + 1},
-		{"body read error", -1, errors.New("broken optional body"), 0},
-	} {
+	}{{"known oversized", heartbeatResponseDrainLimit + 100, nil, 0}, {"unknown endless", -1, nil, heartbeatResponseDrainLimit + 1}, {"body read error", -1, errors.New("broken optional body"), 0}} {
 		t.Run(tc.name, func(t *testing.T) {
 			body := &heartbeatDrainTestBody{err: tc.err}
 			posts := 0

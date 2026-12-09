@@ -202,5 +202,4 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 			t.Fatal("heartbeat remained blocked")
 		}
 	})
-
 }

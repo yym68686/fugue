@@ -71,7 +71,6 @@ func (s *Server) loadEdgeDNSBundleCompileSnapshot(ctx context.Context, zones []s
 	if err != nil {
 		return nil, err
 	}
-
 	runtimeByID := make(map[string]model.Runtime, len(runtimes))
 	for _, runtimeObj := range runtimes {
 		runtimeByID[strings.TrimSpace(runtimeObj.ID)] = runtimeObj
@@ -85,7 +84,6 @@ func (s *Server) loadEdgeDNSBundleCompileSnapshot(ctx context.Context, zones []s
 	if err != nil {
 		return nil, err
 	}
-
 	snapshot := &edgeDNSBundleCompileSnapshot{
 		generatedAt:                  now,
 		apps:                         apps,
@@ -128,14 +126,7 @@ func (s *Server) loadEdgeDNSBundleCompileSnapshot(ctx context.Context, zones []s
 }
 
 func edgeDNSRouteBindingCompilationKey(app model.App, hostname, routeKind, tlsPolicy string, createdAt, updatedAt time.Time) string {
-	return strings.Join([]string{
-		strings.TrimSpace(app.ID),
-		normalizeExternalAppDomain(hostname),
-		strings.TrimSpace(routeKind),
-		strings.TrimSpace(tlsPolicy),
-		createdAt.UTC().Format(time.RFC3339Nano),
-		updatedAt.UTC().Format(time.RFC3339Nano),
-	}, "\x00")
+	return strings.Join([]string{strings.TrimSpace(app.ID), normalizeExternalAppDomain(hostname), strings.TrimSpace(routeKind), strings.TrimSpace(tlsPolicy), createdAt.UTC().Format(time.RFC3339Nano), updatedAt.UTC().Format(time.RFC3339Nano)}, "\x00")
 }
 
 func (snapshot *edgeDNSBundleCompileSnapshot) compileRouteBinding(s *Server, ctx context.Context, app model.App, hostname, routeKind, tlsPolicy string, createdAt, updatedAt time.Time) model.EdgeRouteBinding {
@@ -169,14 +160,12 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 	now := snapshot.generatedAt
 	acmeChallenges := zoneData.acmeChallenges
 	hostedRecords := zoneData.hostedRecords
-
 	appByID := make(map[string]model.App, len(apps))
 	for _, app := range apps {
 		appByID[strings.TrimSpace(app.ID)] = app
 	}
 	routeReadyByHostnameEdgeGroup := map[string]map[string]bool{}
 	recordRouteHostsByName := map[string][]string{}
-
 	staticRecords := edgeDNSStaticRecordsForZone(s.dnsStaticRecords, options.Zone)
 	platformOverrideNames := s.edgeDNSPlatformDomainNames(domains, options.Zone)
 	for hostname := range s.edgeDNSPlatformRouteNames(options.Zone) {
@@ -186,9 +175,7 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 	protectedNames := edgeDNSProtectedRecordNames(staticRecords)
 	protectedRecordKeys := edgeDNSProtectedRecordKeys(staticRecords)
 	readyCustomDomainTargets := s.edgeDNSReadyCustomDomainTargetNames(domains, appByID, options.Zone)
-
 	acmeRecords := edgeDNSACMEChallengeRecords(acmeChallenges)
-
 	records := make([]model.EdgeDNSRecord, 0, len(staticRecords)+len(acmeRecords)+len(hostedRecords)+len(apps)+len(domains)+len(s.platformRoutes)+1)
 	records = append(records, staticRecords...)
 	records = append(records, acmeRecords...)
@@ -204,7 +191,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		options.EdgeGroupID,
 		"",
 	)...)
-
 	for _, platformRoute := range s.platformRoutes {
 		hostname := normalizeExternalAppDomain(platformRoute.Hostname)
 		if !edgeDNSTargetWithinZone(hostname, options.Zone) {
@@ -241,7 +227,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		records = append(records, targetRecords...)
 		registerEdgeDNSRecordRouteHost(recordRouteHostsByName, hostname, targetRecords...)
 	}
-
 	hostedStandardRecords, hostedAppRecords := partitionHostedDNSRecords(hostedRecords)
 	for _, record := range hostedStandardRecords {
 		if !edgeDNSTargetWithinZone(record.FQDN, options.Zone) || edgeDNSHostedRecordConflictsWithProtected(record, protectedRecordKeys) {
@@ -249,7 +234,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		}
 		records = append(records, edgeDNSRecordsForHostedRecord(record)...)
 	}
-
 	for _, app := range appByID {
 		if app.Route == nil || strings.TrimSpace(app.Route.Hostname) == "" {
 			continue
@@ -286,7 +270,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		records = append(records, targetRecords...)
 		registerEdgeDNSRecordRouteHost(recordRouteHostsByName, hostname, targetRecords...)
 	}
-
 	for _, record := range hostedAppRecords {
 		fqdn := normalizeExternalAppDomain(record.FQDN)
 		if fqdn == "" || !edgeDNSTargetWithinZone(fqdn, options.Zone) || edgeDNSHostedAppRecordConflictsWithProtected(fqdn, protectedRecordKeys) || len(record.Values) == 0 {
@@ -324,7 +307,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		records = append(records, targetRecords...)
 		registerEdgeDNSRecordRouteHost(recordRouteHostsByName, fqdn, targetRecords...)
 	}
-
 	for _, app := range appByID {
 		if app.Route == nil || strings.TrimSpace(app.Route.Hostname) == "" {
 			continue
@@ -369,7 +351,6 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		records = append(records, targetRecords...)
 		registerEdgeDNSRecordRouteHost(recordRouteHostsByName, hostname, targetRecords...)
 	}
-
 	for _, domain := range domains {
 		hostname := normalizeExternalAppDomain(domain.Hostname)
 		if hostname == "" {
@@ -441,16 +422,8 @@ func (s *Server) compileEdgeDNSBundle(ctx context.Context, options edgeDNSBundle
 		records = append(records, targetRecords...)
 		registerEdgeDNSRecordRouteHost(recordRouteHostsByName, hostname, targetRecords...)
 	}
-
 	records = dedupeAndSortEdgeDNSRecords(records)
-	bundle := model.EdgeDNSBundle{
-		GeneratedAt: now,
-		DNSNodeID:   options.DNSNodeID,
-		EdgeGroupID: options.EdgeGroupID,
-		Zone:        options.Zone,
-		HostedZones: hostedZoneNames,
-		Records:     records,
-	}
+	bundle := model.EdgeDNSBundle{GeneratedAt: now, DNSNodeID: options.DNSNodeID, EdgeGroupID: options.EdgeGroupID, Zone: options.Zone, HostedZones: hostedZoneNames, Records: records}
 	bundle.Version = edgeDNSBundleVersion(bundle)
 	bundle.Generation = bundle.Version
 	answerEdgeGroupsByIP := edgeDNSAnswerGroupsByIP(edgeAnswerIPsByGroup)

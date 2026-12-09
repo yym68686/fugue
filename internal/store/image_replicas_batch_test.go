@@ -46,15 +46,13 @@ func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 		{TenantID: "tenant-1", AppID: "app-1"}, {PlatformAdmin: true, ImageID: "image-1"},
 		{PlatformAdmin: true, Digest: "sha256:" + strings.Repeat("a", 64)},
 	} {
-		got, err := s.ListImageReplicasByImageIDs(filter, []string{" image-2 ", "image-0", "image-2", "", "missing"})
-		mustNoErr(t, err)
+		got := testkit.Must(s.ListImageReplicasByImageIDs(filter, []string{" image-2 ", "image-0", "image-2", "", "missing"}))(t)
 		for _, id := range []string{"image-0", "image-2", "missing"} {
 			individual := filter
 			var want []model.ImageReplica
 			if filter.ImageID == "" || filter.ImageID == id {
 				individual.ImageID = id
-				want, err = s.ListImageReplicas(individual)
-				mustNoErr(t, err)
+				want = testkit.Must(s.ListImageReplicas(individual))(t)
 			}
 			if len(got[id]) != len(want) || len(want) > 0 && !reflect.DeepEqual(got[id], want) {
 				t.Fatalf("scope/order/fields changed for %s filter=%+v: got %+v want %+v", id, filter, got[id], want)

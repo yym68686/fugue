@@ -73,10 +73,7 @@ func TestOfflineRecoveryProjectionVerifiesPinnedInputsAndRejectsReplay(t *testin
 		Generation: gate.Generation, ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive,
 		Version: 4, FencingToken: 6,
 	}
-	current := offlinerecovery.ReleaseBinding{
-		ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken,
-		PolicyID: gate.ID, PolicyDigest: gate.ContentHash, DNSPolicyDigest: dns.ContentHash, StaticIntentDigest: static.ContentHash,
-	}
+	current := offlinerecovery.ReleaseBinding{ReleaseID: release.ID, ReleaseVersion: release.Version, ReleaseFence: release.FencingToken, PolicyID: gate.ID, PolicyDigest: gate.ContentHash, DNSPolicyDigest: dns.ContentHash, StaticIntentDigest: static.ContentHash}
 	public, private, err := ed25519.GenerateKey(nil)
 	mustNoErr(t, err)
 	now := time.Now().UTC()
@@ -197,10 +194,7 @@ func TestEnrolledRouteRecoveryRequiresCurrentExactCode(t *testing.T) {
 	node, _ := testkit.Must2(s.store.GetEdgeNode(h.EdgeID))(t)
 	code := testCapacityCode()
 	h.WorkerEnrollment = &platformproducer.OfflineWorkerEnrollment{NodeUID: code.NodeUID}
-	o := platformproducer.OfflineRecoveryObservation{
-		EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), Admitted: true,
-		LastAttempt: now, LastSuccess: now, ProofValidUntil: now.Add(time.Minute), Successes: h.Recovery.SuccessThreshold,
-	}
+	o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), Admitted: true, LastAttempt: now, LastSuccess: now, ProofValidUntil: now.Add(time.Minute), Successes: h.Recovery.SuccessThreshold}
 	reads := 0
 	live := code
 	s.offlineCapacityCode = func(_ context.Context, seen model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
@@ -226,8 +220,7 @@ func TestPinnedWorkerRecoveryRejectsOldCodeAndDoesNotObserveOfflineNode(t *testi
 	code.NodeUID = "11111111-1111-1111-1111-111111111111"
 	code.ServiceUID = "22222222-2222-2222-2222-222222222222"
 	code.WorkerReleaseDigest = "sha256:" + strings.Repeat("a", 64)
-	h.Recovery.WorkerTarget = &platformproducer.OfflineWorkerTarget{NodeUID: code.NodeUID, ServiceUID: code.ServiceUID,
-		ReleaseDigest: code.WorkerReleaseDigest, WorkerSourceSHA: code.WorkerSourceSHA, WorkerImage: code.WorkerImageDigest}
+	h.Recovery.WorkerTarget = &platformproducer.OfflineWorkerTarget{NodeUID: code.NodeUID, ServiceUID: code.ServiceUID, ReleaseDigest: code.WorkerReleaseDigest, WorkerSourceSHA: code.WorkerSourceSHA, WorkerImage: code.WorkerImageDigest}
 	o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h),
 		Admitted: true, LastAttempt: now, LastSuccess: now, ProofValidUntil: now.Add(time.Minute), Successes: h.Recovery.SuccessThreshold,
 		LastResult: "route_code_verified", RouteCode: &code}

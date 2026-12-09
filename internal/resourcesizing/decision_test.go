@@ -9,10 +9,8 @@ import (
 
 func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {
 	t.Parallel()
-
 	current := &model.ResourceSpec{CPUMilliCores: 1030, MemoryMebibytes: 2288, MemoryLimitMebibytes: 4576}
 	recommended := &model.ResourceSpec{CPUMilliCores: 1515, MemoryMebibytes: 2256, MemoryLimitMebibytes: 4512}
-
 	decision := AutomaticChange(current, recommended)
 	testkit.Require(t, decision.Allowed, "expected a material CPU increase to be allowed even when memory recommendations decrease")
 	testkit.Require(t, !decision.Downscale, "expected mixed-direction recommendation to be treated as an upscale")
@@ -31,37 +29,19 @@ func TestAutoRightSizingMixedDirectionPrioritizesMaterialUpscale(t *testing.T) {
 
 func TestAutoRightSizingCPURequestDownscaleConvergesDirectly(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name        string
 		current     *model.ResourceSpec
 		recommended *model.ResourceSpec
 		wantCPU     int64
 	}{
-		{
-			name:        "below managed default",
-			current:     &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 512},
-			recommended: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512},
-			wantCPU:     25,
-		},
-		{
-			name:        "low CPU service",
-			current:     &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 512},
-			recommended: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512},
-			wantCPU:     25,
-		},
-		{
-			name:        "low CPU rounding boundary",
-			current:     &model.ResourceSpec{CPUMilliCores: 15, MemoryMebibytes: 128},
-			recommended: &model.ResourceSpec{CPUMilliCores: 10, MemoryMebibytes: 128},
-			wantCPU:     10,
-		},
+		{name: "below managed default", current: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 512}, recommended: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512}, wantCPU: 25},
+		{name: "low CPU service", current: &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 512}, recommended: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512}, wantCPU: 25},
+		{name: "low CPU rounding boundary", current: &model.ResourceSpec{CPUMilliCores: 15, MemoryMebibytes: 128}, recommended: &model.ResourceSpec{CPUMilliCores: 10, MemoryMebibytes: 128}, wantCPU: 10},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-
 			decision := AutomaticChange(test.current, test.recommended)
 			testkit.Requiref(t, !(!decision.Allowed || !decision.Downscale || decision.Resources == nil), "expected CPU downscale, got %+v", decision)
 			if got := decision.Resources.CPUMilliCores; got != test.wantCPU {
@@ -84,7 +64,6 @@ func TestAutoRightSizingNilResourcesAreZeroRequestUpscale(t *testing.T) {
 
 func TestAutoRightSizingSmallCPURequestIncreaseUsesGuaranteeHysteresis(t *testing.T) {
 	t.Parallel()
-
 	current := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 128}
 	recommended := &model.ResourceSpec{CPUMilliCores: 40, MemoryMebibytes: 128}
 	decision := AutomaticChange(current, recommended)
@@ -93,7 +72,6 @@ func TestAutoRightSizingSmallCPURequestIncreaseUsesGuaranteeHysteresis(t *testin
 
 func TestAutoRightSizingLowCPUDownscaleKeepsRatioHysteresis(t *testing.T) {
 	t.Parallel()
-
 	current := &model.ResourceSpec{CPUMilliCores: 200, MemoryMebibytes: 128}
 	recommended := &model.ResourceSpec{CPUMilliCores: 195, MemoryMebibytes: 128}
 	decision := AutomaticChange(current, recommended)
@@ -102,10 +80,8 @@ func TestAutoRightSizingLowCPUDownscaleKeepsRatioHysteresis(t *testing.T) {
 
 func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 	t.Parallel()
-
 	t.Run("CPU-only downscale preserves memory", func(t *testing.T) {
 		t.Parallel()
-
 		current := &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 288, MemoryLimitMebibytes: 576}
 		recommended := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 280, MemoryLimitMebibytes: 560}
 		decision := AutomaticChange(current, recommended)
@@ -114,10 +90,8 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 			t.Fatalf("expected only CPU to downscale, got %+v", got)
 		}
 	})
-
 	t.Run("memory-only downscale preserves CPU", func(t *testing.T) {
 		t.Parallel()
-
 		current := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048}
 		recommended := &model.ResourceSpec{CPUMilliCores: 96, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}
 		decision := AutomaticChange(current, recommended)
@@ -126,10 +100,8 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 			t.Fatalf("expected only memory to downscale, got %+v", got)
 		}
 	})
-
 	t.Run("minor memory increase does not block CPU downscale", func(t *testing.T) {
 		t.Parallel()
-
 		current := &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 256}
 		recommended := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 264}
 		decision := AutomaticChange(current, recommended)
@@ -142,7 +114,6 @@ func TestAutoRightSizingDownscaleDimensionsAreIndependent(t *testing.T) {
 
 func TestAutoRightSizingDownscaleContinuesBelowManagedCreationDefault(t *testing.T) {
 	t.Parallel()
-
 	current := &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 400, MemoryLimitMebibytes: 800}
 	recommended := &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64, MemoryLimitMebibytes: 128}
 	decision := AutomaticChange(current, recommended)
@@ -154,7 +125,6 @@ func TestAutoRightSizingDownscaleContinuesBelowManagedCreationDefault(t *testing
 
 func TestAutoRightSizingMemoryChangesUseOnlyFivePercentThreshold(t *testing.T) {
 	t.Parallel()
-
 	for _, test := range []struct {
 		name               string
 		current, target    int64
@@ -190,16 +160,10 @@ func TestAutoRightSizingMemoryChangesUseOnlyFivePercentThreshold(t *testing.T) {
 
 func TestAutoRightSizingMemoryDownscaleConvergesWithoutDefaultFloor(t *testing.T) {
 	t.Parallel()
-
 	for _, test := range []struct {
 		name            string
 		current, target int64
-	}{
-		{"below creation default", 512, 96},
-		{"already below creation default", 400, 64},
-		{"below recommendation policy floors", 64, 16},
-		{"below rounding quantum", 16, 1},
-	} {
+	}{{"below creation default", 512, 96}, {"already below creation default", 400, 64}, {"below recommendation policy floors", 64, 16}, {"below rounding quantum", 16, 1}} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			current := &model.ResourceSpec{CPUMilliCores: 10, MemoryMebibytes: test.current, MemoryLimitMebibytes: 2 * test.current}
@@ -254,13 +218,7 @@ func TestAppCPUResizeAutoUsesFivePercentAndFiveMillicoreThresholds(t *testing.T)
 	for _, test := range []struct {
 		current, target int64
 		allowed         bool
-	}{
-		{120, 100, true}, {100, 95, true}, {100, 105, true},
-		{100, 96, false}, {100, 104, false},
-		{200, 191, false}, {200, 209, false},
-		{200, 190, true}, {200, 210, true},
-		{10, 6, false}, {10, 5, true},
-	} {
+	}{{120, 100, true}, {100, 95, true}, {100, 105, true}, {100, 96, false}, {100, 104, false}, {200, 191, false}, {200, 209, false}, {200, 190, true}, {200, 210, true}, {10, 6, false}, {10, 5, true}} {
 		decision := AutomaticCPURequestChange(&model.ResourceSpec{CPUMilliCores: test.current}, &model.ResourceSpec{CPUMilliCores: test.target})
 		testkit.Requiref(t, decision.Allowed == test.allowed, "%dm -> %dm allowed=%v, want %v", test.current, test.target, decision.Allowed, test.allowed)
 	}

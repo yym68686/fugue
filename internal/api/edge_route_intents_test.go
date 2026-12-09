@@ -16,11 +16,9 @@ import (
 
 func TestEdgeRouteIntentsRequireExactEdgeControlIdentity(t *testing.T) {
 	t.Parallel()
-
 	_, server, tenantKey, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	keyring := edgeRouteIntentTestKeyring()
 	server.auth.EdgeRouteIntentIdentityKeyring = keyring
-
 	for _, test := range []struct {
 		name       string
 		token      string
@@ -55,10 +53,7 @@ func TestNeutralRouteIntentsRequireExactSignedAuthority(t *testing.T) {
 	for _, tc := range []struct {
 		authority, group string
 		want             int
-	}{
-		{"", "edge-group-old", 503}, {"", "cell-a", 403},
-		{"cell-a", "cell-a", 503}, {"cell-a", "cell-b", 403}, {"cell-a", "edge-group-old", 403},
-	} {
+	}{{"", "edge-group-old", 503}, {"", "cell-a", 403}, {"cell-a", "cell-a", 503}, {"cell-a", "cell-b", 403}, {"cell-a", "edge-group-old", 403}} {
 		claims := edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent})
 		claims.AuthorityID, claims.NodeID = tc.authority, "node-a"
 		token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keyring, *claims, time.Now().UTC(), time.Minute))(t)
@@ -111,7 +106,6 @@ func TestEdgeRouteIntentArtifactProjectionPreservesDisabledAndPinnedSemantics(t 
 
 func TestEdgeRouteIntentSourceCannotReadEdgeInventory(t *testing.T) {
 	t.Parallel()
-
 	sourceType := reflect.TypeOf((*edgeRouteIntentSource)(nil)).Elem()
 	for _, forbidden := range []string{"ListActiveEdgeNodes", "ListEdgeNodes", "GetEdgeActivationState", "ListEdgeNodeInstances", "ListEdgeGroups"} {
 		if _, exists := sourceType.MethodByName(forbidden); exists {
@@ -122,34 +116,23 @@ func TestEdgeRouteIntentSourceCannotReadEdgeInventory(t *testing.T) {
 
 func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	app = deployAppForEdgeRouteTest(t, storeState, app)
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
-
 	before := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, storeState))(t)
 	testkit.Requiref(t, !(before.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || before.Generation == "" || len(before.Routes) != 1), "unexpected initial route intent snapshot: %+v", before)
 	intent := before.Routes[0]
 	testkit.Requiref(t, !(intent.Hostname != app.Route.Hostname || intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != ""), "unexpected inventory-independent intent: %+v", intent)
-
-	active := []model.EdgeNodeInstance{
-		edgeRouteIntentActiveInstance("edge-us-1", "edge-group-country-us", "15.204.94.71"),
-		edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103"),
-	}
+	active := []model.EdgeNodeInstance{edgeRouteIntentActiveInstance("edge-us-1", "edge-group-country-us", "15.204.94.71"), edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103")}
 	for _, instance := range active {
 		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node))
 	}
 	activateExactEpochForAPITest(t, storeState, active...)
-	for _, legacy := range []model.EdgeNode{
-		{ID: "edge-hk-legacy", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthHealthy, Healthy: true},
-		{ID: "edge-jp-legacy", EdgeGroupID: "edge-group-country-jp", Status: model.EdgeHealthHealthy, Healthy: true},
-	} {
+	for _, legacy := range []model.EdgeNode{{ID: "edge-hk-legacy", EdgeGroupID: "edge-group-country-hk", Status: model.EdgeHealthHealthy, Healthy: true}, {ID: "edge-jp-legacy", EdgeGroupID: "edge-group-country-jp", Status: model.EdgeHealthHealthy, Healthy: true}} {
 		testkit.NoErr(t, testkit.Err2(storeState.UpdateEdgeHeartbeat(legacy)), "record legacy edge heartbeat")
 	}
-
 	after := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, storeState))(t)
 	testkit.Requiref(t, !(before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies)), "edge inventory changed route intent: before=%+v after=%+v", before, after)
-
 	payload := testkit.Must(json.Marshal(after))(t)
 	for _, forbidden := range []string{
 		`"edge_group_id"`, `"selected_edge_group"`, `"fallback_edge_group_id"`,
@@ -204,7 +187,6 @@ func TestValidateEdgeRouteIntentSnapshotForDiagnosticsRejectsDrift(t *testing.T)
 	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Routes: []model.EdgeRouteIntent{intent}}
 	snapshot.Generation = edgeRouteIntentSnapshotGeneration(snapshot)
 	mustNoErr(t, validateEdgeRouteIntentSnapshotForDiagnostics(snapshot))
-
 	drifted := snapshot
 	drifted.Routes = append([]model.EdgeRouteIntent(nil), snapshot.Routes...)
 	drifted.Routes[0].UpstreamURL = "http://different.internal"
@@ -212,7 +194,6 @@ func TestValidateEdgeRouteIntentSnapshotForDiagnosticsRejectsDrift(t *testing.T)
 	if err := validateEdgeRouteIntentSnapshotForDiagnostics(drifted); err == nil || !strings.Contains(err.Error(), "identity is invalid") {
 		t.Fatalf("expected route generation drift rejection, got %v", err)
 	}
-
 	missingGroup := snapshot
 	missingGroup.Routes = append([]model.EdgeRouteIntent(nil), snapshot.Routes...)
 	missingGroup.Routes[0].TargetGroupMode = model.EdgeRouteIntentGroupModePinnedGroup
@@ -225,16 +206,8 @@ func TestValidateEdgeRouteIntentSnapshotForDiagnosticsRejectsDrift(t *testing.T)
 
 func TestEdgeRouteIntentTreatsTrafficPlacementAsDNSDrain(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 16, 22, 0, 0, 0, time.UTC)
-	binding := model.EdgeRouteBinding{
-		Hostname:   "api.example.test",
-		PathPrefix: "/",
-		AppID:      "app-api",
-		TenantID:   "tenant-platform",
-		RouteKind:  model.EdgeRouteKindPlatform,
-		Status:     model.EdgeRouteStatusActive,
-	}
+	binding := model.EdgeRouteBinding{Hostname: "api.example.test", PathPrefix: "/", AppID: "app-api", TenantID: "tenant-platform", RouteKind: model.EdgeRouteKindPlatform, Status: model.EdgeRouteStatusActive}
 	policy := model.EdgeRoutePolicy{
 		AppID:                binding.AppID,
 		TenantID:             binding.TenantID,
@@ -245,7 +218,6 @@ func TestEdgeRouteIntentTreatsTrafficPlacementAsDNSDrain(t *testing.T) {
 		RoutePolicy:          model.EdgeRoutePolicyEnabled,
 		Enabled:              true,
 	}
-
 	intent := edgeRouteIntentFromBinding(binding, policy, now)
 	testkit.Requiref(t, !(intent.TargetGroupMode != model.EdgeRouteIntentGroupModeAllGroups || intent.PinnedEdgeGroupID != ""), "traffic placement revoked Edge routes: %+v", intent)
 	testkit.Requiref(t, !(!reflect.DeepEqual(intent.ExcludedEdgeIDs, policy.ExcludedEdgeIDs) || !reflect.DeepEqual(intent.ExcludedEdgeGroupIDs, policy.ExcludedEdgeGroupIDs)), "traffic drain evidence was not preserved: %+v", intent)
@@ -253,18 +225,13 @@ func TestEdgeRouteIntentTreatsTrafficPlacementAsDNSDrain(t *testing.T) {
 
 func TestEdgeRouteIntentEndpointReadIsDeterministic(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	deployAppForEdgeRouteTest(t, storeState, app)
-	active := []model.EdgeNodeInstance{
-		edgeRouteIntentActiveInstance("edge-us-1", "edge-group-country-us", "15.204.94.71"),
-		edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103"),
-	}
+	active := []model.EdgeNodeInstance{edgeRouteIntentActiveInstance("edge-us-1", "edge-group-country-us", "15.204.94.71"), edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103")}
 	for _, instance := range active {
 		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node))
 	}
 	activateExactEpochForAPITest(t, storeState, active...)
-
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 	before := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, storeState))(t)
 	after := testkit.Must(server.deriveEdgeRouteIntentSnapshot(req, storeState))(t)
@@ -276,7 +243,6 @@ func TestEdgeRouteIntentEndpointReadIsDeterministic(t *testing.T) {
 
 func TestEdgeRouteIntentGenerationIgnoresTransportTimestamp(t *testing.T) {
 	t.Parallel()
-
 	snapshot := model.EdgeRouteIntentSnapshot{
 		SchemaVersion: model.EdgeRouteIntentSchemaVersionV1,
 		GeneratedAt:   time.Date(2026, 8, 3, 1, 2, 3, 0, time.UTC),
@@ -291,7 +257,6 @@ func TestEdgeRouteIntentGenerationIgnoresTransportTimestamp(t *testing.T) {
 
 func TestEdgeRouteIntentProjectionIgnoresSourceTimestamps(t *testing.T) {
 	t.Parallel()
-
 	binding := model.EdgeRouteBinding{
 		Hostname:      "app.example.com",
 		PathPrefix:    "/",
@@ -310,7 +275,6 @@ func TestEdgeRouteIntentProjectionIgnoresSourceTimestamps(t *testing.T) {
 	binding.CreatedAt = binding.CreatedAt.Add(24 * time.Hour)
 	binding.UpdatedAt = binding.UpdatedAt.Add(time.Minute)
 	second := edgeRouteIntentFromBinding(binding, model.EdgeRoutePolicy{}, time.Time{})
-
 	testkit.Requiref(t, !(!first.CreatedAt.IsZero() || !first.UpdatedAt.IsZero() || !second.CreatedAt.IsZero() || !second.UpdatedAt.IsZero()), "RouteIntent projected non-serving source timestamps: first=%+v second=%+v", first, second)
 	testkit.Requiref(t, !(!reflect.DeepEqual(first, second) || first.Generation != second.Generation), "source timestamp refresh changed RouteIntent: first=%+v second=%+v", first, second)
 	before := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Routes: []model.EdgeRouteIntent{first}}
@@ -323,21 +287,12 @@ func edgeRouteIntentTestKeyring() platformcontrol.PlatformComponentIdentityKeyri
 }
 
 func edgeRouteIntentTestClaims(component, scope string, artifactKinds []string) *platformcontrol.PlatformComponentIdentityClaims {
-	return &platformcontrol.PlatformComponentIdentityClaims{
-		CredentialID: "edge-control-route-intent-reader", Component: component, NodeID: "edge-control-shadow-1",
-		ScopeKey: scope, ArtifactKinds: artifactKinds,
-	}
+	return &platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-control-route-intent-reader", Component: component, NodeID: "edge-control-shadow-1", ScopeKey: scope, ArtifactKinds: artifactKinds}
 }
 
 func edgeRouteIntentActiveInstance(edgeID, edgeGroupID, publicIPv4 string) model.EdgeNodeInstance {
-	node := model.EdgeNode{
-		ID: edgeID, EdgeGroupID: edgeGroupID, PublicIPv4: publicIPv4,
-		Status: model.EdgeHealthHealthy, Healthy: true, TLSStatus: model.EdgeTLSStatusReady,
-	}
-	return model.EdgeNodeInstance{
-		EdgeID: edgeID, EdgeGroupID: edgeGroupID, Slot: model.EdgeSlotDirect,
-		InstanceUID: "test-" + edgeID, ReleaseEpoch: "test-" + edgeGroupID, Node: node,
-	}
+	node := model.EdgeNode{ID: edgeID, EdgeGroupID: edgeGroupID, PublicIPv4: publicIPv4, Status: model.EdgeHealthHealthy, Healthy: true, TLSStatus: model.EdgeTLSStatusReady}
+	return model.EdgeNodeInstance{EdgeID: edgeID, EdgeGroupID: edgeGroupID, Slot: model.EdgeSlotDirect, InstanceUID: "test-" + edgeID, ReleaseEpoch: "test-" + edgeGroupID, Node: node}
 }
 
 func TestEdgeRouteBundleETagMatchesAndFormat(t *testing.T) {

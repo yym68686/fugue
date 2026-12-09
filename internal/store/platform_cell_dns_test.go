@@ -202,7 +202,6 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 	r.Version = 1
 	r.CreatedAt, r.UpdatedAt = r.ReleasedAt, r.ReleasedAt
 	r.OverrideMode = model.PlatformArtifactOverrideModeNone
-
 	ctx := context.Background()
 	tx := testkit.Must(s.db.BeginTx(ctx, nil))(t)
 	defer tx.Rollback()
@@ -218,12 +217,9 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 
 func testCellDNSPublication(t *testing.T, address string, transition bool, sources ...bool) {
 	s := New(address)
-
 	db, isolated, _ := hotInventoryTestDatabase(t)
 	s = &Store{db: db, databaseURL: isolated}
-
 	s.ConfigurePlatformArtifactSigning(celldns.Keys())
-
 	req := celldns.Request(t)
 	if transition {
 		req = celldns.TransitionRequest(t)
@@ -232,7 +228,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	retained := len(sources) > 1 && sources[1]
 	var policies []model.PlatformArtifact
 	var releases []model.PlatformArtifactRelease
-
 	var inputs []platformconfig.CompileResult
 	var originals []model.PlatformArtifact
 	req, policies, releases, inputs, originals = celldns.CompletePublication(t, transition, withSources)
@@ -247,9 +242,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			t.Fatal("persist exact producer source", err)
 		}
 	}
-
 	if withSources {
-
 		for _, policy := range policies {
 			if _, _, err := s.EnsurePlatformArtifact(policy); err != nil {
 				t.Fatal(err)
@@ -270,7 +263,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	if s.db != nil && retained {
 		testDNSReferencesIndependentOfSourceHeartbeats(t, s, compiled.DNSArtifact)
 	}
-
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a = testkit.Must(s.CreatePlatformArtifact(a))(t)
@@ -336,7 +328,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		t.Fatal("DNS without explicit capability admitted", err)
 	}
 	report(shadow, 2, fullCaps, false)
-
 	// A competing routing publication cannot deadlock this DNS transaction.
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	mustNoErr(t, err)
@@ -372,7 +363,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		tx.Rollback()
 		testkit.Require(t, !(!errors.Is(err, ErrConflict) || time.Since(started) > 2*time.Second), "DNS did not fail promptly during a producer policy mutation", err)
 	}
-
 	_, gray, _, _, err := s.ReleasePlatformArtifact(parent.ID, grayRequest, testPlatformPrincipal())
 	mustNoErr(t, err)
 	report(gray, 3, fullCaps, true)
@@ -393,12 +383,10 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			}
 			renewed = advanced
 		}
-
 		if _, err := s.db.Exec("UPDATE fugue_platform_artifact_releases SET status=$1 WHERE id=$2", model.PlatformArtifactReleaseStatusSuperseded, originalID); err != nil {
 			t.Fatal(err)
 		}
 		seedDNSRouteRelease(t, s, renewed)
-
 	}
 	if s.db != nil && len(sources) > 3 && sources[3] {
 		mustNoErr(t, s.ValidateDNSPublicationReferences(child))
@@ -418,7 +406,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			testkit.Require(t, errors.Is(rejected, ErrConflict), "PostgreSQL accepted failed historical or current authority", id, rejected)
 		}
 	}
-
 	if len(sources) > 2 && sources[2] {
 		report(gray, 4, fullCaps, false)
 		if _, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(gray.ID, completePlatformVerificationRequest(gray.FencingToken, true), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
@@ -452,7 +439,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		for _, scope := range snapshot.Scopes {
 			testkit.Require(t, !(len(scope.Publications) != 1 || scope.Publications[0].Selections[0] != "full"), "source observation lost selected full publication")
 		}
-
 		tx, err := s.db.BeginTx(context.Background(), nil)
 		mustNoErr(t, err)
 		parentID := req.PreviousTrafficPublication
@@ -470,7 +456,6 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		_, err = s.ObserveDNSRouteSources(context.Background(), child)
 		tx.Rollback()
 		testkit.Require(t, !(err != nil || time.Since(started) > 2*time.Second), "read-only source observation waited on a publication row lock", err)
-
 	}
 	testDNSPublicationSuccessorGuard(t, s, req, parent, shadow, gray, full)
 	// Complete the winning successor through the same real capability,
@@ -498,8 +483,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		if channel == "gray" {
 			r.CanaryRuleRef = "cohort=complete"
 		}
-		r.IdempotencyKey, err = dnsPublicationKey(parent, r)
-		mustNoErr(t, err)
+		r.IdempotencyKey = testkit.Must(dnsPublicationKey(parent, r))(t)
 		return r
 	}
 	_, gray, _, _, err = s.ReleasePlatformArtifact(parent.ID, guarded("gray"), testPlatformPrincipal())

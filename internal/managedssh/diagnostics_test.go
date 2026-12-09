@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"fugue/internal/testkit"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,9 +49,7 @@ func TestSessionRejectionAuditsBoundRuntimeReason(test *testing.T) {
 		test.Fatal(err)
 	}
 	defer session.Close()
-	if err := session.Run("sensitive-user-command"); err == nil {
-		test.Fatal("failed capability check admitted execution")
-	}
+	testkit.WantErr(test, session.Run("sensitive-user-command"), "failed capability check admitted execution")
 	audit.mu.Lock()
 	defer audit.mu.Unlock()
 	found := false

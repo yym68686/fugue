@@ -55,12 +55,7 @@ func TestJournalFiltersAreLiteralAndWindowIsBounded(t *testing.T) {
 	since, until, err := journalWindow(c, livediagnostics.ProbeRequest{}, now)
 	testkit.Requiref(t, !(err != nil || !until.Equal(now.Truncate(time.Microsecond)) || !since.Equal(time.Date(2026, 9, 20, 12, 0, 0, 123457000, time.UTC))), "window rounding: since=%s until=%s err=%v", since, until, err)
 	testkit.WantErr(t, testkit.Err2(journalWindow(Collector{SinceSeconds: 86401}, livediagnostics.ProbeRequest{}, now)), "accepted lookback beyond 24 hours")
-	for _, bounds := range [][2]string{
-		{"2026-09-20T11:59:59Z", "2026-09-21T11:00:00Z"},
-		{"2026-09-21T11:00:00Z", "2026-09-21T13:00:00Z"},
-		{"2026-09-21T11:00:00Z", "2026-09-21T10:00:00Z"},
-		{"invalid", "2026-09-21T11:00:00Z"},
-	} {
+	for _, bounds := range [][2]string{{"2026-09-20T11:59:59Z", "2026-09-21T11:00:00Z"}, {"2026-09-21T11:00:00Z", "2026-09-21T13:00:00Z"}, {"2026-09-21T11:00:00Z", "2026-09-21T10:00:00Z"}, {"invalid", "2026-09-21T11:00:00Z"}} {
 		testkit.WantErrf(t, testkit.Err2(journalWindow(Collector{SinceSeconds: 900, SinceTime: bounds[0], UntilTime: bounds[1]}, livediagnostics.ProbeRequest{}, now)), "accepted invalid window %v", bounds)
 	}
 	since, until, err = journalWindow(Collector{SinceSeconds: 900, SinceTime: "{{param.since}}", UntilTime: "{{param.until}}"}, livediagnostics.ProbeRequest{Parameters: map[string]string{"since": "2026-09-21T10:59:00Z", "until": "2026-09-21T11:01:00Z"}}, now)

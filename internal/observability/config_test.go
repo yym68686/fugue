@@ -144,7 +144,6 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 		TenantEventQuotaOverrides: map[string]int{" tenant_a ": 10, "tenant_b": 0, "": 20},
 		AppRetentionOverrides:     map[string]time.Duration{" app_a ": 6 * time.Hour, "app_b": 0},
 	}.Normalize()
-
 	testkit.Requiref(t, cfg.TenantEventQuotaPerMinute == 0, "expected negative tenant quota to be disabled, got %d", cfg.TenantEventQuotaPerMinute)
 	testkit.Requiref(t, cfg.AppEventQuotaPerMinute == 50, "expected app quota to be retained, got %d", cfg.AppEventQuotaPerMinute)
 	testkit.Equal(t, cfg.TenantEventQuotaFor("tenant_a"), 10, "expected tenant override quota, got")
@@ -160,19 +159,13 @@ func TestConfigNormalizesQuotaAndRetentionPolicies(t *testing.T) {
 }
 
 func TestConfigModeTreatsMetricsAsBaselineExporter(t *testing.T) {
-	cfg := Config{
-		Enabled:               true,
-		MetricsRemoteWriteURL: "https://metrics.example.test/api/v1/write",
-		OTLPEndpoint:          "otel.example.test:4317",
-	}.Normalize()
+	cfg := Config{Enabled: true, MetricsRemoteWriteURL: "https://metrics.example.test/api/v1/write", OTLPEndpoint: "otel.example.test:4317"}.Normalize()
 	if !cfg.HasExporters() {
 		t.Fatalf("metrics exporter should be active: %+v", cfg.Exporters())
 	}
 	testkit.Equal(t, cfg.Mode(), "baseline", "expected metrics-only mode to be baseline, got")
-
 	cfg.LokiURL = "https://loki.example.test"
 	testkit.Equal(t, cfg.Mode(), "baseline", "expected Loki-only mode to be baseline, got")
-
 	cfg.ClickHouseDSN = "http://clickhouse.example.test:8123?database=fugue_observability"
 	testkit.Equal(t, cfg.Mode(), "instrumented", "expected ClickHouse mode to be instrumented, got")
 }

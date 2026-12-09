@@ -84,7 +84,6 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 			err = tx.Commit()
 		}
 	}
-
 	mustNoErr(t, err)
 	source.Content["generation"] = "dns-physical"
 	source.Content["dns_query_policy"].(map[string]any)["physical_routes"] = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}
@@ -144,9 +143,7 @@ func TestPhysicalDNSProducerReconfigurationPostgres(t *testing.T) {
 	stale.ProducerReconfiguration = &precondition
 	stale.IdempotencyKey, err = producerReconfigurationKey(fixture.next, precondition)
 	mustNoErr(t, err)
-	if _, _, _, _, err := fixture.s.ReleasePlatformArtifact(fixture.next.ID, stale, testPlatformPrincipal()); err == nil {
-		t.Fatal("PostgreSQL admitted stale producer fence")
-	}
+	testkit.WantErr(t, testkit.Err4(fixture.s.ReleasePlatformArtifact(fixture.next.ID, stale, testPlatformPrincipal())), "PostgreSQL admitted stale producer fence")
 	first, err := fixture.release()
 	mustNoErr(t, err)
 	again, err := fixture.release()

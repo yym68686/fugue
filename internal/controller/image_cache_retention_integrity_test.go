@@ -13,20 +13,13 @@ import (
 
 func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Retention Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Retention Project", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "active", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:current", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	image, err := stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        "registry.push.example/fugue-apps/demo:current",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})
+	image, err := stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: "registry.push.example/fugue-apps/demo:current", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,

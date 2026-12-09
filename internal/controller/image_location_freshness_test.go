@@ -11,7 +11,6 @@ import (
 
 func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing.T) {
 	t.Parallel()
-
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_shared")
@@ -38,7 +37,6 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &freshSeenAt,
 	})), "upsert fresh shared location")
-
 	svc := &Service{
 		Store:  stateStore,
 		Config: config.ControllerConfig{ImageCacheInventoryTTL: 2 * time.Hour},

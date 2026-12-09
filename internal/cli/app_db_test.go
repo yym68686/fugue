@@ -21,7 +21,6 @@ import (
 
 func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {
 	t.Parallel()
-
 	cli := newCLI(io.Discard, io.Discard)
 	spec := testkit.Must(cli.buildDeployManagedPostgres(nil, "demo", deployCommonOptions{ManagedPostgres: true, PostgresDatabase: "app", PostgresUser: "app"}))(t)
 	testkit.Require(t, spec != nil, "expected managed postgres spec")
@@ -34,7 +33,6 @@ func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {
 
 func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *testing.T) {
 	t.Parallel()
-
 	var gotDeploy struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -53,26 +51,15 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "configure", "demo",
-		"--database", "app",
-		"--user", "app",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "configure", "demo", "--database", "app", "--user", "app", "--wait=false"}, &stdout, &stderr))
 	password := strings.TrimSpace(gotDeploy.Spec.Postgres.Password)
 	testkit.Require(t, password != "", "expected configure request to include generated password")
 	testkit.Requiref(t, len(password) == 48, "expected 48-char hex password, got %q", password)
 	if _, err := hex.DecodeString(password); err != nil {
 		t.Fatalf("expected hex password, got %q: %v", password, err)
 	}
-
 	out := stdout.String()
 	testkit.Requiref(t, strings.Contains(out, `"password": "[redacted]"`), "expected redacted password in JSON output, got %q", out)
 	testkit.Requiref(t, !strings.Contains(out, password), "expected JSON output to redact generated password %q, got %q", password, out)
@@ -80,7 +67,6 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 
 func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 	t.Parallel()
-
 	var gotDeploy struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -99,19 +85,9 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "configure", "demo",
-		"--memory-mebibytes", "768",
-		"--memory-limit-mebibytes", "1024",
-		"--cpu-limit-millicores", "500",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--memory-mebibytes", "768", "--memory-limit-mebibytes", "1024", "--cpu-limit-millicores", "500", "--wait=false"}, &stdout, &stderr))
 	if gotDeploy.Spec.Postgres == nil || gotDeploy.Spec.Postgres.Resources == nil {
 		t.Fatalf("expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
 	}
@@ -121,7 +97,6 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 
 func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 	t.Parallel()
-
 	dumpPath := filepath.Join(t.TempDir(), "dump.sql")
 	testkit.NoErr(t, os.WriteFile(dumpPath, []byte("select 1;"), 0o600), "write dump")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -156,25 +131,14 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "import", "demo",
-		"--dump", dumpPath,
-		"--format", "sql",
-		"--clean",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "import", "demo", "--dump", dumpPath, "--format", "sql", "--clean", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), "dbimport_123"), "expected import job in output, got %q", stdout.String())
 }
 
 func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing.T) {
 	t.Parallel()
-
 	for _, err := range []error{
 		io.EOF,
 		&websocket.CloseError{Code: websocket.CloseAbnormalClosure, Text: "abnormal closure"},
@@ -190,7 +154,6 @@ func TestIsExpectedAppDatabaseTunnelCloseClassifiesConnectionTeardown(t *testing
 
 func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 	t.Parallel()
-
 	const appJSON = `{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1,"env":{"DB_PASSWORD":"db-secret-123"},"postgres":{"database":"app","user":"app","password":"service-password-123"}},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -207,12 +170,7 @@ func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
-	for _, args := range [][]string{
-		{"app", "db", "access", "show", "demo"},
-		{"app", "db", "access", "create", "demo", "--label", "repair"},
-		{"app", "db", "access", "revoke", "demo", "grant_123"},
-	} {
+	for _, args := range [][]string{{"app", "db", "access", "show", "demo"}, {"app", "db", "access", "create", "demo", "--label", "repair"}, {"app", "db", "access", "revoke", "demo", "grant_123"}} {
 		var stdout bytes.Buffer
 		var stderr bytes.Buffer
 		commandArgs := append([]string{"--base-url", server.URL, "--token", "token", "-o", "json"}, args...)
@@ -229,7 +187,6 @@ func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 
 func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -243,35 +200,21 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var redactedStdout bytes.Buffer
 	var redactedStderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "show", "demo",
-	}, &redactedStdout, &redactedStderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo"}, &redactedStdout, &redactedStderr))
 	redactedOut := redactedStdout.String()
 	testkit.Requiref(t, strings.Contains(redactedOut, `"password": "[redacted]"`), "expected redacted password in default output, got %q", redactedOut)
 	testkit.Requiref(t, !strings.Contains(redactedOut, "service-password-123"), "expected default output to redact password, got %q", redactedOut)
-
 	var showSecretsStdout bytes.Buffer
 	var showSecretsStderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "show", "demo",
-		"--show-secrets",
-	}, &showSecretsStdout, &showSecretsStderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo", "--show-secrets"}, &showSecretsStdout, &showSecretsStderr))
 	showSecretsOut := showSecretsStdout.String()
 	testkit.Requiref(t, strings.Contains(showSecretsOut, `"password": "service-password-123"`), "expected show-secrets output to contain password, got %q", showSecretsOut)
 }
 
 func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -285,16 +228,9 @@ func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"app", "db", "show", "demo",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "app", "db", "show", "demo"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{`"database": "app"`, `"runtime_id": "runtime_a"`, `"failover_target_runtime_id": "runtime_b"`, `"password": "[redacted]"`} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected output to contain %q, got %q", want, out)
@@ -304,7 +240,6 @@ func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 
 func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -320,7 +255,6 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -333,7 +267,6 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 		"--expected-system-id", "7624486791372800022",
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr))
-
 	out := stdout.String()
 	for _, want := range []string{
 		`"source_node": "node-a"`,
@@ -349,7 +282,6 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 
 func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 	t.Parallel()
-
 	var tableQuerySeen bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -376,16 +308,9 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "restore", "verify", "demo",
-		"--expected-database", "app",
-		"--table-min-rows", "users=1",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1"}, &stdout, &stderr))
 	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
 	out := stdout.String()
 	for _, want := range []string{"checks_passed=true", "check=database_name status=pass", "check=table_min_rows:users status=pass"} {
@@ -395,7 +320,6 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 
 func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *testing.T) {
 	t.Parallel()
-
 	var tableQuerySeen bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -422,22 +346,14 @@ func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *test
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "restore", "verify", "demo",
-		"--expected-database", "app",
-		"--table-min-rows", "users=1",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "restore", "verify", "demo", "--expected-database", "app", "--table-min-rows", "users=1"}, &stdout, &stderr))
 	testkit.Require(t, tableQuerySeen, "expected restore verify to query table row count")
 }
 
 func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) {
 	t.Parallel()
-
 	var gotDeploy struct {
 		Spec model.AppSpec `json:"spec"`
 	}
@@ -456,19 +372,9 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "configure", "demo",
-		"--clear-failover",
-		"--instances", "1",
-		"--sync-replicas", "0",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--clear-failover", "--instances", "1", "--sync-replicas", "0", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotDeploy.Spec.Postgres != nil, "expected deploy postgres spec")
 	postgres := gotDeploy.Spec.Postgres
 	testkit.Requiref(t, !(postgres.Database != "app" || postgres.User != "app" || postgres.Password != "service-password-123" || postgres.ServiceName != "demo-postgres"), "expected backing service fields to be preserved, got %+v", postgres)
@@ -478,7 +384,6 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 
 func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -497,17 +402,9 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "configure", "demo",
-		"--storage-size", "20Gi",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "configure", "demo", "--storage-size", "20Gi", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_db", "expected current database runtime target, got %+v", gotBody)
 	testkit.Requiref(t, gotBody["target_node_name"] == "node-a", "expected current primary node target, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "20Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage resize request, got %+v", gotBody)
@@ -516,7 +413,6 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 
 func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -533,16 +429,9 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "switchover", "demo",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "switchover", "demo", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["target_runtime_id"] == "runtime_b", "expected target_runtime_id runtime_b, got %+v", gotBody)
 	out := stdout.String()
 	for _, want := range []string{"app_id=app_123", "operation_id=op_123", "target_runtime_id=runtime_b"} {
@@ -552,7 +441,6 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 
 func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -569,19 +457,9 @@ func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"app", "db", "localize", "demo",
-		"--node", "instance-us-1",
-		"--storage-size", "5Gi",
-		"--storage-class", "fugue-postgres-rwo",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "db", "localize", "demo", "--node", "instance-us-1", "--storage-size", "5Gi", "--storage-class", "fugue-postgres-rwo", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, gotBody["target_node_name"] == "instance-us-1", "expected target_node_name instance-us-1, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected storage migration target, got %+v", gotBody)
 	out := stdout.String()

@@ -34,8 +34,7 @@ func TestNetworkWitnessCannotBeSubmittedInHeartbeat(t *testing.T) {
 func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now.Add(-5 * time.Minute))
-	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, proof.CheckedAt)
-	mustNoErr(t, err)
+	witness := testkit.Must(networkwitness.FromProof(sample, "203.0.113.5", proof, proof.CheckedAt))(t)
 	current := proof
 	current.Version, current.CheckedAt, current.ValidUntil = "renewed-bundle", now, now.Add(time.Minute)
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: current}}}

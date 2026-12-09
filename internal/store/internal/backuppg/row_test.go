@@ -40,11 +40,7 @@ func TestBackupRowScanErrorsUseStoreContract(t *testing.T) {
 		name string
 		err  error
 		want error
-	}{
-		{name: "absent", err: sql.ErrNoRows, want: contract.ErrNotFound},
-		{name: "duplicate", err: &pgconn.PgError{Code: "23505"}, want: contract.ErrConflict},
-		{name: "serialization", err: &pgconn.PgError{Code: "40001"}, want: contract.ErrConflict},
-	} {
+	}{{name: "absent", err: sql.ErrNoRows, want: contract.ErrNotFound}, {name: "duplicate", err: &pgconn.PgError{Code: "23505"}, want: contract.ErrConflict}, {name: "serialization", err: &pgconn.PgError{Code: "40001"}, want: contract.ErrConflict}} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := ScanArtifact(scanFunc(func(...any) error { return fmt.Errorf("scan: %w", test.err) }))
 			testkit.Requiref(t, errors.Is(err, test.want), "scan error %v, want %v", err, test.want)

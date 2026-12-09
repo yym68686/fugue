@@ -15,11 +15,9 @@ import (
 
 func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	appBefore := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
 	operationsBefore := testkit.Must(fixture.store.ListOperations(fixture.app.TenantID, false))(t)
-
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
 	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest)
@@ -27,7 +25,6 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
-
 	now := time.Now().UTC().Truncate(time.Second)
 	replayRequest := model.EvaluateAutomationPolicyRequest{
 		PolicyID:           policy.ID,
@@ -35,11 +32,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		RuleID:             policy.Rules[0].ID,
 		WindowStartedAt:    now.Add(-2 * time.Minute),
 		WindowEndedAt:      now,
-		RequestOutcomes: []model.AutomationRequestOutcomeAggregate{
-			{StatusCode: 503, Count: 2, FailureDomain: "edge-us"},
-			{StatusCode: 504, Count: 1, FailureDomain: "edge-us"},
-			{StatusCode: 200, Count: 5, FailureDomain: "edge-us"},
-		},
+		RequestOutcomes:    []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2, FailureDomain: "edge-us"}, {StatusCode: 504, Count: 1, FailureDomain: "edge-us"}, {StatusCode: 200, Count: 5, FailureDomain: "edge-us"}},
 	}
 	evaluate := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/automation-evaluations", fixture.platformAdminKey, replayRequest)
 	mustStatus(t, evaluate, http.StatusOK)
@@ -68,7 +61,6 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	if _, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("admin replay dispatch lookup error=%v, want not found", err)
 	}
-
 	repeated := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/automation-evaluations", fixture.platformAdminKey, replayRequest)
 	mustStatus(t, repeated, http.StatusOK)
 	var repeatedResponse model.AutomationEvaluationResponse
@@ -76,7 +68,6 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	testkit.Requiref(t, !(repeatedResponse.IntentCreated ||
 		repeatedResponse.Intent == nil ||
 		repeatedResponse.Intent.ID != intent.ID), "identical replay was not idempotent: %+v", repeatedResponse)
-
 	list := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents?policy_id="+policy.ID+"&app_id="+fixture.app.ID, fixture.readKey, nil)
 	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionIntentListResponse
@@ -84,25 +75,21 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 	testkit.Requiref(t, !(len(listResponse.Intents) != 1 || listResponse.Intents[0].ID != intent.ID), "unexpected intent list: %+v", listResponse.Intents)
 	show := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents/"+intent.ID, fixture.readKey, nil)
 	mustStatus(t, show, http.StatusOK)
-
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionIntentListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	testkit.Requiref(t, len(otherListResponse.Intents) == 0, "intent leaked across tenants: %+v", otherListResponse.Intents)
 	otherShow := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents/"+intent.ID, fixture.otherReadKey, nil)
 	mustStatus(t, otherShow, http.StatusNotFound)
-
 	remove := performJSONRequest(t, fixture.server, http.MethodDelete, "/v1/automations/"+policy.ID+"?expected_generation=1", fixture.writeKey, nil)
 	mustStatus(t, remove, http.StatusOK)
 	historical := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents/"+intent.ID, fixture.readKey, nil)
 	mustStatus(t, historical, http.StatusOK)
-
 	appAfter := testkit.Must(fixture.store.GetApp(fixture.app.ID))(t)
 	testkit.Requiref(t, !(!reflect.DeepEqual(appAfter.Spec, appBefore.Spec) ||
 		!reflect.DeepEqual(appAfter.Status, appBefore.Status)), "observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
 	operationsAfter := testkit.Must(fixture.store.ListOperations(fixture.app.TenantID, false))(t)
 	testkit.Requiref(t, len(operationsAfter) == len(operationsBefore), "observe-only replay created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
-
 	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
 	replayAudits := 0
 	for _, event := range events {
@@ -122,7 +109,6 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 
 func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequests(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, automationCreateRequest(fixture.app))
 	mustStatus(t, create, http.StatusCreated)
@@ -138,7 +124,6 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 		WindowEndedAt:      now,
 		RequestOutcomes:    []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 3, FailureDomain: "edge-us"}},
 	}
-
 	disabled := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/admin/automation-evaluations", fixture.platformAdminKey, valid)
 	mustStatus(t, disabled, http.StatusOK)
 	var disabledResponse model.AutomationEvaluationResponse
@@ -148,20 +133,16 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 		disabledResponse.Intent != nil ||
 		disabledResponse.IntentCreated ||
 		!reflect.DeepEqual(disabledResponse.Decision.ReasonCodes, []string{"policy.disabled"})), "disabled policy escaped observe boundary: %+v", disabledResponse)
-
 	stale := valid
 	stale.ExpectedGeneration++
 	assertAutomationReplayStatus(t, fixture, fixture.platformAdminKey, stale, http.StatusConflict)
 	assertAutomationReplayStatus(t, fixture, fixture.writeKey, valid, http.StatusForbidden)
-
 	future := valid
 	future.WindowEndedAt = now.Add(time.Minute)
 	assertAutomationReplayStatus(t, fixture, fixture.platformAdminKey, future, http.StatusBadRequest)
-
 	negative := valid
 	negative.RequestOutcomes = []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: -1, FailureDomain: "edge-us"}}
 	assertAutomationReplayStatus(t, fixture, fixture.platformAdminKey, negative, http.StatusBadRequest)
-
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.noScopeKey, nil, http.StatusForbidden)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents?limit=0", fixture.readKey, nil, http.StatusBadRequest)
 }

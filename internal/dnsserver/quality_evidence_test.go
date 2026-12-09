@@ -81,9 +81,7 @@ func TestQualityDNSBindingUsesActualPublicationNotDesired(t *testing.T) {
 	receipt.EvidenceDigest = dnsDecisionDigest(receipt)
 	evidence, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
 	testkit.Require(t, !(err != nil || evidence.EdgeID == "" || evidence.Scope != "global" || len(evidence.Candidates) != 2 || len(evidence.Proofs) != 4 || evidence.Publication.Digest != "sha256:loaded"), evidence, err)
-	if _, err := QualityEvidenceFromDNSDecision(receipt, now.Add(31*time.Second), time.Minute); err == nil {
-		t.Fatal("accepted expired route proof because receipt was recent")
-	}
+	testkit.WantErr(t, testkit.Err(QualityEvidenceFromDNSDecision(receipt, now.Add(31*time.Second), time.Minute)), "accepted expired route proof because receipt was recent")
 }
 
 func TestQualityDNSBindingRejectsFailedWritesAndTampering(t *testing.T) {
@@ -102,9 +100,7 @@ func TestQualityDNSBindingRejectsFailedWritesAndTampering(t *testing.T) {
 			receipt, now := qualityEvidenceFixture(t)
 			test.edit(&receipt)
 			receipt.EvidenceDigest = dnsDecisionDigest(receipt)
-			if _, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute); err == nil {
-				t.Fatal("accepted invalid actual answer")
-			}
+			testkit.WantErr(t, testkit.Err(QualityEvidenceFromDNSDecision(receipt, now, time.Minute)), "accepted invalid actual answer")
 		})
 	}
 }
@@ -114,19 +110,13 @@ func TestCapturedDNSQualityRevalidationKeepsOriginalProofTimeAndCurrentFreshness
 	original, err := QualityEvidenceFromDNSDecision(receipt, capturedAt, time.Minute)
 	mustNoErr(t, err)
 	later := capturedAt.Add(31 * time.Second)
-	if _, err := QualityEvidenceFromDNSDecision(receipt, later, time.Minute); err == nil {
-		t.Fatal("current readiness incorrectly admitted an expired proof")
-	}
+	testkit.WantErr(t, testkit.Err(QualityEvidenceFromDNSDecision(receipt, later, time.Minute)), "current readiness incorrectly admitted an expired proof")
 	replayed, err := QualityEvidenceFromCapturedDNSDecision(receipt, capturedAt, later, time.Minute)
 	testkit.Require(t, !(err != nil || len(replayed.Proofs) != len(original.Proofs) || replayed.ReceiptID != original.ReceiptID || replayed.Publication != original.Publication), "historical capture changed while batch publication was prepared", replayed, err)
 	for _, times := range [][2]time.Time{{capturedAt, capturedAt.Add(61 * time.Second)}, {later, later}, {capturedAt.Add(-time.Second), later}, {later.Add(time.Second), later}} {
-		if _, err := QualityEvidenceFromCapturedDNSDecision(receipt, times[0], times[1], time.Minute); err == nil {
-			t.Fatal("stale, future or originally invalid capture accepted", times)
-		}
+		testkit.WantErr(t, testkit.Err(QualityEvidenceFromCapturedDNSDecision(receipt, times[0], times[1], time.Minute)), "stale, future or originally invalid capture accepted", times)
 	}
 	receipt.WriteSucceeded = false
 	receipt.EvidenceDigest = dnsDecisionDigest(receipt)
-	if _, err := QualityEvidenceFromCapturedDNSDecision(receipt, capturedAt, later, time.Minute); err == nil {
-		t.Fatal("failed original answer accepted")
-	}
+	testkit.WantErr(t, testkit.Err(QualityEvidenceFromCapturedDNSDecision(receipt, capturedAt, later, time.Minute)), "failed original answer accepted")
 }

@@ -38,10 +38,8 @@ func githubTopologyFixture() sourceimport.NormalizedTopology {
 func githubTopologyApp(id, dockerfile, directory string, port int) model.App {
 	return model.App{
 		ID: id, Name: "name-" + id, TenantID: "tenant", ProjectID: "project",
-		Spec: model.AppSpec{Image: "registry.example.org/repo:old", RuntimeID: "runtime_managed_shared", Ports: []int{port}, Replicas: 1,
-			Env: map[string]string{"UPSTREAM": "https://existing.example.org"}},
-		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/fixture/cohort",
-			RepoBranch: "main", CommitSHA: "previous", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: dockerfile, BuildContextDir: directory},
+		Spec:   model.AppSpec{Image: "registry.example.org/repo:old", RuntimeID: "runtime_managed_shared", Ports: []int{port}, Replicas: 1, Env: map[string]string{"UPSTREAM": "https://existing.example.org"}},
+		Source: &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/fixture/cohort", RepoBranch: "main", CommitSHA: "previous", BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: dockerfile, BuildContextDir: directory},
 	}
 }
 
@@ -80,10 +78,7 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 	topology := githubTopologyFixture()
 	topology.Services[1].DependsOn = []string{"database"}
 	topology.Services[1].DependencyRules = map[string]sourceimport.ComposeDependency{"database": {Condition: sourceimport.ComposeDependencyHealthy, Required: true}}
-	topology.Services = append(topology.Services, sourceimport.ComposeService{
-		Name: "database", ServiceType: model.BackingServiceTypePostgres, BackingService: true,
-		Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}},
-	})
+	topology.Services = append(topology.Services, sourceimport.ComposeService{Name: "database", ServiceType: model.BackingServiceTypePostgres, BackingService: true, Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}}})
 	plan := testkit.Must(sourceimport.AnalyzeNormalizedTopology(topology, ""))(t)
 	site := githubTopologyApp("site-id", "Dockerfile", ".", 80)
 	api := githubTopologyApp("api-id", "server/Dockerfile", "server", 8080)

@@ -13,7 +13,6 @@ import (
 
 func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_123/evidence":
@@ -35,28 +34,24 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "evidence", "op_123", "--include-payload"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "rollout_previous_logs") || !strings.Contains(out, "confirmed") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected evidence table, got %q", out)
 	}
-
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "operation", "timeline", "op_123"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, `"timeline"`) || !strings.Contains(out, "operation_created") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected timeline JSON, got %q", out)
 	}
-
 	outputPath := filepath.Join(t.TempDir(), "bundle.json")
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", outputPath}, &stdout, &stderr))
 	data := testkit.Must(os.ReadFile(outputPath))(t)
 	testkit.Requiref(t, !(!strings.Contains(string(data), "operation_debug_bundle") || !strings.Contains(stdout.String(), "wrote debug bundle")), "expected debug bundle file/output, stdout=%q data=%s", stdout.String(), string(data))
-
 	zipPath := filepath.Join(t.TempDir(), "bundle.zip")
 	stdout.Reset()
 	stderr.Reset()
@@ -67,7 +62,6 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 
 func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -92,28 +86,24 @@ func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "ls", "demo"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "rel_1") || !strings.Contains(out, "image_tracking_manual_sync") {
 		t.Fatalf("expected attempts table, got %q", out)
 	}
-
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "explain", "demo"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "release_attempt_id=rel_1") || !strings.Contains(out, "[timeline]") || !strings.Contains(out, "[evidence]") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected release explanation, got %q", out)
 	}
-
 	outputPath := filepath.Join(t.TempDir(), "release-bundle.json")
 	stdout.Reset()
 	stderr.Reset()
 	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", outputPath}, &stdout, &stderr))
 	data := testkit.Must(os.ReadFile(outputPath))(t)
 	testkit.Requiref(t, strings.Contains(string(data), "release_debug_bundle"), "expected release debug bundle data, got %s", string(data))
-
 	zipPath := filepath.Join(t.TempDir(), "release-bundle.zip")
 	stdout.Reset()
 	stderr.Reset()

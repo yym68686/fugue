@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -76,9 +77,7 @@ func TestAuthorizationExpiryClosesHeldSessionWithoutConfigurationRefresh(test *t
 	case <-time.After(4 * time.Second):
 		test.Fatal("expired grant retained an active command")
 	}
-	if err := session.Wait(); err == nil {
-		test.Fatal("expired session completed as if still authorized")
-	}
+	testkit.WantErr(test, session.Wait(), "expired session completed as if still authorized")
 	options := &ssh.ClientConfig{User: "app", Auth: []ssh.AuthMethod{ssh.PublicKeys(user)}, HostKeyCallback: ssh.FixedHostKey(host.PublicKey()), Timeout: time.Second}
 	if connection, err := ssh.Dial("tcp", address, options); err == nil {
 		connection.Close()

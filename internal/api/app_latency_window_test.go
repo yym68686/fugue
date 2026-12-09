@@ -14,10 +14,8 @@ func TestAppContinuityKeepsExplicitLatencyHistoryInQueuedIntent(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Latency History")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	runtime, _, err := s.CreateRuntime(tenant.ID, "worker", model.RuntimeTypeManagedOwned, "", nil)
-	mustNoErr(t, err)
-	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "example/service:stable", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}})
-	mustNoErr(t, err)
+	runtime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker", model.RuntimeTypeManagedOwned, "", nil))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "example/service:stable", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}}))(t)
 	server := NewServer(s, auth.New(s, "bootstrap-fixture"), nil, ServerConfig{})
 	for _, seconds := range []int{1800, 300, 3601} {
 		request := map[string]any{"zero_downtime": map[string]any{"enabled": true, "mode": "safe", "strategy": "stable_candidate", "gate": map[string]any{"window_seconds": 600, "latency_comparison_window_seconds": seconds, "latency_cohort_model": true, "min_candidate_requests": 20, "max_5xx_rate": .01}}}

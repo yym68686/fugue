@@ -61,10 +61,8 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	t.Helper()
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	exploration := model.BusinessEdgeExplorationPolicy{Version: model.BusinessEdgeExplorationVersion, IntentID: "intent-a", Mode: "observe", BaselineEdgeID: "edge-a", CandidateEdgeIDs: []string{"edge-a", "edge-b"},
-		InitialDNSPublications: map[string]model.BusinessDNSPublicationAnchor{
-			"dns-a": {Digest: "sha256:" + strings.Repeat("b", 64), FencingToken: 1},
-			"dns-b": {Digest: "sha256:" + strings.Repeat("e", 64), FencingToken: 37}},
-		StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), ExplorationBasisPoints: 100, MaximumCandidateBasisPoints: 1000, MaximumStepBasisPoints: 50,
+		InitialDNSPublications: map[string]model.BusinessDNSPublicationAnchor{"dns-a": {Digest: "sha256:" + strings.Repeat("b", 64), FencingToken: 1}, "dns-b": {Digest: "sha256:" + strings.Repeat("e", 64), FencingToken: 37}},
+		StartsAt:               now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), ExplorationBasisPoints: 100, MaximumCandidateBasisPoints: 1000, MaximumStepBasisPoints: 50,
 		BucketSeconds: 300, RequiredBuckets: 3, MinimumConnectionsPerBucket: 3, CooldownSeconds: 600, EvidenceMaxAgeSeconds: 600,
 		MinimumCohortCoverageBasisPoints: 9000, RTTAdvantageRatio: .15, DeliveryAdvantageRatio: .2, MaximumRTTRegressionRatio: .1,
 		MaximumDeliveryRegressionRatio: .1, MaximumRetransmissionIncrease: .01, StopRTTMS: 3000, StopRetransmissionRate: .2}
@@ -194,21 +192,18 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 
 func TestBusinessPublicationPreservesActualStoppedStateAcrossCapture(t *testing.T) {
 	source, route := businessPublicationFixture(t)
-	compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	mustNoErr(t, err)
+	compiled := testkit.Must(captureBusinessPublication(source, route, source.Snapshot.CapturedAt))(t)
 	previous := compiled.Selection
 	previous.BusinessAllocation.State.Stopped["edge-b"] = "observed_transport_stop_threshold"
 	previous.BusinessAllocation.State.BasisPoints = map[string]int{"edge-a": 10000}
 	source, route = businessPublicationFixtureWithSelection(t, previous, false)
-	next, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	mustNoErr(t, err)
+	next := testkit.Must(captureBusinessPublication(source, route, source.Snapshot.CapturedAt))(t)
 	state := next.Selection.BusinessAllocation.State
 	testkit.Require(t, !(state.Stopped["edge-b"] != "observed_transport_stop_threshold" || state.BasisPoints["edge-b"] != 0 || !state.LastAdjustedAt.Equal(previous.BusinessAllocation.State.LastAdjustedAt)), "actual serving predecessor stop or cooldown was reset", state)
 	var evidence businessPublicationEvidence
 	mustNoErr(t, json.Unmarshal(next.Evidence, &evidence))
 	evidence.Evaluation.Input.Previous = nil
-	evidence.Evaluation, err = edgequality.CaptureBusinessExploration(evidence.Evaluation.Input)
-	mustNoErr(t, err)
+	evidence.Evaluation = testkit.Must(edgequality.CaptureBusinessExploration(evidence.Evaluation.Input))(t)
 	testkit.WantErr(t, testkit.Err(compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt)), "freshly rehashed offline reset replaced stopped serving state")
 }
 

@@ -25,9 +25,8 @@ func TestOverlapRetirementUsesTheSameProbeAndClaimFence(t *testing.T) {
 	testkit.NoErr(t, err)
 	immutable := true
 	_, err = client.CoreV1().ConfigMaps(a.config.Namespace).Create(ctx, &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: retirementName("retirement", j), UID: "input-uid", ResourceVersion: "1",
-			Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": "node-worker-retirement"}},
-		Immutable: &immutable, Data: map[string]string{"retirement.json": string(raw)},
+		ObjectMeta: metav1.ObjectMeta{Name: retirementName("retirement", j), UID: "input-uid", ResourceVersion: "1", Labels: map[string]string{"fugue.pro/group": j.Recipient.Group, "fugue.pro/authority-kind": "node-worker-retirement"}},
+		Immutable:  &immutable, Data: map[string]string{"retirement.json": string(raw)},
 	}, metav1.CreateOptions{})
 	testkit.NoErr(t, err)
 	plan, err := a.buildNodeWorkerPlan(ctx, j, nodeWorkerRuntime{}, "", "")

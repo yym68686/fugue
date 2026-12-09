@@ -100,8 +100,7 @@ func TestStorageUnmountTrafficProofRequiresExactReadyIdentities(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ready := true
 			endpoint := func(p *corev1.Pod) discoveryv1.Endpoint {
-				return discoveryv1.Endpoint{Addresses: []string{p.Status.PodIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready},
-					TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: p.Name, UID: p.UID}}
+				return discoveryv1.Endpoint{Addresses: []string{p.Status.PodIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: ns, Name: p.Name, UID: p.UID}}
 			}
 			endpoints := []discoveryv1.Endpoint{endpoint(old), endpoint(candidate)}
 			switch scenario {

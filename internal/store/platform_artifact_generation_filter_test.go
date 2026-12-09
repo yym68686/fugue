@@ -29,7 +29,6 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 				t.Error(err)
 			}
 		})
-
 		return a
 	}
 	kind := model.PlatformArtifactKindEdgeRouteBundle
@@ -57,7 +56,6 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		}
 		wantDuplicates, wantRows = 1, 2
 	}
-
 	duplicates, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Generation: "TargetCase", Limit: 2})
 	testkit.Require(t, !(err != nil || len(duplicates) != wantDuplicates), "exact lookup concealed ambiguous generations", len(duplicates), err)
 	rows, err := s.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Limit: 10})

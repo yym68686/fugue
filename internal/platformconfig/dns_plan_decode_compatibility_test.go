@@ -78,9 +78,7 @@ func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
 			})
 		}
 	}
-	for _, content := range []map[string]any{nil, {}, {"policy": nil},
-		{"Policy": map[string]any{"publication_role": PublicationRoleCellDNS}, "policy": map[string]any{}},
-		{"Policy": map[string]any{}, "policy": nil}} {
+	for _, content := range []map[string]any{nil, {}, {"policy": nil}, {"Policy": map[string]any{"publication_role": PublicationRoleCellDNS}, "policy": map[string]any{}}, {"Policy": map[string]any{}, "policy": nil}} {
 		a := model.PlatformArtifact{Content: content}
 		if want, got := previousDNSCellPlanValidation(a), ValidateDNSCellPlan(a); fmt.Sprint(want) != fmt.Sprint(got) {
 			t.Fatalf("envelope validation changed: old=%v new=%v", want, got)

@@ -15,20 +15,13 @@ import (
 func TestSourceSyncStatusSeparatesAppHistoryFromExactRelease(t *testing.T) {
 	source := &model.AppSource{Type: model.AppSourceTypeGitHubPublic, CommitSHA: "release-commit"}
 	app := model.App{ID: "app_test", TenantID: "tenant_test", Name: "fixture", OriginSource: source}
-	app.Status.SourceSync = &model.AppSourceSyncStatus{
-		Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseOK,
-		LastCheckedCommitSHA: "new-head", LastReleaseOperationID: "op_sync", LastReleaseCommitSHA: source.CommitSHA,
-	}
+	app.Status.SourceSync = &model.AppSourceSyncStatus{Provider: model.AppSourceSyncProviderGitHub, Phase: model.AppSourceSyncPhaseOK, LastCheckedCommitSHA: "new-head", LastReleaseOperationID: "op_sync", LastReleaseCommitSHA: source.CommitSHA}
 	sync := model.Operation{
 		ID: "op_sync", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController,
 		Status: model.OperationStatusCompleted, DesiredOriginSource: source,
 	}
-	for _, tc := range []struct{ latestType, commit string }{
-		{model.OperationTypeDatabaseResize, source.CommitSHA},
-		{model.OperationTypeDeploy, source.CommitSHA},
-		{model.OperationTypeDeploy, "wrong-commit"},
-	} {
+	for _, tc := range []struct{ latestType, commit string }{{model.OperationTypeDatabaseResize, source.CommitSHA}, {model.OperationTypeDeploy, source.CommitSHA}, {model.OperationTypeDeploy, "wrong-commit"}} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/v1/apps":

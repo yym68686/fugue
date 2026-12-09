@@ -50,76 +50,38 @@ func TestImageReplicationRetryDoesNotStarveLaterOperation(t *testing.T) {
 
 func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newQueueContractStore(t, "")
-
 	tenant, err := stateStore.CreateTenant("Tenant")
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
 	testkit.NoErrf(t, err, "create project: %v", err)
-
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
-		Ports:     []int{3000},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/example/demo-app:old",
-		ComposeService:   "app",
-		ComposeDependsOn: []string{"redis"},
-	}, model.AppRoute{})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-app:git-old", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo-app:old", ComposeService: "app", ComposeDependsOn: []string{"redis"}}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create app service: %v", err)
-
-	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo-redis:git-old",
-		Ports:     []int{6379},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
+	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-redis:git-old", Ports: []int{6379}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create redis service: %v", err)
-
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
 	appSource := *app.Source
-	appDeploy, err := stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &appSpec,
-		DesiredSource: &appSource,
-	})
+	appDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec, DesiredSource: &appSource})
 	testkit.NoErrf(t, err, "create app deploy: %v", err)
-
 	redisSpec := redis.Spec
 	redisSpec.Image = "registry.push.example/fugue-apps/demo-redis:new"
 	redisSource := *redis.Source
-	redisDeploy, err := stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         redis.ID,
-		DesiredSpec:   &redisSpec,
-		DesiredSource: &redisSource,
-	})
+	redisDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: redis.ID, DesiredSpec: &redisSpec, DesiredSource: &redisSource})
 	testkit.NoErrf(t, err, "create redis deploy: %v", err)
-
 	var q operationqueue.Queue
-
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.NoErrf(t, err, "claim first deploy: %v", err)
 	testkit.Require(t, found, "expected a deploy operation to be claimable")
 	testkit.Requiref(t, claimed.ID == redisDeploy.ID, "expected dependency deploy %s to be claimed first, got %s", redisDeploy.ID, claimed.ID)
-
 	if _, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil); err != nil {
 		t.Fatalf("claim blocked deploy while dependency running: %v", err)
 	} else if found {
 		t.Fatal("expected dependent deploy to stay blocked while dependency is running")
 	}
-
 	if _, err := stateStore.CompleteManagedOperation(redisDeploy.ID, "", "done"); err != nil {
 		t.Fatalf("complete dependency deploy: %v", err)
 	}
-
 	claimed, found, err = q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.NoErrf(t, err, "claim dependent deploy after dependency ready: %v", err)
 	testkit.Require(t, found, "expected dependent deploy to become claimable")
@@ -128,47 +90,24 @@ func TestForegroundActivateClaimsDependencyReadyDeployFirst(t *testing.T) {
 
 func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newQueueContractStore(t, "")
-
 	tenant, err := stateStore.CreateTenant("Tenant")
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
 	testkit.NoErrf(t, err, "create project: %v", err)
-
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
-		Ports:     []int{3000},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/example/demo-app:old",
-		ComposeService:   "app",
-		ComposeDependsOn: []string{"redis"},
-	}, model.AppRoute{})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-app:git-old", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo-app:old", ComposeService: "app", ComposeDependsOn: []string{"redis"}}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create app service: %v", err)
-
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
 	appSource := *app.Source
-	appDeploy, err := stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &appSpec,
-		DesiredSource: &appSource,
-	})
+	appDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec, DesiredSource: &appSource})
 	testkit.NoErrf(t, err, "create app deploy: %v", err)
-
 	var q operationqueue.Queue
-
 	if _, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil); err != nil {
 		t.Fatalf("claim blocked deploy: %v", err)
 	} else if found {
 		t.Fatal("expected blocked deploy to fail instead of being claimed")
 	}
-
 	op, err := stateStore.GetOperation(appDeploy.ID)
 	testkit.NoErrf(t, err, "get blocked deploy: %v", err)
 	testkit.Requiref(t, op.Status == model.OperationStatusFailed, "expected blocked deploy status %q, got %q", model.OperationStatusFailed, op.Status)
@@ -177,44 +116,18 @@ func TestForegroundActivateFailsDeployWithMissingComposeDependency(t *testing.T)
 
 func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newQueueContractStore(t, "")
-
 	tenant, err := stateStore.CreateTenant("Tenant")
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	project, err := stateStore.CreateProject(tenant.ID, "web", "")
 	testkit.NoErrf(t, err, "create project: %v", err)
-
-	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo-app:git-old",
-		Ports:     []int{3000},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/example/demo-app:old",
-		ComposeService:   "app",
-		ComposeDependsOn: []string{"redis"},
-	}, model.AppRoute{})
+	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-app", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-app:git-old", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo-app:old", ComposeService: "app", ComposeDependsOn: []string{"redis"}}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create app service: %v", err)
-
-	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{
-		Image:     "registry.push.example/fugue-apps/demo-redis:git-old",
-		Ports:     []int{6379},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
+	redis, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-redis", "", model.AppSpec{Image: "registry.push.example/fugue-apps/demo-redis:git-old", Ports: []int{6379}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "redis:7-alpine", ComposeService: "redis"}, model.AppRoute{})
 	testkit.NoErrf(t, err, "create redis service: %v", err)
-
 	redisSpec := redis.Spec
 	redisSource := *redis.Source
-	redisImport, err := stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeImport,
-		AppID:         redis.ID,
-		DesiredSpec:   &redisSpec,
-		DesiredSource: &redisSource,
-	})
+	redisImport, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: redis.ID, DesiredSpec: &redisSpec, DesiredSource: &redisSource})
 	testkit.NoErrf(t, err, "create redis import: %v", err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim redis import: %v", err)
@@ -224,29 +137,18 @@ func TestForegroundActivateCancelsBlockedComposeDeployAndClaimsQueuedDelete(t *t
 	if _, err := stateStore.FailOperation(redisImport.ID, "resolve image digest: MANIFEST_UNKNOWN"); err != nil {
 		t.Fatalf("fail redis import: %v", err)
 	}
-
 	appSpec := app.Spec
 	appSpec.Image = "registry.push.example/fugue-apps/demo-app:new"
 	appSource := *app.Source
-	appDeploy, err := stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &appSpec,
-		DesiredSource: &appSource,
-	})
+	appDeploy, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec, DesiredSource: &appSource})
 	testkit.NoErrf(t, err, "create app deploy: %v", err)
-
 	deleteOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID})
 	testkit.NoErrf(t, err, "create queued delete: %v", err)
-
 	var q operationqueue.Queue
-
 	claimed, found, err := q.Claim(stateStore.OperationQueue(), operationqueue.ForegroundActivate, nil, nil)
 	testkit.NoErrf(t, err, "claim after dependency failure: %v", err)
 	testkit.Require(t, found, "expected queued delete to become claimable after blocked deploy is canceled")
 	testkit.Requiref(t, claimed.ID == deleteOp.ID, "expected delete operation %s after dependency failure, got %s", deleteOp.ID, claimed.ID)
-
 	op, err := stateStore.GetOperation(appDeploy.ID)
 	testkit.NoErrf(t, err, "get blocked deploy: %v", err)
 	testkit.Requiref(t, op.Status == model.OperationStatusCanceled, "expected blocked deploy status %q, got %q", model.OperationStatusCanceled, op.Status)

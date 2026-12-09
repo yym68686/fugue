@@ -47,8 +47,7 @@ func TestWorkerRetirementKeepsEveryUnrelatedPlacementAndRequiresReceipt(t *testi
 	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "worker-a", UID: "daemon-a", ResourceVersion: "71", Generation: 9},
 		Spec: appsv1.DaemonSetSpec{UpdateStrategy: appsv1.DaemonSetUpdateStrategy{Type: appsv1.OnDeleteDaemonSetStrategyType},
 			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"fugue.io/edge-slot": "a", "fugue.io/edge-group-id": "edge-group-test"}}, Spec: original}}}
-	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"},
-		Expected: edgegroupfront.ActivationState{ActiveSlot: "a"}, PredecessorWorkerUID: "old-pod", Digest: "sha256:" + strings.Repeat("a", 64)}
+	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"}, Expected: edgegroupfront.ActivationState{ActiveSlot: "a"}, PredecessorWorkerUID: "old-pod", Digest: "sha256:" + strings.Repeat("a", 64)}
 	p := workerRetirementPlan{workerRetirementSchema, j.Digest, ds.Name, ds.UID, ds.Generation}
 	deadline := time.Unix(900, 0).UTC()
 	if d, err := p.checkDS(ds, j, deadline); err != nil || d != nil {
@@ -84,10 +83,7 @@ func TestWorkerRetirementConditions(t *testing.T) {
 		sockets int
 		drained bool
 		want    string
-	}{
-		{40, 0, false, ""}, {40, 1, true, ""}, {40, 0, true, "empty"}, {599, 1, false, ""}, {600, 1, false, "deadline"},
-		{599, -1, false, ""}, {600, -1, false, "deadline"},
-	} {
+	}{{40, 0, false, ""}, {40, 1, true, ""}, {40, 0, true, "empty"}, {599, 1, false, ""}, {600, 1, false, "deadline"}, {599, -1, false, ""}, {600, -1, false, "deadline"}} {
 		if got := retirementOutcome(time.Unix(tt.seconds, 0), end, tt.sockets, tt.drained); got != tt.want {
 			t.Errorf("retirementOutcome(%+v)=%q", tt, got)
 		}
@@ -100,8 +96,7 @@ func TestWorkerRetirementReceiptRequiresRealListenerClosureAndKeepsPeer(t *testi
 	b := testkit.Must(net.Listen("tcp4", "127.0.0.1:0"))(t)
 	defer b.Close()
 	const ns = "system"
-	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "old-slot", UID: "old-controller", Generation: 8},
-		Status: appsv1.DaemonSetStatus{ObservedGeneration: 8}}
+	ds := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "old-slot", UID: "old-controller", Generation: 8}, Status: appsv1.DaemonSetStatus{ObservedGeneration: 8}}
 	selected := true
 	makePod := func(name, uid, node string) *corev1.Pod {
 		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns, UID: types.UID(uid), ResourceVersion: "5", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "DaemonSet", Name: ds.Name, UID: ds.UID, Controller: &selected}}}, Spec: corev1.PodSpec{NodeName: node}}
@@ -113,10 +108,8 @@ func TestWorkerRetirementReceiptRequiresRealListenerClosureAndKeepsPeer(t *testi
 		return false, nil, nil
 	})
 	activator := &frontAuthorityActivator{client: client, config: frontAuthorityConfig{Namespace: ns}}
-	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"},
-		Digest: "sha256:" + strings.Repeat("b", 64), PredecessorWorkerUID: "old-uid"}
-	decision := workerRetirementDecision{Plan: workerRetirementPlan{workerRetirementSchema, j.Digest, ds.Name, ds.UID, 7},
-		Node: "target", WorkerUID: "old-uid", Initiated: time.Unix(600, 0).UTC(), Deadline: time.Unix(600, 0).UTC(), Outcome: "deadline"}
+	j := edgegroupfront.NodeWorkerJournal{Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "target"}, Digest: "sha256:" + strings.Repeat("b", 64), PredecessorWorkerUID: "old-uid"}
+	decision := workerRetirementDecision{Plan: workerRetirementPlan{workerRetirementSchema, j.Digest, ds.Name, ds.UID, 7}, Node: "target", WorkerUID: "old-uid", Initiated: time.Unix(600, 0).UTC(), Deadline: time.Unix(600, 0).UTC(), Outcome: "deadline"}
 	ctx := context.Background()
 	ports := []uint16{uint16(a.Addr().(*net.TCPAddr).Port), uint16(b.Addr().(*net.TCPAddr).Port)}
 	call := func(want bool) {

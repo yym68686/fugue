@@ -201,7 +201,6 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 		})
 	}
 	seedInventory()
-
 	principal := platformProducerPrincipal()
 	ctx := context.Background()
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
@@ -445,7 +444,6 @@ func testServingProducerProgressesRecovers(t *testing.T, dynamic, supersede, gat
 	invalid, err := state.ValidatePlatformArtifact(failed.ID, []model.PlatformArtifactValidationResult{{Name: "failed candidate validation", Pass: false}})
 	mustNoErr(t, err)
 	testkit.WantErr(t, testkit.Err(server.preparePlatformReleaseSetConsumers(ctx, principal, invalid, badFull)), "invalid parent unexpectedly prepared")
-
 	reconcile()
 	_, recovered := active("full")
 	testkit.Require(t, !(recovered.ArtifactID != candidate.ID || recovered.ID == nextFull.ID), "failed full was not recovered")

@@ -16,7 +16,6 @@ import (
 
 func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 11, 0, 0, 0, time.UTC)
 	requirements := requirementsForTest()
 	inventory := ArtifactStoreInventory{SourceID: "platform-store-primary", ObservedAt: now, ValidFor: 5 * time.Minute}
@@ -29,7 +28,6 @@ func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing
 		inventory.Contents = append(inventory.Contents, content)
 		inventory.LKGSnapshots = append(inventory.LKGSnapshots, snapshot)
 	}
-
 	observations := CollectArtifactStoreObservations(requirements, inventory, testKeyring())
 	testkit.Requiref(t, len(observations) == len(requirements)-1, "artifact store observation count = %d, want %d: %+v", len(observations), len(requirements)-1, observations)
 	evidence := Evidence(observations)
@@ -43,7 +41,6 @@ func TestCollectArtifactStoreObservationsPassesAllPersistedAssetKinds(t *testing
 
 func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 11, 0, 0, 0, time.UTC)
 	requirement := requirementsForTest()[3]
 	tests := []struct {
@@ -147,7 +144,6 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 			wantDetail: platformsafety.InvariantLKGSignature,
 		},
 	}
-
 	for _, test := range tests {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -173,7 +169,6 @@ func TestCollectArtifactStoreObservationsFailsClosed(t *testing.T) {
 
 func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 11, 0, 0, 0, time.UTC)
 	requirement := requirementsForTest()[1]
 	artifact, content, latest := artifactStoreFixture(t, requirement, now, now.Add(time.Hour))
@@ -195,7 +190,6 @@ func TestCollectArtifactStoreObservationsUsesNewestMatchingLKG(t *testing.T) {
 	}
 	observations := CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
 	testkit.Requiref(t, !(len(observations) != 1 || observations[0].Evidence.State != model.InvariantEvidenceStatePass), "newest fresh LKG must supersede older expired history: %+v", observations)
-
 	latest.SnapshotProvenance.Signature = "invalid"
 	inventory.LKGSnapshots = []model.PlatformLKGSnapshot{older, latest}
 	observations = CollectArtifactStoreObservations([]platformsafety.RollbackAssetRequirement{requirement}, inventory, testKeyring())
@@ -231,13 +225,7 @@ func artifactStoreFixture(
 	testkit.NoErrf(t, err, "sign rollback artifact fixture: %v", err)
 	raw, err := json.Marshal(artifact.Content)
 	testkit.NoErrf(t, err, "marshal rollback artifact fixture: %v", err)
-	content := model.PlatformArtifactContent{
-		ContentHash: artifact.ContentHash,
-		Content:     artifact.Content,
-		SizeBytes:   int64(len(raw)),
-		CreatedAt:   artifact.CreatedAt,
-		UpdatedAt:   artifact.UpdatedAt,
-	}
+	content := model.PlatformArtifactContent{ContentHash: artifact.ContentHash, Content: artifact.Content, SizeBytes: int64(len(raw)), CreatedAt: artifact.CreatedAt, UpdatedAt: artifact.UpdatedAt}
 	snapshot, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID:                       "lkg-" + requirement.Identity,
 		ArtifactID:               artifact.ID,
@@ -261,9 +249,7 @@ func artifactStoreFixture(
 
 func requirementsForTest() []platformsafety.RollbackAssetRequirement {
 	return []platformsafety.RollbackAssetRequirement{
-		{
-			Kind: platformsafety.RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64),
-		},
+		{Kind: platformsafety.RollbackAssetKindImageDigest, ScopeKey: "control-plane", Reference: "ghcr.io/acme/fugue-api", Identity: "sha256:" + strings.Repeat("a", 64)},
 		{Kind: platformsafety.RollbackAssetKindCaddyConfig, ScopeKey: "edge:global", Reference: "caddy-routes", Identity: "caddy_gen_7"},
 		{Kind: platformsafety.RollbackAssetKindDNSBundle, ScopeKey: "dns:global", Reference: "authoritative-answers", Identity: "dns_gen_7"},
 		{Kind: platformsafety.RollbackAssetKindEdgeRouteBundle, ScopeKey: "edge:global", Reference: "http-routes", Identity: "routes_gen_7"},

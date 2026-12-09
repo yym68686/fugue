@@ -32,7 +32,6 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	testkit.Require(t, !(err != nil || !before.PublishedExists), err)
 	raw, err := os.ReadFile(store.groupStatePath(group))
 	testkit.Require(t, !(err != nil || bytes.Contains(raw, []byte("serving_epoch")) || bytes.Contains(raw, []byte("allowLegacy"))), "compatibility stage changed legacy encoding", err)
-
 	// The normal writer can recover the old positive state before fresh epoch
 	// evidence arrives, but cannot count a missing epoch as a current member.
 	writer, err := OpenPersistentGroupStore(root)
@@ -48,7 +47,6 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	testkit.WantErr(t, testkit.Err(validateGroupInventory(group, legacy, false, now)), "normal writer inferred a missing original epoch")
 	storeInventoryEpoch(t, writer, group, "node-a", strings.Repeat("a", 40), 7, 1, now.Add(time.Second))
 	checkPositive(writer)
-
 	// A code rollback to the compatibility stage reads and continues the new
 	// format, rather than deleting epoch evidence or invalidating the LKG.
 	rollback, err := OpenPersistentGroupStoreWithOptions(root, PersistentGroupStoreOptions{DeferInventoryEpochWrite: true})
@@ -76,7 +74,6 @@ func TestInventoryEpochDeferredWriterRejectsMembershipExpansionWithoutChangingSt
 	}
 	after, err := os.ReadFile(store.groupStatePath(group))
 	testkit.Require(t, !(err != nil || !bytes.Equal(before, after)), "failed admission changed durable state", err)
-
 	// Only the single latest envelope is bound. Older/future/foreign evidence
 	// cannot borrow its fence, nor can a wire-decoded inventory enable this mode.
 	for name, change := range map[string]func(*GroupInventorySnapshot){

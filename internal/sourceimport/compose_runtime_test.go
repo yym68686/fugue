@@ -56,8 +56,7 @@ func TestComposeHealthDependencyRejectsUnsupportedIntent(t *testing.T) {
 		{"job", ComposeDependencyCompleted, "one-shot job", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			consumer := ComposeService{Name: "consumer", Kind: ComposeServiceKindApp, DependsOn: []string{"provider"},
-				DependencyRules: map[string]ComposeDependency{"provider": {Condition: tc.condition, Required: true}}}
+			consumer := ComposeService{Name: "consumer", Kind: ComposeServiceKindApp, DependsOn: []string{"provider"}, DependencyRules: map[string]ComposeDependency{"provider": {Condition: tc.condition, Required: true}}}
 			provider := ComposeService{Name: "provider", Kind: ComposeServiceKindApp, Healthcheck: tc.health}
 			_, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{consumer, provider}}, "")
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), tc.want)), "expected %q, got %v", tc.want, err)
@@ -71,8 +70,7 @@ func TestComposeHealthDependencyRejectsUnsupportedIntent(t *testing.T) {
 }
 
 func TestComposeHealthManagedPostgresUsesManagedEndpoint(t *testing.T) {
-	api := ComposeService{Name: "api", Kind: ComposeServiceKindApp, DependsOn: []string{"db"},
-		DependencyRules: map[string]ComposeDependency{"db": {Condition: ComposeDependencyHealthy, Required: true}}}
+	api := ComposeService{Name: "api", Kind: ComposeServiceKindApp, DependsOn: []string{"db"}, DependencyRules: map[string]ComposeDependency{"db": {Condition: ComposeDependencyHealthy, Required: true}}}
 	db := ComposeService{Name: "db", Kind: ComposeServiceKindPostgres, ServiceType: ServiceTypePostgres, BackingService: true}
 	plan, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{api, db}}, "")
 	mustNoErr(t, err)

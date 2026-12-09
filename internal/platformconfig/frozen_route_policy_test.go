@@ -13,10 +13,7 @@ import (
 )
 
 func frozenRouteFixture() (model.PlatformArtifact, PolicySnapshot) {
-	return model.PlatformArtifact{Generation: "route-generation", Content: map[string]any{
-		"schema_version": SchemaVersion,
-		"routes":         []any{map[string]any{"hostname": "app.example.test", "enabled": true, "upstream_url": "http://origin:8080"}},
-	}}, NormalizePolicySnapshot(PolicySnapshot{Generation: "policy"})
+	return model.PlatformArtifact{Generation: "route-generation", Content: map[string]any{"schema_version": SchemaVersion, "routes": []any{map[string]any{"hostname": "app.example.test", "enabled": true, "upstream_url": "http://origin:8080"}}}}, NormalizePolicySnapshot(PolicySnapshot{Generation: "policy"})
 }
 
 func TestFrozenRoutePolicyDecodesOnceAcrossConcurrentHostnames(t *testing.T) {

@@ -28,11 +28,7 @@ func TestHostProjectionKeepsAliasesAndIgnoresOtherHosts(t *testing.T) {
 }
 
 func TestLookupKeepsProjectAndPathBoundary(t *testing.T) {
-	apps := []model.App{
-		{ID: "web", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}}},
-		{ID: "api", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8081}}},
-		{ID: "foreign", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8082}}},
-	}
+	apps := []model.App{{ID: "web", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}}}, {ID: "api", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8081}}}, {ID: "foreign", ProjectID: "project-b", Spec: model.AppSpec{Ports: []int{8082}}}}
 	table := model.ProjectRouteTable{
 		ProjectID:   "project-a",
 		Entrypoints: []model.ProjectRouteEntrypoint{{Domain: "a.example.test", Routes: []model.ProjectRouteEntrypointRoute{{AppID: "web", PathPrefix: "/"}, {AppID: "api", PathPrefix: "/api"}, {AppID: "foreign", PathPrefix: "/api/private"}}}},

@@ -91,11 +91,7 @@ func TestAuthorizationPublicationNeverCreatesMissingRuntimeResources(test *testi
 func TestRetiringDeploymentPublicationNeverPatchesStoppedOrRecreatesMissing(test *testing.T) {
 	retirement := time.Now()
 	slot := managedssh.ServingSlot{ID: "ssh-slot", Namespace: "platform", RetiringAt: &retirement, Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Identity: model.AppSSHIdentity{ID: "identity", TenantID: "tenant", AppID: "workspace"}}}}
-	desired := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "apps/v1", "kind": "Deployment",
-		"metadata": map[string]any{"name": slot.ID, "namespace": slot.Namespace},
-		"spec":     map[string]any{"replicas": int64(1)},
-	}}
+	desired := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": map[string]any{"name": slot.ID, "namespace": slot.Namespace}, "spec": map[string]any{"replicas": int64(1)}}}
 	stopped := desired.DeepCopy()
 	stopped.SetLabels(slotLabels(slot))
 	stopped.SetUID("deployment-identity")
@@ -111,11 +107,7 @@ func TestRetiringDeploymentPublicationNeverPatchesStoppedOrRecreatesMissing(test
 		name    string
 		objects []kuberuntime.Object
 		want    error
-	}{
-		{name: "stopped", objects: []kuberuntime.Object{stopped}},
-		{name: "missing", want: managedssh.ErrUnavailable},
-		{name: "foreign", objects: []kuberuntime.Object{foreign}, want: managedssh.ErrUnauthorized},
-	} {
+	}{{name: "stopped", objects: []kuberuntime.Object{stopped}}, {name: "missing", want: managedssh.ErrUnavailable}, {name: "foreign", objects: []kuberuntime.Object{foreign}, want: managedssh.ErrUnauthorized}} {
 		test.Run(tc.name, func(test *testing.T) {
 			client := dynamicfake.NewSimpleDynamicClient(kuberuntime.NewScheme(), tc.objects...)
 			runtime := &KubernetesRuntime{dynamic: client}

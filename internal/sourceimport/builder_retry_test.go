@@ -11,7 +11,6 @@ import (
 
 func TestRunBuilderJobWithRetryRetriesTransientFailures(t *testing.T) {
 	t.Parallel()
-
 	attempts := 0
 	testkit.NoErr(t, runBuilderJobWithRetry(context.Background(), "dockerfile", "build-demo", "registry.example/demo:upload-abc123", nil, func(context.Context, builderJobAttempt) error {
 		attempts++
@@ -25,7 +24,6 @@ func TestRunBuilderJobWithRetryRetriesTransientFailures(t *testing.T) {
 
 func TestRunBuilderJobWithRetryEscalatesEphemeralFailures(t *testing.T) {
 	t.Parallel()
-
 	attempts := []builderJobAttempt{}
 	testkit.NoErr(t, runBuilderJobWithRetry(context.Background(), "dockerfile", "build-demo", "registry.example/demo:upload-abc123", nil, func(_ context.Context, attempt builderJobAttempt) error {
 		attempts = append(attempts, attempt)
@@ -42,7 +40,6 @@ func TestRunBuilderJobWithRetryEscalatesEphemeralFailures(t *testing.T) {
 
 func TestRunBuilderJobWithRetryRecoversHeapFailureAfterTraceback(t *testing.T) {
 	t.Parallel()
-
 	var attempts []builderJobAttempt
 	var recordedOOM []BuilderOOMObservation
 	ctx := WithBuilderOOMGuard(context.Background(), nil, func(_ context.Context, fact BuilderOOMObservation) error {
@@ -66,7 +63,6 @@ func TestRunBuilderJobWithRetryRecoversHeapFailureAfterTraceback(t *testing.T) {
 
 func TestRunBuilderJobWithRetryDoesNotRetryPermanentFailures(t *testing.T) {
 	t.Parallel()
-
 	attempts := 0
 	wantErr := errors.New("kaniko job build-demo: invalid Dockerfile: unknown instruction FROOOM")
 	err := runBuilderJobWithRetry(context.Background(), "dockerfile", "build-demo", "registry.example/demo:upload-abc123", nil, func(context.Context, builderJobAttempt) error {
@@ -79,42 +75,17 @@ func TestRunBuilderJobWithRetryDoesNotRetryPermanentFailures(t *testing.T) {
 
 func TestShouldRetryBuilderJobFailureSignals(t *testing.T) {
 	t.Parallel()
-
 	for _, tc := range []struct {
 		name      string
 		message   string
 		retriable bool
 	}{
-		{
-			name:      "unexpected eof log tail",
-			message:   "kaniko job build-demo: pod build-demo-abc container kaniko log tail: error building image: failed to get filesystem from image: unexpected EOF",
-			retriable: true,
-		},
-		{
-			name:      "evicted pod",
-			message:   "pod build-demo-abc on node node-a failed: Evicted: The node was low on resource: ephemeral-storage.",
-			retriable: true,
-		},
-		{
-			name:      "oom killed container",
-			message:   "pod build-demo-abc on node node-a container executor failed: OOMKilled: exit_code=137",
-			retriable: true,
-		},
-		{
-			name:      "kubectl signal killed",
-			message:   "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: signal: killed",
-			retriable: true,
-		},
-		{
-			name:      "empty kubectl get job exit status",
-			message:   "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: exit status 1",
-			retriable: true,
-		},
-		{
-			name:      "permanent kubectl get job error",
-			message:   "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: error: the server doesn't have a resource type job",
-			retriable: false,
-		},
+		{name: "unexpected eof log tail", message: "kaniko job build-demo: pod build-demo-abc container kaniko log tail: error building image: failed to get filesystem from image: unexpected EOF", retriable: true},
+		{name: "evicted pod", message: "pod build-demo-abc on node node-a failed: Evicted: The node was low on resource: ephemeral-storage.", retriable: true},
+		{name: "oom killed container", message: "pod build-demo-abc on node node-a container executor failed: OOMKilled: exit_code=137", retriable: true},
+		{name: "kubectl signal killed", message: "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: signal: killed", retriable: true},
+		{name: "empty kubectl get job exit status", message: "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: exit status 1", retriable: true},
+		{name: "permanent kubectl get job error", message: "kaniko job build-demo: kubectl -n fugue-system get job build-demo -o json: error: the server doesn't have a resource type job", retriable: false},
 		{name: "dockerfile syntax", message: "kaniko job build-demo: invalid Dockerfile: unknown instruction FROOOM", retriable: false},
 	} {
 		tc := tc
@@ -128,14 +99,12 @@ func TestShouldRetryBuilderJobFailureSignals(t *testing.T) {
 
 func TestIsBuilderOOMFailure(t *testing.T) {
 	t.Parallel()
-
 	err := errors.New("pod build-demo-abc container executor failed: OOMKilled: exit_code=137")
 	testkit.Require(t, isBuilderOOMFailure(err, "oomkilled"), "expected OOMKilled builder failure to trigger memory escalation")
 }
 
 func TestIsBuilderEphemeralStorageFailure(t *testing.T) {
 	t.Parallel()
-
 	err := errors.New("pod build-demo-abc failed: Evicted: Pod ephemeral local storage usage exceeds the total limit of containers 8Gi")
 	testkit.Require(t, isBuilderEphemeralStorageFailure(err, "evicted"), "expected ephemeral local storage eviction to trigger storage escalation")
 }

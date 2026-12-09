@@ -19,13 +19,7 @@ func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing
 	for _, test := range []struct {
 		name, phase, currentRuntime string
 		desired, current            int
-	}{
-		{"worker", "running", "observed-runtime", 1, 1},
-		{"worker-deleted", "running", "observed-runtime", 1, 1},
-		{"worker-deleted", "unknown", "", 0, 0},
-		{"worker", "deleted", "", 1, 0},
-		{"worker", "failed", "", 0, 0},
-	} {
+	}{{"worker", "running", "observed-runtime", 1, 1}, {"worker-deleted", "running", "observed-runtime", 1, 1}, {"worker-deleted", "unknown", "", 0, 0}, {"worker", "deleted", "", 1, 0}, {"worker", "failed", "", 0, 0}} {
 		spec := app.Spec
 		spec.Replicas = test.desired
 		spec.Env = map[string]string{"PRIVATE": "not needed for attribution"}

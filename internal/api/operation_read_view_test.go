@@ -11,14 +11,10 @@ import (
 )
 
 func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.T) {
-	for _, tc := range []struct{ wait, category string }{
-		{model.OperationResultTrafficConfirmationPending, "safe-rollout-traffic-confirmation"},
-		{model.OperationResultCanonicalHandoffPending, "safe-rollout-canonical-handoff"},
-	} {
+	for _, tc := range []struct{ wait, category string }{{model.OperationResultTrafficConfirmationPending, "safe-rollout-traffic-confirmation"}, {model.OperationResultCanonicalHandoffPending, "safe-rollout-canonical-handoff"}} {
 		t.Run(tc.category, func(t *testing.T) {
 			st, server, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
-			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID,
-				Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
+			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
 			mustNoErr(t, err)
 			first, claimed, err := st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed || first.StartedAt == nil), "first claim", claimed, err)
@@ -26,9 +22,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			testkit.Require(t, !(err != nil || persistedFirst.StartedAt == nil), "first claim was not persisted", err)
 			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
 			mustNoErr(t, err)
-			testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
-				OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply,
-				Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt})))
+			testkit.NoErr(t, testkit.Err(st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID, OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply, Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt})))
 			testkit.NoErr(t, testkit.Err(st.RequeueManagedOperationGuarded(first, tc.wait)))
 			latest, claimed, err := st.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed || latest.StartedAt == nil || !latest.StartedAt.After(*first.StartedAt)), "second claim did not advance the fence", latest, err)

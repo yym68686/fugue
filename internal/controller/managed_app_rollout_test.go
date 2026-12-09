@@ -22,24 +22,17 @@ import (
 
 func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project", "")
 	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:release", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/demo:release"}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})), "create active operation")
-
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 2
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:              runtime.ManagedAppPhaseProgressing,
-		Message:            "waiting for deployment ready replicas 0/1",
-		DesiredReplicas:    1,
-		ObservedGeneration: 2,
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseProgressing, Message: "waiting for deployment ready replicas 0/1", DesiredReplicas: 1, ObservedGeneration: 2}
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = runtime.RuntimeAppResourceName(app)
 	deployment.Metadata.Generation = 3
@@ -49,7 +42,6 @@ func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
 	deployment.Status.Conditions = []runtime.ManagedAppCondition{{Type: "Available", Status: "True"}}
-
 	var patched runtime.ManagedAppStatus
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
@@ -91,7 +83,6 @@ func TestClassifyKubernetesEventEvidenceTypeDetectsAttachFailure(t *testing.T) {
 
 func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Rollout status tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "Project", "")
@@ -101,7 +92,6 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	mustNoErr(t, err)
 	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim operation: claimed=%v err=%v", claimed, err)
-
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
@@ -119,7 +109,6 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	deployment.Metadata.Name = runtime.RuntimeAppResourceName(app)
 	managedAppLiveGuardMarkReady(&deployment, 1)
 	pod := readyTemplatePod("demo-ready", deployment, kubeResourceRequirements{})
-
 	statusPatches := 0
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
@@ -171,20 +160,17 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 
 func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = deploymentName
 	deployment.Metadata.Generation = 1
 	deployment.Status.ObservedGeneration = 1
 	deployment.Status.Replicas = 1
 	deployment.Status.UpdatedReplicas = 1
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata, _ := managedApp["metadata"].(map[string]any)
 	if managedMetadata == nil {
@@ -192,16 +178,10 @@ func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 		managedApp["metadata"] = managedMetadata
 	}
 	managedMetadata["generation"] = 1
-	managedApp["status"] = map[string]any{
-		"phase":              runtime.ManagedAppPhaseError,
-		"message":            "pod demo-abc123 container demo failed: CrashLoopBackOff: back-off restarting failed container",
-		"observedGeneration": 1,
-	}
+	managedApp["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "pod demo-abc123 container demo failed: CrashLoopBackOff: back-off restarting failed container", "observedGeneration": 1}
 	markManagedAppFixtureApplied(t, managedApp)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
 			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
@@ -214,7 +194,6 @@ func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -222,7 +201,6 @@ func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	err := svc.waitForManagedAppRollout(context.Background(), app, "")
 	testkit.Require(t, err != nil, "expected rollout wait to fail")
 	testkit.Requiref(t, strings.Contains(err.Error(), "CrashLoopBackOff"), "expected managed app failure message in error, got %v", err)
@@ -230,13 +208,11 @@ func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 
 func TestManagedAppRolloutFailureReportsNonSIGTERMExit(t *testing.T) {
 	t.Parallel()
-
 	managed := runtime.ManagedAppObject{}
 	managed.Metadata.Generation = 3
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.ObservedGeneration = 3
 	managed.Status.Message = "pod demo-abc123 container demo failed: Error: exit_code=3"
-
 	if got := managedAppRolloutFailure(managed, true, ""); !strings.Contains(got, "exit_code=3") {
 		t.Fatalf("expected non-SIGTERM exit to fail rollout, got %q", got)
 	}
@@ -244,30 +220,21 @@ func TestManagedAppRolloutFailureReportsNonSIGTERMExit(t *testing.T) {
 
 func TestManagedAppRolloutFailureIgnoresSIGTERMDuringRollingUpdate(t *testing.T) {
 	t.Parallel()
-
 	managed := runtime.ManagedAppObject{}
 	managed.Metadata.Generation = 3
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.ObservedGeneration = 3
 	managed.Status.Message = "pod demo-abc123 container demo failed: Error: exit_code=143"
-
 	testkit.Equal(t, managedAppRolloutFailure(managed, true, ""), "", "expected SIGTERM rollout message to be ignored, got")
 }
 
 func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.example/fugue-apps/demo:broken", Replicas: 1},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:broken", Replicas: 1}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected managed app deployment fixture")
 	deployment.Metadata.Name = deploymentName
@@ -281,28 +248,18 @@ func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T
 	deployment.Status.UpdatedReplicas = 1
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
-
 	oldPod := readyTemplatePod("demo-old", deployment, kubeResourceRequirements{})
 	oldPod.Metadata.Annotations = map[string]string{runtime.FugueAnnotationReleaseKey: "old-release"}
-	oldPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  "demo",
-		State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "old pod crash should be ignored"}},
-	}}
-
+	oldPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "old pod crash should be ignored"}}}}
 	newPod := readyTemplatePod("demo-new", deployment, kubeResourceRequirements{})
 	newPod.Status.Phase = "Running"
 	newPod.Status.Conditions = nil
-	newPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  "demo",
-		State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}},
-	}}
-
+	newPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}}}}
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 3
 	managedMetadata["resourceVersion"] = "managed-rv-1"
 	markManagedAppFixtureApplied(t, managedApp)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -327,7 +284,6 @@ func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -335,7 +291,6 @@ func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{})
 	testkit.Require(t, err != nil, "expected rollout wait to fail")
 	testkit.Requiref(t, strings.Contains(err.Error(), "CrashLoopBackOff"), "expected crashing pod failure message, got %v", err)
@@ -344,28 +299,13 @@ func TestWaitForManagedAppRolloutFailsWhenAppliedTemplatePodCrashes(t *testing.T
 
 func TestDeploymentTemplatePodFailureMessageIgnoresUnschedulableTemplatePod(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected managed app deployment fixture")
-
 	pod := readyTemplatePod("demo-pending", deployment, kubeResourceRequirements{})
 	pod.Status.Phase = "Pending"
-	pod.Status.Conditions = []kubePodCondition{
-		{
-			Type:    "PodScheduled",
-			Status:  "False",
-			Reason:  "Unschedulable",
-			Message: "0/6 nodes are available: 1 Insufficient cpu, 5 Preemption is not helpful for scheduling.",
-		},
-	}
-
+	pod.Status.Conditions = []kubePodCondition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "0/6 nodes are available: 1 Insufficient cpu, 5 Preemption is not helpful for scheduling."}}
 	testkit.Equal(t, deploymentTemplatePodFailureMessage([]kubePod{pod}, deployment), "", "expected unschedulable pod to wait instead of failing rollout, got")
 	if got := deploymentTemplatePodSchedulingBlockMessage([]kubePod{pod}, deployment); !strings.Contains(got, "Insufficient cpu") {
 		t.Fatalf("expected unschedulable pod scheduling message, got %q", got)
@@ -374,29 +314,20 @@ func TestDeploymentTemplatePodFailureMessageIgnoresUnschedulableTemplatePod(t *t
 
 func TestRolloutSchedulingBlockTrackerFailsAfterGracePeriodAndResets(t *testing.T) {
 	t.Parallel()
-
 	startedAt := time.Date(2026, 9, 1, 17, 0, 0, 0, time.UTC)
 	tracker := rolloutSchedulingBlockTracker{}
 	message := "pod demo-pending is unschedulable: 0/7 nodes are available: 1 Insufficient cpu"
-
 	mustNoErr(t, tracker.observe(startedAt, message))
 	mustNoErr(t, tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod-time.Millisecond), message))
 	err := tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod), message)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "rollout scheduling blocked for 30s") || !strings.Contains(err.Error(), "Insufficient cpu")), "expected actionable scheduling timeout, got %v", err)
-
 	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), ""))
 	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), message))
 }
 
 func TestRestoreFailedManagedAppRolloutUsesDurablePreviousSpec(t *testing.T) {
 	t.Parallel()
-
-	previous := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.example/fugue-apps/demo:v1", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 190, MemoryMebibytes: 512}},
-	}
+	previous := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v1", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 190, MemoryMebibytes: 512}}}
 	op := model.Operation{ID: "op_deploy", Type: model.OperationTypeDeploy, AppID: previous.ID}
 	scheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{"kubernetes.io/hostname": "node-a"}}
 	cause := errors.New("rollout scheduling blocked for 30s: Insufficient cpu")
@@ -415,18 +346,11 @@ func TestRestoreFailedManagedAppRolloutUsesDurablePreviousSpec(t *testing.T) {
 
 func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected managed app deployment fixture")
 	deployment.Metadata.Generation = 2
@@ -438,18 +362,11 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 	deployment.Status.UnavailableReplicas = 1
 	pendingPod := readyTemplatePod("demo-pending", deployment, kubeResourceRequirements{})
 	pendingPod.Status.Phase = "Pending"
-	pendingPod.Status.Conditions = []kubePodCondition{{
-		Type:    "PodScheduled",
-		Status:  "False",
-		Reason:  "Unschedulable",
-		Message: "0/7 nodes are available: 1 Insufficient cpu, 6 Preemption is not helpful for scheduling.",
-	}}
-
+	pendingPod.Status.Conditions = []kubePodCondition{{Type: "PodScheduled", Status: "False", Reason: "Unschedulable", Message: "0/7 nodes are available: 1 Insufficient cpu, 6 Preemption is not helpful for scheduling."}}
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 2
 	markManagedAppFixtureApplied(t, managedApp)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -470,7 +387,6 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 		}
 	}))
 	defer kubeServer.Close()
-
 	startedAt := time.Date(2026, 9, 1, 17, 0, 0, 0, time.UTC)
 	var observations atomic.Int64
 	svc := &Service{
@@ -484,20 +400,13 @@ func TestWaitForManagedAppRolloutFailsPersistentUnschedulableSurge(t *testing.T)
 			return startedAt.Add(time.Duration(observations.Add(1)-1) * managedAppSchedulingBlockGracePeriod)
 		},
 	}
-
 	err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "rollout scheduling blocked for 30s") || !strings.Contains(err.Error(), "Insufficient cpu")), "expected persistent surge scheduling failure, got %v", err)
 }
 
 func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 700, MemoryMebibytes: 512}},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 700, MemoryMebibytes: 512}}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected managed app deployment fixture")
@@ -506,12 +415,10 @@ func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *tes
 	existingPod.Spec.NodeName = "node-a"
 	existingPod.Spec.Containers = []kubeContainerSpec{{Name: "demo", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "900m", "memory": "512Mi"}}}}
 	existingPod.Status.Phase = "Running"
-
 	node := kubeNode{}
 	node.Metadata.Name = "node-a"
 	node.Status.Conditions = []kubeNodeCondition{{Type: "Ready", Status: "True"}}
 	node.Status.Allocatable = map[string]string{"cpu": "1500m", "memory": "4Gi"}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -526,7 +433,6 @@ func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *tes
 		}
 	}))
 	defer kubeServer.Close()
-
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test"}
 	message := testkit.Must(zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, deployment, 1))(t)
 	testkit.Requiref(t, message == "", "expected CPU request pressure not to block rollout preflight, got %q", message)
@@ -534,11 +440,7 @@ func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *tes
 
 func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID: "app_demo", TenantID: "tenant_demo", Name: "demo",
-		Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512}},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.example/fugue-apps/demo:v2", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 512}}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected managed app deployment fixture")
@@ -547,12 +449,10 @@ func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *tes
 	existingPod.Spec.NodeName = "node-a"
 	existingPod.Spec.Containers = []kubeContainerSpec{{Name: "demo", Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "900m", "memory": "800Mi"}}}}
 	existingPod.Status.Phase = "Running"
-
 	node := kubeNode{}
 	node.Metadata.Name = "node-a"
 	node.Status.Conditions = []kubeNodeCondition{{Type: "Ready", Status: "True"}}
 	node.Status.Allocatable = map[string]string{"cpu": "1500m", "memory": "1Gi"}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -567,7 +467,6 @@ func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *tes
 		}
 	}))
 	defer kubeServer.Close()
-
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test"}
 	message := testkit.Must(zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, deployment, 1))(t)
 	testkit.Requiref(t, !(!strings.Contains(message, "zero-downtime rollout blocked") ||
@@ -579,31 +478,21 @@ func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *tes
 
 func TestDeploymentRolloutReadyRequiresExpectedRelease(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-new", Replicas: 1},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-new", Replicas: 1}}
 	oldApp := app
 	oldApp.Spec.Image = "registry.pull.example/fugue-apps/demo:git-old"
 	expectedReleaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
 	oldReleaseKey := runtime.ManagedAppReleaseKey(oldApp, runtime.SchedulingConstraints{})
-
 	deployment := readyKubeDeployment(runtime.RuntimeAppResourceName(app), 1)
 	setKubeDeploymentPrimaryImage(&deployment, oldApp.Name, oldApp.Spec.Image)
 	deployment.Metadata.Annotations = map[string]string{runtime.FugueAnnotationReleaseKey: oldReleaseKey}
-
 	ready, message := testkit.Must2(deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image))(t)
 	testkit.Require(t, !ready, "expected old deployment image to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "image "+app.Spec.Image), "expected image mismatch message, got %q", message)
-
 	setKubeDeploymentPrimaryImage(&deployment, app.Name, app.Spec.Image)
 	ready, message = testkit.Must2(deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image))(t)
 	testkit.Require(t, !ready, "expected old deployment release key to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "release "+expectedReleaseKey), "expected release mismatch message, got %q", message)
-
 	deployment.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = expectedReleaseKey
 	ready, _ = testkit.Must2(deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image))(t)
 	testkit.Require(t, ready, "expected deployment with matching image and release key to be ready")
@@ -623,24 +512,19 @@ func TestDeploymentRolloutReportsUnavailableReplacementBeforeOldReplicaDrain(t *
 
 func TestDeploymentSchedulingReadyRequiresRuntimeScheduling(t *testing.T) {
 	t.Parallel()
-
 	deployment := readyKubeDeployment("app-demo", 1)
 	deployment.Spec.Template.Spec.NodeSelector = map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue}
-
 	expected := runtime.SchedulingConstraints{
 		NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent", runtime.TenantIDLabelKey: "tenant_owner"},
 		Tolerations:  []runtime.Toleration{{Key: runtime.TenantTaintKey, Operator: "Equal", Value: "tenant_owner", Effect: "NoSchedule"}},
 	}
-
 	ready, message := deploymentSchedulingReady(deployment, expected)
 	testkit.Require(t, !ready, "expected stale shared-pool nodeSelector to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "nodeSelector"), "expected nodeSelector mismatch message, got %q", message)
-
 	deployment.Spec.Template.Spec.NodeSelector = map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent", runtime.TenantIDLabelKey: "tenant_owner"}
 	ready, message = deploymentSchedulingReady(deployment, expected)
 	testkit.Require(t, !ready, "expected missing tenant toleration to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "tolerations"), "expected toleration mismatch message, got %q", message)
-
 	deployment.Spec.Template.Spec.Tolerations = expected.Tolerations
 	ready, message = deploymentSchedulingReady(deployment, expected)
 	testkit.Requiref(t, ready, "expected matching runtime scheduling to be ready, got %q", message)
@@ -648,20 +532,17 @@ func TestDeploymentSchedulingReadyRequiresRuntimeScheduling(t *testing.T) {
 
 func TestWaitForManagedAppRolloutWithSchedulingAcceptsAppliedHostnamePin(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	appliedScheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-a"}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment := readyKubeDeployment(deploymentName, 1)
 	deployment.Spec.Template.Spec.NodeSelector = appliedScheduling.NodeSelector
 	managedApp := runtime.BuildManagedAppObject(app, appliedScheduling)
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 1
 	markManagedAppFixtureApplied(t, managedApp)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -678,7 +559,6 @@ func TestWaitForManagedAppRolloutWithSchedulingAcceptsAppliedHostnamePin(t *test
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -686,42 +566,31 @@ func TestWaitForManagedAppRolloutWithSchedulingAcceptsAppliedHostnamePin(t *test
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", appliedScheduling))
 }
 
 func TestWaitForManagedAppRolloutRequiresReadyPodFromAppliedTemplate(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:new", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 200}},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:new", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 200}}}
 	app = runtime.Renderer{}.PrepareApp(app)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
 	expectedReleaseKey := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
-
 	deployment := readyKubeDeployment(deploymentName, 1)
 	deployment.Metadata.ResourceVersion = "deployment-rv-1"
 	deployment.Metadata.Annotations = map[string]string{runtime.FugueAnnotationReleaseKey: expectedReleaseKey}
 	deployment.Spec.Template.Metadata.Labels = map[string]string{"app": "demo"}
 	deployment.Spec.Template.Spec.Containers = []kubeContainerSpec{{Name: "demo", Image: app.Spec.Image, Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "200m"}}}}
-
 	oldPod := readyTemplatePod("demo-old", deployment, kubeResourceRequirements{Requests: map[string]string{"cpu": "100m"}})
 	newPod := readyTemplatePod("demo-new", deployment, kubeResourceRequirements{Requests: map[string]string{"cpu": "200m"}})
 	testkit.Require(t, !podMatchesDeploymentTemplate(oldPod, deployment), "expected old resource template pod not to match deployment template")
 	testkit.Require(t, podMatchesDeploymentTemplate(newPod, deployment), "expected new resource template pod to match deployment template")
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 1
 	managedMetadata["resourceVersion"] = "managed-rv-1"
 	markManagedAppFixtureApplied(t, managedApp)
-
 	var deploymentCalls atomic.Int32
 	var managedAppCalls atomic.Int32
 	var podListCalls atomic.Int32
@@ -758,7 +627,6 @@ func TestWaitForManagedAppRolloutRequiresReadyPodFromAppliedTemplate(t *testing.
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -766,7 +634,6 @@ func TestWaitForManagedAppRolloutRequiresReadyPodFromAppliedTemplate(t *testing.
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{}))
 	if got := podListCalls.Load(); got < 2 {
 		t.Fatalf("expected wait to reject old-template pod before succeeding, pod list calls=%d", got)
@@ -853,24 +720,20 @@ func TestDeploymentReadyPodsMatchTemplateAfterCPURequestResize(t *testing.T) {
 
 func TestManagedAppRuntimeSchedulingReadyRequiresTargetRuntimeScheduling(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", TenantID: "tenant_owner", Name: "demo", Spec: model.AppSpec{RuntimeID: "runtime_agent"}}
 	expected := runtime.SchedulingConstraints{
 		NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent", runtime.TenantIDLabelKey: "tenant_owner"},
 		Tolerations:  []runtime.Toleration{{Key: runtime.TenantTaintKey, Operator: "Equal", Value: "tenant_owner", Effect: "NoSchedule"}},
 	}
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue}})))(t)
-
 	ready, message := managedAppRuntimeSchedulingReady(managed, true, app, expected, "")
 	testkit.Require(t, !ready, "expected stale managed app scheduling to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "scheduling nodeSelector"), "expected scheduling mismatch message, got %q", message)
-
 	managed.Spec.Scheduling = expected
 	managed.Spec.AppSpec.RuntimeID = "runtime_other"
 	ready, message = managedAppRuntimeSchedulingReady(managed, true, app, expected, "")
 	testkit.Require(t, !ready, "expected stale managed app runtime to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "runtime runtime_agent"), "expected runtime mismatch message, got %q", message)
-
 	managed.Spec.AppSpec.RuntimeID = app.Spec.RuntimeID
 	ready, message = managedAppRuntimeSchedulingReady(managed, true, app, expected, "")
 	testkit.Requiref(t, ready, "expected matching managed app runtime scheduling to be ready, got %q", message)
@@ -878,35 +741,21 @@ func TestManagedAppRuntimeSchedulingReadyRequiresTargetRuntimeScheduling(t *test
 
 func TestManagedAppRuntimeSchedulingReadyRequiresObservedExpectedSpec(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:        "registry.pull.example/fugue-apps/demo@sha256:new",
-			Replicas:     1,
-			RuntimeID:    "runtime_agent",
-			RestartToken: "restart_new",
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:new", Replicas: 1, RuntimeID: "runtime_agent", RestartToken: "restart_new"}}
 	expected := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent"}}
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, expected)))(t)
 	managed.Metadata.Generation = 7
 	expectedSpecHash := runtime.ManagedAppSpecHash(managed.Spec)
-
 	managed.Status.ObservedGeneration = 6
 	managed.Status.LastAppliedSpecHash = expectedSpecHash
 	ready, message := managedAppRuntimeSchedulingReady(managed, true, app, expected, expectedSpecHash)
 	testkit.Require(t, !ready, "expected stale observed generation to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "observed generation"), "expected observed generation message, got %q", message)
-
 	managed.Status.ObservedGeneration = 7
 	managed.Status.LastAppliedSpecHash = "old-hash"
 	ready, message = managedAppRuntimeSchedulingReady(managed, true, app, expected, expectedSpecHash)
 	testkit.Require(t, !ready, "expected stale applied spec hash to be rejected")
 	testkit.Requiref(t, strings.Contains(message, "applied spec hash"), "expected applied spec hash message, got %q", message)
-
 	managed.Status.LastAppliedSpecHash = expectedSpecHash
 	ready, message = managedAppRuntimeSchedulingReady(managed, true, app, expected, expectedSpecHash)
 	testkit.Requiref(t, ready, "expected observed matching managed app to be ready, got %q", message)
@@ -914,7 +763,6 @@ func TestManagedAppRuntimeSchedulingReadyRequiresObservedExpectedSpec(t *testing
 
 func TestManagedAppRuntimeSchedulingReadyIgnoresObservedBackingServiceUsage(t *testing.T) {
 	t.Parallel()
-
 	memoryBytes := int64(128 * 1024 * 1024)
 	app := model.App{
 		ID:        "app_demo",
@@ -942,35 +790,24 @@ func TestManagedAppRuntimeSchedulingReadyIgnoresObservedBackingServiceUsage(t *t
 	managed.Status.ObservedGeneration = 7
 	expectedSpecHash := expectedManagedAppSpecHash(app, expected)
 	managed.Status.LastAppliedSpecHash = runtime.ManagedAppSpecHash(managed.Spec)
-
 	ready, message := managedAppRuntimeSchedulingReady(managed, true, app, expected, expectedSpecHash)
 	testkit.Requiref(t, ready, "expected observed backing service usage to be excluded from rollout identity, got %q", message)
 }
 
 func TestDeploymentRolloutPolicyReadyRejectsRecreateForOnlineRestart(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:         "registry.pull.example/fugue-apps/demo@sha256:new",
-			Ports:         []int{8080},
-			Replicas:      1,
-			RuntimeID:     "runtime_agent",
-			RestartToken:  "restart_new",
-			RolloutIntent: model.AppRolloutIntentOnlineRestart,
-		},
+		Spec:     model.AppSpec{Image: "registry.pull.example/fugue-apps/demo@sha256:new", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_agent", RestartToken: "restart_new", RolloutIntent: model.AppRolloutIntentOnlineRestart},
 	}
 	expected, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected deployment object")
-
 	recreate := expected
 	recreate.Spec.Strategy.Type = "Recreate"
 	recreate.Spec.Strategy.RollingUpdate.MaxUnavailable = nil
 	recreate.Spec.Strategy.RollingUpdate.MaxSurge = nil
-
 	ready, message := deploymentRolloutPolicyReady(recreate, true, expected)
 	testkit.Require(t, !ready, "expected recreate rollout policy to be rejected for online restart")
 	testkit.Requiref(t, !(!strings.Contains(message, "rollout annotations") && !strings.Contains(message, "strategy RollingUpdate")), "expected rollout policy mismatch message, got %q", message)
@@ -978,20 +815,17 @@ func TestDeploymentRolloutPolicyReadyRejectsRecreateForOnlineRestart(t *testing.
 
 func TestDeploymentSchedulingReadyForRolloutSkipsDisabledApp(t *testing.T) {
 	t.Parallel()
-
 	deployment := kubeDeployment{}
 	expected := runtime.SchedulingConstraints{
 		NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent", runtime.TenantIDLabelKey: "tenant_owner"},
 		Tolerations:  []runtime.Toleration{{Key: runtime.TenantTaintKey, Operator: "Equal", Value: "tenant_owner", Effect: "NoSchedule"}},
 	}
-
 	ready, message := deploymentSchedulingReadyForRollout(deployment, model.AppSpec{Replicas: 0}, expected)
 	testkit.Requiref(t, ready, "expected disabled app rollout to skip deployment scheduling checks, got %q", message)
 }
 
 func TestDeploymentSchedulingReadyForRolloutRequiresExclusiveWriterTolerations(t *testing.T) {
 	t.Parallel()
-
 	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, WriterPolicy: model.AppStorageWriterPolicyExclusive})
 	scheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent"}}
 	deployment, found := expectedManagedAppDeployment(app, scheduling)
@@ -999,7 +833,6 @@ func TestDeploymentSchedulingReadyForRolloutRequiresExclusiveWriterTolerations(t
 	if ready, message := deploymentSchedulingReadyForRollout(deployment, app.Spec, scheduling); !ready {
 		t.Fatalf("expected the rendered single-writer Deployment to pass readiness, got %q", message)
 	}
-
 	deployment.Spec.Template.Spec.Tolerations = nil
 	if ready, message := deploymentSchedulingReadyForRollout(deployment, app.Spec, scheduling); ready || !strings.Contains(message, "tolerations") {
 		t.Fatalf("expected missing single-writer tolerations to block readiness, ready=%v message=%q", ready, message)
@@ -1008,12 +841,10 @@ func TestDeploymentSchedulingReadyForRolloutRequiresExclusiveWriterTolerations(t
 
 func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppError(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = deploymentName
 	deployment.Metadata.Generation = 1
@@ -1022,7 +853,6 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 	deployment.Status.UpdatedReplicas = 1
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata, _ := managedApp["metadata"].(map[string]any)
 	if managedMetadata == nil {
@@ -1030,16 +860,10 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 		managedApp["metadata"] = managedMetadata
 	}
 	managedMetadata["generation"] = 1
-	managedApp["status"] = map[string]any{
-		"phase":              runtime.ManagedAppPhaseError,
-		"message":            "pod demo-abc123 on node gcp3 failed: Evicted: The node had condition: [DiskPressure].",
-		"observedGeneration": 1,
-	}
+	managedApp["status"] = map[string]any{"phase": runtime.ManagedAppPhaseError, "message": "pod demo-abc123 on node gcp3 failed: Evicted: The node had condition: [DiskPressure].", "observedGeneration": 1}
 	markManagedAppFixtureApplied(t, managedApp)
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
 			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
@@ -1050,7 +874,6 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -1058,35 +881,24 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 }
 
 func TestManagedAppRolloutFailureIgnoresStaleExpectedSpec(t *testing.T) {
 	t.Parallel()
-
-	oldApp := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:old", Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old"},
-	}
+	oldApp := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Image: "ghcr.io/example/demo:old", Replicas: 1, RuntimeID: "runtime_demo", RestartToken: "restart_old"}}
 	newApp := oldApp
 	newApp.Spec.Image = "ghcr.io/example/demo:new"
 	newApp.Spec.RestartToken = "restart_new"
-
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(oldApp, runtime.SchedulingConstraints{})))(t)
 	managed.Metadata.Generation = 3
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.Message = "pod demo-old failed: Evicted: old pod"
 	managed.Status.ObservedGeneration = 3
 	managed.Status.LastAppliedSpecHash = runtime.ManagedAppSpecHash(managed.Spec)
-
 	expected := testkit.Must(runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(newApp, runtime.SchedulingConstraints{})))(t)
 	expectedSpecHash := runtime.ManagedAppSpecHash(expected.Spec)
-
 	testkit.Equal(t, managedAppRolloutFailure(managed, true, expectedSpecHash), "", "expected stale managed app error to be ignored, got")
-
 	managed.Spec = expected.Spec
 	managed.Status.LastAppliedSpecHash = expectedSpecHash
 	if got := managedAppRolloutFailure(managed, true, expectedSpecHash); got == "" {
@@ -1096,12 +908,10 @@ func TestManagedAppRolloutFailureIgnoresStaleExpectedSpec(t *testing.T) {
 
 func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deploymentForState := func(ready bool) kubeDeployment {
 		deployment := kubeDeployment{}
 		deployment.Metadata.Name = deploymentName
@@ -1121,7 +931,6 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 		}
 		return deployment
 	}
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata, _ := managedApp["metadata"].(map[string]any)
 	if managedMetadata == nil {
@@ -1132,13 +941,11 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 	managedMetadata["resourceVersion"] = "1"
 	managedApp["status"] = map[string]any{"phase": runtime.ManagedAppPhaseProgressing, "message": "deployment progressing", "observedGeneration": 1}
 	markManagedAppFixtureApplied(t, managedApp)
-
 	var ready atomic.Int32
 	var watchSeen atomic.Int32
 	var kubeServer *httptest.Server
 	kubeServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch {
 		case r.Method == http.MethodGet &&
 			r.URL.Path == deploymentCollectionAPIPath(namespace) &&
@@ -1165,7 +972,6 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: time.Hour},
 		Logger: log.New(io.Discard, "", 0),
@@ -1173,7 +979,6 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	startedAt := time.Now()
 	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	if elapsed := time.Since(startedAt); elapsed > time.Second {
@@ -1184,7 +989,6 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 
 func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
@@ -1207,7 +1011,6 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = deploymentName
 	deployment.Metadata.Generation = 1
@@ -1216,7 +1019,6 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 	deployment.Status.UpdatedReplicas = 1
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata, _ := managedApp["metadata"].(map[string]any)
 	if managedMetadata == nil {
@@ -1226,10 +1028,8 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 	managedMetadata["generation"] = 1
 	managedApp["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "message": "deployment ready", "observedGeneration": 1}
 	markManagedAppFixtureApplied(t, managedApp)
-
 	var clusterGets int32
 	var kubeServer *httptest.Server
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 3 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -1240,10 +1040,8 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 	targets := testkit.Must(svc.managedBackingServiceRolloutTargets(context.Background(), app))(t)
 	testkit.Requiref(t, len(targets) == 1, "expected exactly one backing service rollout target, got %d", len(targets))
 	clusterName := targets[0].ResourceName
-
 	kubeServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
 			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
@@ -1266,7 +1064,6 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 		}
 	}))
 	defer kubeServer.Close()
-
 	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	if got := atomic.LoadInt32(&clusterGets); got < 2 {
 		t.Fatalf("expected rollout wait to poll cluster health until ready, got %d cluster reads", got)
@@ -1275,7 +1072,6 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 
 func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
@@ -1298,14 +1094,11 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
-
 	deployment := readyKubeDeployment(deploymentName, 1)
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata := managedApp["metadata"].(map[string]any)
 	managedMetadata["generation"] = 1
 	markManagedAppFixtureApplied(t, managedApp)
-
 	clusterName := "demo-postgres"
 	postgresPod := kubePod{}
 	postgresPod.Metadata.Name = clusterName + "-1"
@@ -1316,7 +1109,6 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 		State:     kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}},
 		LastState: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 4}},
 	}}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -1344,7 +1136,6 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -1352,7 +1143,6 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	err := svc.waitForManagedAppRollout(context.Background(), app, "")
 	testkit.Require(t, err != nil, "expected rollout wait to fail")
 	testkit.Requiref(t, !(!strings.Contains(err.Error(), "CrashLoopBackOff") && !strings.Contains(err.Error(), "exit_code=4")), "expected postgres pod failure in error, got %v", err)
@@ -1360,28 +1150,23 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 
 func TestManagedBackingServiceClusterRolloutReady(t *testing.T) {
 	t.Parallel()
-
 	cluster := kubeCloudNativePGCluster{}
 	cluster.Metadata.Annotations = map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOff}
 	cluster.Spec.Instances = 1
 	cluster.Status.ReadyInstances = 1
 	cluster.Status.CurrentPrimary = "demo-postgres-1"
-
 	ready, _ := managedBackingServiceClusterRolloutReady("demo-postgres", cluster, true)
 	testkit.Require(t, ready, "expected exact ready instance count to be treated as ready")
-
 	cluster.Spec.Instances = 2
 	cluster.Status.ReadyInstances = 1
 	ready, message := managedBackingServiceClusterRolloutReady("demo-postgres", cluster, true)
 	testkit.Require(t, ready, "expected primary-ready replica recovery to keep rollout available")
 	testkit.Requiref(t, strings.Contains(message, "remaining replicas recovering"), "expected recovery message while replicas catch up, got %q", message)
-
 	cluster.Spec.Instances = 1
 	cluster.Status.ReadyInstances = 2
 	ready, message = managedBackingServiceClusterRolloutReady("demo-postgres", cluster, true)
 	testkit.Require(t, !ready, "expected extra ready instances to keep rollout pending until scale down settles")
 	testkit.Requiref(t, strings.Contains(message, "to settle"), "expected settle message when cluster still has extra ready instances, got %q", message)
-
 	cluster.Spec.Instances = 1
 	cluster.Status.Instances = 2
 	cluster.Status.ReadyInstances = 1
@@ -1391,26 +1176,21 @@ func TestManagedBackingServiceClusterRolloutReady(t *testing.T) {
 
 func TestManagedBackingServiceClusterRolloutReadyHandlesSuspendAndResume(t *testing.T) {
 	t.Parallel()
-
 	deployment := runtime.ManagedBackingServiceDeployment{ResourceName: "demo-postgres", DesiredInstances: 1, Suspended: true}
 	cluster := kubeCloudNativePGCluster{}
 	cluster.Metadata.Annotations = map[string]string{runtime.CloudNativePGHibernationAnno: runtime.CloudNativePGHibernationOn}
 	cluster.Spec.Instances = 1
 	cluster.Status.Conditions = []runtime.ManagedAppCondition{{Type: runtime.CloudNativePGHibernationAnno, Status: "True", Reason: "Hibernated", Message: "Cluster has been hibernated"}}
-
 	ready, message := managedBackingServiceClusterRolloutReadyForDeployment(deployment, cluster, true)
 	testkit.Requiref(t, !(!ready || !strings.Contains(message, "suspended")), "expected fully hibernated cluster to complete suspension, ready=%v message=%q", ready, message)
-
 	cluster.Status.ReadyInstances = 1
 	ready, _ = managedBackingServiceClusterRolloutReadyForDeployment(deployment, cluster, true)
 	testkit.Require(t, !ready, "expected remaining ready instance to keep suspend rollout pending")
-
 	deployment.Suspended = false
 	cluster.Metadata.Annotations[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOn
 	cluster.Status.ReadyInstances = 0
 	ready, message = managedBackingServiceClusterRolloutReadyForDeployment(deployment, cluster, true)
 	testkit.Requiref(t, !(ready || !strings.Contains(message, "disabled")), "expected resume to wait for annotation off, ready=%v message=%q", ready, message)
-
 	cluster.Metadata.Annotations[runtime.CloudNativePGHibernationAnno] = runtime.CloudNativePGHibernationOff
 	cluster.Status.Conditions = nil
 	cluster.Status.ReadyInstances = 1
@@ -1421,7 +1201,6 @@ func TestManagedBackingServiceClusterRolloutReadyHandlesSuspendAndResume(t *test
 
 func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *testing.T) {
 	t.Parallel()
-
 	const (
 		namespace   = "tenant-demo"
 		clusterName = "demo-postgres"
@@ -1457,20 +1236,16 @@ func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *t
 		}
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{Logger: log.New(io.Discard, "", 0)}
 	deployments := []runtime.ManagedBackingServiceDeployment{{ResourceName: clusterName, ResourceKind: runtime.CloudNativePGClusterKind, DesiredInstances: 1, Suspended: true}}
-
 	ready, message, _, err := service.managedBackingServicesRolloutReady(context.Background(), client, namespace, model.App{}, deployments)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(ready || !strings.Contains(message, "1 remaining")), "expected observed pod to keep suspension pending, ready=%v message=%q", ready, message)
-
 	remainingPods.Store(0)
 	ready, message, _, err = service.managedBackingServicesRolloutReady(context.Background(), client, namespace, model.App{}, deployments)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!ready || message != ""), "expected zero observed pods to complete suspension, ready=%v message=%q", ready, message)
-
 	denyPodObservation.Store(true)
 	ready, _, _, err = service.managedBackingServicesRolloutReady(context.Background(), client, namespace, model.App{}, deployments, true)
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "cannot verify zero database pods")), "expected strict suspension verification to reject unavailable pod evidence, ready=%v err=%v", ready, err)
@@ -1478,7 +1253,6 @@ func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *t
 
 func TestWaitForManagedBackingServiceLifecycleChecksSuspendedDatabaseWhenAppIsDisabled(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
@@ -1511,7 +1285,6 @@ func TestWaitForManagedBackingServiceLifecycleChecksSuspendedDatabaseWhenAppIsDi
 		}
 	}))
 	defer server.Close()
-
 	service := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -1524,7 +1297,6 @@ func TestWaitForManagedBackingServiceLifecycleChecksSuspendedDatabaseWhenAppIsDi
 
 func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDeletingUnknownWriter(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: "tenant_demo",
@@ -1548,7 +1320,6 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 	deploymentName := runtime.RuntimeAppResourceName(app)
 	managedAppName := runtime.ManagedAppResourceName(app)
 	clusterName := "demo-postgres"
-
 	deployment := kubeDeployment{}
 	deployment.Metadata.Name = deploymentName
 	deployment.Metadata.Generation = 1
@@ -1557,7 +1328,6 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 	deployment.Status.UpdatedReplicas = 1
 	deployment.Status.ReadyReplicas = 1
 	deployment.Status.AvailableReplicas = 1
-
 	managedApp := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedMetadata, _ := managedApp["metadata"].(map[string]any)
 	if managedMetadata == nil {
@@ -1567,10 +1337,8 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 	managedMetadata["generation"] = 1
 	managedApp["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "message": "deployment ready", "observedGeneration": 1}
 	markManagedAppFixtureApplied(t, managedApp)
-
 	var deletedPod atomic.Int32
 	var kubeServer *httptest.Server
-
 	svc := &Service{
 		Config: config.ControllerConfig{ManagedAppRolloutTimeout: 2 * time.Second, PollInterval: 10 * time.Millisecond},
 		Logger: log.New(io.Discard, "", 0),
@@ -1578,10 +1346,8 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	kubeServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
 			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
@@ -1640,24 +1406,20 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 		}
 	}))
 	defer kubeServer.Close()
-
 	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	testkit.Require(t, deletedPod.Load() == 0, "an unavailable node is not proof that its old database writer stopped")
 }
 
 func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "Demo App"}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
-
 	old := retainedEvictedPodFixture(app, "old", "uid-old", now.Add(-48*time.Hour))
 	rejected := retainedEvictedPodFixture(app, "rejected", "uid-rejected", time.Time{})
 	rejected.Metadata.CreationTimestamp = now.Add(-72 * time.Hour)
 	rejected.ObservedStartTime = rejected.Metadata.CreationTimestamp.Add(time.Second)
 	rejected.Status.Message = "Pod was rejected: The node had condition: [DiskPressure]."
-
 	recent := retainedEvictedPodFixture(app, "recent", "uid-recent", now.Add(-2*time.Hour))
 	nonEvicted := retainedEvictedPodFixture(app, "non-evicted", "uid-non-evicted", now.Add(-48*time.Hour))
 	nonEvicted.Status.Reason = "Error"
@@ -1672,7 +1434,6 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 	missingTerminalProof.Metadata.CreationTimestamp = now.Add(-72 * time.Hour)
 	missingTerminalProof.ObservedStartTime = missingTerminalProof.Metadata.CreationTimestamp.Add(-time.Second)
 	missingTerminalProof.Status.Message = "Pod was rejected: The node had condition: [DiskPressure]."
-
 	wantUID := map[string]string{"old": "uid-old", "rejected": "uid-rejected"}
 	deleted := make(map[string]bool)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1698,7 +1459,6 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 	pods := []kubePod{old, rejected, recent, nonEvicted, wrongOwner, wrongApp, missingUID, terminating, missingTerminalProof}
@@ -1708,7 +1468,6 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 
 func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo"}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
@@ -1717,7 +1476,6 @@ func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *t
 		name := fmt.Sprintf("pod-%02d", i)
 		pods = append(pods, retainedEvictedPodFixture(app, name, "uid-"+name, now.Add(-time.Duration(72-i)*time.Hour)))
 	}
-
 	deleted := make([]string, 0, managedAppEvictedPodBatchLimit)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(r.URL.Path, "/api/v1/namespaces/"+namespace+"/pods/")
@@ -1730,7 +1488,6 @@ func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *t
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 	mustNoErr(t, service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods))
@@ -1746,22 +1503,12 @@ func retainedEvictedPodFixture(app model.App, name, uid string, terminalAt time.
 	pod.Metadata.Name = name
 	pod.ObservedUID = uid
 	pod.Metadata.CreationTimestamp = terminalAt.Add(-time.Hour)
-	pod.Metadata.Labels = map[string]string{
-		runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-		runtime.FugueLabelName:      runtime.RuntimeResourceName(app.Name),
-		runtime.FugueLabelAppID:     app.ID,
-		runtime.FugueLabelTenantID:  app.TenantID,
-	}
+	pod.Metadata.Labels = map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelName: runtime.RuntimeResourceName(app.Name), runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID}
 	pod.ObservedOwnerReferences = []kubePodOwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "demo-rs", UID: "rs-uid", Controller: true}}
 	pod.Status.Phase = "Failed"
 	pod.Status.Reason = "Evicted"
 	if !terminalAt.IsZero() {
-		pod.Status.Conditions = []kubePodCondition{{
-			Type:               "DisruptionTarget",
-			Status:             "True",
-			Reason:             "TerminationByKubelet",
-			LastTransitionTime: terminalAt,
-		}}
+		pod.Status.Conditions = []kubePodCondition{{Type: "DisruptionTarget", Status: "True", Reason: "TerminationByKubelet", LastTransitionTime: terminalAt}}
 	}
 	return pod
 }
@@ -1780,7 +1527,6 @@ func readyKubeDeployment(name string, replicas int) kubeDeployment {
 
 func markManagedAppFixtureApplied(t *testing.T, managedApp map[string]any) {
 	t.Helper()
-
 	managed := testkit.Must(runtime.ManagedAppObjectFromMap(managedApp))(t)
 	metadata, _ := managedApp["metadata"].(map[string]any)
 	if metadata == nil {
@@ -1792,7 +1538,6 @@ func markManagedAppFixtureApplied(t *testing.T, managedApp map[string]any) {
 		generation = 1
 		metadata["generation"] = generation
 	}
-
 	status, _ := managedApp["status"].(map[string]any)
 	if status == nil {
 		status = map[string]any{}
@@ -1828,7 +1573,6 @@ func setKubeDeploymentPrimaryImage(deployment *kubeDeployment, name, image strin
 
 func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndReleaseLink(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Collector Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
@@ -1847,7 +1591,6 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 		Status:            model.ReleaseAttemptStatusRollingOut,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 	}))(t)
-
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected deployment fixture")
@@ -1857,22 +1600,14 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 	deployment.Status.ObservedGeneration = 7
 	deployment.Status.Replicas = 1
 	deployment.Status.UpdatedReplicas = 1
-
 	pod := readyTemplatePod("demo-crash", deployment, kubeResourceRequirements{})
 	pod.Status.Phase = "Running"
 	pod.Spec.NodeName = "node-a"
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name: "demo",
-		State: kubeRuntimeState{Terminated: &kubeStateDetail{
-			Reason:     "Error",
-			Message:    "process exited",
-			ExitCode:   1,
-			StartedAt:  time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339),
-			FinishedAt: time.Now().UTC().Format(time.RFC3339),
-		}},
+		Name:         "demo",
+		State:        kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", Message: "process exited", ExitCode: 1, StartedAt: time.Now().Add(-5 * time.Second).UTC().Format(time.RFC3339), FinishedAt: time.Now().UTC().Format(time.RFC3339)}},
 		RestartCount: 1,
 	}}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -1893,7 +1628,6 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 	defer kubeServer.Close()
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
-
 	primaryID := svc.captureDeploymentRolloutFailureEvidence(context.Background(), client, app, op.ID, namespace, deployment, []kubePod{pod}, "pod demo-crash failed")
 	testkit.Require(t, primaryID != "", "expected primary evidence id")
 	evidence := testkit.Must(stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 100}))(t)
@@ -1920,7 +1654,6 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 
 func TestCaptureDeploymentRolloutFailureEvidenceCollectorErrorDoesNotHidePrimaryFailure(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant, _ := stateStore.CreateTenant("Collector Error Tenant")
 	project, _ := stateStore.CreateProject(tenant.ID, "ops", "")
@@ -1933,14 +1666,12 @@ func TestCaptureDeploymentRolloutFailureEvidenceCollectorErrorDoesNotHidePrimary
 	deployment.Metadata.Name = runtime.RuntimeAppResourceName(app)
 	pod := readyTemplatePod("demo-crash", deployment, kubeResourceRequirements{})
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "back-off restarting failed container"}}}}
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "collector backend unavailable", http.StatusInternalServerError)
 	}))
 	defer kubeServer.Close()
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
-
 	primaryID := svc.captureDeploymentRolloutFailureEvidence(context.Background(), client, app, op.ID, namespace, deployment, []kubePod{pod}, "pod demo-crash failed")
 	testkit.Require(t, primaryID != "", "expected primary evidence id despite collector errors")
 	evidence := testkit.Must(stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 100}))(t)
@@ -1950,7 +1681,6 @@ func TestCaptureDeploymentRolloutFailureEvidenceCollectorErrorDoesNotHidePrimary
 
 func TestClassifyKubernetesEventEvidenceTypes(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		name  string
 		event kubeEvent
@@ -1974,7 +1704,6 @@ func TestClassifyKubernetesEventEvidenceTypes(t *testing.T) {
 
 func TestKubernetesEventEvidenceSummarizesSameNodeOnlineMountUnsupported(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		Spec: model.AppSpec{
 			PersistentStorage: &model.AppPersistentStorageSpec{
@@ -1984,10 +1713,7 @@ func TestKubernetesEventEvidenceSummarizesSameNodeOnlineMountUnsupported(t *test
 			},
 		},
 	}
-	event := kubeEvent{
-		Reason:  "FailedMount",
-		Message: "MountVolume.SetUp failed for volume \"pvc\" : rpc error: code = Internal desc = verifyMount: device already mounted",
-	}
+	event := kubeEvent{Reason: "FailedMount", Message: "MountVolume.SetUp failed for volume \"pvc\" : rpc error: code = Internal desc = verifyMount: device already mounted"}
 	if got := classifyKubernetesEventEvidenceType(event); got != model.OperationEvidenceTypeVolumeMountFailure {
 		t.Fatalf("expected volume mount evidence type, got %s", got)
 	}
@@ -2013,7 +1739,6 @@ func operationEvidenceHasType(items []model.OperationEvidence, typ string) bool 
 
 func TestPrimaryFailingContainerStatusPrefersInitContainerFailure(t *testing.T) {
 	t.Parallel()
-
 	pod := kubePod{}
 	pod.Status.InitContainerStatuses = []kubeContainerStatus{{Name: "init-db", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", Message: "migration failed", ExitCode: 2}}}}
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "api", State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "CrashLoopBackOff", Message: "backoff"}}}}

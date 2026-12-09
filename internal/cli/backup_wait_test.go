@@ -35,15 +35,9 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--color", "never",
-		"admin", "backup", "run", "--wait",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--color", "never", "admin", "backup", "run", "--wait"}, &stdout, &stderr))
 	mu.Lock()
 	defer mu.Unlock()
 	testkit.Require(t, postSeen, "expected backup run POST")

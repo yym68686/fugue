@@ -17,7 +17,6 @@ import (
 
 func raiseManagedTestCap(t *testing.T, s *store.Store, tenantID string) {
 	t.Helper()
-
 	if _, err := s.UpdateTenantBilling(tenantID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -25,7 +24,6 @@ func raiseManagedTestCap(t *testing.T, s *store.Store, tenantID string) {
 
 func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -35,7 +33,6 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}, {Path: "/srv/banner.txt", Content: "hello", Mode: 0o644}},
 	})
 	_ = s
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 	var appResponse struct {
 		App model.App `json:"app"`
@@ -47,7 +44,6 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 	if got := appResponse.App.Spec.Files[1].Content; got != "hello" {
 		t.Fatalf("expected non-secret file content to remain visible, got %q", got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil, http.StatusOK)
 	var listResponse struct {
 		Apps []model.App `json:"apps"`
@@ -57,7 +53,6 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 	if got := listResponse.Apps[0].Spec.Files[0].Content; got != "" {
 		t.Fatalf("expected secret file to be redacted in list response, got %q", got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var envResponse struct {
 		Env map[string]string `json:"env"`
@@ -66,7 +61,6 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 	if got := envResponse.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected env value to be visible, got %q", got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
 	var filesResponse struct {
 		Files []model.AppFile `json:"files"`
@@ -80,15 +74,7 @@ func TestAppReadRedactsSecretFilesButDedicatedConfigEndpointsReturnValues(t *tes
 
 func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 	t.Parallel()
-
-	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Env:       map[string]string{"OLD": "1"},
-	})
-
+	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"OLD": "1"}})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{"set": map[string]string{"OLD": "3", "NEW": "2"}, "delete": []string{"MISSING"}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var patchResponse struct {
@@ -110,9 +96,7 @@ func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 	testkit.Requiref(t, patchResponse.ReleaseAttempt.DesiredSource["values"] == "redacted", "expected env patch desired source to redact values, got %+v", patchResponse.ReleaseAttempt.DesiredSource)
 	releaseTimeline := testkit.Must(s.ListReleaseTimeline(app.TenantID, false, patchResponse.ReleaseAttempt.ID))(t)
 	testkit.Requiref(t, len(releaseTimeline) >= 2, "expected env patch release timeline, got %+v", releaseTimeline)
-
 	completeNextManagedOperation(t, s)
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var envResponse struct {
 		Env map[string]string `json:"env"`
@@ -124,7 +108,6 @@ func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 	if got := envResponse.Env["NEW"]; got != "2" {
 		t.Fatalf("expected persisted NEW env=2, got %q", got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", apiKey, map[string]any{}, http.StatusAccepted)
 	var restartResponse struct {
 		RestartToken string          `json:"restart_token"`
@@ -133,16 +116,13 @@ func TestPatchAppEnvAndRestartCreateDeployOperations(t *testing.T) {
 	mustDecodeJSON(t, recorder, &restartResponse)
 	testkit.Require(t, restartResponse.RestartToken != "", "expected restart token")
 	testkit.Require(t, !(restartResponse.Operation.DesiredSpec == nil || restartResponse.Operation.DesiredSpec.RestartToken == ""), "expected restart token in desired spec")
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, updatedApp.Spec.RestartToken != "", "expected restart token to persist on app spec")
 }
 
 func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -163,7 +143,6 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 			"FUGUE_APP_NAME":                   "runtime-name",
 		},
 	})
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var envResponse struct {
 		Env     map[string]string   `json:"env"`
@@ -195,10 +174,8 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 			testkit.Requiref(t, entry.Key != key, "expected injected env %s to be omitted from entries, got %+v", key, entry)
 		}
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{"set": map[string]string{"FUGUE_TOKEN": "manual"}})
 	mustStatus(t, recorder, http.StatusBadRequest)
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{"set": map[string]string{"FUGUE_ONLY": "updated"}})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var patchResponse struct {
@@ -217,7 +194,6 @@ func TestAppEnvReservesFugueInjectedNames(t *testing.T) {
 
 func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
 	t.Parallel()
-
 	details := stripFugueInjectedAppEnvDetails(appEnvDetails{
 		Env: map[string]string{
 			"APP_ENV":                          "prod",
@@ -248,7 +224,6 @@ func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
 			{Key: "FUGUE_APP_NAME", Value: "demo", Source: "app", SourceRef: "spec.env"},
 		},
 	})
-
 	if got := details.Env["APP_ENV"]; got != "prod" {
 		t.Fatalf("expected APP_ENV=prod, got %q", got)
 	}
@@ -278,12 +253,9 @@ func TestStripFugueInjectedAppEnvDetailsOmitsLegacyEntries(t *testing.T) {
 
 func TestPatchAppEnvAndRestartRecoverFailedImportedAppDesiredState(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/env", apiKey, map[string]any{"set": map[string]string{"FIXED": "1"}})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var patchResponse struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -306,9 +278,7 @@ func TestPatchAppEnvAndRestartRecoverFailedImportedAppDesiredState(t *testing.T)
 	if persistedPatch.DesiredSpec == nil || persistedPatch.DesiredSpec.Env["BROKEN"] != "1" || persistedPatch.DesiredSpec.Env["FIXED"] != "1" {
 		t.Fatalf("persisted patch operation lost recovered desired env: %+v", persistedPatch.DesiredSpec)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", apiKey, map[string]any{}, http.StatusAccepted)
-
 	var restartResponse struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -333,11 +303,8 @@ func TestPatchAppEnvAndRestartRecoverFailedImportedAppDesiredState(t *testing.T)
 
 func TestGetAppEnvRecoversFailedImportedAppDesiredState(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app, _, _ := setupFailedImportedAppRecoveryServer(t)
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
-
 	var envResponse struct {
 		Env map[string]string `json:"env"`
 	}
@@ -352,7 +319,6 @@ func TestGetAppEnvRecoversFailedImportedAppDesiredState(t *testing.T) {
 
 func TestRestartAppRejectsBlankDeployableImage(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Blank Image Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -360,19 +326,15 @@ func TestRestartAppRejectsBlankDeployableImage(t *testing.T) {
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"}, model.AppRoute{}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/restart", apiKey, map[string]any{}, http.StatusConflict)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "app has no deployable image"), "expected conflict to mention missing deployable image, got body=%s", recorder.Body.String())
-
 	ops := testkit.Must(s.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no operations to be queued, got %d", len(ops))
 }
 
 func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 	var getResponse struct {
 		App model.App `json:"app"`
@@ -381,7 +343,6 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 	if got := getResponse.App.Spec.ImageMirrorLimit; got != model.DefaultAppImageMirrorLimit {
 		t.Fatalf("expected default image mirror limit %d, got %d", model.DefaultAppImageMirrorLimit, got)
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"image_mirror_limit": 3})
 	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
@@ -393,15 +354,12 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 	if got := patchResponse.App.Spec.ImageMirrorLimit; got != 3 {
 		t.Fatalf("expected patched image mirror limit 3, got %d", got)
 	}
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no deploy operations for image mirror limit patch, got %d", len(ops))
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if got := updatedApp.Spec.ImageMirrorLimit; got != 3 {
 		t.Fatalf("expected stored image mirror limit 3, got %d", got)
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"image_mirror_limit": 3})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
@@ -410,7 +368,6 @@ func TestPatchAppImageMirrorLimitUpdatesAppWithoutDeployOperation(t *testing.T) 
 
 func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:       "ghcr.io/example/demo:latest",
 		Ports:       []int{8080},
@@ -419,7 +376,6 @@ func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *t
 		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
 	})
 	apiKey := resourceAdministratorTestKey(t, s)
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"right_sizing": map[string]any{"mode": model.AppRightSizingModeRecommend, "window_hours": 24, "min_samples": 6}})
 	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
@@ -435,14 +391,12 @@ func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *t
 	if got := patchResponse.App.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend || got.WindowHours != 24 || got.MinSamples != 6 {
 		t.Fatalf("unexpected right-sizing policy in response: %+v", got)
 	}
-
 	ops := testkit.Must(s.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	testkit.Requiref(t, len(ops) == 0, "right-sizing policy-only patch must not queue workload operations: %+v", ops)
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if got := updatedApp.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend || got.WindowHours != 24 || got.MinSamples != 6 {
 		t.Fatalf("unexpected stored right-sizing policy: %+v", got)
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"right_sizing": map[string]any{"mode": model.AppRightSizingModeRecommend, "window_hours": 24, "min_samples": 6}})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
@@ -451,12 +405,9 @@ func TestPatchAppRightSizingUpdatesControlPlanePolicyWithoutDeployOperation(t *t
 
 func TestPatchAppTerminationGracePeriodQueuesDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"termination_grace_period_seconds": 2100})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var patchResponse struct {
 		AlreadyCurrent bool            `json:"already_current"`
 		Operation      model.Operation `json:"operation"`
@@ -464,37 +415,30 @@ func TestPatchAppTerminationGracePeriodQueuesDeployOperation(t *testing.T) {
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected termination grace period patch to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation in patch response")
-
 	op := testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on deploy operation")
 	if got := op.DesiredSpec.TerminationGracePeriodSeconds; got != 2100 {
 		t.Fatalf("expected desired termination grace period 2100, got %d", got)
 	}
-
 	completeNextManagedOperation(t, s)
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if got := updatedApp.Spec.TerminationGracePeriodSeconds; got != 2100 {
 		t.Fatalf("expected stored termination grace period 2100, got %d", got)
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"termination_grace_period_seconds": 2100})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.AlreadyCurrent, "expected repeated termination grace period patch to report already_current")
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"termination_grace_period_seconds": model.MaxAppTerminationGracePeriodSeconds + 1})
 	mustStatus(t, recorder, http.StatusBadRequest)
 }
 
 func TestPatchAppStartupCommandQueuesDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	startupCommand := "npm run start"
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"startup_command": startupCommand})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var patchResponse struct {
 		AlreadyCurrent bool            `json:"already_current"`
 		App            model.App       `json:"app"`
@@ -504,53 +448,39 @@ func TestPatchAppStartupCommandQueuesDeployOperation(t *testing.T) {
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected startup command patch to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation in patch response")
 	testkit.Requiref(t, len(patchResponse.App.Spec.Command) == 0, "expected response app to remain unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
-
 	op := testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on deploy operation")
 	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected desired spec command to wrap startup command, got %#v", op.DesiredSpec.Command)
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand), "expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"startup_command": startupCommand})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.AlreadyCurrent, "expected repeated startup command patch to report already_current")
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"startup_command": ""})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected clearing startup command to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation when clearing startup command")
-
 	op = testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec when clearing startup command")
 	testkit.Requiref(t, len(op.DesiredSpec.Command) == 0, "expected cleared startup command to remove command, got %#v", op.DesiredSpec.Command)
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(updatedApp.Spec.Command) == 0, "expected cleared startup command to persist, got %#v", updatedApp.Spec.Command)
 }
 
 func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	startupCommand := "npm run start"
 	requestBody := map[string]any{
-		"startup_command": startupCommand,
-		"persistent_storage": map[string]any{
-			"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"enabled\":true}"}},
-		},
+		"startup_command":    startupCommand,
+		"persistent_storage": map[string]any{"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}, {"kind": "file", "path": "/srv/config.json", "seed_content": "{\"enabled\":true}"}}},
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, requestBody, http.StatusOK)
-
 	var patchResponse struct {
 		AlreadyCurrent bool            `json:"already_current"`
 		App            model.App       `json:"app"`
@@ -563,7 +493,6 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 		t.Fatalf("expected response app persistent storage to stay unchanged until deploy completes, got %+v", patchResponse.App.Spec.PersistentStorage)
 	}
 	testkit.Requiref(t, len(patchResponse.App.Spec.Command) == 0, "expected response app command to stay unchanged until deploy completes, got %#v", patchResponse.App.Spec.Command)
-
 	op := testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %q", op.Type)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on persistent storage patch operation")
@@ -586,12 +515,9 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if got := op.DesiredSpec.PersistentStorage.Mounts[1].SeedContent; got != "{\"enabled\":true}" {
 		t.Fatalf("expected desired file seed content to persist, got %q", got)
 	}
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected a single combined deploy operation, got %d", len(ops))
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(len(updatedApp.Spec.Command) != 3 || updatedApp.Spec.Command[0] != "sh" || updatedApp.Spec.Command[1] != "-lc" || updatedApp.Spec.Command[2] != startupCommand), "expected stored command to wrap startup command, got %#v", updatedApp.Spec.Command)
 	if updatedApp.Spec.PersistentStorage == nil || len(updatedApp.Spec.PersistentStorage.Mounts) != 2 {
@@ -603,26 +529,21 @@ func TestPatchAppPersistentStorageQueuesCombinedDeployOperation(t *testing.T) {
 	if got := updatedApp.Spec.PersistentStorage.StorageClassName; got != defaultImportedMovableRWOStorageClassName {
 		t.Fatalf("expected stored persistent storage class %q, got %q", defaultImportedMovableRWOStorageClassName, got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, requestBody, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, patchResponse.AlreadyCurrent, "expected repeated persistent storage patch to report already_current")
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"persistent_storage": map[string]any{"mounts": []map[string]any{}}})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected clearing persistent storage to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation when clearing persistent storage")
-
 	op = testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on clear persistent storage operation")
 	if op.DesiredSpec.PersistentStorage != nil {
 		t.Fatalf("expected persistent storage to be cleared in desired spec, got %+v", op.DesiredSpec.PersistentStorage)
 	}
 	testkit.Requiref(t, !(len(op.DesiredSpec.Command) != 3 || op.DesiredSpec.Command[0] != "sh" || op.DesiredSpec.Command[1] != "-lc" || op.DesiredSpec.Command[2] != startupCommand), "expected startup command to remain unchanged when clearing persistent storage, got %#v", op.DesiredSpec.Command)
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp = testkit.Must(s.GetApp(app.ID))(t)
 	if updatedApp.Spec.PersistentStorage != nil {
 		t.Fatalf("expected persistent storage to be cleared, got %+v", updatedApp.Spec.PersistentStorage)
@@ -643,10 +564,7 @@ func TestPatchAppPersistentStorageRejectsShrink(t *testing.T) {
 	})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{
 		"image_mirror_limit": 17,
-		"persistent_storage": map[string]any{
-			"mode": model.AppPersistentStorageModeMovableRWO, "storage_size": "128Mi",
-			"mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}},
-		},
+		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeMovableRWO, "storage_size": "128Mi", "mounts": []map[string]any{{"kind": "directory", "path": "/var/lib/data"}}},
 	})
 	testkit.Requiref(t, !(recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "cannot be shrunk")), "expected storage shrink rejection, got %d body=%s", recorder.Code, recorder.Body.String())
 	unchanged, err := s.GetApp(app.ID)
@@ -687,7 +605,6 @@ func TestAppStorageUpdateRejectsShrinkThroughDeployAndUpload(t *testing.T) {
 
 func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:             "ghcr.io/example/demo:latest",
 		Ports:             []int{8080},
@@ -695,10 +612,8 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 		RuntimeID:         "runtime_managed_shared",
 		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/var/lib/data"}}},
 	})
-
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"volume_replication": map[string]any{"mode": "scheduled", "schedule": "*/15 * * * *"}})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var patchResponse struct {
 		AlreadyCurrent bool            `json:"already_current"`
 		Operation      model.Operation `json:"operation"`
@@ -706,7 +621,6 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 	mustDecodeJSON(t, recorder, &patchResponse)
 	testkit.Require(t, !patchResponse.AlreadyCurrent, "expected volume replication patch to report a change")
 	testkit.Require(t, patchResponse.Operation.ID != "", "expected deploy operation for volume replication patch")
-
 	op := testkit.Must(s.GetOperation(patchResponse.Operation.ID))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.VolumeReplication == nil {
 		t.Fatalf("expected desired volume replication spec, got %+v", op.DesiredSpec)
@@ -717,14 +631,11 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 	if got := op.DesiredSpec.VolumeReplication.Schedule; got != "*/15 * * * *" {
 		t.Fatalf("expected custom replication schedule, got %q", got)
 	}
-
 	completeNextManagedOperation(t, s)
-
 	updatedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if updatedApp.Spec.VolumeReplication == nil || updatedApp.Spec.VolumeReplication.Mode != model.AppVolumeReplicationModeScheduled {
 		t.Fatalf("expected stored volume replication spec, got %+v", updatedApp.Spec.VolumeReplication)
 	}
-
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, apiKey, map[string]any{"volume_replication": map[string]any{"mode": "disabled"}})
 	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
@@ -738,7 +649,6 @@ func TestPatchAppVolumeReplicationQueuesDeployOperation(t *testing.T) {
 
 func TestGetAppEnvMergesBindingEnvAndAppEnvOverrides(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -747,9 +657,7 @@ func TestGetAppEnvMergesBindingEnvAndAppEnvOverrides(t *testing.T) {
 		Env:       map[string]string{"DB_HOST": "override-db.internal", "LOG_LEVEL": "debug"},
 		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"},
 	})
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Env     map[string]string   `json:"env"`
 		Entries []model.AppEnvEntry `json:"entries"`
@@ -787,9 +695,7 @@ func TestGetAppEnvMergesBindingEnvAndAppEnvOverrides(t *testing.T) {
 
 func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Imported Config Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
@@ -810,11 +716,8 @@ func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest"},
 		model.AppRoute{},
 	))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Env map[string]string `json:"env"`
 	}
@@ -838,7 +741,6 @@ func TestGetImportedAppEnvMergesBindingEnvWithoutRecovery(t *testing.T) {
 
 func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -846,12 +748,8 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 		Files:     []model.AppFile{{Path: "/home/api.yaml", Content: "providers: []", Secret: true, Mode: 0o600}},
 	})
-
 	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/files", apiKey, map[string]any{
-		"files": []map[string]any{
-			{"path": "/home/api.yaml", "content": "providers:\n  - gemini", "secret": true, "mode": 0o600},
-			{"path": "/srv/banner.txt", "content": "hello", "mode": 0o644},
-		},
+		"files": []map[string]any{{"path": "/home/api.yaml", "content": "providers:\n  - gemini", "secret": true, "mode": 0o600}, {"path": "/srv/banner.txt", "content": "hello", "mode": 0o644}},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var upsertResponse struct {
@@ -861,9 +759,7 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 	mustDecodeJSON(t, recorder, &upsertResponse)
 	testkit.Requiref(t, len(upsertResponse.Files) == 2, "expected 2 files after upsert, got %d", len(upsertResponse.Files))
 	testkit.Require(t, !(upsertResponse.Operation.DesiredSpec == nil || len(upsertResponse.Operation.DesiredSpec.Files) != 2), "expected desired spec with 2 files")
-
 	completeNextManagedOperation(t, s)
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
 	var filesResponse struct {
 		Files []model.AppFile `json:"files"`
@@ -873,11 +769,8 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 	if got := filesResponse.Files[0].Content; got != "providers:\n  - gemini" {
 		t.Fatalf("expected updated file content, got %q", got)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/files?path=/srv/banner.txt", apiKey, nil, http.StatusAccepted)
-
 	completeNextManagedOperation(t, s)
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/files", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &filesResponse)
 	testkit.Requiref(t, len(filesResponse.Files) == 1, "expected 1 file after delete, got %d", len(filesResponse.Files))
@@ -888,23 +781,19 @@ func TestUpsertAndDeleteAppFilesCreateDeployOperations(t *testing.T) {
 
 func TestDeleteAppIsIdempotentAndHiddenFromAppListWhileDeleting(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	recorder := mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID, apiKey, nil, http.StatusAccepted)
 	var firstDelete struct {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, recorder, &firstDelete)
 	testkit.Require(t, firstDelete.Operation.ID != "", "expected delete operation id")
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil, http.StatusOK)
 	var listResponse struct {
 		Apps []model.App `json:"apps"`
 	}
 	mustDecodeJSON(t, recorder, &listResponse)
 	testkit.Requiref(t, len(listResponse.Apps) == 0, "expected deleting app to be hidden from app list, got %+v", listResponse.Apps)
-
 	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID, apiKey, nil, http.StatusAccepted)
 	var secondDelete struct {
 		AlreadyDeleting bool            `json:"already_deleting"`
@@ -913,25 +802,20 @@ func TestDeleteAppIsIdempotentAndHiddenFromAppListWhileDeleting(t *testing.T) {
 	mustDecodeJSON(t, recorder, &secondDelete)
 	testkit.Require(t, secondDelete.AlreadyDeleting, "expected already_deleting=true")
 	testkit.Requiref(t, secondDelete.Operation.ID == firstDelete.Operation.ID, "expected repeated delete to return same operation %q, got %q", firstDelete.Operation.ID, secondDelete.Operation.ID)
-
 	ops := testkit.Must(s.ListOperations("", true))(t)
 	testkit.Requiref(t, len(ops) == 1, "expected exactly one delete operation, got %d", len(ops))
 }
 
 func TestForceDeletePurgesFailedImportedApp(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app, _, _ := setupFailedImportedAppRecoveryServer(t)
-
 	recorder := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", apiKey, nil)
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Deleted bool `json:"deleted"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, response.Deleted, "expected deleted=true")
-
 	if _, err := s.GetApp(app.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected app to be purged, got %v", err)
 	}
@@ -939,9 +823,7 @@ func TestForceDeletePurgesFailedImportedApp(t *testing.T) {
 
 func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-
 	nextSpec := app.Spec
 	nextSpec.Image = "ghcr.io/example/demo:next"
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &nextSpec}))(t)
@@ -950,10 +832,8 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	} else if !found {
 		t.Fatal("expected deploy operation to be claimable")
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", apiKey, nil)
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Deleted   bool            `json:"deleted"`
 		Operation model.Operation `json:"operation"`
@@ -961,15 +841,12 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Require(t, !response.Deleted, "expected delete to be queued, not immediate")
 	testkit.Requiref(t, response.Operation.Type == model.OperationTypeDelete, "expected delete operation response, got %+v", response.Operation)
-
 	failedDeploy := testkit.Must(s.GetOperation(deployOp.ID))(t)
 	testkit.Requiref(t, failedDeploy.Status == model.OperationStatusFailed, "expected failed deploy status, got %q", failedDeploy.Status)
-
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if got := storedApp.Status.Phase; got != "deleting" {
 		t.Fatalf("expected deleting phase, got %q", got)
 	}
-
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/deploy.yaml", "done"); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected complete failed deploy to conflict, got %v", err)
 	}
@@ -977,7 +854,6 @@ func TestForceDeleteFailsActiveDeployAndQueuesDelete(t *testing.T) {
 
 func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -1010,7 +886,6 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 	if claimed, found, err := s.TryClaimPendingOperation(resizeOp.ID); err != nil || !found || claimed.Status != model.OperationStatusRunning {
 		t.Fatalf("claim resize operation: claimed=%+v found=%t err=%v", claimed, found, err)
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", apiKey, nil)
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), managedPostgresResizeForceDeleteConflictMessage)), "expected exact resize conflict, got status=%d body=%s", recorder.Code, recorder.Body.String())
 	storedResize := testkit.Must(s.GetOperation(resizeOp.ID))(t)
@@ -1026,15 +901,12 @@ func TestForceDeleteBlocksActiveManagedPostgresResizeWithoutMutation(t *testing.
 
 func setupAppConfigTestServer(t *testing.T, spec model.AppSpec) (*store.Store, *Server, string, model.App) {
 	t.Helper()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Config Test Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", spec))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.dnsResolver = fakeServiceResolver{} // These synthetic apps have no cluster DNS.
 	return s, server, apiKey, app
@@ -1042,31 +914,20 @@ func setupAppConfigTestServer(t *testing.T, spec model.AppSpec) (*store.Store, *
 
 func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, string, model.App, string, model.AppSource) {
 	t.Helper()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Recovered Import Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"BASE": "1"}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:1.2.3"}, model.AppRoute{}))(t)
-
 	importSpec := app.Spec
 	importSource := *app.Source
-	importOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeImport,
-		AppID:         app.ID,
-		DesiredSpec:   &importSpec,
-		DesiredSource: &importSource,
-	}))(t)
+	importOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &importSpec, DesiredSource: &importSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim import operation: %v", err)
 	} else if !found {
 		t.Fatal("expected import operation")
 	}
-
 	recoveredSpec := app.Spec
 	recoveredSpec.Image = "registry.pull.example/fugue-apps/demo:image-abc123"
 	recoveredSpec.Env = map[string]string{"BASE": "1", "BROKEN": "1"}
@@ -1075,15 +936,8 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	if _, err := s.CompleteManagedOperationWithResult(importOp.ID, "/tmp/import.yaml", "imported", &recoveredSpec, &recoveredSource); err != nil {
 		t.Fatalf("complete import operation: %v", err)
 	}
-
 	failedDeploySpec := recoveredSpec
-	failedDeployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &failedDeploySpec,
-		DesiredSource: &recoveredSource,
-	}))(t)
+	failedDeployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &failedDeploySpec, DesiredSource: &recoveredSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed deploy operation: %v", err)
 	} else if !found {
@@ -1092,10 +946,8 @@ func setupFailedImportedAppRecoveryServer(t *testing.T) (*store.Store, *Server, 
 	if _, err := s.FailOperation(failedDeployOp.ID, "runtime exited with code 3"); err != nil {
 		t.Fatalf("fail deploy operation: %v", err)
 	}
-
 	storedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, storedApp.Spec.Image == "", "expected stored app image to remain empty after failed deploy, got %q", storedApp.Spec.Image)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, storedApp, recoveredSpec.Image, recoveredSource
 }
@@ -1129,14 +981,12 @@ func performJSONRequest(t *testing.T, server *Server, method, target, apiKey str
 			body = clone
 		}
 	}
-
 	var payload []byte
 	if body != nil {
 		var err error
 		payload, err = json.Marshal(body)
 		mustNoErr(t, err)
 	}
-
 	req := httptest.NewRequest(method, target, bytes.NewReader(payload))
 	if !req.URL.IsAbs() {
 		// Relative targets exercise the control plane even when example.com

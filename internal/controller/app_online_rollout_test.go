@@ -31,7 +31,6 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 	}
 	desired := current
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
-
 	svc := &Service{
 		newKubeClient: func(namespace string) (*kubeClient, error) {
 			t.Fatalf("workspace RWO storage rollout should not need a current pod node lookup")
@@ -39,7 +38,6 @@ func TestOnlineDurableRolloutSchedulingSkipsWorkspaceRWOPersistentStorage(t *tes
 		},
 	}
 	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
-
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
 	if _, ok := got.NodeSelector[kubeHostnameLabelKey]; ok {
@@ -88,14 +86,12 @@ func testOnlineDurableRolloutSchedulingPinsRWO(t *testing.T, storageClass string
 		_ = json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{pod}})
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		newKubeClient: func(namespace string) (*kubeClient, error) {
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
 	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
-
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	testkit.Requiref(t, got.NodeSelector[runtime.RuntimeIDLabelKey] == "runtime_demo", "expected runtime node selector to be preserved, got %#v", got.NodeSelector)
 	testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == "node-a", "expected supported RWO online rollout to pin hostname node-a, got %#v", got.NodeSelector)
@@ -108,19 +104,15 @@ func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testin
 		ProjectID: "project_demo",
 		Name:      "demo",
 		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_demo",
-			PersistentStorage: &model.AppPersistentStorageSpec{
-				Mode:   model.AppPersistentStorageModeSharedProjectRWX,
-				Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}},
-			},
+			Image:             "ghcr.io/example/demo:latest",
+			Ports:             []int{8080},
+			Replicas:          1,
+			RuntimeID:         "runtime_demo",
+			PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}},
 		},
 	}
 	desired := current
 	desired.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
-
 	svc := &Service{
 		newKubeClient: func(namespace string) (*kubeClient, error) {
 			t.Fatalf("shared RWX rollout should not need a current pod node lookup")
@@ -128,7 +120,6 @@ func TestOnlineDurableRolloutSchedulingSkipsSharedRWXPersistentStorage(t *testin
 		},
 	}
 	base := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_demo"}}
-
 	got := svc.onlineDurableRolloutScheduling(context.Background(), current, desired, base)
 	if _, ok := got.NodeSelector[kubeHostnameLabelKey]; ok {
 		t.Fatalf("expected shared RWX rollout not to pin hostname, got %#v", got.NodeSelector)

@@ -80,15 +80,13 @@ func TestCheckpointCourierRequiresExactPeersAndCommitsOnlyVerifiedCapsule(t *tes
 
 func courierFixtureTLS(t *testing.T, now time.Time) []LogCheckpointCourierTLS {
 	t.Helper()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	mustNoErr(t, err)
+	caKey := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	base := func(sn int64) x509.Certificate {
 		return x509.Certificate{SerialNumber: big.NewInt(sn), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
 	}
 	ca := base(1)
 	ca.IsCA, ca.BasicConstraintsValid, ca.KeyUsage = true, true, x509.KeyUsageCertSign
-	der, err := x509.CreateCertificate(rand.Reader, &ca, &ca, caKey.Public(), caKey)
-	mustNoErr(t, err)
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, &ca, &ca, caKey.Public(), caKey))(t)
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	const serverName, clientName = "sender.fixture.test", "receiver.fixture.test"
 	build := func(sn int64, name, peer string, usage x509.ExtKeyUsage) LogCheckpointCourierTLS {
@@ -98,18 +96,10 @@ func courierFixtureTLS(t *testing.T, now time.Time) []LogCheckpointCourierTLS {
 		cert := testkit.Must(x509.CreateCertificate(rand.Reader, &leaf, &ca, key.Public(), caKey))(t)
 		material := testkit.Must(x509.MarshalPKCS8PrivateKey(key))(t)
 		dir := t.TempDir()
-		for path, data := range map[string][]byte{
-			"tls.crt":     pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}),
-			"tls.key":     pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: material}),
-			"peer-ca.crt": caPEM,
-		} {
+		for path, data := range map[string][]byte{"tls.crt": pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}), "tls.key": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: material}), "peer-ca.crt": caPEM} {
 			mustNoErr(t, os.WriteFile(filepath.Join(dir, path), data, 0600))
 		}
 		return LogCheckpointCourierTLS{Directory: dir, LocalName: name, PeerName: peer}
 	}
-	return []LogCheckpointCourierTLS{
-		build(2, serverName, clientName, x509.ExtKeyUsageServerAuth),
-		build(3, clientName, serverName, x509.ExtKeyUsageClientAuth),
-		build(4, "other.fixture.test", serverName, x509.ExtKeyUsageClientAuth),
-	}
+	return []LogCheckpointCourierTLS{build(2, serverName, clientName, x509.ExtKeyUsageServerAuth), build(3, clientName, serverName, x509.ExtKeyUsageClientAuth), build(4, "other.fixture.test", serverName, x509.ExtKeyUsageClientAuth)}
 }

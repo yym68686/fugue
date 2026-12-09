@@ -54,8 +54,7 @@ func TestMonitorStateRequiresThreeConsecutiveFailuresAndResetsOnHealth(t *testin
 	var state MonitorState
 	for count := 1; count <= MonitorFailureThreshold; count++ {
 		var rollback bool
-		state, rollback, err = NewMonitorState(record, state, false, "route unavailable\nwith control byte", now.Add(time.Duration(count)*time.Minute))
-		mustNoErr(t, err)
+		state, rollback = testkit.Must2(NewMonitorState(record, state, false, "route unavailable\nwith control byte", now.Add(time.Duration(count)*time.Minute)))(t)
 		testkit.Requiref(t, !(rollback != (count == MonitorFailureThreshold) || state.ConsecutiveFailures != count || strings.ContainsAny(state.LastReason, "\r\n")), "failure %d state=%+v rollback=%t", count, state, rollback)
 	}
 	state, rollback, err := NewMonitorState(record, state, true, "", now.Add(4*time.Minute))
@@ -98,21 +97,10 @@ func TestContinuousRollbackAcceptsOnlyAdapterVerifiedEmergencyDrift(t *testing.T
 	emergency.Resources[0].ResourceVersion = "99"
 	emergency.Resources[0].Generation++
 	emergency.Resources[0].ObjectDigest = "sha256:" + strings.Repeat("7", 64)
-
-	cluster := &fakeCluster{
-		observationErrors: []error{errors.New("drifted image has no immutable registry record")},
-		cas:               []Observation{emergency},
-		health:            []Observation{lkg},
-	}
+	cluster := &fakeCluster{observationErrors: []error{errors.New("drifted image has no immutable registry record")}, cas: []Observation{emergency}, health: []Observation{lkg}}
 	result := RestoreMonitoredLKG(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "compensated" || result.LKGApplyCount != 1 || cluster.applies != 1 || cluster.rollbackDriftChecks != 1), "verified emergency drift was not restored: result=%+v applies=%d checks=%d", result, cluster.applies, cluster.rollbackDriftChecks)
-
-	rejected := &fakeCluster{
-		observationErrors:   []error{errors.New("drifted image")},
-		cas:                 []Observation{emergency},
-		rollbackDriftErrors: []error{errors.New("unreviewed spec drift")},
-		healthErrors:        []error{errors.New("LKG is not live")},
-	}
+	rejected := &fakeCluster{observationErrors: []error{errors.New("drifted image")}, cas: []Observation{emergency}, rollbackDriftErrors: []error{errors.New("unreviewed spec drift")}, healthErrors: []error{errors.New("LKG is not live")}}
 	result = RestoreMonitoredLKG(context.Background(), rejected, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "continuous-rollback-forward-identity-drift" || rejected.applies != 0), "unreviewed drift reached rollback apply: %+v applies=%d", result, rejected.applies)
 }
@@ -148,30 +136,17 @@ func TestContinuousRepairAcceptsOnlyExactLKGOrReviewedEmergencyDrift(t *testing.
 	emergency.Resources[0].ResourceVersion = "99"
 	emergency.Resources[0].Generation++
 	emergency.Resources[0].ObjectDigest = "sha256:" + strings.Repeat("7", 64)
-	cluster := &fakeCluster{
-		observationErrors: []error{errors.New("forward drift"), errors.New("not exact LKG")},
-		cas:               []Observation{emergency},
-		health:            []Observation{forward},
-	}
+	cluster := &fakeCluster{observationErrors: []error{errors.New("forward drift"), errors.New("not exact LKG")}, cas: []Observation{emergency}, health: []Observation{forward}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "verified" || cluster.rollbackDriftChecks != 1 || cluster.applies != 1), "reviewed emergency repair result=%+v checks=%d applies=%d", result, cluster.rollbackDriftChecks, cluster.applies)
-
-	rejected := &fakeCluster{
-		observationErrors:   []error{errors.New("forward drift"), errors.New("not exact LKG")},
-		cas:                 []Observation{emergency},
-		rollbackDriftErrors: []error{errors.New("unreviewed drift")},
-	}
+	rejected := &fakeCluster{observationErrors: []error{errors.New("forward drift"), errors.New("not exact LKG")}, cas: []Observation{emergency}, rollbackDriftErrors: []error{errors.New("unreviewed drift")}}
 	result = RepairMonitoredForward(context.Background(), rejected, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "continuous-repair-live-identity-unreviewed" || rejected.applies != 0), "unreviewed drift reached repair apply: %+v applies=%d", result, rejected.applies)
 }
 
 func TestContinuousRepairCompensatesAForwardThatFailsHealth(t *testing.T) {
 	plan, _, rendered, prepared, _, lkg, forward := verifiedMonitorFixture(t)
-	cluster := &fakeCluster{
-		observations: []Observation{lkg, lkg},
-		health:       []Observation{forward, lkg},
-		healthErrors: []error{errors.New("forward route unavailable"), nil},
-	}
+	cluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{forward, lkg}, healthErrors: []error{errors.New("forward route unavailable"), nil}}
 	result := RepairMonitoredForward(context.Background(), cluster, plan, prepared, rendered.Forward, rendered.LKG, plan.Releases[0])
 	testkit.Requiref(t, !(result.Status != "compensated" || result.Reason != "continuous-repair-forward-unhealthy-lkg-restored" ||
 		result.ForwardApplyCount != 1 || result.LKGApplyCount != 1 || cluster.applies != 2), "failed stable repair result=%+v applies=%d", result, cluster.applies)
@@ -193,10 +168,7 @@ func TestCurrentAnchorRepairDoesNotUseHistoricalLKG(t *testing.T) {
 		testkit.Requiref(t, !(result.Reason != "continuous-repair-live-identity-unreviewed" || cluster.applies != 0 || cluster.rollbackDriftChecks != 1), "unbound historical predecessor authorized a write: %+v", result)
 	})
 	t.Run("failed current repair does not rewind history", func(t *testing.T) {
-		cluster := &fakeCluster{
-			observationErrors: []error{errors.New("forward drift")}, cas: []Observation{forward},
-			health: []Observation{forward, lkg}, healthErrors: []error{errors.New("forward route unavailable"), nil},
-		}
+		cluster := &fakeCluster{observationErrors: []error{errors.New("forward drift")}, cas: []Observation{forward}, health: []Observation{forward, lkg}, healthErrors: []error{errors.New("forward route unavailable"), nil}}
 		result := repair(cluster)
 		testkit.Requiref(t, !(result.Status != "recovery-required" || result.Reason != "continuous-repair-forward-unproven" ||
 			result.ForwardApplyCount != 1 || result.LKGApplyCount != 0 || cluster.applies != 1), "failed current repair did not preserve its anchor: %+v", result)

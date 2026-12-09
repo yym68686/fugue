@@ -103,10 +103,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 		DNSPlacements: []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{
 			{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ServingGeneration: "serving-a", ObservedAt: now, ValidUntil: now.Add(90 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}},
 			{EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ServingGeneration: "serving-b", ObservedAt: now, ValidUntil: now.Add(90 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"9.9.9.9"}},
-		}}}, DNSEdgeEndpoints: []platformconfig.DNSEdgeEndpoint{
-			{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}},
-			{EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ObservedAt: now, A: []string{"9.9.9.9"}},
-		}}})
+		}}}, DNSEdgeEndpoints: []platformconfig.DNSEdgeEndpoint{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}}, {EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ObservedAt: now, A: []string{"9.9.9.9"}}}}})
 	mustNoErr(t, err)
 	c, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
 	mustNoErr(t, err)
@@ -224,12 +221,10 @@ func (f agentAuthorityFixture) publishPolicy(t *testing.T, p agentedge.Authority
 	raw, _ := json.Marshal(p)
 	var content map[string]any
 	json.Unmarshal(raw, &content)
-	a, err := f.s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: agentedge.PolicyScope}, Generation: p.Generation, Content: content})
-	mustNoErr(t, err)
+	a := testkit.Must(f.s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: agentedge.PolicyScope}, Generation: p.Generation, Content: content}))(t)
 	mustNoErr(t, validatePlatformPolicyArtifact(a))
 	testkit.NoErr(t, testkit.Err(f.s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "agent-policy", Pass: true}})))
-	_, _, found, err := f.s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, agentedge.PolicyScope, "full")
-	mustNoErr(t, err)
+	_, _, found := testkit.Must3(f.s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, agentedge.PolicyScope, "full"))(t)
 	if !found {
 		seedVerifiedPlatformArtifactAPI(t, f.s, f.admin, a.ID)
 	}
@@ -355,10 +350,7 @@ func TestAgentGrantKeepsIndependentCellWhenAnotherPublicationChanges(t *testing.
 	testkit.Require(t, f.s.agentGrantAuthorityUnchanged(grant), "surviving independent publication was not valid for signing")
 	receipts := captureReceipts(t, f.s)
 	observed := captureSelectionPublication(next.ReleaseArtifact.ID, next.ReleaseArtifact.ContentHash, published.ID, published.ReleaseChannel, published.FencingToken)
-	want := &capturePublicationPair{
-		Expected: captureSelectionPublication(previous.ID, previous.ContentHash, previousRelease.ID, previousRelease.ReleaseChannel, previousRelease.FencingToken),
-		Observed: &observed,
-	}
+	want := &capturePublicationPair{Expected: captureSelectionPublication(previous.ID, previous.ContentHash, previousRelease.ID, previousRelease.ReleaseChannel, previousRelease.FencingToken), Observed: &observed}
 	testkit.Require(t, !(len(receipts) != 1 || !slices.ContainsFunc(receipts[0].Events, func(e captureEvent) bool {
 		return e.Stage == "cell_publication_changed" && e.Node == "edge-a" &&
 			e.Rejection == "selection_mismatch" && reflect.DeepEqual(e.Publication, want)

@@ -14,7 +14,6 @@ func TestSummarizeKubePodFailureEvicted(t *testing.T) {
 	pod.Status.Phase = "Failed"
 	pod.Status.Reason = "Evicted"
 	pod.Status.Message = "The node was low on resource: ephemeral-storage."
-
 	got := summarizeKubePodFailure(pod)
 	want := "pod fugue-build-1 on node node-b failed: Evicted: The node was low on resource: ephemeral-storage."
 	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
@@ -30,7 +29,6 @@ func TestSummarizeKubePodFailureIgnoresCompletedInitContainers(t *testing.T) {
 		{Name: "git-checkout", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0}}},
 	}
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "buildpacks", State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Error", ExitCode: 1}}}}
-
 	got := summarizeKubePodFailure(pod)
 	want := "pod fugue-build-2 on node node-b container buildpacks failed: Error: exit_code=1"
 	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
@@ -43,7 +41,6 @@ func TestKubeJobFailedWithFailedCondition(t *testing.T) {
 
 func TestRuntimeLogTargetUsesAppIDSelectorForAppComponent(t *testing.T) {
 	selector, containerName := testkit.Must2(runtimeLogTarget(model.App{ID: "app_demo", Name: "demo"}, "app"))(t)
-
 	wantSelector := "app.kubernetes.io/managed-by=fugue,app.kubernetes.io/name=demo,fugue.pro/app-id=app_demo"
 	testkit.Requiref(t, selector == wantSelector, "expected selector %q, got %q", wantSelector, selector)
 	testkit.Requiref(t, containerName == "demo", "expected container name %q, got %q", "demo", containerName)

@@ -33,8 +33,7 @@ func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 			}
 			raw, err := json.Marshal(map[string]any{"readiness_plan": p})
 			mustNoErr(t, err)
-			child := model.PlatformArtifact{ArtifactKind: kind, SchemaVersion: model.PlatformArtifactSchemaVersionV1,
-				Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: "fixture-dns"}
+			child := model.PlatformArtifact{ArtifactKind: kind, SchemaVersion: model.PlatformArtifactSchemaVersionV1, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: "fixture-dns"}
 			testkit.NoErr(t, json.Unmarshal(raw, &child.Content))
 			child = celldns.Sign(t, child, "dns", 1)
 			if scenario == "unsigned child" {

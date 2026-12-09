@@ -15,8 +15,7 @@ import (
 )
 
 func TestFrontNetworkReadRejectsMismatchedResponses(t *testing.T) {
-	directory, err := os.MkdirTemp("/tmp", "front-client-")
-	testkit.NoErr(t, err)
+	directory := testkit.Must(os.MkdirTemp("/tmp", "front-client-"))(t)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	for _, test := range []struct {
 		name string

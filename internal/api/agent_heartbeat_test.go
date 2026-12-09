@@ -13,7 +13,6 @@ import (
 
 func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Cell Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -21,7 +20,6 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 		_, runtimeObj, runtimeKey, err := stateStore.BootstrapNode(nodeSecret, "worker-1", "https://old.example.com", map[string]string{"user": "kept"}, "worker-1", "fingerprint-1")
 		return runtimeObj, runtimeKey, err
 	}())(t)
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/agent/heartbeat", runtimeKey, map[string]any{
 		"cell_snapshot": runtime.CellSnapshot{
@@ -37,7 +35,6 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 		},
 	})
 	mustStatus(t, recorder, http.StatusOK)
-
 	updated := testkit.Must(stateStore.GetRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, updated.Endpoint == "100.64.0.10", "expected endpoint to follow cell snapshot, got %q", updated.Endpoint)
 	testkit.Requiref(t, updated.Labels["user"] == "kept", "expected user label to be preserved, got %+v", updated.Labels)

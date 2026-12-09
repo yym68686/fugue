@@ -210,22 +210,15 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	_, err = apiDB.ExecContext(ctx, legacyWrite, rawKey, "{}")
 	sqlState(err, "42501")
 	exec(apiDB, put, route, 3, 3, `{"last_result":"reversed"}`)
-
 	// The hosted selector loads recovery evidence in the same snapshot as
 	// physical inventory and retirement; it must not read the tombstone.
 	now := time.Now().UTC()
 	hold := platformproducer.OfflineEdge{
 		EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "192.0.2.1", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{
-			Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5,
-			SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800,
-		},
+		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800},
 	}
 	digest := platformproducer.OfflineRecoveryDigest(hold)
-	body := testkit.Must(json.Marshal(platformproducer.OfflineRecoveryObservation{
-		EdgeID: hold.EdgeID, DeclarationDigest: digest, LastSuccess: now, LastAttempt: now,
-		ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true,
-	}))(t)
+	body := testkit.Must(json.Marshal(platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: digest, LastSuccess: now, LastAttempt: now, ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true}))(t)
 	exec(apiDB, legacyWrite, observationCheckpointKey(platformproducer.OfflineRecoveryKey(hold)), string(body))
 	exec(admin, arm, []string{digest})
 	physical := platformconfig.HostedAddressHold{EdgeID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, Address: hold.PublicIPv4}

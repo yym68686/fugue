@@ -10,11 +10,7 @@ import (
 
 func TestHostedBaselineRefreshPreservesPendingPathOwners(t *testing.T) {
 	const host, peer = "managed.example.test", "retained.example.test"
-	prior := pc.PlatformIntent{Routes: []pc.RouteIntent{
-		{Hostname: host, PathPrefix: "/", AppID: "origin"},
-		{Hostname: peer, PathPrefix: "/", AppID: "retained"},
-		{Hostname: peer, PathPrefix: "/api", AppID: "service"},
-	}}
+	prior := pc.PlatformIntent{Routes: []pc.RouteIntent{{Hostname: host, PathPrefix: "/", AppID: "origin"}, {Hostname: peer, PathPrefix: "/", AppID: "retained"}, {Hostname: peer, PathPrefix: "/api", AppID: "service"}}}
 	reservation := pc.HostedAddressReservation{Record: pc.DNSIntent{Hostname: peer, RecordKind: "hosted"}}
 	source := pc.HostedAddressSource{PriorIntent: prior, Inherited: []pc.HostedAddressReservation{reservation}}
 	capture := &pc.HostedTransitionCapture{Hosts: []string{host}}

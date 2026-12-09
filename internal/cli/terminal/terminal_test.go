@@ -13,7 +13,6 @@ import (
 
 func TestParseMode(t *testing.T) {
 	t.Parallel()
-
 	for _, value := range []string{"", "auto", "AUTO"} {
 		mode, err := ParseMode(value)
 		testkit.NoErrf(t, err, "parse %q: %v", value, err)
@@ -29,7 +28,6 @@ func TestParseMode(t *testing.T) {
 
 func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 	t.Parallel()
-
 	lookup := mapLookup(map[string]string{"COLUMNS": "100", "LINES": "32", "COLORTERM": "truecolor", "TERM": "xterm-256color"})
 	detector := Detector{
 		Stdout:    os.Stdout,
@@ -43,7 +41,6 @@ func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 			return 120, 40, nil
 		},
 	}
-
 	env := detector.Detect(ModeAuto, ModeAuto)
 	testkit.Requiref(t, !(!env.Stdout.IsTTY || env.Stdout.Width != 120 || env.Stdout.Height != 40), "unexpected stdout detection %+v", env.Stdout)
 	testkit.Requiref(t, env.ColorLevel == ColorTrueColor, "expected truecolor, got %v", env.ColorLevel)
@@ -51,7 +48,6 @@ func TestDetectorUsesTTYAndEnvFallbacks(t *testing.T) {
 
 func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
 	t.Parallel()
-
 	lookup := mapLookup(map[string]string{"NO_COLOR": "1", "COLUMNS": "88", "LINES": "24", "TERM": "xterm-256color"})
 	detector := Detector{
 		Stdout:    os.Stdout,
@@ -62,7 +58,6 @@ func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
 			return false
 		},
 	}
-
 	env := detector.Detect(ModeAuto, ModeAuto)
 	testkit.Requiref(t, !(env.Stdout.IsTTY || env.Stdout.Width != 88 || env.Stdout.Height != 24), "unexpected non-tty detection %+v", env.Stdout)
 	testkit.Requiref(t, !(!env.NoColor || env.ColorLevel != ColorNone), "expected NO_COLOR to disable color, got no_color=%v level=%v", env.NoColor, env.ColorLevel)
@@ -73,12 +68,10 @@ func TestDetectorHonorsNoColorAndNonTTY(t *testing.T) {
 
 func TestPaletteAndGuardedWriter(t *testing.T) {
 	t.Parallel()
-
 	palette := Palette{Level: ColorBasic16}
 	colored := palette.Style(RoleSuccess, "ready")
 	testkit.Requiref(t, strings.Contains(colored, "\x1b[32mready\x1b[0m"), "expected green success styling, got %q", colored)
 	testkit.Equal(t, (Palette{Level: ColorNone}).Style(RoleSuccess, "ready"), "ready", "expected no-color palette to return plain text, got")
-
 	var out bytes.Buffer
 	writer := GuardedWriter{Writer: &out, AllowANSI: false}
 	testkit.NoErr(t, testkit.Err(writer.Write([]byte("a\x1b[31mred\x1b[0m z"))), "write guarded ansi")
@@ -87,7 +80,6 @@ func TestPaletteAndGuardedWriter(t *testing.T) {
 
 func TestRunBoundedProbeTimesOut(t *testing.T) {
 	t.Parallel()
-
 	start := time.Now()
 	result := RunBoundedProbe(context.Background(), 10*time.Millisecond, func(ctx context.Context) ProbeResult {
 		time.Sleep(50 * time.Millisecond)
@@ -101,7 +93,6 @@ func TestRunBoundedProbeTimesOut(t *testing.T) {
 
 func TestRunBoundedProbeReturnsResult(t *testing.T) {
 	t.Parallel()
-
 	result := RunBoundedProbe(context.Background(), DefaultProbeTimeout, func(ctx context.Context) ProbeResult {
 		return ProbeResult{CursorRow: 3, CursorColumn: 9, DefaultForeground: "default", KeyboardEnhancement: true}
 	})
@@ -110,17 +101,9 @@ func TestRunBoundedProbeReturnsResult(t *testing.T) {
 
 func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 	t.Parallel()
-
 	controller := &fakeRawModeController{}
 	var out bytes.Buffer
-	err := RunWithSession(SessionOptions{
-		Writer:            &out,
-		AltScreen:         true,
-		RawMode:           true,
-		BracketedPaste:    true,
-		HideCursor:        true,
-		RawModeController: controller,
-	}, func(*Session) error {
+	err := RunWithSession(SessionOptions{Writer: &out, AltScreen: true, RawMode: true, BracketedPaste: true, HideCursor: true, RawModeController: controller}, func(*Session) error {
 		return nil
 	})
 	testkit.NoErrf(t, err, "run session: %v", err)
@@ -128,7 +111,6 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 		testkit.Requiref(t, strings.Contains(out.String(), want), "expected session output to contain %q, got %q", want, out.String())
 	}
 	testkit.Requiref(t, !(!controller.enabled || !controller.restored), "expected raw mode controller to enable and restore, got %+v", controller)
-
 	controller = &fakeRawModeController{}
 	out.Reset()
 	err = RunWithSession(SessionOptions{Writer: &out, AltScreen: true, RawMode: true, RawModeController: controller}, func(*Session) error {
@@ -141,7 +123,6 @@ func TestSessionRestoresOnSuccessAndPanic(t *testing.T) {
 
 func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 	t.Parallel()
-
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -149,17 +130,9 @@ func TestSessionRestoresOnCanceledAndFatalErrors(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			controller := &fakeRawModeController{}
 			var out bytes.Buffer
-			err := RunWithSession(SessionOptions{
-				Writer:            &out,
-				AltScreen:         true,
-				RawMode:           true,
-				BracketedPaste:    true,
-				HideCursor:        true,
-				RawModeController: controller,
-			}, func(*Session) error {
+			err := RunWithSession(SessionOptions{Writer: &out, AltScreen: true, RawMode: true, BracketedPaste: true, HideCursor: true, RawModeController: controller}, func(*Session) error {
 				return tc.err
 			})
 			testkit.Requiref(t, errors.Is(err, tc.err), "expected %v, got %v", tc.err, err)

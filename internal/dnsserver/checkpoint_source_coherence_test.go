@@ -23,8 +23,7 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	release := model.PlatformArtifactRelease{ID: "dns-full", ArtifactID: compiled.ReleaseArtifact.ID, ArtifactKind: compiled.ReleaseArtifact.ArtifactKind, ScopeKey: compiled.ReleaseArtifact.ScopeKey, Generation: compiled.ReleaseArtifact.Generation, ReleaseChannel: "full", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now}
 	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
-	payload, _, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-	mustNoErr(t, err)
+	payload, _ := testkit.Must2(s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate))(t)
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	choose := func(snapshot model.PlatformDNSRouteSourceSnapshot) (*dnsroutesource.Context, *platformconfig.DNSReadinessPlan) {
 		plans := testkit.Must(dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now))(t)

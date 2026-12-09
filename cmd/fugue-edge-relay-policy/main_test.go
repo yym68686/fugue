@@ -23,8 +23,7 @@ func TestVerifyDeliveryAuthenticatesBeforeLeasePublication(t *testing.T) {
 	now := time.Unix(1800000000, 0).UTC()
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	testkit.NoErr(t, err)
-	off := relayroute.Policy{Schema: relayroute.Schema, Mode: "off", Generation: 4,
-		NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute), MaxConcurrent: 1}
+	off := relayroute.Policy{Schema: relayroute.Schema, Mode: "off", Generation: 4, NotBefore: now.Add(-time.Second), Expires: now.Add(3 * time.Minute), MaxConcurrent: 1}
 	raw, _ := json.Marshal(off)
 	envelope, err := issue(raw, model.EdgeRouteBinding{}, model.EdgeRouteBinding{}, key, false, now)
 	testkit.NoErr(t, err)
@@ -60,18 +59,14 @@ func TestIssueBindsBothExactStableRoutes(t *testing.T) {
 		EdgeGroupID: "west", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive,
 		UpstreamURL:  "http://service.ns.svc.cluster.local:8000",
 		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
-	source.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", ReleaseID: "release-test", Weight: 100,
-		UpstreamURL: source.UpstreamURL, UpstreamKind: source.UpstreamKind, UpstreamScope: source.UpstreamScope}}
+	source.Upstreams = []model.EdgeRouteUpstream{{Role: "stable", ReleaseID: "release-test", Weight: 100, UpstreamURL: source.UpstreamURL, UpstreamKind: source.UpstreamKind, UpstreamScope: source.UpstreamScope}}
 	peer := source
 	peer.EdgeGroupID = "east"
 	sourceDigest, _ := routeproof.Digest(source)
 	peerDigest, _ := routeproof.Digest(peer)
 	p := relayroute.Policy{Schema: relayroute.Schema, Mode: "shadow", Generation: 5, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
 		MaxConcurrent: 1,
-		Endpoints: []relayroute.Endpoint{
-			{Edge: "edge-a", Slot: "a", Address: "10.0.0.1:8443", TLSName: "edge-a.example.test"},
-			{Edge: "edge-b", Slot: "b", Address: "10.0.0.2:8443", TLSName: "edge-b.example.test"},
-		},
+		Endpoints:     []relayroute.Endpoint{{Edge: "edge-a", Slot: "a", Address: "10.0.0.1:8443", TLSName: "edge-a.example.test"}, {Edge: "edge-b", Slot: "b", Address: "10.0.0.2:8443", TLSName: "edge-b.example.test"}},
 		Bindings: []relayroute.Binding{{ID: "pilot", Source: "edge-a", Peer: "edge-b", Tenant: source.TenantID, App: source.AppID,
 			Release: "release-test", Origin: source.UpstreamURL, MaxBodyBytes: 4096, Host: source.Hostname, Path: "/v1/stream",
 			SourceDigest: sourceDigest, PeerDigest: peerDigest}}}

@@ -29,13 +29,7 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 		Title:      "Cluster top",
 		ObservedAt: now,
 		Controls:   Controls{Filter: "ready", Sort: "NODE"},
-		Sections: []Section{
-			{
-				Title:   "nodes",
-				Headers: []string{"NODE", "STATUS", "CPU"},
-				Rows:    [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}},
-			},
-		},
+		Sections:   []Section{{Title: "nodes", Headers: []string{"NODE", "STATUS", "CPU"}, Rows: [][]string{{"z-node", "degraded", "90%"}, {"a-node", "ready", "42%"}}}},
 	}
 	out := NewRenderer(64, terminal.Palette{}).Render(snapshot)
 	for _, want := range []string{"Cluster top", "filter=ready", "sort=NODE", "a-node", "q quit", "space pause"} {
@@ -51,12 +45,7 @@ func TestRendererFilterSortResizeAndHelp(t *testing.T) {
 func TestSnapshotWithErrorPreservesLastScreen(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
 	var session Session
-	session.Accept(Snapshot{
-		Title:      "Project demo",
-		ObservedAt: now,
-		Summary:    []string{"project=demo", "apps=1"},
-		Sections:   []Section{{Title: "apps", Headers: []string{"APP", "STATUS"}, Rows: [][]string{{"web", "ready"}}}},
-	})
+	session.Accept(Snapshot{Title: "Project demo", ObservedAt: now, Summary: []string{"project=demo", "apps=1"}, Sections: []Section{{Title: "apps", Headers: []string{"APP", "STATUS"}, Rows: [][]string{{"web", "ready"}}}}})
 	snapshot := session.SnapshotWithError(errors.New("temporary 502"), now.Add(time.Second))
 	out := NewRenderer(80, terminal.Palette{}).Render(snapshot)
 	for _, want := range []string{"transient_error=temporary 502", "web", "ready"} {
@@ -66,12 +55,7 @@ func TestSnapshotWithErrorPreservesLastScreen(t *testing.T) {
 
 func TestCtrlCSummaryIncludesResumeHint(t *testing.T) {
 	now := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
-	lines := CtrlCSummary(Snapshot{
-		Title:      "Operation op_123",
-		ObservedAt: now,
-		Summary:    []string{"operation_id=op_123", "status=running"},
-		ResumeHint: "fugue operation watch op_123",
-	})
+	lines := CtrlCSummary(Snapshot{Title: "Operation op_123", ObservedAt: now, Summary: []string{"operation_id=op_123", "status=running"}, ResumeHint: "fugue operation watch op_123"})
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{"last_view=Operation op_123", "operation_id=op_123", "resume=fugue operation watch op_123"} {
 		testkit.Requiref(t, strings.Contains(joined, want), "expected summary to contain %q, got %q", want, joined)

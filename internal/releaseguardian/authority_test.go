@@ -69,7 +69,6 @@ func TestAuthorityModelsBindCandidateCurrentAndLKGIdentity(t *testing.T) {
 	tampered := record
 	tampered.GroupID = "edge-pool-b"
 	testkit.Require(t, tampered.Validate() != nil, "cross-group route record tampering was accepted")
-
 	for _, authority := range []CurrentAuthority{
 		{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: record.RecordDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1},
 		{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: record.RecordDigest, PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 2},
@@ -175,24 +174,20 @@ func TestCandidateCanaryReferencedByVerifiedCandidateIsNotPruned(t *testing.T) {
 	ctx := context.Background()
 	now := time.Unix(1_500, 0).UTC()
 	client := fake.NewSimpleClientset()
-	store, err := NewAuthorityStore(client, "fugue-system")
-	mustNoErr(t, err)
+	store := testkit.Must(NewAuthorityStore(client, "fugue-system"))(t)
 	candidate := bindCandidatePromotionWitness(CandidateAuthority{
 		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: "edge-pool-a",
 		RecordDigest: testDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: otherDigest,
 		State: CandidateAuthorityLoaded, Generation: 1,
 	})
-	result, err := SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy), candidateCanaryTestKey)
-	mustNoErr(t, err)
+	result := testkit.Must(SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy), candidateCanaryTestKey))(t)
 	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, result, now))
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, result.ResultDigest
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
-	candidateObject, err := client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateAuthorityName(candidate.GroupID), metav1.GetOptions{})
-	mustNoErr(t, err)
+	candidateObject := testkit.Must(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateAuthorityName(candidate.GroupID), metav1.GetOptions{}))(t)
 	candidateObject.UID, candidateObject.ResourceVersion = types.UID("verified-candidate"), "40"
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Update(ctx, candidateObject, metav1.UpdateOptions{})))
-	_, uid, rv, err := store.LoadCandidate(ctx, candidate.GroupID)
-	mustNoErr(t, err)
+	_, uid, rv := testkit.Must3(store.LoadCandidate(ctx, candidate.GroupID))(t)
 	mustNoErr(t, store.PruneExpiredCandidateCanaryResults(ctx, candidate.GroupID, now.Add(2*time.Minute)))
 	testkit.NoErr(t, testkit.Err(client.CoreV1().ConfigMaps("fugue-system").Get(ctx, candidateCanaryResultName(candidate.GroupID, result.ResultDigest), metav1.GetOptions{})), "verified candidate canary was pruned")
 	testkit.Require(t, !(uid == "" || rv == ""), "verified candidate did not receive a CAS identity")
@@ -243,7 +238,6 @@ func TestAuthorityStoreKeepsGroupsImmutableAndCASIsolated(t *testing.T) {
 	testkit.Require(t, !(routeBundleRecordName(a.GroupID, a.RecordDigest) == routeBundleRecordName(b.GroupID, b.RecordDigest) ||
 		candidateAuthorityName(a.GroupID) == candidateAuthorityName(b.GroupID) ||
 		currentAuthorityName(a.GroupID) == currentAuthorityName(b.GroupID)), "group authority object names collided")
-
 	candidateA := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: a.GroupID, RecordDigest: a.RecordDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1}
 	candidateA = bindCandidatePromotionWitness(candidateA)
 	_, _, err = store.PutCandidate(ctx, candidateA, "", "")
@@ -385,8 +379,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
 		State: CandidateAuthorityLoaded, Generation: 1})
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, testDigest
-	before := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
+	before := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
 	prepared, err := (AuthorityTransitionJournal{GroupID: candidate.GroupID, Phase: AuthorityTransitionPrepared,
 		CurrentUID: "current-uid", CurrentRV: "20", Before: before, Candidate: candidate, CanaryResultDigest: testDigest,
 		PreviousNodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",
@@ -396,8 +389,7 @@ func TestAuthorityTransitionJournalAdvancesImmutablePhasesAndDeletesByCAS(t *tes
 	testkit.Requiref(t, !(err != nil || store.CreateTransitionJournal(ctx, prepared) != nil), "create prepared journal: %v", err)
 	mustNoErr(t, RequireNoFrontRepair(ctx, client, namespace, candidate.GroupID))
 	immutable := true
-	repair := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: FrontRepairFenceName(candidate.GroupID), Namespace: namespace,
-		Labels: map[string]string{"fugue.pro/group": candidate.GroupID, "fugue.pro/authority-kind": FrontRepairJournalKind}},
+	repair := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: FrontRepairFenceName(candidate.GroupID), Namespace: namespace, Labels: map[string]string{"fugue.pro/group": candidate.GroupID, "fugue.pro/authority-kind": FrontRepairJournalKind}},
 		Immutable: &immutable, Data: map[string]string{"journal.json": "test repair claim"}}
 	if _, err := client.CoreV1().ConfigMaps(namespace).Create(ctx, repair, metav1.CreateOptions{}); !apierrors.IsAlreadyExists(err) {
 		t.Fatalf("repair could claim a group with a prepared ordinary transition: %v", err)
@@ -436,8 +428,7 @@ func TestExpiredCanaryReferencedByActiveJournalIsNotPruned(t *testing.T) {
 	result, err := SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy), candidateCanaryTestKey)
 	testkit.Require(t, !(err != nil || store.CreateCandidateCanaryResult(ctx, result, now) != nil), err)
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, 2, result.ResultDigest
-	before := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
+	before := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: candidate.GroupID, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
 	journal, err := (AuthorityTransitionJournal{GroupID: candidate.GroupID, Phase: AuthorityTransitionPrepared,
 		CurrentUID: "current-uid", CurrentRV: "20", Before: before, Candidate: candidate, CanaryResultDigest: result.ResultDigest,
 		PreviousNodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",

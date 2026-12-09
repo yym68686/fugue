@@ -30,11 +30,7 @@ func TestDenyAllHasTLSReadinessButNoSigningCapability(t *testing.T) {
 		method, path string
 		status       int
 		response     string
-	}{
-		{http.MethodGet, "/readyz", 200, "deny-all\n"},
-		{http.MethodGet, "/readyz?mode=writer", 404, "404 page not found\n"},
-		{http.MethodPost, observationdiagnostics.EnrollmentPath, 403, "credential request denied\n"},
-	} {
+	}{{http.MethodGet, "/readyz", 200, "deny-all\n"}, {http.MethodGet, "/readyz?mode=writer", 404, "404 page not found\n"}, {http.MethodPost, observationdiagnostics.EnrollmentPath, 403, "credential request denied\n"}} {
 		req := testkit.Must(http.NewRequestWithContext(t.Context(), tc.method, server.URL+tc.path, bytes.NewReader(body)))(t)
 		req.Header.Set("Content-Type", observationdiagnostics.EnrollmentCSRType)
 		req.Header.Set("Authorization", "Bearer "+token(`["`+Audience+`"]`))
@@ -52,7 +48,6 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 	server.TLS = serverConfig.TLSConfig.Clone()
 	server.StartTLS()
 	defer server.Close()
-
 	tlsCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
 	dir := t.TempDir()
 	leafCA := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: i.ca.Raw})
@@ -72,7 +67,6 @@ func TestEnrollmentOverTLSBootstrapsAndReusesCredential(t *testing.T) {
 		tokenReads.Load() != 1 || cluster.reviews != 1 {
 		t.Fatal("valid credential must be reused without re-enrolling")
 	}
-
 	// The diagnostic CA does not automatically authorize an enrollment
 	// server. The token must not reach a server outside the TLS trust root.
 	untrustedFetch := testkit.Must(observationdiagnostics.HTTPSCertificateFetcher(server.URL, leafCA, func() ([]byte, error) {

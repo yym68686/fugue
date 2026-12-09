@@ -9,11 +9,7 @@ import (
 
 func TestOwnedPostgresSpecSelection(t *testing.T) {
 	service := func(id, owner, provisioner, status string) model.BackingService {
-		return model.BackingService{
-			ID: id, OwnerAppID: owner, Type: model.BackingServiceTypePostgres,
-			Provisioner: provisioner, Status: status,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: id}},
-		}
+		return model.BackingService{ID: id, OwnerAppID: owner, Type: model.BackingServiceTypePostgres, Provisioner: provisioner, Status: status, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: id}}}
 	}
 	legacy := service("legacy", "", "", "")
 	owned := service("owned", " app-1 ", " MANAGED ", "")
@@ -33,11 +29,7 @@ func TestOwnedPostgresSpecSelection(t *testing.T) {
 		{"no eligible database", nil, []model.BackingService{foreign, deleted, external, unbound}, ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			app := model.App{
-				ID: "app-1", Name: "Example", Spec: model.AppSpec{RuntimeID: " runtime-1 ", Postgres: tt.inline},
-				BackingServices: tt.services,
-				Bindings:        []model.ServiceBinding{{ServiceID: "legacy"}, {ServiceID: "foreign"}},
-			}
+			app := model.App{ID: "app-1", Name: "Example", Spec: model.AppSpec{RuntimeID: " runtime-1 ", Postgres: tt.inline}, BackingServices: tt.services, Bindings: []model.ServiceBinding{{ServiceID: "legacy"}, {ServiceID: "foreign"}}}
 			got := OwnedPostgresSpec(app)
 			if tt.want == "" {
 				if got != nil {
@@ -51,10 +43,7 @@ func TestOwnedPostgresSpecSelection(t *testing.T) {
 }
 
 func TestNormalizePostgresSpecDefaultsAndDetachesResources(t *testing.T) {
-	input := model.AppPostgresSpec{
-		Image: " postgres:16 ", FailoverTargetRuntimeID: " standby ",
-		Resources: &model.ResourceSpec{CPUMilliCores: 700}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 800},
-	}
+	input := model.AppPostgresSpec{Image: " postgres:16 ", FailoverTargetRuntimeID: " standby ", Resources: &model.ResourceSpec{CPUMilliCores: 700}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 800}}
 	got := NormalizePostgresSpec("My Example", "primary", input)
 	defaults := model.DefaultManagedPostgresResources()
 	testkit.Requiref(t, !(got.Database != "my-example" || got.ServiceName != "my-example-postgres" || got.User != model.DefaultManagedPostgresUser("My Example") ||

@@ -27,8 +27,7 @@ func TestPhysicalCheckpointScanRequiresTwoContiguousExactPasses(t *testing.T) {
 		r.Policy.DNSAnswerRules = append(r.Policy.DNSAnswerRules, rule)
 		r.RuntimeSnapshot.DNSSelections = append(r.RuntimeSnapshot.DNSSelections, choice)
 	}, true)
-	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
-		BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
+	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
 	testkit.Requiref(t, !(err != nil || len(p.Plan.Probes) != 2), "want two independent signed requirements: %v", err)
 	epoch := time.Now().UTC()

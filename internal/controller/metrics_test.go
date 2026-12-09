@@ -15,7 +15,6 @@ import (
 
 func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 	t.Parallel()
-
 	service := New(nil, config.ControllerConfig{
 		KubectlApply:                        true,
 		LeaderElectionEnabled:               true,
@@ -26,7 +25,6 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 		GitHubSyncActivateWorkers:           2,
 		ManagedPostgresInPlaceResize:        config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestUpscaleEnabled: true, RecoveryEnabled: true},
 	}, nil)
-
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -88,17 +86,12 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 		testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCachePrunePlan(plan)), "upsert prune plan")
 	}
 	service := New(stateStore, config.ControllerConfig{}, nil)
-
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
 	labels := `{cluster_node_name="worker-1",mode="observe",node_id="machine-1",runtime_id="runtime-1",status="planned"}`
-	for metric, want := range map[string]string{
-		"fugue_image_cache_candidate_manifest_count": "4.000000",
-		"fugue_image_cache_prune_planned_bytes":      "400.000000",
-		"fugue_image_cache_prune_skipped_count":      "2.000000",
-	} {
+	for metric, want := range map[string]string{"fugue_image_cache_candidate_manifest_count": "4.000000", "fugue_image_cache_prune_planned_bytes": "400.000000", "fugue_image_cache_prune_skipped_count": "2.000000"} {
 		prefix := metric + labels
 		testkit.Equal(t, strings.Count(body, prefix), 1, "expected one sample for")
 		testkit.Requiref(t, strings.Contains(body, prefix+" "+want), "expected latest sample %s %s in:\n%s", prefix, want, body)
@@ -110,7 +103,6 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 
 func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 	t.Parallel()
-
 	lastGC := time.Date(2026, 6, 9, 21, 0, 0, 0, time.UTC)
 	service := New(nil, config.ControllerConfig{}, nil)
 	service.readRegistryMaintenance = func(context.Context) registryMaintenanceStatus {
@@ -127,7 +119,6 @@ func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 			ProtectedDigestCount:  5,
 		}
 	}
-
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))

@@ -45,21 +45,11 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	t.Setenv("FUGUE_BASE_URL", server.URL)
 	t.Setenv("FUGUE_API_KEY", "test-token")
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--redact=false",
-		"--confirm-raw-output",
-		"--json",
-		"logs", "query", "demo",
-		"--request-id", "req-123",
-		"--since", "2026-04-19T23:00:00Z",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo", "--request-id", "req-123", "--since", "2026-04-19T23:00:00Z"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{
 		`"schema_version": "fugue.logs-query.v1"`,
@@ -92,10 +82,8 @@ func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	t.Setenv("FUGUE_BASE_URL", server.URL)
 	t.Setenv("FUGUE_API_KEY", "test-token")
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr))
@@ -120,10 +108,8 @@ func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	t.Setenv("FUGUE_BASE_URL", server.URL)
 	t.Setenv("FUGUE_API_KEY", "test-token")
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{"--redact=false", "--confirm-raw-output", "--json", "logs", "query", "demo"}, &stdout, &stderr)
@@ -136,15 +122,9 @@ func TestRunLogsQueryDistinguishesBackendUnavailable(t *testing.T) {
 
 func TestFilterRawLogTextForTimeWindow(t *testing.T) {
 	t.Parallel()
-
 	since := time.Date(2026, 4, 20, 0, 0, 1, 0, time.UTC)
 	until := time.Date(2026, 4, 20, 0, 0, 2, 0, time.UTC)
-	filtered := filterRawLogTextForTimeWindow(strings.Join([]string{
-		"2026-04-20T00:00:00Z request start",
-		"2026-04-20T00:00:01Z first body",
-		"2026-04-20T00:00:02Z request end",
-		"2026-04-20T00:00:03Z later noise",
-	}, "\n"), logsQueryTimeWindow{Since: &since, Until: &until})
+	filtered := filterRawLogTextForTimeWindow(strings.Join([]string{"2026-04-20T00:00:00Z request start", "2026-04-20T00:00:01Z first body", "2026-04-20T00:00:02Z request end", "2026-04-20T00:00:03Z later noise"}, "\n"), logsQueryTimeWindow{Since: &since, Until: &until})
 	testkit.Requiref(t, !(strings.Contains(filtered, "request start") || strings.Contains(filtered, "later noise")), "expected out-of-window lines to be removed, got %q", filtered)
 	for _, want := range []string{"first body", "request end"} {
 		testkit.Requiref(t, strings.Contains(filtered, want), "expected filtered output to contain %q, got %q", want, filtered)

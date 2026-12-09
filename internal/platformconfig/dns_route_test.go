@@ -59,10 +59,7 @@ func TestDNSRouteReferencesCompileExplicitSameTenantPathOwners(t *testing.T) {
 	child := r.Intent.Routes[0]
 	child.AppID, child.TenantID, child.PathPrefix, child.UpstreamURL = "app-b", "tenant-a", "/v1", "http://child:8080"
 	r.Intent.Routes = append(r.Intent.Routes, child)
-	r.Intent.DNS[0].Route.Bindings = []DNSRouteBinding{
-		{Hostname: r.Intent.Routes[0].Hostname, PathPrefix: "/", AppID: "app-a"},
-		{Hostname: r.Intent.Routes[0].Hostname, PathPrefix: "/v1", AppID: "app-b"},
-	}
+	r.Intent.DNS[0].Route.Bindings = []DNSRouteBinding{{Hostname: r.Intent.Routes[0].Hostname, PathPrefix: "/", AppID: "app-a"}, {Hostname: r.Intent.Routes[0].Hostname, PathPrefix: "/v1", AppID: "app-b"}}
 	rebindPlacement(&r)
 	testkit.NoErr(t, testkit.Err(Compile(r)), "explicit path ownership should compile")
 	r.Intent.DNS[0].Route.Bindings[1].AppID = "app-c"

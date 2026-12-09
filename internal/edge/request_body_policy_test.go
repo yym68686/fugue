@@ -19,29 +19,22 @@ import (
 
 func TestEdgeRequestBodyPolicyRejectsKnownOversizeBeforeOrigin(t *testing.T) {
 	t.Parallel()
-
 	var originRequests atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originRequests.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"},
-		MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/upload", strings.NewReader("12345"))
 	service.ProxyHandler().ServeHTTP(recorder, req)
-
 	testkit.Requiref(t, recorder.Code == http.StatusRequestEntityTooLarge, "expected 413, got %d body=%q", recorder.Code, recorder.Body.String())
 	testkit.Requiref(t, originRequests.Load() == 0, "expected content-length preflight before origin, got %d origin requests", originRequests.Load())
 }
 
 func TestEdgeRequestBodyPolicyRejectsChunkedOversizeWhileStreaming(t *testing.T) {
 	t.Parallel()
-
 	var originBytes atomic.Int64
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -49,17 +42,12 @@ func TestEdgeRequestBodyPolicyRejectsChunkedOversizeWhileStreaming(t *testing.T)
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"},
-		MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/upload", io.NopCloser(strings.NewReader("12345")))
 	req.ContentLength = -1
 	req.TransferEncoding = []string{"chunked"}
 	service.ProxyHandler().ServeHTTP(recorder, req)
-
 	testkit.Requiref(t, recorder.Code == http.StatusRequestEntityTooLarge, "expected streaming 413, got %d body=%q", recorder.Code, recorder.Body.String())
 	if got := originBytes.Load(); got > 4 {
 		t.Fatalf("edge forwarded %d bytes beyond the 4-byte policy", got)
@@ -68,7 +56,6 @@ func TestEdgeRequestBodyPolicyRejectsChunkedOversizeWhileStreaming(t *testing.T)
 
 func TestEdgeRequestBodyPolicyLeavesOtherMultipartRoutesUnchanged(t *testing.T) {
 	t.Parallel()
-
 	originBodies := make(chan string, 2)
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -80,11 +67,7 @@ func TestEdgeRequestBodyPolicyLeavesOtherMultipartRoutesUnchanged(t *testing.T) 
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/protected-upload"},
-		MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/protected-upload"}, MaxBytes: 4, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	for _, test := range []struct {
 		path string
 		body string
@@ -104,7 +87,6 @@ func TestEdgeRequestBodyPolicyLeavesOtherMultipartRoutesUnchanged(t *testing.T) 
 
 func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T) {
 	t.Parallel()
-
 	originStartedReading := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		buffer := make([]byte, 1)
@@ -120,11 +102,7 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"},
-		MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	reader, writer := io.Pipe()
 	result := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
@@ -136,7 +114,6 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 		service.ProxyHandler().ServeHTTP(recorder, req)
 		result <- recorder
 	}()
-
 	testkit.NoErr(t, testkit.Err(writer.Write([]byte("a"))), "write first request byte")
 	select {
 	case <-originStartedReading:
@@ -151,7 +128,6 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 
 func TestEdgeRequestBodyPolicySharesConcurrencyAcrossExactPathsAndReleasesSlots(t *testing.T) {
 	t.Parallel()
-
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,11 +137,7 @@ func TestEdgeRequestBodyPolicySharesConcurrencyAcrossExactPathsAndReleasesSlots(
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "source-imports", Methods: []string{"POST"}, Paths: []string{"/one", "/two"},
-		MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 7,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "source-imports", Methods: []string{"POST"}, Paths: []string{"/one", "/two"}, MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 7})
 	results := make(chan *httptest.ResponseRecorder, 2)
 	for _, requestPath := range []string{"/one", "/two"} {
 		requestPath := requestPath
@@ -183,21 +155,18 @@ func TestEdgeRequestBodyPolicySharesConcurrencyAcrossExactPathsAndReleasesSlots(
 			t.Fatal("timed out waiting for protected requests to reach origin")
 		}
 	}
-
 	rejected := httptest.NewRecorder()
 	rejectedRequest := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/one", strings.NewReader("x"))
 	service.ProxyHandler().ServeHTTP(rejected, rejectedRequest)
 	if rejected.Code != http.StatusTooManyRequests || rejected.Header().Get("Retry-After") != "7" {
 		t.Fatalf("expected shared concurrency 429 with Retry-After 7, got status=%d headers=%v body=%q", rejected.Code, rejected.Header(), rejected.Body.String())
 	}
-
 	close(release)
 	for index := 0; index < 2; index++ {
 		if recorder := <-results; recorder.Code != http.StatusNoContent {
 			t.Fatalf("expected in-flight request to finish, got %d body=%q", recorder.Code, recorder.Body.String())
 		}
 	}
-
 	afterRelease := httptest.NewRecorder()
 	afterReleaseRequest := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/one", strings.NewReader("x"))
 	service.ProxyHandler().ServeHTTP(afterRelease, afterReleaseRequest)
@@ -208,7 +177,6 @@ func TestEdgeRequestBodyPolicySharesConcurrencyAcrossExactPathsAndReleasesSlots(
 
 func TestEdgeRequestBodyPolicyMapsDeadlineToRequestTimeout(t *testing.T) {
 	t.Parallel()
-
 	backendRelease := make(chan struct{})
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -218,39 +186,27 @@ func TestEdgeRequestBodyPolicyMapsDeadlineToRequestTimeout(t *testing.T) {
 	}))
 	defer backend.Close()
 	defer close(backendRelease)
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"},
-		MaxBytes: 1024, TimeoutSeconds: 1, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 1, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://demo.fugue.pro/upload", strings.NewReader("x"))
 	service.ProxyHandler().ServeHTTP(recorder, req)
-
 	testkit.Requiref(t, recorder.Code == http.StatusRequestTimeout, "expected 408, got %d body=%q", recorder.Code, recorder.Body.String())
 }
 
 func TestEdgeRequestBodyPolicyInterruptsBlockedClientBodyRead(t *testing.T) {
 	t.Parallel()
-
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer backend.Close()
-
-	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{
-		Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"},
-		MaxBytes: 1024, TimeoutSeconds: 1, MaxConcurrent: 2, RetryAfterSeconds: 5,
-	})
+	service := newRequestBodyPolicyTestService(t, backend.URL, model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 1, MaxConcurrent: 2, RetryAfterSeconds: 5})
 	edgeServer := httptest.NewServer(service.ProxyHandler())
 	defer edgeServer.Close()
-
 	edgeAddress := strings.TrimPrefix(edgeServer.URL, "http://")
 	connection := testkit.Must(net.DialTimeout("tcp", edgeAddress, time.Second))(t)
 	defer connection.Close()
 	testkit.NoErr(t, testkit.Err(io.WriteString(connection, "POST /upload HTTP/1.1\r\nHost: demo.fugue.pro\r\nTransfer-Encoding: chunked\r\nContent-Type: multipart/form-data; boundary=test\r\nConnection: close\r\n\r\n1\r\nx\r\n")), "write partial request body")
-
 	started := time.Now()
 	response := testkit.Must(http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodPost}))(t)
 	defer response.Body.Close()

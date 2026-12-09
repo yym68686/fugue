@@ -24,12 +24,7 @@ func TestDNSInventoryServingProjectionPreservesHistoryAndRechecksExpiry(t *testi
 		at          time.Time
 		unavailable bool
 		state       string
-	}{
-		{"ready", now, false, "ready"},
-		{"proof expired after read", now.Add(2 * time.Second), false, "not_ready"},
-		{"observation unavailable", now, true, "unknown"},
-		{"heartbeat expired after read", now.Add(2 * time.Minute), false, "unknown"},
-	} {
+	}{{"ready", now, false, "ready"}, {"proof expired after read", now.Add(2 * time.Second), false, "not_ready"}, {"observation unavailable", now, true, "unknown"}, {"heartbeat expired after read", now.Add(2 * time.Minute), false, "unknown"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := projectDNSInventoryServingFact(node, facts, tc.unavailable, tc.at)
 			testkit.Requiref(t, !(got.ServingObservation.State != tc.state || got.Healthy != (tc.state == "ready") || got.QueryCount != node.QueryCount || got.QueryErrorCount != node.QueryErrorCount || got.CacheWriteErrors != node.CacheWriteErrors || got.LastHeartbeatAt != node.LastHeartbeatAt), "unexpected serving/history projection: %+v", got)
@@ -52,8 +47,7 @@ func TestDNSInventoryUnenrolledNodesKeepExistingBehavior(t *testing.T) {
 func TestDNSPreflightSelectedObservationMessagesDoNotInventCacheErrors(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-time.Hour)
-	base := model.DNSNode{ID: "dns-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.10", Zone: "example.test",
-		Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "generation-a", CacheStatus: "ready", LastSeenAt: &old}
+	base := model.DNSNode{ID: "dns-a", EdgeGroupID: "group-a", PublicIPv4: "192.0.2.10", Zone: "example.test", Status: model.EdgeHealthHealthy, Healthy: true, DNSBundleVersion: "generation-a", CacheStatus: "ready", LastSeenAt: &old}
 	s := &Server{dnsDelegationProbe: func(context.Context, model.DNSNode, string, string) dnsDelegationProbeResult {
 		return dnsDelegationProbeResult{UDP53Reachable: true, TCP53Reachable: true, ProbeAnswers: []string{base.PublicIPv4}}
 	}}

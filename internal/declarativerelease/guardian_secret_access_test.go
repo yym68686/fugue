@@ -11,8 +11,7 @@ import (
 )
 
 func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
-	raw, err := os.ReadFile("../../deploy/releases/guardian/resources.json")
-	mustNoErr(t, err)
+	raw := testkit.Must(os.ReadFile("../../deploy/releases/guardian/resources.json"))(t)
 	var resources struct {
 		Items []struct {
 			Kind     string
@@ -37,10 +36,8 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 			}
 		}
 	}
-	raw, err = os.ReadFile("../../deploy/releases/edge-groups.json")
-	mustNoErr(t, err)
-	groups, err := DecodeEdgeGroupRegistry(bytes.NewReader(raw))
-	mustNoErr(t, err)
+	raw = testkit.Must(os.ReadFile("../../deploy/releases/edge-groups.json"))(t)
+	groups := testkit.Must(DecodeEdgeGroupRegistry(bytes.NewReader(raw)))(t)
 	verify := func(id, path string, variables map[string]string) {
 		t.Helper()
 		raw := testkit.Must(os.ReadFile(filepath.Join("../..", path)))(t)

@@ -21,13 +21,9 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 		_, _ = w.Write([]byte(`{"session":{"id":"diagnostic-test","kind":"memory-profile","status":"queued","target":{"type":"platform_component","component":"api","namespace":"fugue-system","pod":"api-1","container":"api","node":"node-1"},"control_path":"api","duration_seconds":300,"frequency_hz":19,"sample_interval_milliseconds":500,"created_at":"2026-09-05T00:00:00Z"}}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start",
-		"--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start", "--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500"}, &stdout, &stderr))
 	testkit.Requiref(t, strings.Contains(stdout.String(), `"control_path": "api"`), "unexpected output: %s", stdout.String())
 }
 

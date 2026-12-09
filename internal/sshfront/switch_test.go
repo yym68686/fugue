@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 )
 
 func TestTargetSwitchRetainsListenerAndEstablishedConnection(test *testing.T) {
@@ -95,12 +96,8 @@ func TestRejectedCandidatePreservesAllServingRoutes(test *testing.T) {
 	defer occupied.Close()
 	candidate := route
 	candidate.PublicPort = occupied.Addr().(*net.TCPAddr).Port
-	if err := service.reconcile(configuration, []model.EdgeSSHRoute{candidate}); err == nil {
-		test.Fatal("occupied candidate accepted")
-	}
+	testkit.WantErr(test, service.reconcile(configuration, []model.EdgeSSHRoute{candidate}), "occupied candidate accepted")
 	assertProxyEcho(test, publicPort, "still-serving")
-	if err := service.reconcile(configuration, []model.EdgeSSHRoute{route, route}); err == nil {
-		test.Fatal("ambiguous port accepted")
-	}
+	testkit.WantErr(test, service.reconcile(configuration, []model.EdgeSSHRoute{route, route}), "ambiguous port accepted")
 	assertProxyEcho(test, publicPort, "still-serving")
 }

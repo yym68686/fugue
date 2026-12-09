@@ -257,8 +257,7 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 			a := base
 			a.ID = "neutral-large-" + a.ArtifactKind + "-" + variant
 			// Keep a substantial unrelated object tree in the real JSONB row.
-			content, err := json.Marshal(base.Content)
-			mustNoErr(t, err)
+			content := testkit.Must(json.Marshal(base.Content))(t)
 			a.Content = nil
 			testkit.NoErr(t, json.Unmarshal(content, &a.Content))
 			view := make([]any, 1000)
@@ -271,13 +270,11 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 			} else if variant == "bad-lineage" {
 				a.Content["lineage"] = map[string]any{"input_snapshot_digest": "invalid"}
 			}
-			content, err = json.Marshal(a.Content)
-			mustNoErr(t, err)
+			content = testkit.Must(json.Marshal(a.Content))(t)
 			if variant == "ignored-overflow" {
 				content = append(content[:len(content)-1], []byte(`,"numeric_overflow":1e400}`)...)
 			}
-			metadata, err := json.Marshal(a.Metadata)
-			mustNoErr(t, err)
+			metadata := testkit.Must(json.Marshal(a.Metadata))(t)
 			testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,$2,$3,$1,'validated',$4,$5,$6,now(),now())`, a.ID, a.ArtifactKind, a.ScopeKey, a.ContentHash, content, metadata)))
 			for _, indexed := range []bool{false, true} {
@@ -363,8 +360,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 	installHotIndexTest(t, db, address)
 	req, _, _ := celldns.SourceAuthorizedRequest(t, false)
 	artifact := celldns.Compile(t, req).DNSArtifact
-	content, err := json.Marshal(artifact.Content)
-	mustNoErr(t, err)
+	content := testkit.Must(json.Marshal(artifact.Content))(t)
 	for _, variant := range []string{"large-policy", "large-lineage", "null-policy", "missing-policy"} {
 		var value map[string]any
 		testkit.NoErr(t, json.Unmarshal(content, &value))
@@ -379,8 +375,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 		case "missing-policy":
 			delete(value, "policy")
 		}
-		body, err := json.Marshal(value)
-		mustNoErr(t, err)
+		body := testkit.Must(json.Marshal(value))(t)
 		id := "neutral-large-dependency-" + variant
 		testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,'dns_answer_bundle','neutral-scope',$1,'validated',$2,$3,'{}',now(),now())`, id, artifact.ContentHash, body)))

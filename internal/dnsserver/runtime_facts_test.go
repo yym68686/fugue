@@ -140,7 +140,6 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	record.AnswerPolicy = physicalSelectionTestRecord(now).AnswerPolicy
 	record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID = "edge-a"
 	record.AnswerPolicy.PhysicalSelection.OrderedEdgeIDs = []string{"edge-a"}
-
 	build := func(payload dnsServingPayload) *dnsServingState {
 		t.Helper()
 		st := testkit.Must(buildDNSServingState(base.record, payload, base.routeID, view.NodeID, view.EdgeGroupID, facts, now))(t)
@@ -153,7 +152,6 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	for _, fact := range snapshot.Facts {
 		testkit.Require(t, fact.Ready == (fact.Proof.EdgeID == "edge-b"), "the transport verdict must not erase individual route evidence")
 	}
-
 	// An independently proved successor can legitimately serve a query. It
 	// still cannot certify the old checkpoint for promotion.
 	readyView := view
@@ -173,7 +171,6 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	if got, err := dnsRuntimeFacts(ready, now); err != nil || !got.Ready {
 		t.Fatalf("the ranked, fresh fallback did not satisfy the checkpoint: ready=%v err=%v", got.Ready, err)
 	}
-
 	// At a future renewal horizon, the shorter-lived selected route must
 	// not borrow a longer-lived unranked route's validity.
 	payload.Queries = []platformconfig.DNSQueryView{view}

@@ -49,8 +49,7 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 		facts[i].ProbeID = remap[facts[i].ProbeID]
 		facts[i].Proof.Digest = "sha256:" + strings.Repeat("f", 64)
 	}
-	checkpoint := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute),
-		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}
+	checkpoint := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute), Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}
 	old := testkit.Must(buildDNSServingState(checkpoint, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now))(t)
 	bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "next-artifact"}, Release: model.PlatformArtifactRelease{ID: "next", ReleasedAt: now}}}
 	return old, bridge, facts, now

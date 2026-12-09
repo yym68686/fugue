@@ -20,10 +20,7 @@ func migrationLedgerFixture(t *testing.T) (*Store, model.App, model.Operation, m
 	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
-	op, err := s.CreateOperation(model.Operation{
-		TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID,
-		TargetRuntimeID: target.ID, DesiredSpec: &desired, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "key_test",
-	})
+	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "key_test"})
 	if err != nil {
 		t.Fatalf("create migration: %v (workspace=%t persistent_storage=%t failover=%t target=%s type=%s)", err,
 			desired.Workspace != nil, desired.PersistentStorage != nil, desired.Failover != nil, target.ID, target.Type)
@@ -101,7 +98,6 @@ func TestMigrationArtifactsStayProtectedUntilVerifiedCutover(t *testing.T) {
 
 func TestMigrationArtifactRetirementGatesMatchPerAppDecision(t *testing.T) {
 	t.Parallel()
-
 	s, app, op, target := migrationLedgerFixture(t)
 	gates := testkit.Must(s.MigrationArtifactRetirementGates())(t)
 	if gate, ok := gates[app.ID]; !ok || !gate.Blocked || gate.Reason == "" {
@@ -166,7 +162,6 @@ func TestMigrationLedgerInternalReaderDoesNotUseDiagnosticPageLimit(t *testing.T
 		Limit:                  unboundedMigrationEvidenceLimit,
 	})
 	testkit.Requiref(t, filter.Limit == unboundedMigrationEvidenceLimit, "migration ledger reader was silently capped at the diagnostic page limit: %+v", filter)
-
 	ordinary := normalizeOperationEvidenceFilter(model.OperationEvidenceFilter{Types: []string{model.OperationEvidenceTypeRolloutProgress}, Limit: unboundedMigrationEvidenceLimit})
 	testkit.Requiref(t, ordinary.Limit == defaultOperationEvidenceLimit, "unbounded reads must remain restricted to migration ledgers: %+v", ordinary)
 }

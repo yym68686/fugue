@@ -86,7 +86,6 @@ func TestSweepReconcilesExistingHoldsAndOnlyBeginsWithSettledUnambiguousEvidence
 	})
 	testkit.Requiref(t, errors.Is(err, reconcileErr), "expected original reconciliation error, got %v", err)
 	testkit.Require(t, !(oldCtx == nil || oldCtx.Err() != context.Canceled), "reconciliation context was not canceled")
-	want := []string{"preview", "settle", "observe:canary-app", "begin:canary-app", "observe:ambiguous-app",
-		"observe:ambiguous-app", "observe:charged-app", "observe:preview-app", "reconcile:old-app", "reconcile:canary-app"}
+	want := []string{"preview", "settle", "observe:canary-app", "begin:canary-app", "observe:ambiguous-app", "observe:ambiguous-app", "observe:charged-app", "observe:preview-app", "reconcile:old-app", "reconcile:canary-app"}
 	testkit.Requiref(t, slices.Equal(calls, want), "sweep calls = %v, want %v", calls, want)
 }

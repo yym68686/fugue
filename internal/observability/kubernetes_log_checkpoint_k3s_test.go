@@ -56,8 +56,7 @@ func TestRemoteCohortOnDisposableK3s(t *testing.T) {
 			source.directory = privateDir()
 			seedState.Sources[logCheckpointKey("retained-fixture-source")] = logCheckpointPosition{Time: now.Add(-time.Minute).UnixNano(), Visited: now.Unix()}
 			mustNoErr(t, source.save(ctx, seedState, now, true))
-			b := logCheckpointSeedBinding{LeaseUID: source.lease.UID, ResourceVersion: source.lease.ResourceVersion,
-				Pointer: source.lease.Annotations[logCheckpointPointerAnnotation], NodeName: node.Name, NodeUID: node.UID}
+			b := logCheckpointSeedBinding{LeaseUID: source.lease.UID, ResourceVersion: source.lease.ResourceVersion, Pointer: source.lease.Annotations[logCheckpointPointerAnnotation], NodeName: node.Name, NodeUID: node.UID}
 			if strings.HasPrefix(scenario, "scoped-") {
 				b.Scope = "fg-synthetic,fugue-log-cursor-fixture"
 			}

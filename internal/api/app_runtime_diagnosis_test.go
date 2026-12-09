@@ -22,7 +22,6 @@ import (
 
 func TestAppPlatformEnvDriftReportsStalePlatformEnv(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{Spec: model.AppSpec{Env: map[string]string{"ARGUS_KEEP": "current", "USER_ENV": "ignored"}}}
 	deployment := appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "fg-demo", Name: "demo"},
@@ -44,7 +43,6 @@ func TestAppPlatformEnvDriftReportsStalePlatformEnv(t *testing.T) {
 			},
 		},
 	}
-
 	report := appPlatformEnvDrift(app, deployment)
 	joinedEvidence := strings.Join(report.evidence, "\n")
 	testkit.Requiref(t, strings.Contains(joinedEvidence, "ARGUS_FUGUE_RUNTIME_IMAGE"), "expected stale ARGUS env evidence, got %#v", report.evidence)
@@ -54,30 +52,22 @@ func TestAppPlatformEnvDriftReportsStalePlatformEnv(t *testing.T) {
 
 func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-7c9d89d4c6-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
 	evictedPod.Metadata.Namespace = namespace
 	evictedPod.Spec.NodeName = "gcp1"
 	evictedPod.Status.Reason = "Evicted"
 	evictedPod.Status.Message = "The node had condition: [DiskPressure]."
-
 	pendingPod := fakePod("demo-7c9d89d4c6-new", "Pending", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	pendingPod.Metadata.Namespace = namespace
-	pendingPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  containerName,
-		Ready: false,
-		State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "Pending", Message: "0/4 nodes are available: 1 node(s) had volume node affinity conflict."}},
-	}}
+	pendingPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Ready: false, State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "Pending", Message: "0/4 nodes are available: 1 node(s) had volume node affinity conflict."}}}}
 	fake.setPods(selector, []kubePodInfo{evictedPod, pendingPod})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -86,12 +76,7 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "gcp1"},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-								{"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"},
-							},
-						},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}},
 					},
 				},
 			})
@@ -132,13 +117,10 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -156,18 +138,14 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 
 func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
 	evictedPod.Status.Reason = "Evicted"
 	evictedPod.Status.Message = "The node had condition: [DiskPressure]."
-
 	readyPod := fakePod("demo-new", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
-
 	fake.setPods(selector, []kubePodInfo{evictedPod, readyPod})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
@@ -177,9 +155,7 @@ func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T)
 			return &http.Response{Status: "404 Not Found", StatusCode: http.StatusNotFound, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -191,31 +167,21 @@ func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T)
 
 func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
 	evictedPod.Spec.NodeName = "old-node"
 	evictedPod.Status.Reason = "Evicted"
 	evictedPod.Status.Message = "The node was low on ephemeral-storage."
-
 	pendingPod := fakePod("demo-current", "Pending", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	pendingPod.Spec.NodeName = "current-node"
-	pendingPod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  containerName,
-		Ready: false,
-		State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "ImagePullBackOff", Message: "failed to pull and unpack image: manifest unknown"}},
-	}}
-
+	pendingPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Ready: false, State: kubeRuntimeState{Waiting: &kubeStateDetail{Reason: "ImagePullBackOff", Message: "failed to pull and unpack image: manifest unknown"}}}}
 	fake.setPods(selector, []kubePodInfo{evictedPod, pendingPod})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -227,11 +193,9 @@ func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *
 
 func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-ready", "Running", time.Date(2026, 7, 5, 0, 1, 0, 0, time.UTC), containerName)
 	pod.Metadata.Namespace = namespace
@@ -254,7 +218,6 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 			return &http.Response{Status: "404 Not Found", StatusCode: http.StatusNotFound, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
 		}),
 	}
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -296,9 +259,7 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -318,31 +279,19 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 
 func TestLatestDrainAgentEventConclusionIgnoresOtherAppPods(t *testing.T) {
 	t.Parallel()
-
 	events := []coreEventOrZero{
-		{
-			Name:    "app-other-12345-deadbeef",
-			Message: "reason=idle waited_ms=999 active_connections=0 max_active_connections=99 observer_errors=0",
-			Event:   model.ClusterEvent{Reason: "idle", ObjectKind: "Pod", ObjectName: "app-other-12345-deadbeef"},
-		},
-		{
-			Name:    "app-target-abcde-live",
-			Message: "reason=idle waited_ms=42 active_connections=0 max_active_connections=1 observer_errors=0",
-			Event:   model.ClusterEvent{Reason: "idle", ObjectKind: "Pod", ObjectName: "app-target-abcde-live"},
-		},
+		{Name: "app-other-12345-deadbeef", Message: "reason=idle waited_ms=999 active_connections=0 max_active_connections=99 observer_errors=0", Event: model.ClusterEvent{Reason: "idle", ObjectKind: "Pod", ObjectName: "app-other-12345-deadbeef"}},
+		{Name: "app-target-abcde-live", Message: "reason=idle waited_ms=42 active_connections=0 max_active_connections=1 observer_errors=0", Event: model.ClusterEvent{Reason: "idle", ObjectKind: "Pod", ObjectName: "app-target-abcde-live"}},
 	}
-
 	conclusion, detail := latestDrainAgentEventConclusion(events, "app-target-abcde")
 	testkit.Requiref(t, !(!strings.Contains(conclusion, "waited_ms=42") || !strings.Contains(conclusion, "pod=app-target-abcde-live")), "expected target app drain conclusion, got conclusion=%q detail=%q", conclusion, detail)
 	testkit.Requiref(t, !(strings.Contains(conclusion, "waited_ms=999") || strings.Contains(detail, "app-other-12345")), "expected other app event to be ignored, got conclusion=%q detail=%q", conclusion, detail)
-
 	conclusion, detail = latestDrainAgentEventConclusion(events[:1], "app-target-abcde")
 	testkit.Requiref(t, !(conclusion != "" || detail != ""), "expected no conclusion for only other app events, got conclusion=%q detail=%q", conclusion, detail)
 }
 
 func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		Spec: model.AppSpec{
 			PersistentStorage: &model.AppPersistentStorageSpec{
@@ -352,11 +301,7 @@ func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
 			},
 		},
 	}
-	event := coreEventOrZero{
-		Name:    "demo-replacement",
-		Message: "MountVolume.SetUp failed for volume \"pvc\" : verifyMount: device already mounted",
-		Event:   model.ClusterEvent{Reason: "FailedMount"},
-	}
+	event := coreEventOrZero{Name: "demo-replacement", Message: "MountVolume.SetUp failed for volume \"pvc\" : verifyMount: device already mounted", Event: model.ClusterEvent{Reason: "FailedMount"}}
 	testkit.Require(t, isSameNodeOnlineMountUnsupportedEvent(event), "expected FailedMount verifyMount device already mounted to be classified")
 	evidence := sameNodeOnlineMountUnsupportedEvidence(app, event)
 	testkit.Requiref(t, strings.Contains(evidence, "storage class fugue-workspace-rwo does not support same-node online dual mount"), "expected storage class capability evidence, got %q", evidence)
@@ -365,19 +310,15 @@ func TestSameNodeOnlineMountUnsupportedDiagnosisEvidence(t *testing.T) {
 
 func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
-
 	fake.setPods(selector, []kubePodInfo{readyPod})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	probedPaths := []string{}
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -385,9 +326,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 			return nil, context.DeadlineExceeded
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -404,7 +343,6 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 
 func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:         "ghcr.io/example/demo:latest",
 		Ports:         []int{8080},
@@ -413,7 +351,6 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 		NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
 	})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
@@ -426,9 +363,7 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 			return nil, context.DeadlineExceeded
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -440,7 +375,6 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 
 func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:         "ghcr.io/example/demo:latest",
 		Ports:         []int{7777},
@@ -449,7 +383,6 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 		NetworkPolicy: &model.AppNetworkPolicySpec{Ingress: &model.AppNetworkPolicyDirectionSpec{Mode: model.AppNetworkPolicyModeRestricted}},
 	})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
@@ -462,9 +395,7 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 			return nil, io.EOF
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -477,7 +408,6 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 
 func TestAppDiagnosisHTTPProbeReachedPeer(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name string
 		err  error
@@ -501,10 +431,8 @@ func TestAppDiagnosisHTTPProbeReachedPeer(t *testing.T) {
 
 func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
@@ -512,7 +440,6 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	probedPaths := []string{}
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -523,9 +450,7 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 			return &http.Response{Status: "404 Not Found", StatusCode: http.StatusNotFound, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -536,10 +461,8 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 
 func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
 	readyPod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
@@ -547,23 +470,14 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	probedPaths := []string{}
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 			probedPaths = append(probedPaths, req.URL.Path)
-			return &http.Response{
-				Status:     "503 Service Unavailable",
-				StatusCode: http.StatusServiceUnavailable,
-				Body:       http.NoBody,
-				Header:     make(http.Header),
-				Request:    req,
-			}, nil
+			return &http.Response{Status: "503 Service Unavailable", StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Header: make(http.Header), Request: req}, nil
 		}),
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -578,11 +492,9 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 
 func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-crash", "Running", time.Date(2026, 4, 16, 0, 2, 0, 0, time.UTC), containerName)
 	pod.Metadata.Namespace = namespace
@@ -601,9 +513,7 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}
@@ -617,27 +527,18 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 
 func TestGetAppDiagnosisClassifiesServiceProcessExit(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-exited", "Succeeded", time.Date(2026, 4, 16, 0, 3, 0, 0, time.UTC), containerName)
 	pod.Metadata.Namespace = namespace
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:  containerName,
-		Image: "ghcr.io/example/demo:latest",
-		Ready: false,
-		State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0}},
-	}}
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: containerName, Image: "ghcr.io/example/demo:latest", Ready: false, State: kubeRuntimeState{Terminated: &kubeStateDetail{Reason: "Completed", ExitCode: 0}}}}
 	fake.setPods(selector, []kubePodInfo{pod})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
 	}

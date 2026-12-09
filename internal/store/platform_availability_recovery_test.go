@@ -67,8 +67,7 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 	case "expired_lkg", "tampered_lkg":
 		if scenario == "expired_lkg" {
 			f.lkg.ExpiresAt = at.Add(-time.Second)
-			f.lkg, err = platformsafety.SignPlatformLKGSnapshot(f.lkg, f.s.platformArtifactSigningKeyring())
-			mustNoErr(t, err)
+			f.lkg = testkit.Must(platformsafety.SignPlatformLKGSnapshot(f.lkg, f.s.platformArtifactSigningKeyring()))(t)
 		} else {
 			f.lkg.VerificationEvidenceHash = "sha256:" + strings.Repeat("b", 64)
 		}
@@ -100,7 +99,6 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 			t.Fatal(e)
 		}
 	}
-
 	f.request.ProducerReconfiguration.ServingFull = model.PlatformPublicationPrecondition{ArtifactID: parent.ID, ContentHash: parent.ContentHash, ReleaseID: current.ID, FencingToken: current.FencingToken}
 	switch scenario {
 	case "normal_operation":

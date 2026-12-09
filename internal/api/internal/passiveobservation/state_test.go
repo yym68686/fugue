@@ -54,7 +54,6 @@ func TestPublishedSnapshotHasNoWritableAliases(t *testing.T) {
 		!strings.Contains(got, `fugue_edge_passive_fleet_rank{basis="fixture",edge="edge-a",family="4"} 2`) || strings.Contains(got, "changed") {
 		t.Fatalf("published metrics changed after edits to the input: %s", got)
 	}
-
 	prefix := netip.MustParsePrefix("8.8.8.0/24")
 	source := &passiveasn.ResolverSources{PublishedAt: at, Prefixes: []netip.Prefix{prefix}}
 	state.replaceResolvers(source)
@@ -65,7 +64,6 @@ func TestPublishedSnapshotHasNoWritableAliases(t *testing.T) {
 	state.replaceResolvers(&passiveasn.ResolverSources{PublishedAt: at.Add(-time.Second)})
 	got, _ = state.Resolvers()
 	testkit.Requiref(t, got.Prefixes[0] == prefix, "caller or stale source changed the trusted prefixes: %+v", got)
-
 	next := &passiveasn.Index{SourceAt: at}
 	testkit.Require(t, state.replaceMapping(next), "first mapping rejected")
 	next.SourceAt = at.Add(-time.Second)

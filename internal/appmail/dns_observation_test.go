@@ -33,11 +33,7 @@ func TestAppMailDNSMatchesExactRecordsAndRejectsConflictingPolicies(t *testing.T
 
 func TestAppMailDNSAnswersJoinTXTChunksAndIgnoreCNAMEChainTargets(t *testing.T) {
 	response := &dns.Msg{}
-	for _, text := range []string{
-		"_key.app.apps.example.test. 60 IN TXT \"v=DKIM1; \" \"p=CaseSensitive\"",
-		"foreign.example.test. 60 IN TXT \"forged\"",
-		"_key.app.apps.example.test. 60 IN CNAME foreign.example.test.",
-	} {
+	for _, text := range []string{"_key.app.apps.example.test. 60 IN TXT \"v=DKIM1; \" \"p=CaseSensitive\"", "foreign.example.test. 60 IN TXT \"forged\"", "_key.app.apps.example.test. 60 IN CNAME foreign.example.test."} {
 		rr := testkit.Must(dns.NewRR(text))(t)
 		response.Answer = append(response.Answer, rr)
 	}

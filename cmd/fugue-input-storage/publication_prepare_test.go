@@ -5,7 +5,6 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,7 +131,5 @@ func TestPublicationPreparationPublicPlanStrictDecoderAndPinnedKey(t *testing.T)
 	t.Setenv("FUGUE_PUBLICATION_INPUT_PREPARATION_VERIFICATION_KEY", "")
 	path := filepath.Join(t.TempDir(), "public-plan.json")
 	testkit.NoErr(t, os.WriteFile(path, raw, 0600))
-	if _, err := runPublicationPreparation(t.Context(), "publication-input-restore", "", path, ""); !errors.Is(err, store.ErrConflict) {
-		t.Fatal("unconfigured worker accepted")
-	}
+	testkit.ErrIs(t, testkit.Err(runPublicationPreparation(t.Context(), "publication-input-restore", "", path, "")), store.ErrConflict, "unconfigured worker accepted")
 }

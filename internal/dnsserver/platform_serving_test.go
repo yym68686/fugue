@@ -108,7 +108,6 @@ func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testin
 	_, old, now := runtimeFactsFixture(t)
 	testkit.Require(t, !(!dnsServingReady(old, now) || checkDNSServingSnapshot(old, now, false) != nil), "fixture must still answer at the current instant")
 	testkit.Require(t, !dnsServingCanSkipProbeSweep(old, now), "currently fresh proofs would expire before the deferred sweep")
-
 	// New live observations cover the next poll and all of its scan budget.
 	payload := old.payload
 	policy := *payload.Policy.DNSReadiness
@@ -205,18 +204,14 @@ func dnsServingFixtureWithIntent(t *testing.T, group, scope string, change func(
 			Pools:         []edgetopology.ServingPool{{ID: "pool-public"}},
 			Edges:         []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: group, ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}},
 		}
-		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(r.Intent)
-		mustNoErr(t, err)
-		r.Policy.ConsumerTopologyDigest, err = platformconfig.Digest(topology)
-		mustNoErr(t, err)
+		topology := testkit.Must(platformconfig.TrafficConsumerTopologyFromIntent(r.Intent))(t)
+		r.Policy.ConsumerTopologyDigest = testkit.Must(platformconfig.Digest(topology))(t)
 	}
 	if change != nil {
 		change(&r)
 	}
-	routes, err := platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	mustNoErr(t, err)
-	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy)
-	mustNoErr(t, err)
+	routes := testkit.Must(platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy))(t)
+	digest := testkit.Must(platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy))(t)
 	r.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{{EdgeID: "edge-a", EdgeGroupID: group, ServingGeneration: "serving", ObservedAt: now, ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}}}}}
 	if len(consumerMode) > 0 && consumerMode[0] {
 		r.Policy.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
@@ -224,13 +219,11 @@ func dnsServingFixtureWithIntent(t *testing.T, group, scope string, change func(
 		r.Policy.TLSReadiness = r.Policy.DNSReadiness
 		r.RuntimeSnapshot.DNSPlacements = nil
 	}
-	compiled, err := platformconfig.Compile(r)
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(r))(t)
 	sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 		a.ID, a.ScopeKey, a.Status, a.GenerationSequence = id, scope, model.PlatformArtifactStatusValidated, 7
 		a.ContentHash, _ = platformconfig.Digest(a.Content)
-		a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("synthetic-dns-serving-secret", "key", "", "", nil))
-		mustNoErr(t, err)
+		a = testkit.Must(platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("synthetic-dns-serving-secret", "key", "", "", nil)))(t)
 		return a
 	}
 	child := sign(compiled.DNSArtifact, "dns")
@@ -410,9 +403,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		}
 		foreignCfg := cfg
 		foreignCfg.PlatformScopeKey = foreign
-		if _, err := NewService(foreignCfg, nil).decodeDNSCheckpoint(saved); err == nil {
-			t.Fatal("foreign scope positive checkpoint accepted")
-		}
+		testkit.WantErr(t, testkit.Err(NewService(foreignCfg, nil).decodeDNSCheckpoint(saved)), "foreign scope positive checkpoint accepted")
 	}
 	stale := *old
 	stale.checkedAt = time.Now().Add(-time.Hour)

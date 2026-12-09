@@ -145,7 +145,6 @@ func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 	testkit.NoErr(t, staticEdgeAppAddEdgeRoute(edgeConfig, edgeServer, "old.example.test", "app.example.test", "/api"))
 	staticEdgeAppAddTLSSubject(edgeConfig, "old.example.test", "app.example.test")
 	testkit.NoErr(t, staticEdgeAppAddOriginRoute(originServer, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"))
-
 	edgeRoutes := edgeServer["routes"].([]any)
 	testkit.Requiref(t, !(len(edgeRoutes) != 2 || !routeHasStaticEdgeAppHostname(edgeRoutes[0], "app.example.test") || !routeHasStaticEdgeAppHostname(edgeRoutes[1], "old.example.test")), "edge route insertion did not preserve the template: %#v", edgeRoutes)
 	edgePath := edgeRoutes[0].(map[string]any)["match"].([]any)[0].(map[string]any)["path"].([]any)
@@ -153,7 +152,6 @@ func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 	policies := edgeConfig["apps"].(map[string]any)["tls"].(map[string]any)["automation"].(map[string]any)["policies"].([]any)
 	subjects := policies[0].(map[string]any)["subjects"].([]any)
 	testkit.Requiref(t, staticEdgeAppStringSliceContains(subjects, "app.example.test"), "TLS subject not added: %#v", subjects)
-
 	originRoutes := originServer["routes"].([]any)
 	testkit.Requiref(t, !(len(originRoutes) != 2 || !routeHasStaticEdgeAppForwardedHost(originRoutes[0], "app.example.test")), "origin route was not inserted before fallback: %#v", originRoutes)
 	route := originRoutes[0].(map[string]any)
@@ -219,7 +217,6 @@ func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 	server["routes"].([]any)[3].(map[string]any)["handle"].([]any)[0].(map[string]any)["upstreams"].([]any)[0].(map[string]any)["dial"] = "wrong.example.test:8080"
 	matched, err = staticEdgeAppExistingEdgeRoutesMatch(server, "template.example.test", "new.example.test", "/")
 	testkit.Requiref(t, !(err != nil || matched), "expected mismatched existing edge route, matched=%v err=%v", matched, err)
-
 	originConfig := testkit.Must(decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[]}}}}}`)))(t)
 	origin := testkit.Must(staticEdgeAppHTTPServer(originConfig, "origin"))(t)
 	mustNoErr(t, staticEdgeAppAddOriginRoute(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"))
@@ -236,13 +233,9 @@ func TestStaticEdgeAppHTTPServersSelectsAllPublicRouteServers(t *testing.T) {
 func TestStaticEdgeAppTargetAndUpstreamValidation(t *testing.T) {
 	app := model.App{Route: &model.AppRoute{Hostname: "primary.example.test", PathPrefix: "/v1"}}
 	for _, hostname := range []string{"https://example.test", "bad host", "*.example.test", "example.test:443", "localhost"} {
-		if _, _, err := staticEdgeAppRouteTarget(app, staticEdgeAppAddOptions{Hostname: hostname}); err == nil {
-			t.Fatalf("invalid hostname %q was accepted", hostname)
-		}
+		testkit.WantErrf(t, testkit.Err2(staticEdgeAppRouteTarget(app, staticEdgeAppAddOptions{Hostname: hostname})), "invalid hostname %q was accepted", hostname)
 	}
-	if _, _, err := staticEdgeAppRouteTarget(app, staticEdgeAppAddOptions{PathPrefix: "/api?x=1"}); err == nil {
-		t.Fatal("query string in path prefix was accepted")
-	}
+	testkit.WantErr(t, testkit.Err2(staticEdgeAppRouteTarget(app, staticEdgeAppAddOptions{PathPrefix: "/api?x=1"})), "query string in path prefix was accepted")
 	for _, upstream := range []string{"https://service.example.test:443", "service.example.test", "service.example.test:0", "service.example.test:65536", "service.example.test:80/path"} {
 		testkit.Requiref(t, validateStaticEdgeAppUpstream(upstream) != nil, "invalid upstream %q was accepted", upstream)
 	}

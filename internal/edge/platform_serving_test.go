@@ -74,8 +74,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 				a.ID, a.ScopeKey, a.Status, a.GenerationSequence = id, scope, model.PlatformArtifactStatusValidated, 1
 				a.ContentHash, _ = platformconfig.Digest(a.Content)
-				a, err = platformsafety.SignPlatformArtifact(a, keys)
-				mustNoErr(t, err)
+				a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 				return a
 			}
 			route := sign(compiled.RouteArtifact, "route")

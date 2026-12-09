@@ -18,7 +18,6 @@ import (
 
 func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	app := seedReleaseflowApp(t, stateStore, releaseflowTestApp())
 	app.Spec.Continuity = &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{
@@ -41,7 +40,6 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(service.EnsureStableTrafficPolicy(context.Background(), principal, app)), "ensure traffic policy")
 	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
-
 	policy, err := service.PromoteRelease(context.Background(), principal, app, candidate, 100)
 	testkit.NoErrf(t, err, "promote candidate: %v", err)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.StableReleaseID != candidate.ID || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "unexpected promoted policy: %+v", policy)
@@ -55,7 +53,6 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 		t.Fatalf("expected old stable retention window, got %+v", updatedStable.RetentionUntil)
 	}
 	testkit.Requiref(t, !(updatedCandidate.RollbackTargetID != stable.ID || updatedCandidate.ReleaseMessage == ""), "expected promoted candidate to remember rollback target, got %+v", updatedCandidate)
-
 	firstPromotedAt := *updatedCandidate.PromotedAt
 	now = now.Add(time.Minute)
 	for _, weight := range []int{100, 25, 100} {
@@ -69,7 +66,6 @@ func TestAppReleaseServicePromoteReplacesStable(t *testing.T) {
 
 func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	app := seedReleaseflowApp(t, stateStore, releaseflowTestApp())
 	service := AppReleaseService{
@@ -83,7 +79,6 @@ func TestAppReleaseServiceAbortRestoresStableTraffic(t *testing.T) {
 	candidate, err := service.CreateRelease(context.Background(), app, CreateReleaseRequest{Role: model.AppReleaseRoleCandidate, UpstreamURL: "http://candidate.internal:8080", Status: model.AppReleaseStatusReady})
 	testkit.NoErrf(t, err, "create candidate: %v", err)
 	testkit.NoErr(t, testkit.Err(service.PromoteRelease(context.Background(), principal, app, candidate, 5)), "start candidate canary")
-
 	policy, err := service.AbortRelease(context.Background(), principal, app, candidate, true, "probe failed")
 	testkit.NoErrf(t, err, "abort candidate: %v", err)
 	testkit.Requiref(t, !(policy.Mode != model.AppTrafficModeSingle || policy.CandidateReleaseID != "" || policy.StableWeight != 100 || policy.CandidateWeight != 0), "expected stable-only traffic after abort, got %+v", policy)
@@ -163,12 +158,10 @@ func TestReleaseAbortRejectsStaleCandidateAndPreservesActiveTraffic(t *testing.T
 
 func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 	t.Parallel()
-
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "broken", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(upstream.Close)
-
 	evaluator := ReleaseGateEvaluator{MetricsQuerier: staticMetricsQuerier{metrics: map[string]any{
 		"request_count":            10,
 		"error_5xx_rate":           0.2,
@@ -195,26 +188,9 @@ func TestReleaseGateEvaluatorFailsOnMetricsAndProbe(t *testing.T) {
 
 func TestReleaseGateComparisonFailsWhenCandidateStatusRatioRegresses(t *testing.T) {
 	t.Parallel()
-
 	comparison := BuildReleaseGateComparisonMetrics(
-		map[string]any{
-			"request_count":            20,
-			"error_5xx_rate":           0.02,
-			"edge_upstream_error_rate": 0.0,
-			"status_2xx_rate":          0.94,
-			"has_status_class_counts":  true,
-			"p95_ttfb_ms":              120.0,
-			"p99_duration_ms":          200.0,
-		},
-		map[string]any{
-			"request_count":            200,
-			"error_5xx_rate":           0.0,
-			"edge_upstream_error_rate": 0.0,
-			"status_2xx_rate":          1.0,
-			"has_status_class_counts":  true,
-			"p95_ttfb_ms":              100.0,
-			"p99_duration_ms":          150.0,
-		},
+		map[string]any{"request_count": 20, "error_5xx_rate": 0.02, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.94, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0},
+		map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0},
 	)
 	failures := ReleaseGateComparisonFailures(comparison, model.AppReleaseGatePolicy{Max5xxRate: 0.10})
 	for _, want := range []string{"candidate 5xx rate", "candidate 2xx rate"} {
@@ -227,26 +203,9 @@ func TestReleaseGateComparisonFailsWhenCandidateStatusRatioRegresses(t *testing.
 
 func TestReleaseGateComparisonPassesWhenCandidateMatchesStable(t *testing.T) {
 	t.Parallel()
-
 	comparison := BuildReleaseGateComparisonMetrics(
-		map[string]any{
-			"request_count":            20,
-			"error_5xx_rate":           0.001,
-			"edge_upstream_error_rate": 0.0,
-			"status_2xx_rate":          0.999,
-			"has_status_class_counts":  true,
-			"p95_ttfb_ms":              120.0,
-			"p99_duration_ms":          200.0,
-		},
-		map[string]any{
-			"request_count":            200,
-			"error_5xx_rate":           0.0,
-			"edge_upstream_error_rate": 0.0,
-			"status_2xx_rate":          1.0,
-			"has_status_class_counts":  true,
-			"p95_ttfb_ms":              100.0,
-			"p99_duration_ms":          150.0,
-		},
+		map[string]any{"request_count": 20, "error_5xx_rate": 0.001, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 0.999, "has_status_class_counts": true, "p95_ttfb_ms": 120.0, "p99_duration_ms": 200.0},
+		map[string]any{"request_count": 200, "error_5xx_rate": 0.0, "edge_upstream_error_rate": 0.0, "status_2xx_rate": 1.0, "has_status_class_counts": true, "p95_ttfb_ms": 100.0, "p99_duration_ms": 150.0},
 	)
 	if failures := ReleaseGateComparisonFailures(comparison, model.AppReleaseGatePolicy{Max5xxRate: 0.10}); len(failures) != 0 {
 		t.Fatalf("expected comparison gate pass, got %+v", failures)
@@ -255,14 +214,12 @@ func TestReleaseGateComparisonPassesWhenCandidateMatchesStable(t *testing.T) {
 
 func TestClickHouseReleaseGateMetricsQuerierUsesRollupReleaseID(t *testing.T) {
 	t.Parallel()
-
 	var query string
 	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query = r.URL.Query().Get("query")
 		_, _ = w.Write([]byte(`{"request_count":4,"error_5xx_count":1,"edge_upstream_error_count":0,"p95_ttfb_ms":120,"p99_duration_ms":350}` + "\n"))
 	}))
 	t.Cleanup(clickHouse.Close)
-
 	querier := ClickHouseReleaseGateMetricsQuerier{
 		DSN: clickHouse.URL + "?database=fugue_observability",
 		Now: func() time.Time {
@@ -273,12 +230,7 @@ func TestClickHouseReleaseGateMetricsQuerierUsesRollupReleaseID(t *testing.T) {
 	testkit.NoErrf(t, err, "query release gate metrics: %v", err)
 	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
 	testkit.Requiref(t, metrics["metrics_source"] == "release_gate_rollups_1m", "expected rollup metrics source, got %+v", metrics)
-	for _, want := range []string{
-		"FROM release_gate_rollups_1m",
-		"app_id = 'app_demo'",
-		"release_id = 'rel_candidate'",
-		"toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')",
-	} {
+	for _, want := range []string{"FROM release_gate_rollups_1m", "app_id = 'app_demo'", "release_id = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')"} {
 		testkit.Requiref(t, strings.Contains(query, want), "expected query to contain %q, got %q", want, query)
 	}
 	testkit.Requiref(t, !strings.Contains(query, "release_role"), "expected release id to take precedence over role, got %q", query)
@@ -286,7 +238,6 @@ func TestClickHouseReleaseGateMetricsQuerierUsesRollupReleaseID(t *testing.T) {
 
 func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 	t.Parallel()
-
 	var queries []string
 	clickHouse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query().Get("query")
@@ -298,7 +249,6 @@ func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 		_, _ = w.Write([]byte(`{"request_count":4,"error_5xx_count":1,"edge_upstream_error_count":0,"p95_ttfb_ms":120,"p99_duration_ms":350}` + "\n"))
 	}))
 	t.Cleanup(clickHouse.Close)
-
 	querier := ClickHouseReleaseGateMetricsQuerier{
 		DSN: clickHouse.URL + "?database=fugue_observability",
 		Now: func() time.Time {
@@ -310,18 +260,13 @@ func TestClickHouseReleaseGateMetricsQuerierFallsBackToRawFacts(t *testing.T) {
 	testkit.Requiref(t, !(FloatMetric(metrics, "request_count") != 4 || FloatMetric(metrics, "error_5xx_rate") != 0.25), "unexpected metrics: %+v", metrics)
 	testkit.Requiref(t, metrics["metrics_source"] == "request_facts", "expected raw metrics source, got %+v", metrics)
 	testkit.Requiref(t, !(len(queries) != 2 || !strings.Contains(queries[0], "FROM release_gate_rollups_1m") || !strings.Contains(queries[1], "FROM request_facts")), "expected rollup query followed by raw fallback, got %+v", queries)
-	for _, want := range []string{
-		"app_id = 'app_demo'",
-		"JSONExtractString(summary_json, 'release_id') = 'rel_candidate'",
-		"toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')",
-	} {
+	for _, want := range []string{"app_id = 'app_demo'", "JSONExtractString(summary_json, 'release_id') = 'rel_candidate'", "toDateTime64('2026-07-07 11:59:00.000', 3, 'UTC')"} {
 		testkit.Requiref(t, strings.Contains(queries[1], want), "expected raw query to contain %q, got %q", want, queries[1])
 	}
 }
 
 func TestReleaseEvidenceViewBuilderIncludesReleaseSections(t *testing.T) {
 	t.Parallel()
-
 	attempt := model.ReleaseAttempt{ID: "attempt_123", TenantID: "tenant_demo", AppID: "app_demo"}
 	release := model.AppRelease{ID: "rel_stable", TenantID: "tenant_demo", AppID: "app_demo", Role: model.AppReleaseRoleStable}
 	policy := model.AppTrafficPolicy{ID: "policy_123", TenantID: "tenant_demo", AppID: "app_demo", StableReleaseID: release.ID, StableWeight: 100}
@@ -343,7 +288,6 @@ func TestReleaseEvidenceViewBuilderIncludesReleaseSections(t *testing.T) {
 
 func TestRolloutReadinessResultError(t *testing.T) {
 	t.Parallel()
-
 	ready := RolloutReadinessResult{Ready: true, Message: "ok"}
 	testkit.NoErr(t, ready.Error(), "expected ready result to have no error")
 	failed := RolloutReadinessResult{Ready: false, Phase: "pod_failure", Message: "image pull failed"}

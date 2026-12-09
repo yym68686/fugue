@@ -26,11 +26,7 @@ func TestHeaderV1Unknown(t *testing.T) {
 	}{
 		{name: "nil source", destination: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 443}},
 		{name: "nil destination", source: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 54321}},
-		{
-			name:        "mismatched families",
-			source:      &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 54321},
-			destination: &net.TCPAddr{IP: net.ParseIP("fd00::1"), Port: 443},
-		},
+		{name: "mismatched families", source: &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 54321}, destination: &net.TCPAddr{IP: net.ParseIP("fd00::1"), Port: 443}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := HeaderV1(tt.source, tt.destination); got != unknownV1Header {

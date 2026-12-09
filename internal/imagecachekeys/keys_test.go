@@ -5,11 +5,9 @@ import "fugue/internal/testkit"
 
 func TestManifestReferenceKeysMatchWorkloadDigestForms(t *testing.T) {
 	t.Parallel()
-
 	repo := "fugue-apps/fugue-fugue-registry-fugue-system-svc-cluster-local-5000-fugue-apps-yym68686-argus-runtime"
 	digest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	liveRef := "registry.fugue.internal:5000/" + repo + "@" + digest
-
 	live := keySet(ImageReferenceKeys(liveRef, ""))
 	manifest := ManifestReferenceKeys(repo, "fugue-live-570d3b2870631", digest, "http://cache.local:5000/"+repo+":fugue-live-570d3b2870631")
 	for _, required := range []string{digest, repo + "@" + digest} {
@@ -22,7 +20,6 @@ func TestManifestReferenceKeysMatchWorkloadDigestForms(t *testing.T) {
 
 func TestImageReferenceKeysNormalizeRepoColonDigestForm(t *testing.T) {
 	t.Parallel()
-
 	repo := "fugue-apps/demo"
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	keys := keySet(ImageReferenceKeys(repo+":sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ""))
@@ -35,7 +32,6 @@ func TestImageReferenceKeysNormalizeRepoColonDigestForm(t *testing.T) {
 
 func TestSplitRepoTargetHandlesTaggedDigestReference(t *testing.T) {
 	t.Parallel()
-
 	const (
 		repo   = "fugue-apps/demo"
 		tag    = "build-a"
@@ -51,7 +47,6 @@ func TestSplitRepoTargetHandlesTaggedDigestReference(t *testing.T) {
 
 func TestExactReferenceKeysDoNotProtectWholeRepository(t *testing.T) {
 	t.Parallel()
-
 	current := keySet(ExactImageReferenceKeys("registry.fugue.internal:5000/fugue-apps/demo:current", ""))
 	oldManifest := ExactManifestReferenceKeys("fugue-apps/demo", "old", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "")
 	if _, ok := current["fugue-apps/demo"]; ok {

@@ -48,10 +48,8 @@ func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
 			annotations := map[string]any{imageMigrationPodPatchAnnotation: migrationTestBootstrapPodPatch, "example.org/keep": "same"}
 			cluster := map[string]any{
 				"metadata": map[string]any{"uid": "cluster-uid", "resourceVersion": "85", "name": name, "namespace": namespace, "annotations": annotations},
-				"spec": map[string]any{"imageName": "baked", "storage": map[string]any{"size": "1Gi"}, "instances": float64(1),
-					"affinity": map[string]any{"nodeSelector": map[string]any{runtime.RuntimeIDLabelKey: runtimeID}}},
-				"status": map[string]any{"phase": "Primary instance is being restarted without a switchover",
-					"currentPrimary": primary, "targetPrimary": primary, "danglingPVC": []any{primary}},
+				"spec":     map[string]any{"imageName": "baked", "storage": map[string]any{"size": "1Gi"}, "instances": float64(1), "affinity": map[string]any{"nodeSelector": map[string]any{runtime.RuntimeIDLabelKey: runtimeID}}},
+				"status":   map[string]any{"phase": "Primary instance is being restarted without a switchover", "currentPrimary": primary, "targetPrimary": primary, "danglingPVC": []any{primary}},
 			}
 			w := postgresImageWitness{
 				Namespace: namespace, Cluster: name, ClusterUID: "cluster-uid", Pod: primary, PodUID: "old-pod-uid", Node: node,
@@ -59,8 +57,7 @@ func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
 				Volumes: map[string]string{"pgdata": identity},
 			}
 			nodeObject := func(n string) map[string]any {
-				return map[string]any{"metadata": map[string]any{"name": n, "labels": map[string]string{runtime.RuntimeIDLabelKey: runtimeID}},
-					"status": map[string]any{"conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}}
+				return map[string]any{"metadata": map[string]any{"name": n, "labels": map[string]string{runtime.RuntimeIDLabelKey: runtimeID}}, "status": map[string]any{"conditions": []any{map[string]string{"type": "Ready", "status": "True"}}}}
 			}
 			nodes := []any{nodeObject(node)}
 			switch scenario {
@@ -84,11 +81,7 @@ func TestLegacyImageMigrationPodPatchRecovery(t *testing.T) {
 				if r.Method == http.MethodPatch {
 					writes++
 					var patch []map[string]any
-					want := append([]map[string]any{
-						{"op": "test", "path": "/metadata/uid", "value": w.ClusterUID},
-						{"op": "test", "path": "/metadata/resourceVersion", "value": "85"},
-						{"op": "test", "path": "/spec", "value": cluster["spec"]},
-					}, removeImageMigrationPodPatch(migrationTestBootstrapPodPatch)...)
+					want := append([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": w.ClusterUID}, {"op": "test", "path": "/metadata/resourceVersion", "value": "85"}, {"op": "test", "path": "/spec", "value": cluster["spec"]}}, removeImageMigrationPodPatch(migrationTestBootstrapPodPatch)...)
 					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil || !reflect.DeepEqual(patch, want) ||
 						r.URL.Path != cloudNativePGClusterAPIPath(namespace, name) || r.Header.Get("Content-Type") != "application/json-patch+json" {
 						t.Errorf("unexpected guarded update: %v %v", patch, err)

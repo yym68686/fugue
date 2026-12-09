@@ -27,10 +27,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 	installers := []struct {
 		name, script  string
 		updatedFields bool
-	}{
-		{"join", server.joinClusterInstallScript("https://api.example.test"), false},
-		{"updater", server.nodeUpdaterInstallScript("https://api.example.test"), true},
-	}
+	}{{"join", server.joinClusterInstallScript("https://api.example.test"), false}, {"updater", server.nodeUpdaterInstallScript("https://api.example.test"), true}}
 	now := time.Now().UTC().Truncate(time.Second)
 	const primary = "synthetic-primary"
 	const previous = "synthetic-previous"
@@ -56,12 +53,7 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 				name, key, revoked string
 				bundle             model.DiscoveryBundle
 				wantOK             bool
-			}{
-				{"primary", primary, "", signed, true},
-				{"rotated", "synthetic-next", "active", signed, true},
-				{"revoked", "synthetic-next", "active,retiring", signed, false},
-				{"tampered", primary, "", tampered, false},
-			} {
+			}{{"primary", primary, "", signed, true}, {"rotated", "synthetic-next", "active", signed, true}, {"revoked", "synthetic-next", "active,retiring", signed, false}, {"tampered", primary, "", tampered, false}} {
 				t.Run(tc.name, func(t *testing.T) {
 					path := filepath.Join(t.TempDir(), "bundle.json")
 					data, err := json.Marshal(tc.bundle)

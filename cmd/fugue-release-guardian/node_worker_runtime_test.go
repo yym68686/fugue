@@ -30,12 +30,10 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
 	}
 	s := &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: "node-public", Namespace: namespace, UID: uid(2), ResourceVersion: "2",
-			Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue-front-serving-transport"}},
+		ObjectMeta: metav1.ObjectMeta{Name: "node-public", Namespace: namespace, UID: uid(2), ResourceVersion: "2", Labels: map[string]string{"app.kubernetes.io/managed-by": "fugue-front-serving-transport"}},
 		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, ExternalTrafficPolicy: corev1.ServiceExternalTrafficPolicyLocal,
 			ExternalIPs: []string{ip}, Selector: map[string]string{"app": "front", "fugue.io/edge-node": node},
-			Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt(80), Protocol: corev1.ProtocolTCP},
-				{Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}}},
+			Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromInt(80), Protocol: corev1.ProtocolTCP}, {Name: "https", Port: 443, TargetPort: intstr.FromInt(443), Protocol: corev1.ProtocolTCP}}},
 	}
 	now := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
 	localState := corev1.Volume{Name: "activation", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/var/lib/fugue/edge-owned/" + group + "/front"}}}
@@ -43,16 +41,13 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		return corev1.VolumeMount{Name: "activation", MountPath: "/var/lib/fugue-edge-front", ReadOnly: readOnly}
 	}
 	status := func(name, pod string) corev1.ContainerStatus {
-		return corev1.ContainerStatus{Name: name, Ready: true, ContainerID: "containerd://" + pod + "-" + name,
-			State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now)}}}
+		return corev1.ContainerStatus{Name: name, Ready: true, ContainerID: "containerd://" + pod + "-" + name, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(now)}}}
 	}
 	base := func(i int, name string) corev1.Pod {
 		return corev1.Pod{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: uid(i), ResourceVersion: "3",
-				Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/edge-node": node}},
-			Spec: corev1.PodSpec{NodeName: node, Volumes: []corev1.Volume{localState}},
-			Status: corev1.PodStatus{HostIP: ip, PodIP: fmt.Sprintf("10.0.0.%d", i), Phase: corev1.PodRunning,
-				Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, UID: uid(i), ResourceVersion: "3", Labels: map[string]string{"fugue.io/edge-group-id": group, "fugue.io/edge-node": node}},
+			Spec:       corev1.PodSpec{NodeName: node, Volumes: []corev1.Volume{localState}},
+			Status:     corev1.PodStatus{HostIP: ip, PodIP: fmt.Sprintf("10.0.0.%d", i), Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}},
 		}
 	}
 	f := base(3, "selected-front")
@@ -68,10 +63,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 		p.Labels["fugue.io/edge-slot"] = slot
 		p.Annotations = map[string]string{"fugue.pro/source-commit": source(code)}
 		image := "example.test/worker@" + digest(code)
-		p.Spec.Containers = []corev1.Container{
-			{Name: "edge", Image: image, VolumeMounts: []corev1.VolumeMount{mount(true)}},
-			{Name: "caddy", Ports: []corev1.ContainerPort{{Name: "https-slot", HostPort: port, ContainerPort: port, Protocol: corev1.ProtocolTCP}}},
-		}
+		p.Spec.Containers = []corev1.Container{{Name: "edge", Image: image, VolumeMounts: []corev1.VolumeMount{mount(true)}}, {Name: "caddy", Ports: []corev1.ContainerPort{{Name: "https-slot", HostPort: port, ContainerPort: port, Protocol: corev1.ProtocolTCP}}}}
 		p.Status.ContainerStatuses = []corev1.ContainerStatus{status("edge", p.Name), status("caddy", p.Name)}
 		p.Status.ContainerStatuses[0].ImageID = image
 		return p
@@ -82,10 +74,7 @@ func nodeWorkerRuntimeFixture(t *testing.T) (*frontAuthorityActivator, *fake.Cli
 			Labels:          map[string]string{discoveryv1.LabelServiceName: s.Name},
 			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(s, corev1.SchemeGroupVersion.WithKind("Service"))}},
 		AddressType: discoveryv1.AddressTypeIPv4,
-		Ports: []discoveryv1.EndpointPort{
-			{Name: localPointer("http"), Port: localPointer(int32(80)), Protocol: localPointer(corev1.ProtocolTCP)},
-			{Name: localPointer("https"), Port: localPointer(int32(443)), Protocol: localPointer(corev1.ProtocolTCP)},
-		},
+		Ports:       []discoveryv1.EndpointPort{{Name: localPointer("http"), Port: localPointer(int32(80)), Protocol: localPointer(corev1.ProtocolTCP)}, {Name: localPointer("https"), Port: localPointer(int32(443)), Protocol: localPointer(corev1.ProtocolTCP)}},
 		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{f.Status.PodIP}, NodeName: localPointer(node),
 			TargetRef:  &corev1.ObjectReference{Kind: "Pod", Namespace: namespace, Name: f.Name, UID: f.UID},
 			Conditions: discoveryv1.EndpointConditions{Ready: localPointer(true), Serving: localPointer(true), Terminating: localPointer(false)}}},

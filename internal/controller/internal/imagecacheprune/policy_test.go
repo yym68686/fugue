@@ -25,7 +25,6 @@ func TestCompletedInventoryMustCoverThisObservation(t *testing.T) {
 
 func TestAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
 	t.Parallel()
-
 	for _, reason := range []string{"missing_control_plane_image", "lost_image"} {
 		plan := model.ImageCachePrunePlan{Candidates: []model.ImageCachePruneCandidate{{Reason: reason}}}
 		if unsafe := UnsafeDeleteReason(plan); unsafe == "" {
@@ -42,7 +41,6 @@ func TestAutomaticDeleteRequiresPositiveRemovalEvidence(t *testing.T) {
 
 func TestNodePressureUsesAvailableCapacity(t *testing.T) {
 	t.Parallel()
-
 	node := model.ImageCacheNodeInventory{FilesystemTotalBytes: 1_000, FilesystemFreeBytes: 100, FilesystemUsedPercent: 70, Status: "reported"}
 	testkit.Require(t, NodePressure(node), "expected 90% unavailable capacity to be treated as node pressure")
 }

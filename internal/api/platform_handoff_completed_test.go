@@ -75,7 +75,6 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 				p.RuntimeSnapshot.Releases[0].Status, p.RuntimeSnapshot.Releases[0].StatusReason = model.EdgeRouteStatusActive, ""
 			}
 			persistHandoffBusiness(t, db, b)
-
 			mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
 			mustNoErr(t, s.captureManagedHandoffPartitions(ctx, &p, b, budget))
 			parts := p.RuntimeSnapshot.RetainedTrafficPartitions

@@ -28,9 +28,7 @@ func TestPrivateListenerAddress(t *testing.T) {
 		}
 	}
 	for _, addr := range []string{"", ":9443", "0.0.0.0:9443", "[::]:9443", "192.0.2.4:9443", "localhost:9443", "10.3.2.1:0"} {
-		if err := privateListenerAddress(addr); err == nil {
-			t.Errorf("allowed %s", addr)
-		}
+		testkit.CheckWantErrf(t, privateListenerAddress(addr), "allowed %s", addr)
 	}
 }
 
@@ -38,8 +36,7 @@ func TestKubeletOnlyDoesNotServeEtcdOrHostMetrics(t *testing.T) {
 	testkit.WantErr(t, testkit.Err(metricsEndpointHandler("", true)), "kubelet-only mode accepted missing credentials")
 	dir := t.TempDir()
 	key := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
-	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true,
-		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	root := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, root, root, &key.PublicKey, key))(t)
 	testkit.NoErr(t, os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
 	handler := testkit.Must(metricsEndpointHandler(dir, true))(t)
@@ -68,10 +65,7 @@ func TestRelayUsesOneFixedReadOnlyRequest(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		status       int
-	}{
-		{"GET", "/health", 404}, {"POST", "/metrics", 405}, {"GET", "/metrics?debug=1", 404},
-		{"GET", "/%6detrics", 404}, {"CONNECT", "127.0.0.1:2381", 404}, {"GET", "/metrics", 200},
-	} {
+	}{{"GET", "/health", 404}, {"POST", "/metrics", 405}, {"GET", "/metrics?debug=1", 404}, {"GET", "/%6detrics", 404}, {"CONNECT", "127.0.0.1:2381", 404}, {"GET", "/metrics", 200}} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
 		r.Header.Set("Authorization", "Bearer synthetic-no-forward")
 		w := httptest.NewRecorder()
@@ -174,11 +168,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 			t.Helper()
 			path := filepath.Join(dir, generation)
 			testkit.NoErr(t, os.Mkdir(path, 0700))
-			for name, block := range map[string]*pem.Block{
-				"tls.crt":       {Type: "CERTIFICATE", Bytes: pair.Certificate[0]},
-				"tls.key":       {Type: "PRIVATE KEY", Bytes: key},
-				"client-ca.crt": {Type: "CERTIFICATE", Bytes: ca.Raw},
-			} {
+			for name, block := range map[string]*pem.Block{"tls.crt": {Type: "CERTIFICATE", Bytes: pair.Certificate[0]}, "tls.key": {Type: "PRIVATE KEY", Bytes: key}, "client-ca.crt": {Type: "CERTIFICATE", Bytes: ca.Raw}} {
 				testkit.NoErr(t, os.WriteFile(filepath.Join(path, name), pem.EncodeToMemory(block), 0600))
 			}
 			next := filepath.Join(dir, "..data-next")
@@ -197,10 +187,7 @@ func TestRelayTLSRequiresTrustedExactScraperIdentity(t *testing.T) {
 		server.StartTLS()
 		defer server.Close()
 		makeClient := func(pair tls.Certificate) *http.Client {
-			transport := &http.Transport{TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS13, ServerName: "relay.example", RootCAs: roots,
-				Certificates: []tls.Certificate{pair}, ClientSessionCache: tls.NewLRUClientSessionCache(2),
-			}}
+			transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, ServerName: "relay.example", RootCAs: roots, Certificates: []tls.Certificate{pair}, ClientSessionCache: tls.NewLRUClientSessionCache(2)}}
 			t.Cleanup(transport.CloseIdleConnections)
 			return &http.Client{Transport: transport, Timeout: 3 * time.Second}
 		}

@@ -18,40 +18,19 @@ import (
 
 func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 	t.Parallel()
-
 	var gotRequest upsertDNSACMEChallengeClientRequest
 	now := time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/dns/acme-challenges"), "unexpected request %s %s", r.Method, r.URL.Path)
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 		writeJSONResponse(t, w, dnsACMEChallengeResponse{
-			Challenge: model.DNSACMEChallenge{
-				ID:        "dnsacme_123",
-				Zone:      "fugue.pro",
-				Name:      "_acme-challenge.fugue.pro",
-				Value:     "token-value",
-				TTL:       30,
-				ExpiresAt: now.Add(2 * time.Hour),
-				CreatedAt: now,
-				UpdatedAt: now,
-			},
+			Challenge: model.DNSACMEChallenge{ID: "dnsacme_123", Zone: "fugue.pro", Name: "_acme-challenge.fugue.pro", Value: "token-value", TTL: 30, ExpiresAt: now.Add(2 * time.Hour), CreatedAt: now, UpdatedAt: now},
 		})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "dns", "acme", "present",
-		"_acme-challenge.fugue.pro",
-		"token-value",
-		"--zone", "fugue.pro",
-		"--ttl", "30",
-		"--expires-in", "2h",
-		"--wait=false",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "present", "_acme-challenge.fugue.pro", "token-value", "--zone", "fugue.pro", "--ttl", "30", "--expires-in", "2h", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200), "unexpected ACME request: %+v", gotRequest)
 	out := stdout.String()
 	for _, want := range []string{"id=dnsacme_123", "zone=fugue.pro", "name=_acme-challenge.fugue.pro", "ttl=30"} {
@@ -61,7 +40,6 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 
 func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 5, 13, 12, 0, 0, 0, time.UTC)
 	deletedID := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,55 +49,28 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 				t.Fatalf("unexpected ACME list query: %s", r.URL.RawQuery)
 			}
 			writeJSONResponse(t, w, dnsACMEChallengeListResponse{
-				Challenges: []model.DNSACMEChallenge{{
-					ID:        "dnsacme_123",
-					Zone:      "fugue.pro",
-					Name:      "_acme-challenge.fugue.pro",
-					Value:     "token-value",
-					TTL:       60,
-					ExpiresAt: now.Add(time.Hour),
-					CreatedAt: now,
-					UpdatedAt: now,
-				}},
+				Challenges: []model.DNSACMEChallenge{{ID: "dnsacme_123", Zone: "fugue.pro", Name: "_acme-challenge.fugue.pro", Value: "token-value", TTL: 60, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}},
 			})
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/dns/acme-challenges/dnsacme_123":
 			deletedID = "dnsacme_123"
 			writeJSONResponse(t, w, deleteDNSACMEChallengeResponse{
-				Deleted: true,
-				Challenge: model.DNSACMEChallenge{
-					ID:        "dnsacme_123",
-					Zone:      "fugue.pro",
-					Name:      "_acme-challenge.fugue.pro",
-					Value:     "token-value",
-					TTL:       60,
-					ExpiresAt: now.Add(time.Hour),
-					CreatedAt: now,
-					UpdatedAt: now,
-				},
+				Deleted:   true,
+				Challenge: model.DNSACMEChallenge{ID: "dnsacme_123", Zone: "fugue.pro", Name: "_acme-challenge.fugue.pro", Value: "token-value", TTL: 60, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now},
 			})
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "dns", "acme", "cleanup",
-		"--zone", "fugue.pro",
-		"--name", "_acme-challenge.fugue.pro",
-		"--value", "token-value",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "acme", "cleanup", "--zone", "fugue.pro", "--name", "_acme-challenge.fugue.pro", "--value", "token-value"}, &stdout, &stderr))
 	testkit.Requiref(t, deletedID == "dnsacme_123", "expected cleanup to delete dnsacme_123, got %q", deletedID)
 	testkit.Requiref(t, strings.Contains(stdout.String(), "dnsacme_123"), "expected deleted challenge table, got %q", stdout.String())
 }
 
 func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 	t.Parallel()
-
 	listener := testkit.Must(net.Listen("tcp", "127.0.0.1:0"))(t)
 	server := &miekgdns.Server{
 		Listener: listener,
@@ -128,10 +79,7 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 			response := new(miekgdns.Msg)
 			response.SetReply(r)
 			response.Authoritative = true
-			response.Answer = append(response.Answer, &miekgdns.TXT{
-				Hdr: miekgdns.RR_Header{Name: miekgdns.Fqdn("_acme-challenge.fugue.pro"), Rrtype: miekgdns.TypeTXT, Class: miekgdns.ClassINET, Ttl: 60},
-				Txt: []string{"token-value"},
-			})
+			response.Answer = append(response.Answer, &miekgdns.TXT{Hdr: miekgdns.RR_Header{Name: miekgdns.Fqdn("_acme-challenge.fugue.pro"), Rrtype: miekgdns.TypeTXT, Class: miekgdns.ClassINET, Ttl: 60}, Txt: []string{"token-value"}})
 			_ = w.WriteMsg(response)
 		}),
 	}
@@ -141,7 +89,6 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 	t.Cleanup(func() {
 		_ = server.Shutdown()
 	})
-
 	visible := testkit.Must(queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value"))(t)
 	testkit.Require(t, visible, "expected ACME TXT to be visible over TCP")
 }

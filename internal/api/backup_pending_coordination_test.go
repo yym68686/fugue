@@ -42,10 +42,7 @@ func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model
 	t.Helper()
 	fixture := newBackupAuthorizationFixture(t)
 	app := fixture.victimApp
-	target := model.BackupTarget{
-		Type: model.BackupTargetAppDatabase, Engine: model.BackupEngineLonghornSnapshot,
-		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
-	}
+	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, Engine: model.BackupEngineLonghornSnapshot, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID}
 	policy := testkit.Must(fixture.stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		Name: "snapshot-policy", TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
 		Target: target, BackendID: fixture.victimBackend.ID, Enabled: true, Schedule: "0 3 * * *",
@@ -53,10 +50,7 @@ func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model
 	due := time.Now().UTC().Add(-time.Minute)
 	policy.NextRunAt = &due
 	testkit.NoErr(t, testkit.Err(fixture.stateStore.UpsertBackupPolicy(policy)))
-	run := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{
-		PolicyID: policy.ID, Target: target, BackendID: fixture.victimBackend.ID,
-		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Trigger: trigger,
-	}))(t)
+	run := testkit.Must(fixture.stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: target, BackendID: fixture.victimBackend.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Trigger: trigger}))(t)
 	return fixture.stateStore, run
 }
 
@@ -97,7 +91,6 @@ func TestPendingLonghornBackupResumesSameRunAfterCoordinationContention(t *testi
 			first.backupScheduler().RecoverStaleRuns(context.Background())
 			pending, err = stateStore.GetBackupRun(run.ID, "", true)
 			testkit.Requiref(t, !(err != nil || pending.Status != model.BackupRunStatusPending || pending.Attempt != run.Attempt), "waiting task was incorrectly recovered as a lost worker: %+v %v", pending, err)
-
 			// Simulate a restart/second API replica. Normal scheduler ticks must
 			// resume the original durable task, with the same fencing and claim.
 			second := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
@@ -184,7 +177,6 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 	replacement.backupScheduler().EnqueuePendingOrdinaryRuns(t.Context())
 	running := waitPendingBackupStatus(t, stateStore, run.ID, model.BackupRunStatusRunning)
 	first.executeBackupRun(t.Context(), run.ID)
-
 	watch, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	observed := make(chan model.BackupRun, 1)

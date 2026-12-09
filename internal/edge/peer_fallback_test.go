@@ -59,7 +59,6 @@ func TestEdgePeerFallbackUsesPinnedHTTP1AndIndependentTelemetry(t *testing.T) {
 			server.Config.ErrorLog = log.New(io.Discard, "", 0)
 			server.StartTLS()
 			defer server.Close()
-
 			var logs bytes.Buffer
 			service := NewService(config.EdgeConfig{PeerFallbackEnabled: true, PublicIPv4: self}, log.New(&logs, "", 0))
 			defer service.closeEdgeProxyTransports()

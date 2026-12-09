@@ -11,11 +11,8 @@ import (
 
 func TestOpenAPIDocumentEndpoints(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	tests := []struct {
 		name        string
 		path        string
@@ -27,14 +24,11 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 		{name: "json", path: "/openapi.json", contentType: "application/json; charset=utf-8", contains: "\"openapi\": \"3.1.0\""},
 		{name: "docs", path: "/docs", contentType: "text/html; charset=utf-8", contains: "/openapi.json"},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, tt.path, nil)
 			recorder := httptest.NewRecorder()
-
 			server.Handler().ServeHTTP(recorder, req)
-
 			mustStatus(t, recorder, http.StatusOK)
 			if got := recorder.Header().Get("Content-Type"); got != tt.contentType {
 				t.Fatalf("expected content-type %q, got %q", tt.contentType, got)

@@ -21,7 +21,6 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	for index := 0; index < 2; index++ {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 	}
-
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/activation", "", nil, http.StatusUnauthorized)
 	state, _ := storeState.GetEdgeActivationState()
 	shadow := activationAPIRequest(state.Generation, model.EdgeActivationPhaseShadow, nil, nil, "")
@@ -35,7 +34,6 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	wrongGeneration := shadow
 	wrongGeneration.Authorization.KeyGeneration = "generation-test-0002"
 	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, wrongGeneration, http.StatusForbidden)
-
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
 	for index := 0; index < 2; index++ {

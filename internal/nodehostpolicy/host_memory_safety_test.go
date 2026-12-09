@@ -37,7 +37,6 @@ exit 0
 	writeHostMemorySafetyFakeCommand(t, binDir, "mkswap", "exit 0")
 	writeHostMemorySafetyFakeCommand(t, binDir, "swapon", "exit 0")
 	writeHostMemorySafetyFakeCommand(t, binDir, "swapoff", "exit 0")
-
 	meminfo := filepath.Join(tmpDir, "meminfo")
 	testkit.NoErr(t, os.WriteFile(meminfo, []byte(fmt.Sprintf("MemTotal:       %d kB\n", memTotalKiB)), 0o600), "write meminfo")
 	procSwaps := filepath.Join(tmpDir, "swaps")
@@ -49,7 +48,6 @@ exit 0
 	testkit.NoErr(t, os.WriteFile(cgroup, []byte("cpu memory io\n"), 0o600), "write cgroup controllers")
 	systemdDir := filepath.Join(tmpDir, "systemd")
 	testkit.NoErr(t, os.MkdirAll(systemdDir, 0o755), "create systemd runtime dir")
-
 	env := map[string]string{
 		"PATH":                                binDir + ":" + os.Getenv("PATH"),
 		"FUGUE_HOST_ZRAM_MEMINFO":             meminfo,
@@ -83,7 +81,6 @@ func runHostMemorySafetyShell(t *testing.T, env map[string]string, body string) 
 
 func TestHostZRAMPlanCompatibilityAndSizing(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name         string
 		memTotalKiB  int64
@@ -95,40 +92,10 @@ func TestHostZRAMPlanCompatibilityAndSizing(t *testing.T) {
 		wantSize     string
 		wantReason   string
 	}{
-		{
-			name:         "eight GiB gets two GiB",
-			memTotalKiB:  8 * 1024 * 1024,
-			k3sVersion:   "v1.35.4+k3s1",
-			wantEligible: "true",
-			wantState:    "planned",
-			wantSize:     "2147483648",
-		},
-		{
-			name:         "large node is capped at four GiB",
-			memTotalKiB:  64 * 1024 * 1024,
-			k3sVersion:   "k3s version v1.35.4+k3s1",
-			wantEligible: "true",
-			wantState:    "planned",
-			wantSize:     "4294967296",
-		},
-		{
-			name:         "small node is skipped",
-			memTotalKiB:  2 * 1024 * 1024,
-			k3sVersion:   "v1.35.4+k3s1",
-			wantEligible: "false",
-			wantState:    "skipped",
-			wantSize:     "0",
-			wantReason:   "below the automatic zram threshold",
-		},
-		{
-			name:         "old kubelet is skipped",
-			memTotalKiB:  8 * 1024 * 1024,
-			k3sVersion:   "v1.33.9+k3s1",
-			wantEligible: "false",
-			wantState:    "skipped",
-			wantSize:     "0",
-			wantReason:   "1.34 or newer",
-		},
+		{name: "eight GiB gets two GiB", memTotalKiB: 8 * 1024 * 1024, k3sVersion: "v1.35.4+k3s1", wantEligible: "true", wantState: "planned", wantSize: "2147483648"},
+		{name: "large node is capped at four GiB", memTotalKiB: 64 * 1024 * 1024, k3sVersion: "k3s version v1.35.4+k3s1", wantEligible: "true", wantState: "planned", wantSize: "4294967296"},
+		{name: "small node is skipped", memTotalKiB: 2 * 1024 * 1024, k3sVersion: "v1.35.4+k3s1", wantEligible: "false", wantState: "skipped", wantSize: "0", wantReason: "below the automatic zram threshold"},
+		{name: "old kubelet is skipped", memTotalKiB: 8 * 1024 * 1024, k3sVersion: "v1.33.9+k3s1", wantEligible: "false", wantState: "skipped", wantSize: "0", wantReason: "1.34 or newer"},
 		{
 			name:        "foreign swap is not modified",
 			memTotalKiB: 8 * 1024 * 1024,
@@ -151,7 +118,6 @@ func TestHostZRAMPlanCompatibilityAndSizing(t *testing.T) {
 			wantReason:   "disabled by",
 		},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -176,7 +142,6 @@ printf '%s|%s|%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_ELIGIBLE}" "${FUGUE_HOST_ZR
 
 func TestHostZRAMK3SConfigPatchIsIdempotent(t *testing.T) {
 	t.Parallel()
-
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
 	initial := "server: \"https://example.invalid\"\nkubelet-arg:\n  - \"system-reserved=memory=1Gi\"\n  - \"fail-swap-on=true\"\nnode-name: \"worker-1\"\n"
 	testkit.NoErr(t, os.WriteFile(configPath, []byte(initial), 0o600), "write config")
@@ -198,7 +163,6 @@ printf '%%s|%%s\n' "${first}" "${second}"
 
 func TestHostZRAMPlanRefusesAnotherZRAMManager(t *testing.T) {
 	t.Parallel()
-
 	_, env := hostMemorySafetyHarness(t, 8*1024*1024, "v1.35.4+k3s1", "")
 	foreignConfig := filepath.Join(env["FUGUE_HOST_ZRAM_HOST_ETC"], "default", "zramswap")
 	testkit.NoErr(t, os.MkdirAll(filepath.Dir(foreignConfig), 0o755), "create foreign config dir")
@@ -213,7 +177,6 @@ printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON
 
 func TestHostZRAMStageFailureRollsBackManagedFiles(t *testing.T) {
 	t.Parallel()
-
 	_, env := hostMemorySafetyHarness(t, 8*1024*1024, "v1.35.4+k3s1", "")
 	binDir := strings.Split(env["PATH"], ":")[0]
 	writeHostMemorySafetyFakeCommand(t, binDir, "systemctl", `
@@ -241,7 +204,6 @@ printf '%s|%s|%s\n' "${rc}" "${FUGUE_HOST_ZRAM_STATE}" "${FUGUE_HOST_ZRAM_REASON
 
 func TestHostZRAMActivationVerificationFailureRollsBackManagedFiles(t *testing.T) {
 	t.Parallel()
-
 	tmpDir, env := hostMemorySafetyHarness(t, 8*1024*1024, "v1.35.4+k3s1", "")
 	binDir := strings.Split(env["PATH"], ":")[0]
 	serviceState := filepath.Join(tmpDir, "service-active")

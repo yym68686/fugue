@@ -11,7 +11,6 @@ import (
 
 func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 4, 0, 0, 0, time.UTC)
 	history := testLKGHistory(now, 5)
 	current := history[4]
@@ -34,17 +33,10 @@ func TestPlanPlatformLKGHistoryGCProtectsVerifiedPinnedAndMinimumHistory(t *test
 
 func TestPlanPlatformLKGHistoryGCClampsUnsafeRetentionAndKeepsRecentEvents(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 4, 0, 0, 0, time.UTC)
 	history := testLKGHistory(now, 6)
 	current := history[5]
-	plan := PlanPlatformLKGHistoryGC(PlatformLKGGCRequest{
-		History:           history,
-		Current:           &current,
-		EvaluatedAt:       now,
-		DeleteBefore:      now.Add(-108 * time.Hour),
-		RetainGenerations: 1,
-	})
+	plan := PlanPlatformLKGHistoryGC(PlatformLKGGCRequest{History: history, Current: &current, EvaluatedAt: now, DeleteBefore: now.Add(-108 * time.Hour), RetainGenerations: 1})
 	testkit.Requiref(t, !(!plan.SafeToApply || plan.KeepCount != 4 || plan.DeleteCount != 2), "minimum retention and recent events must be protected: %+v", plan)
 	reasons := lkgGCDecisionReasons(plan.Decisions)
 	testkit.Requiref(t, !(reasons["generation-3"] != "retention_window" ||
@@ -54,7 +46,6 @@ func TestPlanPlatformLKGHistoryGCClampsUnsafeRetentionAndKeepsRecentEvents(t *te
 
 func TestPlanPlatformLKGHistoryGCRollbackReverificationOrdersByVerificationEvent(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 4, 0, 0, 0, time.UTC)
 	history := testLKGHistory(now, 4)
 	rollbackEvent := history[0]
@@ -74,7 +65,6 @@ func TestPlanPlatformLKGHistoryGCRollbackReverificationOrdersByVerificationEvent
 
 func TestPlanPlatformLKGHistoryGCFailsClosedOnMissingReferencesOrMalformedEvidence(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 11, 4, 0, 0, 0, time.UTC)
 	tests := []struct {
 		name   string

@@ -189,7 +189,6 @@ func TestBodyBufferRecoveryAdmissionMatrix(t *testing.T) {
 					t.Fatal("missing available measurement")
 				}
 			}
-
 			recoveryNoReservation(t, s)
 			t.Logf("RESULT mode=%s size=%d sse=%t status=%d origin_hits=%d read_bytes=%d cache=%v error=%v", tc.mode, len(body), tc.sse, w.Code, hits.Load(), reads.n.Load(), fact["cache_status"], fact["request_body_buffer_error"])
 		})

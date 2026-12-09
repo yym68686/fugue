@@ -29,13 +29,7 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 		continuous    bool
 		negative      bool
 		retainedProof bool
-	}{
-		{"converges", false, false, false},
-		{"bounded_churn", true, false, false},
-		{"negative_observation_converges", false, true, false},
-		{"negative_observation_bounded_churn", true, true, false},
-		{"fresh_retained_proofs_survive_bounded_churn", true, false, true},
-	} {
+	}{{"converges", false, false, false}, {"bounded_churn", true, false, false}, {"negative_observation_converges", false, true, false}, {"negative_observation_bounded_churn", true, true, false}, {"fresh_retained_proofs_survive_bounded_churn", true, false, true}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			continuous := scenario.continuous
 			parent, baseline := dnsServingFixture(t, true)

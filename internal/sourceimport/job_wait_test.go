@@ -26,7 +26,6 @@ func TestSummarizeBuilderPodFailureEvicted(t *testing.T) {
 	pod.Status.Phase = "Failed"
 	pod.Status.Reason = "Evicted"
 	pod.Status.Message = "The node was low on resource: ephemeral-storage."
-
 	got := summarizeBuilderPodFailure(pod)
 	want := "pod build-pod-1 on node node-a failed: Evicted: The node was low on resource: ephemeral-storage."
 	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
@@ -42,7 +41,6 @@ func TestSummarizeBuilderPodFailureIgnoresCompletedInitContainers(t *testing.T) 
 		{Name: "git-checkout", State: builderRuntimeState{Terminated: &builderStateDetail{Reason: "Completed", ExitCode: 0}}},
 	}
 	pod.Status.ContainerStatuses = []builderContainerStatus{{Name: "buildpacks", State: builderRuntimeState{Terminated: &builderStateDetail{Reason: "Error", ExitCode: 1}}}}
-
 	got := summarizeBuilderPodFailure(pod)
 	want := "pod build-pod-2 on node node-a container buildpacks failed: Error: exit_code=1"
 	testkit.Requiref(t, got == want, "unexpected summary:\nwant: %s\ngot:  %s", want, got)
@@ -80,11 +78,7 @@ func TestSummarizeBuilderLogTailPreservesFailureSignals(t *testing.T) {
 
 func TestSummarizeBuilderLogTailPrioritizesMemoryAndBoundsUnicode(t *testing.T) {
 	t.Parallel()
-	for _, output := range []string{
-		strings.Repeat("构建", 200),
-		strings.Repeat("构建", 200) + " OUT OF MEMORY\n" + strings.Repeat("stack frame\n", 3),
-		"out of memory\n" + strings.Repeat("stack frame\n", 3) + "unexpected EOF\n",
-	} {
+	for _, output := range []string{strings.Repeat("构建", 200), strings.Repeat("构建", 200) + " OUT OF MEMORY\n" + strings.Repeat("stack frame\n", 3), "out of memory\n" + strings.Repeat("stack frame\n", 3) + "unexpected EOF\n"} {
 		summary := summarizeBuilderLogTail(output)
 		testkit.Requiref(t, !(len(summary) > 320 || !utf8.ValidString(summary)), "invalid bounded summary: %q", summary)
 		testkit.Requiref(t, !(strings.Contains(strings.ToLower(output), "out of memory") && !isBuilderOOMFailure(errors.New(summary), "")), "memory failure lost: %q", summary)
@@ -104,13 +98,11 @@ func TestFailingBuilderContainerNamePrefersTerminatedFailure(t *testing.T) {
 	var pod builderPod
 	pod.Status.InitContainerStatuses = []builderContainerStatus{{Name: "git-clone", State: builderRuntimeState{Terminated: &builderStateDetail{Reason: "Completed", ExitCode: 0}}}}
 	pod.Status.ContainerStatuses = []builderContainerStatus{{Name: "kaniko", State: builderRuntimeState{Terminated: &builderStateDetail{Reason: "Error", ExitCode: 1}}}}
-
 	testkit.Equal(t, failingBuilderContainerName(pod), "kaniko", "unexpected failing container name: got")
 }
 
 func TestIsTransientBuilderObservationError(t *testing.T) {
 	t.Parallel()
-
 	testkit.Require(t, isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: signal: killed")), "expected signal: killed observation error to be treated as transient")
 	testkit.Require(t, isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: exit status 1")), "expected empty kubectl get job exit status 1 to be treated as transient")
 	testkit.Require(t, !isTransientBuilderObservationError(errors.New("kubectl -n fugue-system get job build-demo -o json: error: the server doesn't have a resource type")), "did not expect permanent kubectl errors to be treated as transient")

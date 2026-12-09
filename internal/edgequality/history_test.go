@@ -16,8 +16,7 @@ func historicalFixture(t *testing.T) (Snapshot, DNSBinding) {
 	receipt, err := Capture(old)
 	testkit.NoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
-	binding := DNSBinding{ReceiptID: "original-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: old.Hostname,
-		Scope: old.Scope, CurrentEdgeID: old.CurrentEdgeID, ObservedAt: old.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
+	binding := DNSBinding{ReceiptID: "original-answer", LoadedDigest: digest, PolicyDigest: digest, Hostname: old.Hostname, Scope: old.Scope, CurrentEdgeID: old.CurrentEdgeID, ObservedAt: old.CapturedAt, ReplayMatched: true, WriteSucceeded: true}
 	selection, err := CompileSelection(receipt, binding, old.CapturedAt)
 	testkit.Require(t, !(err != nil || selection.PrimaryEdgeID != "edge-b"), selection, err)
 	snapshot := old

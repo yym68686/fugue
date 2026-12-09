@@ -61,9 +61,7 @@ func TestExecutionProtocolRejectsOversizedFrames(test *testing.T) {
 	if err := binary.Write(&encoded, binary.BigEndian, uint32(maxFrameSize+1)); err != nil {
 		test.Fatal(err)
 	}
-	if _, _, err := readFrame(&encoded); err == nil {
-		test.Fatal("unbounded frame accepted")
-	}
+	testkit.WantErr(test, testkit.Err2(readFrame(&encoded)), "unbounded frame accepted")
 }
 
 func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
@@ -89,7 +87,6 @@ func TestPreparedHelperBindsTargetAndDispatchesAtMostOnce(t *testing.T) {
 	if _, err := ExecuteHelper(ctx, client, invocation, managedssh.SessionRequest{Kind: "exec"}, streams); err == nil || output.String() != "started" {
 		t.Fatal("a prepared stream accepted a second command")
 	}
-
 	client, helper = net.Pipe()
 	defer client.Close()
 	go func() { done <- ServeBoundHelper(ctx, helper, &target) }()

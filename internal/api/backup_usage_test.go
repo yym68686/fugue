@@ -137,8 +137,7 @@ func createBackupUsageArtifact(t *testing.T, stateStore *store.Store, artifact m
 			if target.Type == "" {
 				target.Type = model.BackupTargetControlPlaneDatabase
 			}
-			_, err = stateStore.CreateBackupRun(model.BackupRun{ID: artifact.RunID, Target: target, BackendID: artifact.BackendID, Status: model.BackupRunStatusSucceeded})
-			mustNoErr(t, err)
+			testkit.NoErr(t, testkit.Err(stateStore.CreateBackupRun(model.BackupRun{ID: artifact.RunID, Target: target, BackendID: artifact.BackendID, Status: model.BackupRunStatusSucceeded})))
 		} else if err != nil {
 			t.Fatalf("find backup run: %v", err)
 		}
@@ -152,7 +151,6 @@ func TestBackupUsageReconciliationReportsExactTenantPhysicalBytes(t *testing.T) 
 	stateStore, backend, server := newBackupUsageTestServer(t, fake)
 	disableBackupUsageCache(server)
 	now := time.Now().UTC()
-
 	active := createBackupUsageArtifact(t, stateStore, model.BackupArtifact{
 		ID:                "artifact-active",
 		RunID:             "backup_run_active",
@@ -181,14 +179,12 @@ func TestBackupUsageReconciliationReportsExactTenantPhysicalBytes(t *testing.T) 
 		Billable:          true,
 		DeletedAt:         &deletedAt,
 	})
-
 	fake.put("backup-root/"+active.ObjectKey, 100, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+active.ManifestObjectKey, 17, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+deleted.ObjectKey, 50, now.Add(-30*time.Minute))
 	fake.put("backup-root/"+deleted.ManifestObjectKey, 11, now.Add(-30*time.Minute))
 	fake.put("backup-root/apps/tenant_a/project_a/app_a/backup_run_orphan/database.dump", 70, now.Add(-2*time.Hour))
 	fake.put("backup-root/apps/tenant_b/project_b/app_b/backup_run_other/database.dump", 999, now.Add(-2*time.Hour))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	testkit.Requiref(t, usage.BillableBytes == 100, "billable bytes = %d, want 100", usage.BillableBytes)
 	if usage.PhysicalBytes == nil || *usage.PhysicalBytes != 248 {
@@ -213,7 +209,6 @@ func TestBackupUsageReconciliationTreatsRecentUnreferencedUploadAsReconciling(t 
 	_, _, server := newBackupUsageTestServer(t, fake)
 	disableBackupUsageCache(server)
 	fake.put("backup-root/apps/tenant_a/project_a/app_a/backup_run_upload/database.dump", 42, time.Now().UTC().Add(-time.Minute))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusReconciling || usage.Reconciliation.ProvisionalObjectCount != 1 || usage.Reconciliation.OrphanedObjectCount != 0 {
 		t.Fatalf("unexpected reconciliation: %+v", usage.Reconciliation)
@@ -230,7 +225,6 @@ func TestBackupUsageReconciliationCountsUnsafeKeysInsidePhysicalNamespace(t *tes
 	now := time.Now().UTC().Add(-2 * backupFailedRunGCGrace)
 	fake.put("backup-root//unsafe-object", 41, now)
 	fake.put("backup-root-old/not-in-fugue-namespace", 99, now)
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "", true))(t)
 	testkit.Requiref(t, !(usage.PhysicalBytes == nil || *usage.PhysicalBytes != 41 || usage.PhysicalObjectCount == nil || *usage.PhysicalObjectCount != 1), "physical namespace was undercounted or sibling prefix leaked: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusDrift || usage.Reconciliation.OrphanedObjectCount != 1 || usage.Reconciliation.OrphanedBytes != 41 {
@@ -247,7 +241,6 @@ func TestBackupUsageReconciliationDoesNotCompareNewMetadataToOlderInventory(t *t
 	fake := newBackupUsageS3(t)
 	stateStore, backend, server := newBackupUsageTestServer(t, fake)
 	disableBackupUsageCache(server)
-
 	// Prime only the shared physical inventory. A later tenant reconciliation
 	// must not claim an artifact created after this snapshot is missing.
 	if _, err := loadBackupUsageAfterScan(t, server, t.Context(), "", true); err != nil {
@@ -265,7 +258,6 @@ func TestBackupUsageReconciliationDoesNotCompareNewMetadataToOlderInventory(t *t
 		SizeBytes:         100,
 		Status:            model.BackupArtifactStatusActive,
 	})
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusComplete || usage.Reconciliation.MissingActiveObjectCount != 0 {
 		t.Fatalf("new metadata was compared to an older physical snapshot: %+v", usage.Reconciliation)
@@ -297,7 +289,6 @@ func TestBackupUsageReconciliationDoesNotReportCleanupNewerThanCachedInventoryAs
 		t.Fatalf("prime platform inventory: %v", err)
 	}
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(artifact.ID, time.Now().UTC().Add(time.Millisecond)))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusComplete || usage.Reconciliation.LingeringDeletedObjectCount != 0 || usage.Reconciliation.PendingDeletionObjectCount != 2 {
 		t.Fatalf("cleanup newer than cached inventory caused false drift: %+v", usage.Reconciliation)
@@ -321,7 +312,6 @@ func TestBackupUsageReconciliationOmitsPhysicalTotalsWhenR2IsUnavailable(t *test
 		SizeBytes:         100,
 		Status:            model.BackupArtifactStatusActive,
 	})
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "", true))(t)
 	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil), "unavailable measurement returned physical totals: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusUnavailable || usage.Reconciliation.MeasuredBackendCount != 0 || usage.Reconciliation.BackendCount != 1 {
@@ -344,7 +334,6 @@ func TestBackupUsageReconciliationFailsClosedForArtifactWithoutBackend(t *testin
 		ManifestObjectKey: "apps/tenant_a/project_a/app_a/backup_run_without_backend/manifest.json",
 		Status:            model.BackupArtifactStatusActive,
 	})
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil || usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusPartial || usage.Reconciliation.UnresolvedBackendCount != 1), "artifact without a resolvable backend did not fail closed: %+v", usage)
 }
@@ -369,7 +358,6 @@ func TestBackupUsageReconciliationMarksMixedBackendMeasurementPartial(t *testing
 		Credentials:  model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	})))
 	measured.put("backup-root/platform/registry/backup_run_orphan/registry.tar.gz", 64, time.Now().UTC().Add(-2*time.Hour))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "", true))(t)
 	testkit.Requiref(t, !(usage.PhysicalBytes != nil || usage.PhysicalObjectCount != nil), "partial measurement returned exact physical totals: %+v", usage)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusPartial || usage.Reconciliation.BackendCount != 2 || usage.Reconciliation.MeasuredBackendCount != 1 || usage.Reconciliation.OrphanedBytes != 64 {
@@ -383,19 +371,16 @@ func TestBackupUsageReconciliationDetectsMissingOverdueAndLingeringObjects(t *te
 	disableBackupUsageCache(server)
 	now := time.Now().UTC()
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: "tenant_a", ProjectID: "project_a", AppID: "app_a"}
-
 	active := createBackupUsageArtifact(t, stateStore, model.BackupArtifact{ID: "artifact-missing", RunID: "backup_run_missing", TenantID: "tenant_a", Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: "apps/tenant_a/project_a/app_a/backup_run_missing/database.dump", ManifestObjectKey: "apps/tenant_a/project_a/app_a/backup_run_missing/manifest.json", SizeBytes: 100, Status: model.BackupArtifactStatusActive})
 	oldDeletedAt := now.Add(-2 * backupArtifactGCGrace)
 	overdue := createBackupUsageArtifact(t, stateStore, model.BackupArtifact{ID: "artifact-overdue", RunID: "backup_run_overdue", TenantID: "tenant_a", Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: "apps/tenant_a/project_a/app_a/backup_run_overdue/database.dump", ManifestObjectKey: "apps/tenant_a/project_a/app_a/backup_run_overdue/manifest.json", SizeBytes: 50, Status: model.BackupArtifactStatusDeleted, DeletedAt: &oldDeletedAt})
 	lingering := createBackupUsageArtifact(t, stateStore, model.BackupArtifact{ID: "artifact-lingering", RunID: "backup_run_lingering", TenantID: "tenant_a", Target: target, BackendID: backend.ID, Kind: model.BackupArtifactKindAppPGDump, ObjectKey: "apps/tenant_a/project_a/app_a/backup_run_lingering/database.dump", ManifestObjectKey: "apps/tenant_a/project_a/app_a/backup_run_lingering/manifest.json", SizeBytes: 25, Status: model.BackupArtifactStatusDeleted, DeletedAt: &oldDeletedAt})
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(lingering.ID, now.Add(-time.Minute)))
-
 	fake.put("backup-root/"+active.ObjectKey, 99, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+overdue.ObjectKey, 50, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+overdue.ManifestObjectKey, 10, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+lingering.ObjectKey, 25, now.Add(-2*time.Hour))
 	fake.put("backup-root/"+lingering.ManifestObjectKey, 9, now.Add(-2*time.Hour))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	reconciliation := usage.Reconciliation
 	testkit.Requiref(t, !(reconciliation == nil || reconciliation.Status != backupusage.ReconciliationStatusDrift), "unexpected reconciliation: %+v", reconciliation)
@@ -420,7 +405,6 @@ func TestBackupUsageReconciliationIgnoresInvalidMetadataAlreadyPhysicallyDeleted
 		DeletedAt:         &deletedAt,
 	})
 	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(artifact.ID, time.Now().UTC().Add(-time.Hour)))
-
 	usage := testkit.Must(loadBackupUsageAfterScan(t, server, t.Context(), "tenant_a", false))(t)
 	if usage.Reconciliation == nil || usage.Reconciliation.Status != backupusage.ReconciliationStatusComplete || usage.Reconciliation.InvalidReferenceCount != 0 {
 		t.Fatalf("fully deleted legacy metadata caused current physical drift: %+v", usage.Reconciliation)
@@ -447,7 +431,6 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 	fake.put("backup-root/"+artifact.ObjectKey, 100, now.Add(-time.Hour))
 	fake.put("backup-root/"+artifact.ManifestObjectKey, 17, now.Add(-time.Hour))
 	fake.put("backup-root-old/not-in-fugue-namespace", 999, now.Add(-time.Hour))
-
 	mustNoErr(t, newBackupInventoryTestWriter(stateStore, BackupInventoryConfig{}).Advance(t.Context()))
 	if rejected := performJSONRequest(t, server, http.MethodGet, "/v1/backups/usage", "", nil); rejected.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated backup usage status=%d, want 401", rejected.Code)
@@ -460,7 +443,6 @@ func TestBackupUsageEndpointAndMetricsExposeCompletePhysicalInventory(t *testing
 	if response.Usage.PhysicalBytes == nil || *response.Usage.PhysicalBytes != 117 || response.Usage.Reconciliation == nil || response.Usage.Reconciliation.Status != backupusage.ReconciliationStatusComplete {
 		t.Fatalf("unexpected usage response: %+v", response.Usage)
 	}
-
 	metrics := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))

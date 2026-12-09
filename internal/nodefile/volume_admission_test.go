@@ -80,13 +80,10 @@ func TestAdmitDedicatedVolume(t *testing.T) {
 }
 
 func nodeFileVolumeFixture() (VolumeEnrollment, *corev1.Pod, *corev1.PersistentVolumeClaim, *corev1.PersistentVolume) {
-	target := Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns",
-		PodUID: "pod-uid", ContainerID: "containerd://" + strings.Repeat("a", 64), ContainerName: "workload"}
-	e := VolumeEnrollment{Target: target, PodName: "pod", MountID: "data", ContainerPath: "/data",
-		ClaimUID: "claim-uid", VolumeUID: "volume-uid", VolumeName: "volume", CSIDriver: "volume.example", VolumeHandle: "fixture/handle"}
+	target := Target{TenantID: "tenant", AppID: "app", Node: "node", Namespace: "ns", PodUID: "pod-uid", ContainerID: "containerd://" + strings.Repeat("a", 64), ContainerName: "workload"}
+	e := VolumeEnrollment{Target: target, PodName: "pod", MountID: "data", ContainerPath: "/data", ClaimUID: "claim-uid", VolumeUID: "volume-uid", VolumeName: "volume", CSIDriver: "volume.example", VolumeHandle: "fixture/handle"}
 	labels := func() map[string]string {
-		return map[string]string{"app.kubernetes.io/managed-by": "fugue", "fugue.pro/tenant-id": target.TenantID,
-			"fugue.pro/app-id": target.AppID, "fugue.pro/owner-app-id": target.AppID}
+		return map[string]string{"app.kubernetes.io/managed-by": "fugue", "fugue.pro/tenant-id": target.TenantID, "fugue.pro/app-id": target.AppID, "fugue.pro/owner-app-id": target.AppID}
 	}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: e.PodName, Namespace: target.Namespace, UID: "pod-uid", Labels: labels()},
 		Spec: corev1.PodSpec{NodeName: target.Node,

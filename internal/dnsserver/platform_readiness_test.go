@@ -184,10 +184,7 @@ func TestRetainValidDNSReadinessFactsAcrossTransientRefresh(t *testing.T) {
 		previous = append(previous, dnsReadinessFact{
 			ProbeID: requirement.ID,
 			Ready:   true,
-			Proof: routeprobe.Proof{
-				Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID,
-				CheckedAt: checked, ValidUntil: now.Add(20 * time.Second), State: requirement.State,
-			},
+			Proof:   routeprobe.Proof{Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, CheckedAt: checked, ValidUntil: now.Add(20 * time.Second), State: requirement.State},
 		})
 		current = append(current, dnsReadinessFact{ProbeID: requirement.ID, Reason: "probe_unavailable"})
 	}
@@ -231,8 +228,7 @@ func TestDNSReadinessFailureSummaryExplainsRecordFailuresWithValidProbes(t *test
 			var facts []dnsReadinessFact
 			for _, p := range plan.Probes {
 				facts = append(facts, dnsReadinessFact{ProbeID: p.ID, Ready: true,
-					Proof: routeprobe.Proof{Digest: p.RouteDigest, Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID,
-						CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: p.State}})
+					Proof: routeprobe.Proof{Digest: p.RouteDigest, Version: "serving", EdgeID: p.EdgeID, GroupID: p.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: p.State}})
 			}
 			want := "record_quorum_unavailable=1"
 			switch scenario {
@@ -264,8 +260,7 @@ func TestDNSServingReadinessFailureSummaryExplainsExpiredCheckpoint(t *testing.T
 	plan, policy := readinessTestPlan()
 	plan.Probes, plan.Records = nil, nil
 	now := time.Now().UTC()
-	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now.Add(-2 * time.Minute)},
-		payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 60}}}
+	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now.Add(-2 * time.Minute)}, payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 60}}}
 	testkit.Equal(t, dnsServingReadinessFailureSummary(st, now), "checkpoint_expired=1", "expired checkpoint was not distinguished")
 	testkit.Equal(t, dnsServingReadinessFailureSummary(st, st.record.AppliedAt.Add(time.Minute)), "", "diagnostics changed the exact expiry boundary")
 }
@@ -275,8 +270,7 @@ func TestAppVersionDNSDeadlineDoesNotRenewOnReapply(t *testing.T) {
 	plan.Probes, plan.Records = nil, nil
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	deadline := now.Add(8 * time.Minute)
-	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now, Positive: true},
-		payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 3600}, appVersionValidUntil: deadline}}
+	st := &dnsServingState{record: dnsServingCheckpoint{AppliedAt: now, Positive: true}, payload: dnsServingPayload{Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy, MaxStaleSeconds: 3600}, appVersionValidUntil: deadline}}
 	for _, appliedAt := range []time.Time{now, deadline.Add(-time.Second)} {
 		st.record.AppliedAt = appliedAt
 		if got := st.payload.checkpointValidUntil(appliedAt); !got.Equal(deadline) {
@@ -291,8 +285,7 @@ func TestRetainedProofCannotRestoreRecoveryAfterUnavailableProbe(t *testing.T) {
 	now := time.Now().UTC()
 	requirement := plan.Probes[0]
 	previous := dnsReadinessFact{ProbeID: requirement.ID, Ready: true,
-		Proof: routeprobe.Proof{Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID,
-			CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: requirement.State},
+		Proof:              routeprobe.Proof{Digest: requirement.RouteDigest, Version: "serving", EdgeID: requirement.EdgeID, GroupID: requirement.EdgeGroupID, CheckedAt: now.Add(-time.Second), ValidUntil: now.Add(20 * time.Second), State: requirement.State},
 		ProbeHistory:       []time.Time{now.Add(-12 * time.Second), now.Add(-6 * time.Second), now.Add(-time.Second)},
 		HistoryObservation: &dnsProbeHistoryObservation{ResetReason: "history_started"},
 	}

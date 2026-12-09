@@ -17,17 +17,12 @@ import (
 
 func TestManagedPostgresPlacementRequestUsesRuntimeTarget(t *testing.T) {
 	t.Parallel()
-
-	request := managedPostgresPlacementRequest(model.AppPostgresSpec{
-		Resources:        &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024},
-		RuntimeResources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 640},
-	})
+	request := managedPostgresPlacementRequest(model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 640}})
 	testkit.Requiref(t, !(request.cpuMilli != 150 || request.memoryBytes != 640*1024*1024), "expected runtime target placement request, got %+v", request)
 }
 
 func TestManagedPostgresPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 	t.Parallel()
-
 	candidate := managedSharedNodeCandidate{allocatableCPUMilli: 1000, requestedCPUMilli: 5000, allocatableMemoryBytes: 4 * 1024 * 1024 * 1024}
 	request := managedSharedNodeRequests{cpuMilli: 500, memoryBytes: 512 * 1024 * 1024}
 	testkit.Require(t, candidate.fits(request), "expected CPU request pressure not to eliminate an otherwise safe postgres placement candidate")
@@ -35,7 +30,6 @@ func TestManagedPostgresPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 
 func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) {
 	t.Parallel()
-
 	always := "Always"
 	pod := kubePod{}
 	pod.Spec.Containers = []kubeContainerSpec{
@@ -48,12 +42,10 @@ func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) 
 		{RestartPolicy: &always, Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "10m", "memory": "16Mi", "ephemeral-storage": "2Mi"}}},
 		{Resources: kubeResourceRequirements{Requests: map[string]string{"cpu": "50m", "memory": "64Mi", "ephemeral-storage": "100Mi"}}},
 	}
-
 	request := kubePodRequests(pod)
 	testkit.Requiref(t, request.cpuMilli == 325, "expected init-stage CPU peak of 325m, got %dm", request.cpuMilli)
 	testkit.Requiref(t, request.memoryBytes == 800*1024*1024, "expected init-stage memory peak of 800Mi, got %d", request.memoryBytes)
 	testkit.Requiref(t, request.ephemeralBytes == 107*1024*1024, "expected later init-stage ephemeral peak of 107Mi, got %d", request.ephemeralBytes)
-
 	deployment := kubeDeployment{}
 	deployment.Spec.Template.Spec.Containers = pod.Spec.Containers
 	deployment.Spec.Template.Spec.InitContainers = pod.Spec.InitContainers
@@ -64,7 +56,6 @@ func TestKubePodRequestsMatchesRestartableInitSchedulingSemantics(t *testing.T) 
 
 func TestManagedReadyAppNodesByNodeKeepsOnlyServingPods(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1}}
 	ready := kubePod{}
 	ready.Metadata.Name = "app-demo-abc"
@@ -80,7 +71,6 @@ func TestManagedReadyAppNodesByNodeKeepsOnlyServingPods(t *testing.T) {
 	deleted.Metadata.DeletionTimestamp = "2026-09-03T00:00:00Z"
 	other := ready
 	other.Metadata.Name = "other-app-abc"
-
 	got := managedReadyAppNodesByNode(app, []kubePod{ready, pending, deleted, other})
 	testkit.Requiref(t, len(got) == 1, "expected one serving app node, got %#v", got)
 	if _, ok := got["node-a"]; !ok {
@@ -90,15 +80,11 @@ func TestManagedReadyAppNodesByNodeKeepsOnlyServingPods(t *testing.T) {
 
 func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "sync shared runtimes")
-
 	sourceRuntimeID := model.DefaultManagedRuntimeID
 	targetRuntime, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "standby-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
@@ -118,14 +104,11 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 			},
 		},
 	}
-
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	primaryPodName := "mecgod-1"
 	sourceNodeName := "shared-us-1"
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, "mecgod"):
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "mecgod"}, "status": map[string]any{"currentPrimary": primaryPodName}}), "encode cluster")
@@ -133,21 +116,13 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": primaryPodName}, "spec": map[string]any{"nodeName": sourceNodeName}}), "encode pod")
 		case "/api/v1/nodes/" + sourceNodeName:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": sourceNodeName,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sourceNodeName,
-					},
-				},
+				"metadata": map[string]any{"name": sourceNodeName, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sourceNodeName}},
 			}), "encode node")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Logger: log.New(io.Discard, "", 0),
@@ -155,9 +130,7 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
-
 	servicePlacements := placements["mecgod"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNodeName {
@@ -179,15 +152,11 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 
 func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}, {runtimepkg.RegionLabelKey: "us-west1"}}), "sync shared runtimes")
-
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"})
 	targetRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.RegionLabelKey: "us-west1"})
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
@@ -207,58 +176,34 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 			},
 		},
 	}
-
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	sharedEastNode := "shared-east"
 	sharedWestNode := "shared-west"
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, "demo-postgres"):
 			http.NotFound(w, r)
 		case "/api/v1/nodes":
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": sharedWestNode}}, {"metadata": map[string]any{"name": sharedEastNode}}},
-			}), "encode node list")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": sharedWestNode}}, {"metadata": map[string]any{"name": sharedEastNode}}}}), "encode node list")
 		case "/api/v1/nodes/" + sharedEastNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": sharedEastNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sharedEastNode,
-					},
-				},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					"allocatable": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "20Gi"},
-				},
+				"metadata": map[string]any{"name": sharedEastNode, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedEastNode}},
+				"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "20Gi"}},
 			}), "encode east node")
 		case "/api/v1/nodes/" + sharedWestNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{
-					"name": sharedWestNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						runtimepkg.RegionLabelKey:              "us-west1",
-						kubeHostnameLabelKey:                   sharedWestNode,
-					},
+					"name":   sharedWestNode,
+					"labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", runtimepkg.RegionLabelKey: "us-west1", kubeHostnameLabelKey: sharedWestNode},
 				},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					"allocatable": map[string]any{"cpu": "4", "memory": "8Gi", "ephemeral-storage": "30Gi"},
-				},
+				"status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": "4", "memory": "8Gi", "ephemeral-storage": "30Gi"}},
 			}), "encode west node")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Logger: log.New(io.Discard, "", 0),
@@ -266,9 +211,7 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
-
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedEastNode {
@@ -284,15 +227,11 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 
 func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}, {runtimepkg.LocationCountryCodeLabelKey: "hk"}}), "sync shared runtimes")
-
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"})
 	targetRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "hk"})
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
@@ -312,61 +251,38 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 			},
 		},
 	}
-
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	currentPrimary := "demo-postgres-1"
 	standbyPod := "demo-postgres-2"
 	sourceNode := "legacy-control-plane-existing-pv"
 	largerSourceNode := "shared-us-larger"
 	targetNode := "shared-hk-primary"
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, "demo-postgres"):
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "demo-postgres"}, "status": map[string]any{"currentPrimary": currentPrimary}}), "encode cluster")
 		case "/api/v1/namespaces/" + namespace + "/pods/" + currentPrimary:
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{"name": currentPrimary},
-				"spec":     map[string]any{"nodeName": targetNode},
-				"status":   map[string]any{"phase": "Running"},
-			}), "encode current primary pod")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": currentPrimary}, "spec": map[string]any{"nodeName": targetNode}, "status": map[string]any{"phase": "Running"}}), "encode current primary pod")
 		case "/api/v1/namespaces/" + namespace + "/pods":
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": currentPrimary, "creationTimestamp": "2026-04-07T00:00:00Z"},
-						"spec":     map[string]any{"nodeName": targetNode},
-						"status":   map[string]any{"phase": "Running"},
-					},
+					{"metadata": map[string]any{"name": currentPrimary, "creationTimestamp": "2026-04-07T00:00:00Z"}, "spec": map[string]any{"nodeName": targetNode}, "status": map[string]any{"phase": "Running"}},
 					{
 						"metadata": map[string]any{"name": standbyPod, "creationTimestamp": "2026-04-07T00:01:00Z"},
-						"spec": map[string]any{
-							"volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": standbyPod}}},
-						},
-						"status": map[string]any{"phase": "Pending"},
+						"spec":     map[string]any{"volumes": []map[string]any{{"name": "pgdata", "persistentVolumeClaim": map[string]any{"claimName": standbyPod}}}},
+						"status":   map[string]any{"phase": "Pending"},
 					},
 				},
 			}), "encode pod list")
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims/" + standbyPod:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": standbyPod}, "spec": map[string]any{"volumeName": "pv-demo-postgres-2"}}), "encode standby pvc")
 		case "/api/v1/namespaces/" + namespace + "/persistentvolumeclaims":
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": standbyPod}}},
-			}), "encode pvc list")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": standbyPod}}}}), "encode pvc list")
 		case "/api/v1/persistentvolumes/pv-demo-postgres-2":
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": "pv-demo-postgres-2"},
-				"spec": map[string]any{
-					"nodeAffinity": map[string]any{
-						"required": map[string]any{
-							"nodeSelectorTerms": []map[string]any{
-								{"matchExpressions": []map[string]any{{"key": kubeHostnameLabelKey, "operator": "In", "values": []string{sourceNode}}}},
-							},
-						},
-					},
-				},
+				"spec":     map[string]any{"nodeAffinity": map[string]any{"required": map[string]any{"nodeSelectorTerms": []map[string]any{{"matchExpressions": []map[string]any{{"key": kubeHostnameLabelKey, "operator": "In", "values": []string{sourceNode}}}}}}}},
 			}), "encode standby pv")
 		case "/api/v1/nodes":
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": sourceNode}}, {"metadata": map[string]any{"name": largerSourceNode}}}}), "encode node list")
@@ -381,7 +297,6 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Logger: log.New(io.Discard, "", 0),
@@ -389,9 +304,7 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
-
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 2, "expected two placements, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sourceNode {
@@ -404,113 +317,65 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 
 func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailoverTarget(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "sync shared runtimes")
-
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"})
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			RuntimeID: sourceRuntimeID,
-			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: sourceRuntimeID},
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntimeID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: sourceRuntimeID}},
 	}
-
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	sharedHealthyNode := "shared-healthy-large"
 	sharedSmallNode := "shared-healthy-small"
 	sharedDiskPressureNode := "shared-disk-pressure"
 	sharedTaintedNode := "shared-tainted"
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, "demo-postgres"):
 			http.NotFound(w, r)
 		case "/api/v1/nodes":
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{"metadata": map[string]any{"name": sharedTaintedNode}},
-					{"metadata": map[string]any{"name": sharedDiskPressureNode}},
-					{"metadata": map[string]any{"name": sharedSmallNode}},
-					{"metadata": map[string]any{"name": sharedHealthyNode}},
-				},
+				"items": []map[string]any{{"metadata": map[string]any{"name": sharedTaintedNode}}, {"metadata": map[string]any{"name": sharedDiskPressureNode}}, {"metadata": map[string]any{"name": sharedSmallNode}}, {"metadata": map[string]any{"name": sharedHealthyNode}}},
 			}), "encode node list")
 		case "/api/v1/nodes/" + sharedHealthyNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{
-					"name": sharedHealthyNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sharedHealthyNode,
-					},
+					"name":   sharedHealthyNode,
+					"labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedHealthyNode},
 				},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					"allocatable": map[string]any{"cpu": "4", "memory": "8Gi", "ephemeral-storage": "30Gi"},
-				},
+				"status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": "4", "memory": "8Gi", "ephemeral-storage": "30Gi"}},
 			}), "encode healthy node")
 		case "/api/v1/nodes/" + sharedSmallNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"metadata": map[string]any{
-					"name": sharedSmallNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sharedSmallNode,
-					},
-				},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					"allocatable": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "10Gi"},
-				},
+				"metadata": map[string]any{"name": sharedSmallNode, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedSmallNode}},
+				"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": "2", "memory": "4Gi", "ephemeral-storage": "10Gi"}},
 			}), "encode small node")
 		case "/api/v1/nodes/" + sharedDiskPressureNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{
-					"name": sharedDiskPressureNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sharedDiskPressureNode,
-					},
+					"name":   sharedDiskPressureNode,
+					"labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedDiskPressureNode},
 				},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True"}},
-					"allocatable": map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "40Gi"},
-				},
+				"status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True"}}, "allocatable": map[string]any{"cpu": "8", "memory": "16Gi", "ephemeral-storage": "40Gi"}},
 			}), "encode disk-pressure node")
 		case "/api/v1/nodes/" + sharedTaintedNode:
 			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{
-					"name": sharedTaintedNode,
-					"labels": map[string]any{
-						runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-						runtimepkg.LocationCountryCodeLabelKey: "us",
-						kubeHostnameLabelKey:                   sharedTaintedNode,
-					},
+					"name":   sharedTaintedNode,
+					"labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "us", kubeHostnameLabelKey: sharedTaintedNode},
 				},
-				"spec": map[string]any{"taints": []map[string]any{{"key": "node.kubernetes.io/disk-pressure", "effect": "NoSchedule"}}},
-				"status": map[string]any{
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					"allocatable": map[string]any{"cpu": "10", "memory": "24Gi", "ephemeral-storage": "50Gi"},
-				},
+				"spec":   map[string]any{"taints": []map[string]any{{"key": "node.kubernetes.io/disk-pressure", "effect": "NoSchedule"}}},
+				"status": map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": "10", "memory": "24Gi", "ephemeral-storage": "50Gi"}},
 			}), "encode tainted node")
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Logger: log.New(io.Discard, "", 0),
@@ -518,9 +383,7 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
-
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedHealthyNode {
@@ -533,32 +396,21 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 
 func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	testkit.NoErr(t, stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "us"}}), "sync shared runtimes")
-
 	sourceRuntimeID := managedSharedRuntimeIDForLabels(t, stateStore, map[string]string{runtimepkg.LocationCountryCodeLabelKey: "us"})
-
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
 		Name:     "demo",
-		Spec: model.AppSpec{
-			Image:     "ghcr.io/example/demo:latest",
-			RuntimeID: sourceRuntimeID,
-			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: sourceRuntimeID},
-		},
+		Spec:     model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntimeID, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: sourceRuntimeID}},
 	}
-
 	namespace := runtimepkg.NamespaceForTenant(app.TenantID)
 	sharedLargeFullNode := "shared-large-full"
 	sharedSmallFreeNode := "shared-small-free"
-
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case cloudNativePGClusterAPIPath(namespace, "demo-postgres"):
 			http.NotFound(w, r)
@@ -567,20 +419,13 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "existing-postgres-1"},
-						"spec": map[string]any{
-							"nodeName": sharedLargeFullNode,
-							"containers": []map[string]any{
-								{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "3900m", "memory": "7800Mi"}}},
-							},
-						},
-						"status": map[string]any{"phase": "Running"},
+						"spec":     map[string]any{"nodeName": sharedLargeFullNode, "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "3900m", "memory": "7800Mi"}}}}},
+						"status":   map[string]any{"phase": "Running"},
 					},
 				},
 			}), "encode pod list")
 		case "/api/v1/nodes":
-			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{{"metadata": map[string]any{"name": sharedLargeFullNode}}, {"metadata": map[string]any{"name": sharedSmallFreeNode}}},
-			}), "encode node list")
+			testkit.NoErr(t, json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": sharedLargeFullNode}}, {"metadata": map[string]any{"name": sharedSmallFreeNode}}}}), "encode node list")
 		case "/api/v1/nodes/" + sharedLargeFullNode:
 			encodeSharedPlacementNode(t, w, sharedLargeFullNode, "us", "4", "8Gi", "80Gi")
 		case "/api/v1/nodes/" + sharedSmallFreeNode:
@@ -590,7 +435,6 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 		}
 	}))
 	defer kubeServer.Close()
-
 	svc := &Service{
 		Store:  stateStore,
 		Logger: log.New(io.Discard, "", 0),
@@ -598,9 +442,7 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 			return &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test", namespace: namespace}, nil
 		},
 	}
-
 	placements := testkit.Must(svc.managedPostgresPlacements(context.Background(), app))(t)
-
 	servicePlacements := placements["demo-postgres"]
 	testkit.Requiref(t, len(servicePlacements) == 1, "expected one placement, got %d", len(servicePlacements))
 	if got := servicePlacements[0].NodeSelector[kubeHostnameLabelKey]; got != sharedSmallFreeNode {
@@ -611,18 +453,8 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 func encodeSharedPlacementNode(t *testing.T, w http.ResponseWriter, name, country, cpu, memory, storage string) {
 	t.Helper()
 	if err := json.NewEncoder(w).Encode(map[string]any{
-		"metadata": map[string]any{
-			"name": name,
-			"labels": map[string]any{
-				runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-				runtimepkg.LocationCountryCodeLabelKey: country,
-				kubeHostnameLabelKey:                   name,
-			},
-		},
-		"status": map[string]any{
-			"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-			"allocatable": map[string]any{"cpu": cpu, "memory": memory, "ephemeral-storage": storage},
-		},
+		"metadata": map[string]any{"name": name, "labels": map[string]any{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: country, kubeHostnameLabelKey: name}},
+		"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": cpu, "memory": memory, "ephemeral-storage": storage}},
 	}); err != nil {
 		t.Fatalf("encode node %s: %v", name, err)
 	}
@@ -632,10 +464,7 @@ func encodeReadyPlacementNode(t *testing.T, w http.ResponseWriter, name, cpu, me
 	t.Helper()
 	if err := json.NewEncoder(w).Encode(map[string]any{
 		"metadata": map[string]any{"name": name, "labels": map[string]any{kubeHostnameLabelKey: name}},
-		"status": map[string]any{
-			"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-			"allocatable": map[string]any{"cpu": cpu, "memory": memory, "ephemeral-storage": storage},
-		},
+		"status":   map[string]any{"conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}, "allocatable": map[string]any{"cpu": cpu, "memory": memory, "ephemeral-storage": storage}},
 	}); err != nil {
 		t.Fatalf("encode node %s: %v", name, err)
 	}
@@ -643,7 +472,6 @@ func encodeReadyPlacementNode(t *testing.T, w http.ResponseWriter, name, cpu, me
 
 func managedSharedRuntimeIDForLabels(t *testing.T, stateStore *store.Store, labels map[string]string) string {
 	t.Helper()
-
 	runtimes := testkit.Must(stateStore.ListRuntimes("", true))(t)
 	for _, runtimeObj := range runtimes {
 		if runtimeObj.Type != model.RuntimeTypeManagedShared {

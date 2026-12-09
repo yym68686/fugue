@@ -68,11 +68,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 	}
 	v1, err := json.Marshal(state)
 	testkit.Requiref(t, !(err != nil || len(v1) < logCheckpointLimit-100 || len(v1) > logCheckpointLimit), "invalid legacy-bound fixture: bytes=%d err=%v", len(v1), err)
-	c := logCheckpointCohort{
-		NodeName: binding.NodeName, NodeUID: binding.NodeUID,
-		PredecessorName: owner.name, PredecessorUID: binding.LeaseUID, ReceiverName: "node-receiver",
-		ReceiverUID: types.UID("receiver-uid"), Seed: strings.Repeat("a", 64),
-	}
+	c := logCheckpointCohort{NodeName: binding.NodeName, NodeUID: binding.NodeUID, PredecessorName: owner.name, PredecessorUID: binding.LeaseUID, ReceiverName: "node-receiver", ReceiverUID: types.UID("receiver-uid"), Seed: strings.Repeat("a", 64)}
 	state.Version, state.Cohorts = 2, map[string]logCheckpointCohort{c.NodeName: c}
 	proposed, err := owner.stageCheckpointState(api.lease, binding.Pointer, state)
 	mustNoErr(t, err)

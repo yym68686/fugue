@@ -63,11 +63,7 @@ func TestDistributedRetentionStopsBeforeMigrationCutover(t *testing.T) {
 func TestImageCachePruneProtectsPendingMigrationImage(t *testing.T) {
 	s, app, _ := migrationArtifactGuardFixture(t)
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testkit.NoErr(t, testkit.Err(s.UpsertImage(model.Image{
-		TenantID: app.TenantID, AppID: "historical-image-owner",
-		ImageRef: app.Spec.Image, CanonicalDigest: digest,
-		LifecycleState: model.ImageLifecycleDeleted,
-	})), "upsert image")
+	testkit.NoErr(t, testkit.Err(s.UpsertImage(model.Image{TenantID: app.TenantID, AppID: "historical-image-owner", ImageRef: app.Spec.Image, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleted})), "upsert image")
 	created := nowUTCForMigrationGuardTest().Add(-48 * time.Hour)
 	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", ManifestCount: 1, ObservedAt: nowUTCForMigrationGuardTest()}, []model.ImageCacheManifest{{
 		Repo: "fugue-apps/app", Target: "v1", Digest: digest,

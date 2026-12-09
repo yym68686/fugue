@@ -50,7 +50,6 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 		candidate.CurrentRecord == nil || candidate.CurrentRecord.BundleDigest != currentBefore.Published.Digest ||
 		candidate.CurrentBundle == nil || !reflect.DeepEqual(*candidate.CurrentBundle, currentBefore.Published.Bundle) ||
 		candidate.CurrentRecord.SourceSHA != identity.SourceSHA || candidate.CurrentWorkerSlot != "a" || candidate.WorkerSlot != "b"), "durable candidate is invalid: candidate=%+v exists=%v err=%v", candidate, exists, err)
-
 	readerDir := privateFixtureDir(t)
 	readerToken := strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
@@ -268,8 +267,7 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 		ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64)}
 	publisher := GroupCandidatePublisher{Store: store, Signer: signer, CurrentLKG: &current, Identity: identity, Now: func() time.Time { return now.Add(31 * time.Minute) }}
-	degraded := GroupShadowBatch{Schema: GroupShadowBatchSchemaV1, RouteIntentGeneration: compiled.RouteIntentGeneration,
-		Results: []GroupShadowResult{{GroupID: groupID, Status: GroupShadowStatusFailed, FailureCode: GroupShadowFailureNoHealthyActive}}, Failed: 1}
+	degraded := GroupShadowBatch{Schema: GroupShadowBatchSchemaV1, RouteIntentGeneration: compiled.RouteIntentGeneration, Results: []GroupShadowResult{{GroupID: groupID, Status: GroupShadowStatusFailed, FailureCode: GroupShadowFailureNoHealthyActive}}, Failed: 1}
 	batch, err := publisher.Publish(ctx, degraded)
 	testkit.Requiref(t, !(err != nil || batch.Published != 1 || batch.Failed != 0), "rebuild candidate from exact current LKG: batch=%+v err=%v", batch, err)
 	candidate, exists, err := store.ReadGroupCandidate(ctx, groupID)

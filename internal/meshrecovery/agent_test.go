@@ -43,7 +43,6 @@ func TestMeshAgentSyncPersistsSignedBundles(t *testing.T) {
 	authority.now = func() time.Time { return now }
 	server := httptest.NewServer(authority.Handler())
 	defer server.Close()
-
 	dir := t.TempDir()
 	agent, err := NewMeshAgent(MeshAgentConfig{
 		Endpoints:      []string{server.URL},
@@ -57,7 +56,6 @@ func TestMeshAgentSyncPersistsSignedBundles(t *testing.T) {
 	}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
-
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	var directory PeerDirectory
 	testkit.NoErr(t, readJSONFile(filepath.Join(dir, "directory.json"), &directory), "read directory")
@@ -90,7 +88,6 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 	defer serverA.Close()
 	authorityB, serverB := newAuthority(t)
 	defer serverB.Close()
-
 	agent, err := NewMeshAgent(MeshAgentConfig{
 		Endpoints:    []string{serverA.URL, serverB.URL},
 		Token:        "token",
@@ -101,7 +98,6 @@ func TestMeshAgentHeartbeatsAllRecoveryEndpoints(t *testing.T) {
 	}, nil)
 	testkit.NoErrf(t, err, "new mesh agent: %v", err)
 	agent.now = func() time.Time { return now }
-
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	for name, authority := range map[string]*RecoveryAuthority{"a": authorityA, "b": authorityB} {
 		directory, err := authority.Directory()
@@ -114,37 +110,19 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 	now := time.Date(2026, 5, 25, 12, 0, 0, 0, time.UTC)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mesh/heartbeat", func(w http.ResponseWriter, r *http.Request) {
-		manifest, err := SignGenerationManifest(GenerationManifest{
-			Generation:     "meshgen-reset",
-			Mode:           GenerationModeReset,
-			LoginServer:    "https://mesh.example.test",
-			RejoinRequired: true,
-			IssuedAt:       now,
-		}, "signing-key", "key-1", time.Minute, now)
+		manifest, err := SignGenerationManifest(GenerationManifest{Generation: "meshgen-reset", Mode: GenerationModeReset, LoginServer: "https://mesh.example.test", RejoinRequired: true, IssuedAt: now}, "signing-key", "key-1", time.Minute, now)
 		testkit.NoErrf(t, err, "sign manifest: %v", err)
-		directory, err := SignPeerDirectory(PeerDirectory{
-			Generation:  "meshgen-reset",
-			GeneratedAt: now,
-			LoginServer: "https://mesh.example.test",
-			Nodes:       []MeshNode{{NodeID: "node-a", Status: NodeStatusHealthy}},
-		}, "signing-key", "key-1", time.Minute, now)
+		directory, err := SignPeerDirectory(PeerDirectory{Generation: "meshgen-reset", GeneratedAt: now, LoginServer: "https://mesh.example.test", Nodes: []MeshNode{{NodeID: "node-a", Status: NodeStatusHealthy}}}, "signing-key", "key-1", time.Minute, now)
 		testkit.NoErrf(t, err, "sign directory: %v", err)
 		_ = json.NewEncoder(w).Encode(HeartbeatResponse{Directory: directory, Generation: manifest})
 	})
 	mux.HandleFunc("/mesh/rejoin", func(w http.ResponseWriter, r *http.Request) {
-		manifest, err := SignGenerationManifest(GenerationManifest{
-			Generation:     "meshgen-reset",
-			Mode:           GenerationModeReset,
-			LoginServer:    "https://mesh.example.test",
-			RejoinRequired: true,
-			IssuedAt:       now,
-		}, "signing-key", "key-1", time.Minute, now)
+		manifest, err := SignGenerationManifest(GenerationManifest{Generation: "meshgen-reset", Mode: GenerationModeReset, LoginServer: "https://mesh.example.test", RejoinRequired: true, IssuedAt: now}, "signing-key", "key-1", time.Minute, now)
 		testkit.NoErrf(t, err, "sign manifest: %v", err)
 		_ = json.NewEncoder(w).Encode(RejoinResponse{Generation: manifest, AuthKey: "tskey-auth-secret"})
 	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
-
 	dir := t.TempDir()
 	agent, err := NewMeshAgent(MeshAgentConfig{
 		Endpoints:      []string{server.URL},
@@ -162,7 +140,6 @@ func TestMeshAgentResetGenerationRunsTailscaleRejoin(t *testing.T) {
 	agent.now = func() time.Time { return now }
 	executor := &recordingExecutor{}
 	agent.SetCommandExecutor(executor)
-
 	testkit.NoErr(t, agent.SyncOnce(context.Background()), "sync once")
 	testkit.Requiref(t, len(executor.calls) == 2, "expected logout and up calls, got %#v", executor.calls)
 	if executor.calls[0].name != "tailscale" || len(executor.calls[0].args) != 1 || executor.calls[0].args[0] != "logout" {

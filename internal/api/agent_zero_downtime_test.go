@@ -14,7 +14,6 @@ import (
 
 func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Agent API")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
@@ -24,13 +23,7 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = runtimeObj.ID
-	op, err := s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeMigrate,
-		AppID:           app.ID,
-		TargetRuntimeID: runtimeObj.ID,
-		DesiredSpec:     &desired,
-	})
+	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
@@ -46,7 +39,6 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 		Status:            model.ReleaseAttemptStatusDeploying,
 	})
 	mustNoErr(t, err)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	call := func() *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/agent/operations/"+op.ID+"/fail", strings.NewReader(`{"message":"zero-downtime migrate refused"}`))
@@ -65,7 +57,6 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	}
 	mustNoErr(t, json.NewDecoder(duplicate.Body).Decode(&duplicateResponse))
 	testkit.Require(t, !duplicateResponse.Claimed, "duplicate refusal must not win the operation CAS")
-
 	updated, err := s.GetReleaseAttempt(attempt.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(updated.Status != model.ReleaseAttemptStatusFailed || updated.FailureEvidenceID == ""), "expected failed release attempt with evidence, got %+v", updated)

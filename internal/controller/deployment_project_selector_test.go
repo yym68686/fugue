@@ -16,7 +16,6 @@ import (
 
 func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *testing.T) {
 	t.Parallel()
-
 	liveDeployment := map[string]any{
 		"apiVersion": "apps/v1",
 		"kind":       "Deployment",
@@ -34,7 +33,6 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			},
 		},
 	}
-
 	var requests []string
 	var patchedObjects []map[string]any
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -62,7 +60,6 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			return nil, nil
 		}
 	})
-
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token", namespace: "fg-tenant-demo"}
 	desired := map[string]any{
 		"apiVersion": "apps/v1",
@@ -106,7 +103,6 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			},
 		},
 	}
-
 	mustNoErr(t, client.applyObject(context.Background(), desired, nil))
 	testkit.Requiref(t, len(patchedObjects) == 2, "expected initial patch and preserved retry patch, got %d (%v)", len(patchedObjects), requests)
 	retry := patchedObjects[1]
@@ -126,21 +122,13 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 
 func TestPreserveMovedProjectDeploymentSelectorRejectsNonProjectChanges(t *testing.T) {
 	t.Parallel()
-
 	base := func(tenant, project, app, epoch string) map[string]any {
-		selector := map[string]string{
-			runtime.FugueLabelManagedBy:  runtime.FugueLabelManagedByValue,
-			runtime.FugueLabelTenantID:   tenant,
-			runtime.FugueLabelProjectID:  project,
-			runtime.FugueLabelAppID:      app,
-			runtime.FugueLabelOwnerAppID: app,
-		}
+		selector := map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelTenantID: tenant, runtime.FugueLabelProjectID: project, runtime.FugueLabelAppID: app, runtime.FugueLabelOwnerAppID: app}
 		if epoch != "" {
 			selector[runtime.FugueLabelFenceEpoch] = epoch
 		}
 		return map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "spec": map[string]any{"selector": map[string]any{"matchLabels": selector}}}
 	}
-
 	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t2", "p2", "a1", "")), "different tenant must not be preserved")
 	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", ""), base("t1", "p2", "a2", "")), "different app must not be preserved")
 	testkit.Require(t, !preserveMovedProjectDeploymentSelectorFromLive(base("t1", "p1", "a1", "1"), base("t1", "p2", "a1", "2")), "different fence epoch must not be preserved")
@@ -148,14 +136,7 @@ func TestPreserveMovedProjectDeploymentSelectorRejectsNonProjectChanges(t *testi
 
 func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *testing.T) {
 	t.Parallel()
-
-	current := model.App{
-		ID:        "app_demo",
-		TenantID:  "tenant_demo",
-		ProjectID: "project_old",
-		Name:      "demo",
-		Spec:      model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"},
-	}
+	current := model.App{ID: "app_demo", TenantID: "tenant_demo", ProjectID: "project_old", Name: "demo", Spec: model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_demo"}}
 	desired := current
 	desired.ProjectID = "project_new"
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
@@ -182,22 +163,15 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected live deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
-
 	// Move the app in store to targetProject.
 	testkit.NoErr(t, testkit.Err(state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: targetProject.ID})))
 	movedApp := testkit.Must(state.GetApp(app.ID))(t)
-
 	// Simulate ManagedApp.spec having advanced during a failed deploy attempt
 	// before Deployment apply succeeded.
 	failed := movedApp
 	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
 	managed := managedAppLiveGuardObject(t, failed, runtime.SchedulingConstraints{})
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:             runtime.ManagedAppPhaseError,
-		ReadyReplicas:     1,
-		CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey],
-	}
-
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 1, CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]}
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
@@ -236,19 +210,12 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 	testkit.Require(t, found, "expected live deployment")
 	live.Spec.Template.Metadata.Labels[runtime.FugueLabelProjectID] = projectA.ID
 	managedAppLiveGuardMarkReady(&live, 1)
-
 	testkit.NoErr(t, testkit.Err(state.MoveAppProject(app.ID, store.AppProjectMoveOptions{TargetProjectID: projectC.ID})))
 	movedApp := testkit.Must(state.GetApp(app.ID))(t)
-
 	failed := movedApp
 	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
 	managed := managedAppLiveGuardObject(t, failed, runtime.SchedulingConstraints{})
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:             runtime.ManagedAppPhaseError,
-		ReadyReplicas:     1,
-		CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey],
-	}
-
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 1, CurrentReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey]}
 	desired := movedApp
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)

@@ -31,11 +31,7 @@ func TestPredecessorPrimaryValidatesHistoricalStrategyIndependently(t *testing.T
 }
 
 func TestResourceDesiredSubsetAllowsServerDefaultsButRejectsDesiredDrift(t *testing.T) {
-	desired := map[string]any{
-		"apiVersion": "v1", "kind": "Service",
-		"metadata": map[string]any{"name": "fugue-api-tls", "namespace": "fugue-system"},
-		"spec":     map[string]any{"ports": []any{map[string]any{"port": 8443.0}}, "publishNotReadyAddresses": false},
-	}
+	desired := map[string]any{"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": "fugue-api-tls", "namespace": "fugue-system"}, "spec": map[string]any{"ports": []any{map[string]any{"port": 8443.0}}, "publishNotReadyAddresses": false}}
 	live := deepCopyMap(desired)
 	liveMetadata := live["metadata"].(map[string]any)
 	liveMetadata["uid"] = "generated"
@@ -50,37 +46,20 @@ func TestResourceDesiredSubsetAllowsServerDefaultsButRejectsDesiredDrift(t *test
 func TestResourceDesiredSubsetComparesKubernetesMapListsBySchemaKey(t *testing.T) {
 	desired := map[string]any{
 		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
-			"containers": []any{map[string]any{
-				"name": "guardian",
-				"volumeMounts": []any{
-					map[string]any{"name": "tmp", "mountPath": "/tmp"},
-					map[string]any{"name": "recovery", "mountPath": "/var/run/recovery", "readOnly": true},
-				},
-			}},
-			"volumes": []any{
-				map[string]any{"name": "tmp", "emptyDir": map[string]any{}},
-				map[string]any{"name": "recovery", "secret": map[string]any{"secretName": "recovery-key"}},
-			},
+			"containers": []any{map[string]any{"name": "guardian", "volumeMounts": []any{map[string]any{"name": "tmp", "mountPath": "/tmp"}, map[string]any{"name": "recovery", "mountPath": "/var/run/recovery", "readOnly": true}}}},
+			"volumes":    []any{map[string]any{"name": "tmp", "emptyDir": map[string]any{}}, map[string]any{"name": "recovery", "secret": map[string]any{"secretName": "recovery-key"}}},
 		}}},
 	}
 	live := deepCopyMap(desired)
 	podSpec := live["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
-	podSpec["volumes"] = []any{
-		map[string]any{"name": "recovery", "secret": map[string]any{"secretName": "recovery-key", "defaultMode": json.Number("420")}},
-		map[string]any{"name": "tmp", "emptyDir": map[string]any{}},
-	}
+	podSpec["volumes"] = []any{map[string]any{"name": "recovery", "secret": map[string]any{"secretName": "recovery-key", "defaultMode": json.Number("420")}}, map[string]any{"name": "tmp", "emptyDir": map[string]any{}}}
 	container := podSpec["containers"].([]any)[0].(map[string]any)
-	container["volumeMounts"] = []any{
-		map[string]any{"name": "recovery", "mountPath": "/var/run/recovery", "readOnly": true},
-		map[string]any{"name": "tmp", "mountPath": "/tmp"},
-	}
+	container["volumeMounts"] = []any{map[string]any{"name": "recovery", "mountPath": "/var/run/recovery", "readOnly": true}, map[string]any{"name": "tmp", "mountPath": "/tmp"}}
 	testkit.Require(t, ResourceDesiredSubset(desired, live), "Kubernetes map-list reordering was treated as resource drift")
-
 	drifted := deepCopyMap(live)
 	driftedSpec := drifted["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	driftedSpec["volumes"].([]any)[0].(map[string]any)["secret"].(map[string]any)["secretName"] = "other-key"
 	testkit.Require(t, !ResourceDesiredSubset(desired, drifted), "Kubernetes map-list value drift was accepted")
-
 	positionalDesired := map[string]any{"items": []any{map[string]any{"name": "first"}, map[string]any{"name": "second"}}}
 	positionalLive := map[string]any{"items": []any{map[string]any{"name": "second"}, map[string]any{"name": "first"}}}
 	testkit.Require(t, !ResourceDesiredSubset(positionalDesired, positionalLive), "an undeclared positional list was treated as a Kubernetes map list")
@@ -275,9 +254,7 @@ func TestBootstrapPredecessorAllowsOnlyAbsentForwardInitContainer(t *testing.T) 
 }
 
 func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *testing.T) {
-	release := PlanRelease{
-		Workload: Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "telemetry", Container: "telemetry-agent", FieldManager: "fugue-telemetry-declarative"},
-	}
+	release := PlanRelease{Workload: Workload{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "telemetry", Container: "telemetry-agent", FieldManager: "fugue-telemetry-declarative"}}
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"annotations":{"fugue.pro/artifact-receipt-digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stable.example/key":"keep"},"labels":{"app.kubernetes.io/managed-by":"fugue-telemetry-declarative"},"name":"telemetry","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{"annotations":{"fugue.pro/artifact-image":"ghcr.io/example/telemetry@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","fugue.pro/artifact-receipt-digest":"sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","fugue.pro/oci-revision":"1111111111111111111111111111111111111111","fugue.pro/production-config-sha":"1111111111111111111111111111111111111111","fugue.pro/release-plan-digest":"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","fugue.pro/source-commit":"1111111111111111111111111111111111111111","stable.example/template-key":"keep"}},"spec":{"containers":[{"env":[{"name":"LIMIT","value":"16"}],"image":"ghcr.io/example/telemetry@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","name":"telemetry-agent"}]}}}}],"kind":"ComponentResourceSet"}`)
 	witnessRaw := testkit.Must(RetryPredecessorConvergenceManifest(manifest, release))(t)
 	for _, removed := range []string{"fugue.pro/artifact-image", "fugue.pro/artifact-receipt-digest", "fugue.pro/production-config-sha", "fugue.pro/release-plan-digest", "fugue.pro/oci-revision", "fugue.pro/source-commit", "ghcr.io/example/telemetry@"} {
@@ -286,7 +263,6 @@ func TestRetryPredecessorConvergenceManifestDropsOnlyRenderedTargetIdentity(t *t
 	for _, retained := range []string{"app.kubernetes.io/managed-by", "fugue-telemetry-declarative", "stable.example/key", "stable.example/template-key", `"name":"LIMIT"`, `"value":"16"`, `"replicas":1`} {
 		testkit.Requiref(t, bytes.Contains(witnessRaw, []byte(retained)), "operational field %q was dropped: %s", retained, witnessRaw)
 	}
-
 	witness := testkit.Must(DecodeResourceSet(bytes.NewReader(witnessRaw)))(t)
 	live := deepCopyMap(witness.Items[0])
 	container := live["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
@@ -376,9 +352,7 @@ func TestClusterRBACResourceScopeIsExplicit(t *testing.T) {
 	for _, tc := range []struct {
 		kind, namespace string
 		valid           bool
-	}{
-		{"ClusterRole", "", true}, {"ClusterRoleBinding", "", true}, {"ClusterRole", "control", false}, {"Role", "", false}, {"Role", "control", true}, {"Secret", "", false},
-	} {
+	}{{"ClusterRole", "", true}, {"ClusterRoleBinding", "", true}, {"ClusterRole", "control", false}, {"Role", "", false}, {"Role", "control", true}, {"Secret", "", false}} {
 		_, err := resourceIdentity(map[string]any{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": tc.kind, "metadata": map[string]any{"name": "cache-maintenance", "namespace": tc.namespace}})
 		testkit.Requiref(t, (err == nil) == tc.valid, "%s namespace=%q validity=%v: %v", tc.kind, tc.namespace, tc.valid, err)
 	}

@@ -77,8 +77,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	p.Prepared = pc.HostedDispatchRows{Owner: owner, Routes: []model.EdgeRouteIntent{{Hostname: host, PathPrefix: "/", AppID: "app"}}}
 	stage := routeartifact.HostedPhase{Groups: map[string]routeartifact.HostedGroupContent{group: {Routes: []model.EdgeRouteBinding{{Hostname: host, TenantID: "tenant", AppID: "app", EdgeGroupID: group, PathPrefix: "/"}}, TLSAllowlist: []model.EdgeTLSAllowlistEntry{owner}}}, DNS: pc.HostedDNSContent{
 		Withheld: []pc.HostedAddressHold{held},
-		Plan: pc.DNSReadinessPlan{Records: []pc.DNSReadinessRecord{{Hostname: host, Targets: []pc.DNSReadinessTarget{
-			{Family: "A", Address: eligible.Address, ProbeIDs: []string{"root"}}, {Family: "A", Address: peer.Address, ProbeIDs: []string{"peer-root"}}}}},
+		Plan: pc.DNSReadinessPlan{Records: []pc.DNSReadinessRecord{{Hostname: host, Targets: []pc.DNSReadinessTarget{{Family: "A", Address: eligible.Address, ProbeIDs: []string{"root"}}, {Family: "A", Address: peer.Address, ProbeIDs: []string{"peer-root"}}}}},
 			Probes: []pc.DNSReadinessProbe{{ID: "root", Hostname: host, Path: "/"}, {ID: "peer-root", Hostname: host, Path: "/"}}}}}
 	for _, dns := range []string{"charlie", "echo"} {
 		stage.DNS.Views = append(stage.DNS.Views, pc.DNSQueryView{NodeID: dns, EdgeGroupID: group, Zone: "example.test", Records: []model.EdgeDNSRecord{{Name: host, Type: "A", TenantID: "tenant", AppID: "app"}}})

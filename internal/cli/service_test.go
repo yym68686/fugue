@@ -107,7 +107,6 @@ func TestAppDatabaseLocalizeWaitReportsFinalOperation(t *testing.T) {
 
 func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -126,7 +125,6 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{
@@ -140,7 +138,6 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
 	}, &stdout, &stderr))
-
 	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351"), "expected localize target runtime/node, got %+v", gotBody)
 	testkit.Requiref(t, !(gotBody["storage_size"] != "5Gi" || gotBody["storage_class_name"] != "fugue-postgres-rwo"), "expected localize storage target, got %+v", gotBody)
 	var response struct {
@@ -162,7 +159,6 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 
 func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 	t.Parallel()
-
 	var gotBody map[string]string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -183,17 +179,8 @@ func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"service", "migrate-storage", "main-db",
-		"--storage-size", "5Gi",
-		"--storage-class", "fugue-postgres-rwo",
-		"--wait=false",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "migrate-storage", "main-db", "--storage-size", "5Gi", "--storage-class", "fugue-postgres-rwo", "--wait=false"}, &stdout, &stderr))
 	testkit.Requiref(t, !(gotBody["target_runtime_id"] != "runtime_a" || gotBody["storage_class_name"] != "fugue-postgres-rwo" || gotBody["storage_size"] != "5Gi"), "expected current runtime storage migration body, got %+v", gotBody)
 }

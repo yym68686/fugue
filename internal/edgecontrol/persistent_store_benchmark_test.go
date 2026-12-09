@@ -16,8 +16,7 @@ func benchmarkPersistentStore(b *testing.B, entries int) (*PersistentGroupStore,
 	testkit.NoErr(b, os.Chmod(root, 0o700))
 	store := testkit.Must(OpenPersistentGroupStore(root))(b)
 	groupID := "edge-group-benchmark"
-	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1,
-		Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1"}}
+	state := persistentGroupState{Schema: persistentGroupStateSchemaV1, GroupID: groupID, Revision: 1, Inventory: &GroupInventorySnapshot{Schema: GroupInventorySchemaV1, GroupID: groupID, Sequence: 1, Generation: "inventory-1"}}
 	for i := 0; i < entries; i++ {
 		generation := fmt.Sprintf("route-generation-%064d", i)
 		state.Ledger = append(state.Ledger, GroupShadowLedgerEntry{

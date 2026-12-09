@@ -63,7 +63,6 @@ func (r fakeManagedPostgresPrimarySQLRow) Scan(dest ...any) error {
 
 func TestManagedPostgresReplicationLSNConverged(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name       string
 		primary    string
@@ -91,7 +90,6 @@ func TestManagedPostgresReplicationLSNConverged(t *testing.T) {
 
 func TestManagedPostgresPodDatabaseURLHandlesIPv6AndEscapesCredentials(t *testing.T) {
 	t.Parallel()
-
 	raw := ReplicationURL("2001:db8::10", model.AppPostgresSpec{Database: "example db", User: "example/user", Password: "secret:@/value"})
 	parsed, err := url.Parse(raw)
 	testkit.NoErrf(t, err, "parse database URL: %v", err)
@@ -104,7 +102,6 @@ func TestManagedPostgresPodDatabaseURLHandlesIPv6AndEscapesCredentials(t *testin
 
 func TestManagedPostgresServiceDatabaseURLUsesReadinessApplicationName(t *testing.T) {
 	t.Parallel()
-
 	raw := readinessURL("demo-postgres-rw.tenant-demo.svc", model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"})
 	parsed, err := url.Parse(raw)
 	testkit.NoErrf(t, err, "parse database URL: %v", err)
@@ -114,7 +111,6 @@ func TestManagedPostgresServiceDatabaseURLUsesReadinessApplicationName(t *testin
 
 func TestProbeManagedPostgresPrimarySQLUsesDirectWritableSessionEvidence(t *testing.T) {
 	t.Parallel()
-
 	connection := &fakeManagedPostgresPrimarySQLConnection{row: fakeManagedPostgresPrimarySQLRow{serverAddress: "10.42.0.22", transactionReadOnly: "off"}}
 	var databaseURL string
 	connect := func(_ context.Context, gotDatabaseURL string) (Connection, error) {
@@ -139,7 +135,6 @@ func TestProbeManagedPostgresPrimarySQLUsesDirectWritableSessionEvidence(t *test
 
 func TestValidateManagedPostgresPrimarySQL(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name            string
 		serverAddress   string

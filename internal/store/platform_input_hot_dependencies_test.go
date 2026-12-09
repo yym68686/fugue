@@ -19,15 +19,13 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 	previous := req.PreviousTrafficPublication
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-policy", PublicationRole: platformconfig.PublicationRoleCellDNS,
 		AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource,
-		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy,
-			PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	makeArtifact := func(policy platformproducer.Policy) model.PlatformArtifact {
 		raw, err := json.Marshal(policy)
 		var content map[string]any
 		testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)
 		scope := testkit.Must(platformproducer.PolicyScopeForTarget(policy.TargetScope))(t)
-		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
-			Scope: model.PlatformArtifactScope{Key: scope}, Generation: policy.Generation, Content: content}, "typed-producer-source", 1)
+		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: policy.Generation, Content: content}, "typed-producer-source", 1)
 	}
 	node, err := compilerInputArtifactHotNode(makeArtifact(p))
 	want := map[inputarchive.HotReference]bool{
@@ -97,11 +95,7 @@ func TestCompilerInputHotTaskReferencesInspectNestedActivitiesAndRefuseInvalidRe
 		got[ref] = true
 	}
 	testkit.Require(t, reflect.DeepEqual(want, got), "nested dependency identities changed", got)
-	for _, payload := range []any{
-		map[string]any{"artifact_id": float64(1)},
-		map[string]any{"input_snapshot_digest": "generation-is-not-a-digest"},
-		map[string]any{"release_id": strings.Repeat("x", 513)},
-	} {
+	for _, payload := range []any{map[string]any{"artifact_id": float64(1)}, map[string]any{"input_snapshot_digest": "generation-is-not-a-digest"}, map[string]any{"release_id": strings.Repeat("x", 513)}} {
 		testkit.WantErr(t, testkit.Err(compilerInputHotTaskReferences(payload)), "uninterpretable reference was silently omitted", payload)
 	}
 	var deep any = map[string]any{"artifact_id": "artifact-neutral"}
@@ -137,15 +131,12 @@ func compilerInputHotLineageFixture(t *testing.T, compact bool) platformconfig.C
 	if compact {
 		req.Policy.RuntimeInputMode = platformconfig.RuntimeInputConfigurationV1
 	}
-	compiled, err := platformconfig.Compile(req)
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(req))(t)
 	for _, artifact := range []*model.PlatformArtifact{&compiled.IntentArtifact, &compiled.PolicyArtifact, &compiled.RouteArtifact, &compiled.DNSArtifact, &compiled.TLSArtifact} {
-		*artifact, err = normalizePlatformArtifactForStore(*artifact)
-		mustNoErr(t, err)
+		*artifact = testkit.Must(normalizePlatformArtifactForStore(*artifact))(t)
 	}
-	compiled.ReleaseArtifact, err = normalizePlatformArtifactForStore(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet,
-		[]string{compiled.RouteArtifact.ID, compiled.DNSArtifact.ID, compiled.TLSArtifact.ID}, compiled.RouteArtifact.CreatedAt))
-	mustNoErr(t, err)
+	compiled.ReleaseArtifact = testkit.Must(normalizePlatformArtifactForStore(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet,
+		[]string{compiled.RouteArtifact.ID, compiled.DNSArtifact.ID, compiled.TLSArtifact.ID}, compiled.RouteArtifact.CreatedAt)))(t)
 	return compiled
 }
 

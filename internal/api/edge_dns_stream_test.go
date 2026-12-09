@@ -150,7 +150,6 @@ func legacyMaterializedDNSProfiles(samples []model.EdgePerformanceSample, decisi
 			edgeDNSLatencyAccumulate(byHostnameScope[hostname][scopeKey], edgeGroupID, sample)
 		}
 	}
-
 	decisionByKey := make(map[string]model.EdgeDNSRoutingDecision, len(decisions))
 	for _, decision := range decisions {
 		key := edgeDNSRoutingDecisionKey(normalizeExternalAppDomain(decision.Hostname), strings.TrimSpace(decision.ScopeKey))
@@ -158,7 +157,6 @@ func legacyMaterializedDNSProfiles(samples []model.EdgePerformanceSample, decisi
 			decisionByKey[key] = decision
 		}
 	}
-
 	catalog := edgeDNSLatencyProfileCatalog{Global: make(map[string]*edgeDNSLatencyProfile), Scoped: make(map[string][]edgeDNSLatencyProfile)}
 	updates := []model.EdgeDNSRoutingDecision{}
 	hostnames := make([]string, 0, len(byHostnameScope))

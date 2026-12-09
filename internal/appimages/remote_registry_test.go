@@ -38,7 +38,6 @@ func TestRemoteRegistryInspectionCacheAndDeletion(t *testing.T) {
 	testkit.Requiref(t, !(err != nil || !reflect.DeepEqual(second, want)), "cached observation = %+v, %v; want %+v", second, err, want)
 	exists, blobs, err := NewRemoteInspector().InspectImage(ctx, tag)
 	testkit.Requiref(t, !(err != nil || !exists || !reflect.DeepEqual(blobs, want.BlobSizes)), "maintenance observation = %v, %v, %v", exists, blobs, err)
-
 	// The local registry tracks digest and tag references separately.
 	// Exercise deletion by digest, including invalidation of a cached hit.
 	digestRef := repo + "@" + digest.String()

@@ -35,10 +35,7 @@ func (d *fakeDNS) Batch(_ context.Context, before map[string]Record, to Target) 
 func newExecutorTest(t *testing.T) (*Executor, *fakeDNS) {
 	t.Helper()
 	p := testPolicy()
-	d := &fakeDNS{records: map[string]Record{
-		"example.test":     {ID: "a", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1},
-		"api.example.test": {ID: "b", Name: "api.example.test", Type: "A", Content: "192.0.2.10", TTL: 1},
-	}, commit: true}
+	d := &fakeDNS{records: map[string]Record{"example.test": {ID: "a", Name: "example.test", Type: "A", Content: "192.0.2.10", TTL: 1}, "api.example.test": {ID: "b", Name: "api.example.test", Type: "A", Content: "192.0.2.10", TTL: 1}}, commit: true}
 	e := &Executor{Policy: p, DNS: d, StateDir: filepath.Join(t.TempDir(), "state"), VerifyTarget: func(context.Context, Target) error { return nil }}
 	return e, d
 }

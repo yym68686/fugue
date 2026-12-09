@@ -74,17 +74,9 @@ func TestNormalizeDiagnosticStartRequestUsesBoundedDefaults(t *testing.T) {
 
 func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T) {
 	app := model.App{ID: "app-123"}
-	target := diagnosticTarget{
-		Namespace:   "tenant-runtime",
-		PodName:     "demo-7fcb6d9cc9-a1b2c",
-		PodUID:      "pod-uid-1",
-		Container:   "app",
-		ContainerID: "containerd://abcdef",
-		NodeName:    "runtime-node-1",
-	}
+	target := diagnosticTarget{Namespace: "tenant-runtime", PodName: "demo-7fcb6d9cc9-a1b2c", PodUID: "pod-uid-1", Container: "app", ContainerID: "containerd://abcdef", NodeName: "runtime-node-1"}
 	req := diagnosticStartRequest{Kind: "cpu-profile", DurationSeconds: 60, FrequencyHz: 19}
 	job := testkit.Must(buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64)))(t)
-
 	testkit.Requiref(t, !(job.Namespace != "fugue-system" || job.Namespace == target.Namespace), "diagnostic job escaped the control-plane namespace: %q", job.Namespace)
 	testkit.Requiref(t, job.Annotations[diagnosticTargetNamespaceAnnotation] == target.Namespace, "target namespace was not retained as audit metadata: %+v", job.Annotations)
 	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != 105 || job.Spec.TTLSecondsAfterFinished == nil {
@@ -120,7 +112,6 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	server.auth = auth.New(stateStore, "bootstrap-secret")
 	backend := &fakeDiagnosticSessionBackend{namespace: "fugue-system"}
 	server.diagnosticSessionBackend = backend
-
 	selector, container := testkit.Must2(runtimeLogTarget(app, "app"))(t)
 	logs := newFakeAppLogsClient()
 	var pod kubePodInfo
@@ -131,7 +122,6 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: container, ContainerID: "containerd://abcdef1234567890", Ready: true}}
 	logs.setPods(selector, []kubePodInfo{pod})
 	server.newLogsClient = func(string) (appLogsClient, error) { return logs, nil }
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", "bootstrap-secret", map[string]any{"kind": "cpu-profile", "duration_seconds": 15, "frequency_hz": 17})
 	mustStatus(t, recorder, http.StatusAccepted)
 	testkit.Requiref(t, !(backend.created.Namespace != "fugue-system" || backend.created.Annotations[diagnosticTargetNamespaceAnnotation] == "fugue-system"), "diagnostic execution escaped namespace boundary: %+v", backend.created.ObjectMeta)

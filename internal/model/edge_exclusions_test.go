@@ -9,10 +9,7 @@ import (
 func TestEdgeRoutePolicyExclusionLifecycleNeverAutoClears(t *testing.T) {
 	now := time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC)
 	expires := now.Add(25 * time.Hour)
-	policy := EdgeRoutePolicy{
-		ExcludedEdgeIDs: []string{"edge-de-1"}, ExclusionOwnerDigest: "sha256:owner",
-		ExclusionGeneration: 1, ExclusionFence: "fence", ExclusionExpiresAt: &expires,
-	}
+	policy := EdgeRoutePolicy{ExcludedEdgeIDs: []string{"edge-de-1"}, ExclusionOwnerDigest: "sha256:owner", ExclusionGeneration: 1, ExclusionFence: "fence", ExclusionExpiresAt: &expires}
 	cases := []struct {
 		at   time.Time
 		want string

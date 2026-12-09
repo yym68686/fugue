@@ -62,13 +62,11 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			if test.change != nil {
 				test.change(&tx.receipt)
 			}
-			controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
+			controller := testkit.Must(NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
 				map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
-				map[string]FrontAuthorityActivator{group: standbyRestoreActivator{restore: tx}})
-			mustNoErr(t, err)
+				map[string]FrontAuthorityActivator{group: standbyRestoreActivator{restore: tx}}))(t)
 			receipt, restoreErr := controller.Revert(ctx, group, current.CurrentRecordDigest, testDigest)
-			live, _, _, err := store.LoadCurrent(ctx, group)
-			mustNoErr(t, err)
+			live, _, _ := testkit.Must3(store.LoadCurrent(ctx, group))(t)
 			if test.change == nil {
 				testkit.Requiref(t, !(restoreErr != nil || receipt.Validate() != nil || !tx.committed || tx.rolledBack || live.CurrentWorkerSlot != AuthoritySlotB || live.CurrentBundleGeneration != tx.receipt.TargetBundleGeneration), "completed standby rollback not recorded: live=%+v receipt=%+v err=%v", live, receipt, restoreErr)
 			} else if restoreErr == nil || live != current || tx.committed || !tx.rolledBack {

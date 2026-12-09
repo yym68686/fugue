@@ -59,10 +59,8 @@ func TestGapHistorySurvivesDetailTruncationAndSourceEviction(t *testing.T) {
 func TestGapHistoryRecordsNewEventsNotRetainedCountsOrWidening(t *testing.T) {
 	p := NewPipeline(Config{}, nil)
 	now := time.Now().UTC()
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "rotation_gap", GapEvents: 2,
-		GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now})
-	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(time.Second), Outcome: "queue_rejected",
-		GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now.Add(time.Second)})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now, Outcome: "rotation_gap", GapEvents: 2, GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now})
+	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(time.Second), Outcome: "queue_rejected", GapReason: "rotation_boundary_missing", GapLowerBound: now.Add(-time.Minute), GapUpperBound: now.Add(time.Second)})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(2 * time.Second), Outcome: "node_backoff"})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: now.Add(3 * time.Second), Outcome: "drained"})
 	value, _ := p.DiagnosticSources(t.Context())

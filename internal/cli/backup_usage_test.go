@@ -24,7 +24,6 @@ func TestGetBackupUsageDecodesWireContract(t *testing.T) {
 		_, _ = w.Write([]byte(`{"usage":{"provider":"cloudflare_r2","billable_bytes":19,"physical_bytes":0,"physical_object_count":0,"reconciliation":{"status":"complete","backend_count":1}}}`))
 	}))
 	defer server.Close()
-
 	client := testkit.Must(NewClient(server.URL, "fixture-token"))(t)
 	usage := testkit.Must(client.GetBackupUsage())(t)
 	testkit.Requiref(t, !(usage.BillableBytes != 19 || usage.PhysicalBytes == nil || *usage.PhysicalBytes != 0 ||
@@ -59,16 +58,7 @@ func TestRenderBackupUsageSeparatesBillableAndPhysicalBytes(t *testing.T) {
 	}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))
-	for _, want := range []string{
-		"billable_bytes: 100",
-		"physical_bytes: 248",
-		"physical_object_count: 5",
-		"reconciliation_status: drift",
-		"orphaned_bytes: 70",
-		"orphaned_objects: 1",
-		"size_mismatches: 2",
-		"reconciled_at: 2026-07-30T12:00:00Z",
-	} {
+	for _, want := range []string{"billable_bytes: 100", "physical_bytes: 248", "physical_object_count: 5", "reconciliation_status: drift", "orphaned_bytes: 70", "orphaned_objects: 1", "size_mismatches: 2", "reconciled_at: 2026-07-30T12:00:00Z"} {
 		testkit.Requiref(t, strings.Contains(output.String(), want), "backup usage output missing %q:\n%s", want, output.String())
 	}
 }
@@ -78,12 +68,7 @@ func TestRenderBackupUsageDoesNotRenderUnavailablePhysicalBytesAsZero(t *testing
 		Provider:            model.DataBackendProviderCloudflareR2,
 		MarkupPercent:       5,
 		EffectiveMultiplier: 1.05,
-		Reconciliation: &backupusagecontract.Reconciliation{
-			Status:               backupusagecontract.ReconciliationStatusUnavailable,
-			BackendCount:         1,
-			MeasuredBackendCount: 0,
-			ObservedAt:           time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC),
-		},
+		Reconciliation:      &backupusagecontract.Reconciliation{Status: backupusagecontract.ReconciliationStatusUnavailable, BackendCount: 1, MeasuredBackendCount: 0, ObservedAt: time.Date(2026, time.July, 30, 12, 0, 0, 0, time.UTC)},
 	}
 	var output bytes.Buffer
 	mustNoErr(t, renderBackupUsage(&output, usage))

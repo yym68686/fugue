@@ -86,7 +86,6 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 	check(true) // A rollback scales its predecessor down.
 	check(true) // The controller has yet to observe zero.
 	testkit.Requiref(t, patches == 1, "conditionally stopped Deployment %d times, want 1", patches)
-
 	// Recover a previous attempt that already requested zero using Recreate.
 	live.Spec.Strategy.Type = "Recreate"
 	live.Status.Replicas = 2

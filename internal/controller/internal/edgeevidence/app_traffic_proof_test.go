@@ -174,8 +174,7 @@ func TestOriginVIPRetirementThroughLiveCaddy(t *testing.T) {
 			RouteBundleVersion: fixture.Version, CaddyAppliedVersion: fixture.Version,
 		}}},
 		Traffic: safeRolloutTrafficStoreFixture{
-			policy: model.AppTrafficPolicy{Mode: model.AppTrafficModeSingle, AppID: app.ID, TenantID: app.TenantID,
-				StableReleaseID: release.ID, StableWeight: 100, UpdatedAt: fixture.NotBefore},
+			policy:   model.AppTrafficPolicy{Mode: model.AppTrafficModeSingle, AppID: app.ID, TenantID: app.TenantID, StableReleaseID: release.ID, StableWeight: 100, UpdatedAt: fixture.NotBefore},
 			releases: []model.AppRelease{release},
 		},
 		OriginDirectTargets: app.TenantID + "/" + app.ID, OriginDispatchProofKey: "disposable origin proof key for tests",
@@ -559,7 +558,6 @@ func (f changingRolloutServingEdges) SelectSafeRolloutServingEdges(nodes []model
 
 func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T) {
 	t.Parallel()
-
 	now := time.Unix(1700000000, 0).UTC()
 	readyHeartbeat := now.Add(time.Second)
 	observer, app, release, _, proof := appTrafficObserverFixture(t, now)
@@ -588,7 +586,6 @@ func TestSafeRolloutEdgeObserverRejectsServingLKGAndStaleHeartbeat(t *testing.T)
 			LastHeartbeatAt:    &readyHeartbeat,
 		},
 	}}
-
 	proof.EdgeID = "edge-live"
 	proof.GroupID = "edge-group-country-us"
 	proof.Version = "routegen_live"

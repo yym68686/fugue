@@ -41,7 +41,6 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 		}
 	}))
 	defer s3Server.Close()
-
 	const fixture = "workspace-s3-multipart-origin"
 	stateStore := newStoreTestDatabase(t, fixture)
 	db := openStoreTestSQL(t, fixture)
@@ -58,16 +57,10 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 		Prefix:      "uploads",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	}))(t)
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "workspace",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}))(t)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
-
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
 		AssetName:    "data",
 		RelativePath: "big.bin",
@@ -103,7 +96,6 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	firstPlacement, firstOriginVersion := readOrigin()
 	testkit.Require(t, firstPlacement == expected, "the origin must describe the backend that created the upload")
 	testkit.Requiref(t, !(listPartsCalls != 1 || !plan.Blobs[0].Parts[0].Completed || plan.Blobs[0].Parts[0].ETag != "etag-1"), "unexpected initial refreshed parts calls=%d blobs=%+v", listPartsCalls, plan.Blobs)
-
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp := testkit.Must(http.DefaultClient.Do(refreshReq))(t)
@@ -122,7 +114,6 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	if placement, version := readOrigin(); placement != expected || version != firstOriginVersion || createMultipartCalls != 1 {
 		t.Fatal("refresh must not recreate or rewrite the origin of an existing upload")
 	}
-
 	completeBody, _ := json.Marshal(map[string]any{"sha256": manifest.Entries[0].SHA256, "upload_id": "upload-1", "parts": refresh.Blobs[0].Parts[:1]})
 	completeReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/multipart/complete", bytes.NewReader(completeBody))
 	completeReq.Header.Set("Authorization", "Bearer "+secret)
@@ -131,7 +122,6 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	defer completeResp.Body.Close()
 	testkit.Requiref(t, completeResp.StatusCode == http.StatusOK, "complete status %d", completeResp.StatusCode)
 	testkit.Requiref(t, completeCalls == 1, "expected complete multipart call, got %d", completeCalls)
-
 	// A previous plan request can stop after saving the intent but before
 	// persisting its handles. A later refresh creates, and must record, a new
 	// upload rather than treating it as an existing checkpoint.
@@ -139,10 +129,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 		AssetName: "data", RelativePath: "interrupted.bin", Kind: model.DataManifestEntryKindFile,
 		Size: objectstorage.MultipartPartSize + 1, SHA256: strings.Repeat("b", 64),
 	}}})
-	recoverTransfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload,
-		Status: model.DataTransferStatusPlanned, Source: "cli", Target: backend.ID, Manifest: recoverManifest,
-	}))(t)
+	recoverTransfer := testkit.Must(stateStore.CreateDataTransfer(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned, Source: "cli", Target: backend.ID, Manifest: recoverManifest}))(t)
 	recoverReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+recoverTransfer.ID+"/refresh", nil)
 	recoverReq.Header.Set("Authorization", "Bearer "+secret)
 	recoverResp := testkit.Must(http.DefaultClient.Do(recoverReq))(t)
@@ -165,7 +152,6 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		t.Fatalf("download plan should not call fake s3 server, got %s %s", r.Method, r.URL.String())
 	}))
 	defer s3Server.Close()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read"})
@@ -178,27 +164,15 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		Region:      "us-east-1",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	}))(t)
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "workspace",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}))(t)
 	entries := []model.DataManifestEntry{}
 	for _, digest := range []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)} {
-		entries = append(entries, model.DataManifestEntry{
-			AssetName:    "data",
-			RelativePath: digest[:8] + ".bin",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         1,
-			SHA256:       digest,
-		})
+		entries = append(entries, model.DataManifestEntry{AssetName: "data", RelativePath: digest[:8] + ".bin", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: digest})
 	}
 	snapshot := testkit.Must(stateStore.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "v1", Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: entries})}))(t)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
-
 	planBody, _ := json.Marshal(map[string]any{"version": "v1"})
 	req, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/workspaces/"+workspace.ID+"/transfers/plan-download?blob_limit=2", bytes.NewReader(planBody))
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -214,7 +188,6 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	}
 	storedTransfer := testkit.Must(stateStore.GetDataTransfer(plan.Transfer.ID))(t)
 	testkit.Requiref(t, len(storedTransfer.PlanBlobs) == 0, "expected direct download plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
-
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh?blob_offset=2&blob_limit=2", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp := testkit.Must(http.DefaultClient.Do(refreshReq))(t)
@@ -287,7 +260,6 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 		}
 	}))
 	defer s3Server.Close()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
@@ -300,12 +272,7 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 		Region:      "us-east-1",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	}))(t)
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "workspace",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}))(t)
 	digest := strings.Repeat("c", 64)
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
 		AssetName:    "data",
@@ -318,7 +285,6 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
-
 	planBody, _ := json.Marshal(map[string]any{"version": "v2", "manifest": manifest})
 	req, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload", bytes.NewReader(planBody))
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -339,7 +305,6 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 		t.Fatalf("upload plan pagination should not require fake s3 request %s %s", r.Method, r.URL.String())
 	}))
 	defer s3Server.Close()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
@@ -352,12 +317,7 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 		Region:      "us-east-1",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	}))(t)
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "workspace",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}))(t)
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{
 		{AssetName: "data", RelativePath: "a.bin", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: strings.Repeat("1", 64)},
 		{AssetName: "data", RelativePath: "b.bin", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: strings.Repeat("2", 64)},
@@ -366,7 +326,6 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
-
 	planBody, _ := json.Marshal(map[string]any{"version": "v1", "manifest": manifest})
 	req, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload?blob_limit=2", bytes.NewReader(planBody))
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -420,7 +379,6 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 		}
 	}))
 	defer s3Server.Close()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
@@ -433,16 +391,10 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 		Region:      "us-east-1",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"},
 	}))(t)
-	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "workspace",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	}))(t)
+	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}}))(t)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
-
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
 		AssetName:    "data",
 		RelativePath: "big.bin",
@@ -504,7 +456,6 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 		}
 	}))
 	defer targetServer.Close()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	sourceBackend := testkit.Must(stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "source-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}}))(t)
@@ -513,13 +464,7 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
-		Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "sample.txt",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         int64(len(content)),
-			SHA256:       digest,
-		}}}),
+		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: int64(len(content)), SHA256: digest}}}),
 	})))
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	transfer := testkit.Must(server.migrateDataWorkspaceBackend(nil, workspace, targetBackend.ID, false, true))(t)

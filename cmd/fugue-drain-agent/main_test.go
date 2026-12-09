@@ -51,12 +51,7 @@ func TestReadOnlyObservationFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		method, nonce string
 		want          int
-	}{
-		{http.MethodGet, strings.Repeat("b", 32), http.StatusServiceUnavailable},
-		{http.MethodGet, "", http.StatusBadRequest},
-		{http.MethodGet, strings.Repeat("z", 32), http.StatusBadRequest},
-		{http.MethodPost, strings.Repeat("b", 32), http.StatusMethodNotAllowed},
-	} {
+	}{{http.MethodGet, strings.Repeat("b", 32), http.StatusServiceUnavailable}, {http.MethodGet, "", http.StatusBadRequest}, {http.MethodGet, strings.Repeat("z", 32), http.StatusBadRequest}, {http.MethodPost, strings.Repeat("b", 32), http.StatusMethodNotAllowed}} {
 		rec := httptest.NewRecorder()
 		srv.handleObserve(rec, httptest.NewRequest(tc.method, "/drain/observe?nonce="+tc.nonce, nil))
 		testkit.Requiref(t, rec.Code == tc.want, "got %d, want %d", rec.Code, tc.want)
@@ -101,15 +96,7 @@ func TestParseTCPEntriesIPv6(t *testing.T) {
 func TestServerObserveFiltersPortsAndActiveStates(t *testing.T) {
 	tcpPath := writeTempFile(t, tcpFixture)
 	tcp6Path := writeTempFile(t, tcp6Fixture)
-	srv := newTestServer(t, config{
-		AppPorts:     map[int]struct{}{8080: {}, 8083: {}, 9000: {}},
-		ProcTCPPath:  tcpPath,
-		ProcTCP6Path: tcp6Path,
-		Timeout:      time.Second,
-		QuietPeriod:  time.Millisecond,
-		PollInterval: time.Millisecond,
-		FailClosed:   true,
-	})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}, 8083: {}, 9000: {}}, ProcTCPPath: tcpPath, ProcTCP6Path: tcp6Path, Timeout: time.Second, QuietPeriod: time.Millisecond, PollInterval: time.Millisecond, FailClosed: true})
 	observed, err := srv.observe()
 	testkit.NoErrf(t, err, "observe: %v", err)
 	testkit.Requiref(t, observed.Active == 3, "expected 3 active connections, got %+v", observed)
@@ -118,15 +105,7 @@ func TestServerObserveFiltersPortsAndActiveStates(t *testing.T) {
 
 func TestDrainIdleFastExitAfterQuietPeriod(t *testing.T) {
 	tcpPath := writeTempFile(t, "  sl  local_address rem_address   st\n")
-	srv := newTestServer(t, config{
-		AppPorts:     map[int]struct{}{8080: {}},
-		ProcTCPPath:  tcpPath,
-		ProcTCP6Path: tcpPath,
-		Timeout:      time.Second,
-		QuietPeriod:  2 * time.Millisecond,
-		PollInterval: time.Millisecond,
-		FailClosed:   true,
-	})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: tcpPath, ProcTCP6Path: tcpPath, Timeout: time.Second, QuietPeriod: 2 * time.Millisecond, PollInterval: time.Millisecond, FailClosed: true})
 	result := srv.drain(context.Background())
 	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
 	testkit.Requiref(t, result.ActiveConnections == 0, "expected zero active connections, got %+v", result)
@@ -136,15 +115,7 @@ func TestDrainActiveToIdle(t *testing.T) {
 	active := "  sl  local_address rem_address   st\n   0: 0100007F:1F90 0100007F:C001 01 00000000:00000000 00:00000000 00000000 0 0 1\n"
 	idle := "  sl  local_address rem_address   st\n"
 	path := writeTempFile(t, active)
-	srv := newTestServer(t, config{
-		AppPorts:     map[int]struct{}{8080: {}},
-		ProcTCPPath:  path,
-		ProcTCP6Path: path,
-		Timeout:      time.Second,
-		QuietPeriod:  time.Millisecond,
-		PollInterval: time.Millisecond,
-		FailClosed:   true,
-	})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: path, ProcTCP6Path: path, Timeout: time.Second, QuietPeriod: time.Millisecond, PollInterval: time.Millisecond, FailClosed: true})
 	calls := 0
 	srv.sleep = func(ctx context.Context, d time.Duration) error {
 		calls++
@@ -160,15 +131,7 @@ func TestDrainActiveToIdle(t *testing.T) {
 func TestDrainTimeout(t *testing.T) {
 	active := "  sl  local_address rem_address   st\n   0: 0100007F:1F90 0100007F:C001 01 00000000:00000000 00:00000000 00000000 0 0 1\n"
 	path := writeTempFile(t, active)
-	srv := newTestServer(t, config{
-		AppPorts:     map[int]struct{}{8080: {}},
-		ProcTCPPath:  path,
-		ProcTCP6Path: path,
-		Timeout:      time.Millisecond,
-		QuietPeriod:  time.Hour,
-		PollInterval: time.Millisecond,
-		FailClosed:   true,
-	})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: path, ProcTCP6Path: path, Timeout: time.Millisecond, QuietPeriod: time.Hour, PollInterval: time.Millisecond, FailClosed: true})
 	start := time.Unix(0, 0)
 	now := start
 	srv.now = func() time.Time { return now }
@@ -191,15 +154,7 @@ func TestDrainRestartsQuietPeriodAfterObserverError(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ipv4 := writeTempFile(t, idle)
 			ipv6 := writeTempFile(t, idle)
-			srv := newTestServer(t, config{
-				AppPorts:     map[int]struct{}{8080: {}},
-				ProcTCPPath:  ipv4,
-				ProcTCP6Path: ipv6,
-				Timeout:      tc.timeout,
-				QuietPeriod:  2 * time.Second,
-				PollInterval: time.Second,
-				FailClosed:   true,
-			})
+			srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: ipv4, ProcTCP6Path: ipv6, Timeout: tc.timeout, QuietPeriod: 2 * time.Second, PollInterval: time.Second, FailClosed: true})
 			start := time.Unix(0, 0)
 			now := start
 			srv.now = func() time.Time { return now }
@@ -222,16 +177,7 @@ func TestDrainSampleLogsAreThrottledButCompleteIsAlwaysLogged(t *testing.T) {
 	active := "  sl  local_address rem_address   st\n   0: 0100007F:1F90 0100007F:C001 01 00000000:00000000 00:00000000 00000000 0 0 1\n"
 	path := writeTempFile(t, active)
 	var logs bytes.Buffer
-	srv := newServer(config{
-		AppPorts:     map[int]struct{}{8080: {}},
-		ProcTCPPath:  path,
-		ProcTCP6Path: path,
-		Timeout:      time.Second,
-		QuietPeriod:  time.Hour,
-		PollInterval: 100 * time.Millisecond,
-		SampleLog:    2 * time.Second,
-		FailClosed:   true,
-	}, log.New(&logs, "", 0))
+	srv := newServer(config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: path, ProcTCP6Path: path, Timeout: time.Second, QuietPeriod: time.Hour, PollInterval: 100 * time.Millisecond, SampleLog: 2 * time.Second, FailClosed: true}, log.New(&logs, "", 0))
 	start := time.Unix(0, 0)
 	now := start
 	srv.now = func() time.Time { return now }
@@ -239,7 +185,6 @@ func TestDrainSampleLogsAreThrottledButCompleteIsAlwaysLogged(t *testing.T) {
 		now = now.Add(100 * time.Millisecond)
 		return nil
 	}
-
 	result := srv.drain(context.Background())
 	testkit.Requiref(t, result.Reason == "timeout", "expected timeout, got %+v", result)
 	output := logs.String()
@@ -250,15 +195,7 @@ func TestDrainSampleLogsAreThrottledButCompleteIsAlwaysLogged(t *testing.T) {
 func TestDrainWritesTerminationLog(t *testing.T) {
 	tcpPath := writeTempFile(t, "  sl  local_address rem_address   st\n")
 	terminationLog := t.TempDir() + "/termination-log"
-	srv := newTestServer(t, config{
-		AppPorts:           map[int]struct{}{8080: {}},
-		ProcTCPPath:        tcpPath,
-		ProcTCP6Path:       tcpPath,
-		TerminationLogPath: terminationLog,
-		PodName:            "demo-abc",
-		Namespace:          "tenant-demo",
-	})
-
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: tcpPath, ProcTCP6Path: tcpPath, TerminationLogPath: terminationLog, PodName: "demo-abc", Namespace: "tenant-demo"})
 	result := srv.drain(context.Background())
 	testkit.Requiref(t, result.Reason == "idle", "expected idle result, got %+v", result)
 	payload, err := os.ReadFile(terminationLog)
@@ -286,7 +223,6 @@ func TestDrainRecordsKubernetesEvent(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}))
 	defer kube.Close()
-
 	srv := newTestServer(t, config{
 		AppPorts:                map[int]struct{}{8080: {}},
 		ProcTCPPath:             tcpPath,
@@ -346,15 +282,7 @@ func TestMetricsOutput(t *testing.T) {
 
 func TestPreStopResponseClosesConnection(t *testing.T) {
 	tcpPath := writeTempFile(t, "  sl  local_address rem_address   st\n")
-	srv := newTestServer(t, config{
-		AppPorts:     map[int]struct{}{8080: {}},
-		ProcTCPPath:  tcpPath,
-		ProcTCP6Path: tcpPath,
-		Timeout:      time.Second,
-		QuietPeriod:  time.Millisecond,
-		PollInterval: time.Millisecond,
-		FailClosed:   true,
-	})
+	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}, ProcTCPPath: tcpPath, ProcTCP6Path: tcpPath, Timeout: time.Second, QuietPeriod: time.Millisecond, PollInterval: time.Millisecond, FailClosed: true})
 	rw := httptest.NewRecorder()
 	srv.handlePreStop(rw, httptest.NewRequest("GET", "/drain/prestop", nil))
 	testkit.Equal(t, rw.Header().Get("Connection"), "close", "expected Connection: close, got")
@@ -371,27 +299,21 @@ func TestTerminationSignalWaitsForLatePreStopDrain(t *testing.T) {
 	done := make(chan string, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-
 	go func() {
 		done <- srv.waitForDrainAfterSignal(ctx, 100*time.Millisecond)
 	}()
-
 	select {
 	case outcome := <-done:
 		t.Fatalf("signal wait returned before preStop started: %s", outcome)
 	case <-time.After(10 * time.Millisecond):
 	}
-
 	srv.markDrainStarted()
-
 	select {
 	case outcome := <-done:
 		t.Fatalf("signal wait returned before preStop completed: %s", outcome)
 	case <-time.After(10 * time.Millisecond):
 	}
-
 	srv.markDrainCompleted()
-
 	select {
 	case outcome := <-done:
 		testkit.Requiref(t, outcome == "drain_complete", "expected drain_complete, got %s", outcome)
@@ -404,7 +326,6 @@ func TestTerminationSignalWithoutPreStopDoesNotHangForever(t *testing.T) {
 	srv := newTestServer(t, config{AppPorts: map[int]struct{}{8080: {}}})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-
 	outcome := srv.waitForDrainAfterSignal(ctx, time.Millisecond)
 	testkit.Requiref(t, outcome == "no_prestop_request", "expected no_prestop_request, got %s", outcome)
 }

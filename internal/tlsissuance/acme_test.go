@@ -57,8 +57,7 @@ func TestACMEProtocolUsesSharedProofAndPublishesMatchingCertificate(t *testing.T
 		w.Header().Set("Content-Type", "application/json")
 		base := authority.URL
 		order := func(status string) map[string]any {
-			return map[string]any{"status": status, "identifiers": []map[string]string{{"type": "dns", "value": "site.example.test"}},
-				"authorizations": []string{base + "/authorization"}, "finalize": base + "/finalize", "certificate": base + "/certificate"}
+			return map[string]any{"status": status, "identifiers": []map[string]string{{"type": "dns", "value": "site.example.test"}}, "authorizations": []string{base + "/authorization"}, "finalize": base + "/finalize", "certificate": base + "/certificate"}
 		}
 		switch r.URL.Path {
 		case "/directory":

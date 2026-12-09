@@ -67,9 +67,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	defer fake.Close()
 	backend := newTestDataObjectBackend(t, fake.URL)
 	payload := bytes.Repeat([]byte("a"), int(objectstorage.MultipartMinPartSize*2+17))
-
 	mustNoErr(t, backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize))
-
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	testkit.Requiref(t, fake.createCalls == 1, "expected one create multipart call, got %d", fake.createCalls)
@@ -89,11 +87,9 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 	defer fake.Close()
 	backend := newTestDataObjectBackend(t, fake.URL)
 	payload := bytes.Repeat([]byte("b"), int(objectstorage.MultipartMinPartSize*2+1))
-
 	err := backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize)
 	testkit.Require(t, err != nil, "expected multipart upload to fail")
 	testkit.Requiref(t, strings.Contains(err.Error(), "upload multipart part 2"), "expected part failure, got %v", err)
-
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
 	testkit.Requiref(t, fake.createCalls == 1, "expected one create multipart call, got %d", fake.createCalls)
@@ -112,7 +108,6 @@ func TestDataMultipartPartSizeForObjectKeepsPartCountWithinS3Limit(t *testing.T)
 
 func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 	t.Parallel()
-
 	var requestBody string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || !hasQueryKey(r, "delete") {
@@ -130,14 +125,12 @@ func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 	}))
 	defer server.Close()
 	backend := newTestDataObjectBackend(t, server.URL, "backup-root")
-
 	mustNoErr(t, backend.DeleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}))
 	testkit.Requiref(t, strings.Contains(requestBody, "<Key>backup-root/apps/tenant/run/database.dump</Key>"), "delete request did not apply backend prefix exactly once: %s", requestBody)
 }
 
 func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
 	t.Parallel()
-
 	if got, ok := objectstorage.LogicalKey("backup-root", "backup-root/apps/tenant/run/database.dump"); !ok || got != "apps/tenant/run/database.dump" {
 		t.Fatalf("expected exact logical key, got %q ok=%t", got, ok)
 	}
@@ -159,14 +152,12 @@ func TestLogicalObjectKeyRequiresExactBackendPrefix(t *testing.T) {
 
 func TestDeleteObjectsReportsPerObjectS3Errors(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
 		_, _ = w.Write([]byte(`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Error><Key>backup-root/object</Key><Code>AccessDenied</Code><Message>denied</Message></Error></DeleteResult>`))
 	}))
 	defer server.Close()
 	backend := newTestDataObjectBackend(t, server.URL)
-
 	err := backend.DeleteObjects(context.Background(), []string{"backup-root/object"})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "AccessDenied")), "per-object delete error was not surfaced: %v", err)
 }

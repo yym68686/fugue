@@ -15,11 +15,7 @@ import (
 
 func TestActionPlansIncludeTargetScopeRiskAndConfirmation(t *testing.T) {
 	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "web"}
-	for _, plan := range []viewmodel.ActionPlanView{
-		buildRestartActionPlan(app),
-		buildRedeployActionPlan(app),
-		buildCancelOperationActionPlan(model.Operation{ID: "op_123", TenantID: "tenant_123", AppID: "app_123", CreatedAt: time.Now()}),
-	} {
+	for _, plan := range []viewmodel.ActionPlanView{buildRestartActionPlan(app), buildRedeployActionPlan(app), buildCancelOperationActionPlan(model.Operation{ID: "op_123", TenantID: "tenant_123", AppID: "app_123", CreatedAt: time.Now()})} {
 		testkit.Requiref(t, !(plan.State.Kind != viewmodel.StateReady || plan.Target == "" || plan.Scope == "" || plan.Risk == "" || plan.RollbackHint == "" || plan.ConfirmText == ""), "action plan missing required fields: %+v", plan)
 		testkit.Requiref(t, actionPlanConfirmationMatches(plan, plan.ConfirmText), "expected confirm text to match plan %+v", plan)
 		testkit.Requiref(t, !actionPlanConfirmationMatches(plan, "yes"), "expected generic confirmation to be rejected for %+v", plan)

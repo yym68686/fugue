@@ -26,7 +26,6 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 	hostname := parsedDatabaseURL.Hostname()
 	loopback := hostname == "127.0.0.1" || hostname == "localhost" || hostname == "::1"
 	testkit.Requiref(t, !(!loopback || (!strings.Contains(databaseName, "fugue-pgtest") && !strings.Contains(databaseName, "fugue_test"))), "refusing non-disposable Postgres integration target host=%q database=%q", hostname, databaseName)
-
 	schemaName := model.NewID("image_cache_graph")
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schemaName)
 	schemaURL := postgresIntegrationURLWithSearchPath(t, databaseURL, schemaName)
@@ -52,7 +51,6 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 			t.Errorf("close disposable Postgres database: %v", err)
 		}
 	})
-
 	legacyDB, err := sql.Open("pgx", schemaURL)
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = legacyDB.Close() })
@@ -85,7 +83,6 @@ CREATE TABLE fugue_image_cache_manifests (
 		_ = legacyDB.Close()
 		t.Fatalf("create legacy image-cache manifest table: %v", err)
 	}
-
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	const (
 		legacyID     = "imgcacheman_legacy_graph_default"
@@ -110,7 +107,6 @@ INSERT INTO fugue_image_cache_manifests (
 		_ = legacyDB.Close()
 		t.Fatalf("seed legacy image-cache manifest row: %v", err)
 	}
-
 	// Production schema installation is separate from ordinary Store startup.
 	// Install its required markers before testing the additive legacy upgrade.
 	bootstrap := &Store{db: legacyDB, databaseURL: schemaURL}
@@ -130,7 +126,6 @@ INSERT INTO fugue_image_cache_manifests (
 		t.Fatalf("apply additive image-cache graph evidence migration: %v", err)
 	}
 	t.Cleanup(func() { _ = stateStore.db.Close() })
-
 	var oldStatus, oldReason string
 	var oldManifestBytes, oldBlobBytes int64
 	if err := legacyDB.QueryRowContext(ctx, `
@@ -147,7 +142,6 @@ WHERE id = $1
 		_ = legacyDB.Close()
 		t.Fatalf("legacy manifest migration changed evidence: status=%q reason=%q manifest=%d blob=%d", oldStatus, oldReason, oldManifestBytes, oldBlobBytes)
 	}
-
 	const (
 		incompleteNodeID = "machine-incomplete-graph"
 		incompleteDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -175,7 +169,6 @@ WHERE id = $1
 		_ = legacyDB.Close()
 		t.Fatalf("upsert incomplete image-cache graph evidence: %v", err)
 	}
-
 	defaultList, err := stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{NodeID: incompleteNodeID, PresentOnly: true})
 	if err != nil {
 		_ = stateStore.db.Close()
@@ -188,7 +181,6 @@ WHERE id = $1
 		t.Fatalf("default Postgres query exposed incomplete graph evidence: %+v", defaultList)
 	}
 	assertPostgresIncompleteGraphEvidence(t, stateStore, incompleteNodeID)
-
 	if err := stateStore.db.Close(); err != nil {
 		_ = legacyDB.Close()
 		t.Fatalf("close first Postgres store: %v", err)
@@ -220,7 +212,6 @@ WHERE id = $1
 
 func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, nodeID string) {
 	t.Helper()
-
 	manifests := testkit.Must(stateStore.ListImageCacheManifests(model.ImageCacheManifestFilter{NodeID: nodeID, PresentOnly: true, IncludeIncomplete: true}))(t)
 	testkit.Requiref(t, len(manifests) == 1, "Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
 	manifest := manifests[0]
@@ -229,7 +220,6 @@ func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, node
 
 func postgresIntegrationURLWithSearchPath(t *testing.T, databaseURL, schema string) string {
 	t.Helper()
-
 	parsed, err := url.Parse(databaseURL)
 	testkit.Requiref(t, !(err != nil || parsed.Scheme == "" || parsed.Host == ""), "Postgres integration URL must be absolute: %v", err)
 	query := parsed.Query()
@@ -240,7 +230,6 @@ func postgresIntegrationURLWithSearchPath(t *testing.T, databaseURL, schema stri
 
 func quotePostgresIntegrationIdentifier(t *testing.T, value string) string {
 	t.Helper()
-
 	testkit.Require(t, value != "", "Postgres integration identifier is empty")
 	for _, char := range value {
 		testkit.Requiref(t, !(char != '_' && (char < 'a' || char > 'z') && (char < '0' || char > '9')), "unsafe Postgres integration identifier %q", value)

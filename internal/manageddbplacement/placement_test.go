@@ -9,10 +9,7 @@ import (
 
 func TestAppDatabaseRecoveryPlanUsesOwnedDatabasePlacement(t *testing.T) {
 	app := model.App{Spec: model.AppSpec{RuntimeID: "app-runtime"}}
-	database := model.AppPostgresSpec{
-		RuntimeID: "owned-runtime", PrimaryNodeName: "source", FailoverTargetRuntimeID: "replica-runtime",
-		Instances: 2, SynchronousReplicas: 1, StorageSize: "30Gi",
-	}
+	database := model.AppPostgresSpec{RuntimeID: "owned-runtime", PrimaryNodeName: "source", FailoverTargetRuntimeID: "replica-runtime", Instances: 2, SynchronousReplicas: 1, StorageSize: "30Gi"}
 	desired, plan, err := PrepareRecovery(app, &database, RecoveryRequest{TargetNodeName: " target "})
 	testkit.Requiref(t, !(err != nil || plan.TargetRuntimeID != "owned-runtime" || plan.TargetNodeName != "target" || !plan.LivePreflightPending), "unexpected recovery plan: %#v, %v", plan, err)
 	pg := desired.Postgres

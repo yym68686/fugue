@@ -13,11 +13,9 @@ import (
 
 func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	const (
 		appID     = "app_right_sizing"
 		tenantID  = "tenant_right_sizing"
@@ -25,10 +23,7 @@ func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *tes
 	)
 	now := time.Date(2026, time.July, 28, 1, 0, 0, 0, time.UTC)
 	appRows := func() *sqlmock.Rows {
-		return sqlmock.NewRows([]string{
-			"id", "tenant_id", "project_id", "name", "description",
-			"source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at",
-		}).AddRow(
+		return sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).AddRow(
 			appID,
 			tenantID,
 			projectID,
@@ -53,7 +48,6 @@ func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *tes
 WHERE b.app_id = $1
 ORDER BY b.created_at ASC, s.created_at ASC
 `)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at.*FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).
 		WithArgs(appID).
@@ -62,7 +56,6 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	mock.ExpectExec(`(?s)UPDATE fugue_apps.*SET tenant_id = \$2`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	mock.ExpectQuery(bindingQuery).WithArgs(appID).WillReturnRows(bindingRows())
-
 	updated := testkit.Must(s.UpdateAppRightSizing(appID, model.AppRightSizingSpec{Mode: model.AppRightSizingModeRecommend, WindowHours: 24, MinSamples: 6}))(t)
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend || got.WindowHours != 24 || got.MinSamples != 6 {
 		t.Fatalf("unexpected persisted right-sizing policy: %+v", got)

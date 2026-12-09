@@ -20,19 +20,16 @@ func requestBindingFixture(t testing.TB, count int) (model.PlatformArtifact, mod
 	for i := range routes {
 		routes[i] = platformconfig.RouteIntent{Hostname: fmt.Sprintf("route-%d.example.test", i), UpstreamURL: "http://origin:8080", Enabled: true}
 	}
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{
 		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: routes},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
-	})
-	testkit.NoErr(t, err)
+	}))(t)
 	keys := bundleauth.NewKeyring("synthetic-binding-key", "key", "", "", nil)
 	sign := func(artifact model.PlatformArtifact, id string) model.PlatformArtifact {
 		artifact.ID, artifact.Status, artifact.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		artifact.ScopeKey = artifact.Scope.Key
-		artifact.ContentHash, err = platformconfig.Digest(artifact.Content)
-		testkit.NoErr(t, err)
-		artifact, err = platformsafety.SignPlatformArtifact(artifact, keys)
-		testkit.NoErr(t, err)
+		artifact.ContentHash = testkit.Must(platformconfig.Digest(artifact.Content))(t)
+		artifact = testkit.Must(platformsafety.SignPlatformArtifact(artifact, keys))(t)
 		return artifact
 	}
 	child := sign(compiled.RouteArtifact, "route")

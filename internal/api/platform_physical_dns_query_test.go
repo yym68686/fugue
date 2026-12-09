@@ -141,9 +141,7 @@ func TestPhysicalDNSPublicationCompilesSignedOrderWithoutInventingReadiness(t *t
 	projection.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"1.1.1.1"}}}
 	mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 	request := platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot}
-	if _, err := platformconfig.Compile(request); err == nil {
-		t.Fatal("physical order substituted for independent readiness topology")
-	}
+	testkit.WantErr(t, testkit.Err(platformconfig.Compile(request)), "physical order substituted for independent readiness topology")
 	owners, _, err := placementRecordRoutes(projection, projection.Intent.DNS[0])
 	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(projection.Intent.DNS[0], owners, projection.Policy)

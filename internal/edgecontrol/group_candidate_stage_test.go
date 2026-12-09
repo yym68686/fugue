@@ -135,8 +135,7 @@ func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *test
 		FrontGeneration: 1, BundleVersion: before.Published.Bundle.Version, WorkerSlot: "a",
 		WorkerSourceSHA: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("b", 64),
 	}
-	request := GroupCandidateStageRequest{ExpectedPublicationSequence: before.Published.PublicationSequence, ExpectedRecoveryEpoch: before.Published.RecoveryEpoch,
-		ExpectedPublishedBundleDigest: before.Published.Digest}
+	request := GroupCandidateStageRequest{ExpectedPublicationSequence: before.Published.PublicationSequence, ExpectedRecoveryEpoch: before.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: before.Published.Digest}
 	renewed := before.Published
 	renewed.PublicationSequence++
 	renewed.RecoveryEpoch++
@@ -155,18 +154,12 @@ func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.
 	now := time.Date(2026, 8, 13, 10, 15, 0, 0, time.UTC)
 	store, _, _, _ := groupPromotionFixture(t, "edge-group-country-de", now)
 	authority := testkit.Must(store.ReadGroupAuthority(context.Background(), "edge-group-country-de"))(t)
-
 	published := authority.Published
 	published.PublicationSequence += 2
 	published.RecoveryEpoch += 2
 	published.Bundle.Version = groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence, published.RecoveryEpoch)
-	request := GroupCandidateStageRequest{
-		ExpectedPublicationSequence: published.PublicationSequence - 1,
-		ExpectedRecoveryEpoch:       published.RecoveryEpoch - 1,
-		AllowDegradedPrevious:       true,
-	}
+	request := GroupCandidateStageRequest{ExpectedPublicationSequence: published.PublicationSequence - 1, ExpectedRecoveryEpoch: published.RecoveryEpoch - 1, AllowDegradedPrevious: true}
 	serving := &GroupServingAuthorityWitness{BundleVersion: groupPublicationVersion(published.Bundle.Generation, published.PublicationSequence-2, published.RecoveryEpoch-2)}
-
 	testkit.Require(t, stagePublicationMatchesAuthority(published, request, serving), "explicit degraded recovery rejected an older publication of the same immutable generation")
 	request.AllowDegradedPrevious = false
 	testkit.Require(t, !stagePublicationMatchesAuthority(published, request, serving), "ordinary transition accepted the degraded publication refresh fallback")
@@ -220,8 +213,7 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 	testkit.NoErr(t, testkit.Err(store.AppendGroupAuthorityCAS(ctx, groupID, authority.LedgerHead.Sequence, authority.Published.CandidateLedgerSequence, failed, nil)))
 	authorityAfterAudit, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || authorityAfterAudit.LedgerHead.Sequence != request.ExpectedAuthoritySequence+1), "failed audit tail was not appended: authority=%+v err=%v", authorityAfterAudit, err)
-	stagingStore := &failedAuditTailCandidateStore{GroupCandidateStore: store, store: store, groupID: groupID,
-		candidateSequence: authority.Published.CandidateLedgerSequence, recordedAt: now.Add(45 * time.Second)}
+	stagingStore := &failedAuditTailCandidateStore{GroupCandidateStore: store, store: store, groupID: groupID, candidateSequence: authority.Published.CandidateLedgerSequence, recordedAt: now.Add(45 * time.Second)}
 	publisher := GroupCandidatePublisher{Store: stagingStore, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}
 	staged, err := publisher.stageWorkerCurrentLKG(ctx, request, now.Add(time.Minute))
 	mustNoErr(t, err)
@@ -324,7 +316,6 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	servingAuthority, err := store.ReadGroupAuthority(ctx, groupID)
 	mustNoErr(t, err)
 	servingVersion := servingAuthority.Published.Bundle.Version
-
 	inventory.Sequence++
 	inventory.Generation = "inventory-control-a"
 	inventory.ActiveEpoch.Slot = "a"
@@ -353,7 +344,6 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	current, err := store.ReadGroupAuthority(ctx, groupID)
 	testkit.Requiref(t, !(err != nil || current.Published.Bundle.Generation == servingAuthority.Published.Bundle.Generation || current.Published.RecoveryEpoch == 0), "fixture did not diverge Control and serving LKG: current=%+v serving=%+v err=%v", current, servingAuthority, err)
 	authorityBefore := current
-
 	keyringDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x59}, 32)
 	writeGroupRecoveryFixture(t, keyringDir, groupID, secret, stageAt.Add(time.Minute))

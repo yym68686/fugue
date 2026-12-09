@@ -34,7 +34,6 @@ func TestLogSpoolAcknowledgesDurableFIFOAndReplaysAfterRestart(t *testing.T) {
 	mustNoErr(t, spool.append(second))
 	testkit.WantErr(t, testkit.Err(openLogSpool(dir, 256)), "a second process acquired the single-writer spool")
 	mustNoErr(t, spool.close())
-
 	spool, err = openLogSpool(dir, 256)
 	mustNoErr(t, err)
 	defer spool.close()
@@ -230,11 +229,7 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer sink.Close()
-
-	cfg := Config{
-		Enabled: true, LokiURL: sink.URL, BatchSize: 1, RetryMaxAttempts: 1,
-		KubernetesLogSpoolDirectory: dir, KubernetesLogSpoolMaxBytes: 8 << 20, KubernetesLogSpoolWrite: true,
-	}
+	cfg := Config{Enabled: true, LokiURL: sink.URL, BatchSize: 1, RetryMaxAttempts: 1, KubernetesLogSpoolDirectory: dir, KubernetesLogSpoolMaxBytes: 8 << 20, KubernetesLogSpoolWrite: true}
 	// Run only the same workers as Start, with a synthetic CRI source and
 	// without in-cluster credentials or any production backend.
 	start := func() *Pipeline {
@@ -274,7 +269,6 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 			}
 		}
 	}
-
 	first := start()
 	t.Cleanup(func() { stop(first) })
 	tracker := &logDeliveryTracker{}
@@ -290,7 +284,6 @@ func TestNodeLogSpoolReplaysRedactedBatchAfterRestart(t *testing.T) {
 	}
 	testkit.Require(t, !(first.exported.Load() != 0 || first.logSpoolPersistedLines.Load() != 1 || first.logSpoolConfirmedLines.Load() != 0), "journal admission was reported as downstream delivery")
 	stop(first)
-
 	accepting.Store(true)
 	cfg.KubernetesLogSpoolWrite = false // rollback still drains durable records
 	second := start()

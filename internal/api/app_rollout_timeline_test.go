@@ -13,41 +13,16 @@ import (
 func TestRolloutTimelineDrainSummaryCombinesLogsAndKubernetesEvents(t *testing.T) {
 	drain := rolloutTimelineDrainSummary(
 		[]map[string]any{
-			{
-				"timestamp": "2026-07-05T00:00:00Z",
-				"pod":       "app-demo-abc",
-				"message":   "2026/07/05 00:00:00 fugue_drain_start pod=app-demo-abc namespace=tenant-demo ports=8080 timeout_seconds=600 quiet_period_seconds=2 poll_interval_ms=200",
-			},
-			{
-				"timestamp": "2026-07-05T00:00:03Z",
-				"pod":       "app-demo-abc",
-				"message":   "2026/07/05 00:00:03 fugue_drain_sample active_connections=2 states=ESTABLISHED=2 waited_ms=3000",
-			},
-			{
-				"timestamp": "2026-07-05T00:00:05Z",
-				"pod":       "app-demo-abc",
-				"message":   "2026/07/05 00:00:05 fugue_drain_complete reason=idle waited_ms=5000 active_connections=0 max_active_connections=2 observer_errors=0",
-			},
+			{"timestamp": "2026-07-05T00:00:00Z", "pod": "app-demo-abc", "message": "2026/07/05 00:00:00 fugue_drain_start pod=app-demo-abc namespace=tenant-demo ports=8080 timeout_seconds=600 quiet_period_seconds=2 poll_interval_ms=200"},
+			{"timestamp": "2026-07-05T00:00:03Z", "pod": "app-demo-abc", "message": "2026/07/05 00:00:03 fugue_drain_sample active_connections=2 states=ESTABLISHED=2 waited_ms=3000"},
+			{"timestamp": "2026-07-05T00:00:05Z", "pod": "app-demo-abc", "message": "2026/07/05 00:00:05 fugue_drain_complete reason=idle waited_ms=5000 active_connections=0 max_active_connections=2 observer_errors=0"},
 		},
 		[]map[string]any{
 			{"timestamp": "2026-07-05T00:00:01Z", "reason": "Killing", "involved_kind": "Pod", "involved_name": "app-demo-abc"},
-			{
-				"timestamp":     "2026-07-05T00:00:06Z",
-				"reason":        "SuccessfulDelete",
-				"message":       "Deleted pod: app-demo-abc",
-				"involved_kind": "ReplicaSet",
-				"involved_name": "app-demo",
-			},
-			{
-				"timestamp":     "2026-07-05T00:01:00Z",
-				"reason":        "timeout",
-				"message":       "reason=timeout waited_ms=600000 active_connections=2 max_active_connections=9 observer_errors=0",
-				"involved_kind": "Pod",
-				"involved_name": "app-demo-def",
-			},
+			{"timestamp": "2026-07-05T00:00:06Z", "reason": "SuccessfulDelete", "message": "Deleted pod: app-demo-abc", "involved_kind": "ReplicaSet", "involved_name": "app-demo"},
+			{"timestamp": "2026-07-05T00:01:00Z", "reason": "timeout", "message": "reason=timeout waited_ms=600000 active_connections=2 max_active_connections=9 observer_errors=0", "involved_kind": "Pod", "involved_name": "app-demo-def"},
 		},
 	)
-
 	testkit.Requiref(t, len(drain) == 2, "expected two drain records, got %#v", drain)
 	first := drain[0]
 	testkit.Requiref(t, !(first["pod"] != "app-demo-abc" || first["old_pod_drain_start"] != "2026-07-05T00:00:00Z"), "unexpected first drain record start: %#v", first)
@@ -55,7 +30,6 @@ func TestRolloutTimelineDrainSummaryCombinesLogsAndKubernetesEvents(t *testing.T
 	testkit.Requiref(t, !(first["final_reason"] != "idle" || first["waited_ms"] != "5000" || first["max_active_connections"] != "2"), "unexpected first drain final result: %#v", first)
 	testkit.Requiref(t, !(first["old_pod_termination_started_at"] != "2026-07-05T00:00:01Z" || first["old_pod_delete_requested_at"] != "2026-07-05T00:00:06Z"), "unexpected termination or delete request: %#v", first)
 	testkit.Requiref(t, !(first["old_pod_actual_disappear_time"] != nil || first["old_pod_confirmed_absent_at"] != nil), "Killing or SuccessfulDelete was treated as proof of absence: %#v", first)
-
 	second := drain[1]
 	testkit.Requiref(t, !(second["pod"] != "app-demo-def" || second["final_reason"] != "timeout" || second["final_result_source"] != "kubernetes_event"), "unexpected kubernetes event drain final result: %#v", second)
 }

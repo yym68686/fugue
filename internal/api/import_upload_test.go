@@ -22,34 +22,24 @@ import (
 
 func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{"index.html": "<h1>demo</h1>\n"})
 	startupCommand := "npm run preview"
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:           "demo-app",
-		BuildStrategy:  model.AppBuildStrategyStaticSite,
-		StartupCommand: &startupCommand,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}},
-		},
+		Name:              "demo-app",
+		BuildStrategy:     model.AppBuildStrategyStaticSite,
+		StartupCommand:    &startupCommand,
+		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}, {Kind: "file", Path: "/srv/config.json", SeedContent: "{\"demo\":true}"}}},
 	}, "demo-app.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
@@ -58,16 +48,13 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	testkit.Require(t, response.App.ID != "", "expected app id in response")
 	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
 	testkit.Requiref(t, response.Operation.Type == model.OperationTypeImport, "expected import operation, got %q", response.Operation.Type)
-
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Requiref(t, op.DesiredSource.Type == model.AppSourceTypeUpload, "expected upload source type, got %q", op.DesiredSource.Type)
 	testkit.Require(t, op.DesiredSource.UploadID != "", "expected upload id on queued source")
-
 	upload, archiveData := testkit.Must2(s.GetSourceUploadArchive(op.DesiredSource.UploadID))(t)
 	testkit.Requiref(t, upload.TenantID == tenant.ID, "expected upload tenant %q, got %q", tenant.ID, upload.TenantID)
 	testkit.Require(t, len(archiveData) != 0, "expected stored archive bytes")
-
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, !(len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand), "expected app command to wrap startup command, got %#v", app.Spec.Command)
 	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
@@ -96,36 +83,22 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 
 func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Postgres Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
 		Name:          "demo-api",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
-		Postgres: &model.AppPostgresSpec{
-			Database:         "appdb",
-			User:             "app_user",
-			Password:         "secret",
-			StorageSize:      "5Gi",
-			StorageClassName: "fast-rwo",
-		},
+		Postgres:      &model.AppPostgresSpec{Database: "appdb", User: "app_user", Password: "secret", StorageSize: "5Gi", StorageClassName: "fast-rwo"},
 	}, "demo-api.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
@@ -140,26 +113,18 @@ func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 
 func TestImportUploadAppDerivesNameFromArchiveWhenRequestNameBlank(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Derive Name Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{"index.html": "<h1>demo</h1>\n"})
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{BuildStrategy: model.AppBuildStrategyStaticSite}, "demo-main.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
@@ -171,26 +136,18 @@ func TestImportUploadAppDerivesNameFromArchiveWhenRequestNameBlank(t *testing.T)
 
 func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Zip Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustZip(t, map[string]string{"demo-main/index.html": "<h1>zip upload</h1>\n"})
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{BuildStrategy: model.AppBuildStrategyStaticSite}, "demo-main.zip", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
@@ -198,11 +155,9 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	testkit.Requiref(t, response.App.Name == "demo-main", "expected derived app name demo-main, got %q", response.App.Name)
 	testkit.Require(t, response.Operation.ID != "", "expected operation id in response")
-
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSource != nil, "expected desired source on queued operation")
 	testkit.Require(t, op.DesiredSource.UploadID != "", "expected upload id on queued source")
-
 	upload, archiveData := testkit.Must2(s.GetSourceUploadArchive(op.DesiredSource.UploadID))(t)
 	testkit.Requiref(t, upload.Filename == "demo-main.zip", "expected stored upload filename demo-main.zip, got %q", upload.Filename)
 	testkit.Require(t, len(archiveData) != 0, "expected stored archive bytes")
@@ -210,45 +165,29 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 
 func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Background Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:           "demo-app",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		NetworkMode:    model.AppNetworkModeBackground,
-		ServicePort:    8080,
-		DockerfilePath: "Dockerfile",
-	}, "demo-app.tgz", archiveBytes)
-
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-app", BuildStrategy: model.AppBuildStrategyDockerfile, NetworkMode: model.AppNetworkModeBackground, ServicePort: 8080, DockerfilePath: "Dockerfile"}, "demo-app.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeBackground, "expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	testkit.Requiref(t, len(app.Spec.Ports) == 0, "expected background app to clear service ports, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected background app route to stay empty, got %+v", app.Route)
 	}
-
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeBackground, "expected desired spec network mode %q, got %q", model.AppNetworkModeBackground, op.DesiredSpec.NetworkMode)
@@ -257,52 +196,35 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Internal Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:           "demo-app",
-		BuildStrategy:  model.AppBuildStrategyDockerfile,
-		NetworkMode:    model.AppNetworkModeInternal,
-		ServicePort:    7777,
-		DockerfilePath: "Dockerfile",
-	}, "demo-app.tgz", archiveBytes)
-
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-app", BuildStrategy: model.AppBuildStrategyDockerfile, NetworkMode: model.AppNetworkModeInternal, ServicePort: 7777, DockerfilePath: "Dockerfile"}, "demo-app.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-
 	if response.App.InternalService == nil || response.App.InternalService.Port != 7777 {
 		t.Fatalf("expected internal service metadata with port 7777, got %+v", response.App.InternalService)
 	}
 	if response.App.Route != nil && response.App.Route.Hostname != "" {
 		t.Fatalf("expected response app route to stay empty, got %+v", response.App.Route)
 	}
-
 	app := testkit.Must(s.GetApp(response.App.ID))(t)
 	testkit.Requiref(t, app.Spec.NetworkMode == model.AppNetworkModeInternal, "expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	testkit.Requiref(t, !(len(app.Spec.Ports) != 1 || app.Spec.Ports[0] != 7777), "expected internal app to preserve service port 7777, got %v", app.Spec.Ports)
 	if app.Route != nil && app.Route.Hostname != "" {
 		t.Fatalf("expected internal app route to stay empty, got %+v", app.Route)
 	}
-
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Require(t, op.DesiredSpec != nil, "expected desired spec on queued operation")
 	testkit.Requiref(t, op.DesiredSpec.NetworkMode == model.AppNetworkModeInternal, "expected desired spec network mode %q, got %q", model.AppNetworkModeInternal, op.DesiredSpec.NetworkMode)
@@ -311,15 +233,11 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 func TestImportUploadAppImportsComposeTopology(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{
 		"docker-compose.yml": `
 services:
@@ -353,16 +271,12 @@ services:
 		Postgres:   &model.AppPostgresSpec{StorageSize: "5Gi", StorageClassName: "fast-rwo"},
 		ServiceEnv: map[string]map[string]string{"web": {"GATEWAY_ONLY": "1", "WORKER_URL": "http://override.internal:9000"}, "worker": {"WORKER_ONLY": "1"}},
 	}, "demo-stack.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		App        model.App         `json:"app"`
 		Operation  model.Operation   `json:"operation"`
@@ -386,7 +300,6 @@ services:
 	testkit.Requiref(t, len(response.Apps) == 2, "expected 2 apps, got %d", len(response.Apps))
 	testkit.Requiref(t, len(response.Operations) == 2, "expected 2 operations, got %d", len(response.Operations))
 	testkit.Requiref(t, len(response.Compose.Services) == 2, "expected 2 compose services, got %d", len(response.Compose.Services))
-
 	appsByService := map[string]model.App{}
 	for _, app := range response.Apps {
 		if app.Source == nil {
@@ -394,7 +307,6 @@ services:
 		}
 		appsByService[app.Source.ComposeService] = app
 	}
-
 	webApp, ok := appsByService["web"]
 	testkit.Require(t, ok, "expected web app in compose response")
 	testkit.Requiref(t, webApp.Source.Type == model.AppSourceTypeUpload, "expected web source type %q, got %q", model.AppSourceTypeUpload, webApp.Source.Type)
@@ -418,7 +330,6 @@ services:
 	testkit.Requiref(t, postgres != nil, "expected web app to own managed postgres backing service, got %+v", webApp)
 	testkit.Equal(t, postgres.StorageSize, "5Gi", "expected postgres storage size override 5Gi, got")
 	testkit.Equal(t, postgres.StorageClassName, "fast-rwo", "expected postgres storage class override fast-rwo, got")
-
 	workerApp, ok := appsByService["worker"]
 	testkit.Require(t, ok, "expected worker app in compose response")
 	testkit.Requiref(t, workerApp.Source.Type == model.AppSourceTypeDockerImage, "expected worker source type %q, got %q", model.AppSourceTypeDockerImage, workerApp.Source.Type)
@@ -429,21 +340,16 @@ services:
 	if _, ok := workerApp.Spec.Env["GATEWAY_ONLY"]; ok {
 		t.Fatalf("expected gateway override to stay off worker app, got %+v", workerApp.Spec.Env)
 	}
-
 	storedApps := testkit.Must(s.ListApps(tenant.ID, false))(t)
 	testkit.Requiref(t, len(storedApps) == 2, "expected 2 stored apps, got %d", len(storedApps))
 }
 
 func TestImportUploadAppRejectsStartupCommandForTopologyImport(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{
 		"docker-compose.yml": `
 services:
@@ -455,16 +361,12 @@ services:
 	})
 	startupCommand := "npm run start"
 	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-stack", StartupCommand: &startupCommand}, "demo-stack.tgz", archiveBytes)
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusBadRequest)
-
 	var response struct {
 		Error string `json:"error"`
 	}
@@ -474,14 +376,10 @@ services:
 
 func TestImportUploadAppRejectsPersistentStorageForTopologyImport(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 	archiveBytes := mustTarGz(t, map[string]string{
 		"docker-compose.yml": `
 services:
@@ -491,20 +389,13 @@ services:
       - "3000:3000"
 `,
 	})
-	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{
-		Name:              "demo-stack",
-		PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}}},
-	}, "demo-stack.tgz", archiveBytes)
-
+	body, contentType := newImportUploadMultipartBody(t, importUploadRequest{Name: "demo-stack", PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/var/lib/data"}}}}, "demo-stack.tgz", archiveBytes)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusBadRequest)
-
 	var response struct {
 		Error string `json:"error"`
 	}
@@ -514,25 +405,19 @@ services:
 
 func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Download Tenant")
 	archiveBytes := mustTarGz(t, map[string]string{"index.html": "<h1>download</h1>\n"})
 	upload := testkit.Must(s.CreateSourceUpload(tenant.ID, "site.tgz", "application/gzip", archiveBytes))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	missingTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive", nil)
 	missingTokenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(missingTokenRecorder, missingTokenReq)
 	mustStatus(t, missingTokenRecorder, http.StatusBadRequest)
-
 	invalidTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive?download_token=wrong", nil)
 	invalidTokenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(invalidTokenRecorder, invalidTokenReq)
 	mustStatus(t, invalidTokenRecorder, http.StatusNotFound)
-
 	validTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive", nil)
 	validTokenQuery := url.Values{}
 	validTokenQuery.Set("download_token", upload.DownloadToken)
@@ -553,38 +438,23 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 
 func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name                  string
 		replaceSource         bool
 		expectedOriginType    string
 		expectedOriginRepoURL string
 	}{
-		{
-			name:                  "preserve-origin-by-default",
-			replaceSource:         false,
-			expectedOriginType:    model.AppSourceTypeGitHubPublic,
-			expectedOriginRepoURL: "https://github.com/example/demo",
-		},
+		{name: "preserve-origin-by-default", replaceSource: false, expectedOriginType: model.AppSourceTypeGitHubPublic, expectedOriginRepoURL: "https://github.com/example/demo"},
 		{name: "replace-origin-when-requested", replaceSource: true, expectedOriginType: model.AppSourceTypeUpload},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			s := newStoreTestDatabase(t, "")
-
 			tenant := mustCreateTenant(t, s, "Upload Override Tenant")
 			project := mustCreateProject(t, s, tenant.ID, "web", "")
 			_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-
-			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-				Image:        "registry.pull.example/fugue-apps/demo:git-current",
-				Replicas:     1,
-				RuntimeID:    "runtime_managed_shared",
-				RestartToken: "restart_old",
-			}, model.AppSource{
+			app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-current", Replicas: 1, RuntimeID: "runtime_managed_shared", RestartToken: "restart_old"}, model.AppSource{
 				Type:             model.AppSourceTypeGitHubPublic,
 				RepoURL:          "https://github.com/example/demo",
 				RepoBranch:       "main",
@@ -596,27 +466,20 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 				ComposeService:   "gateway",
 				ComposeDependsOn: []string{"runtime"},
 			}, model.AppRoute{}))(t)
-
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
-
 			archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
 			body, contentType := newImportUploadMultipartBody(t, importUploadRequest{AppID: app.ID, ReplaceSource: tc.replaceSource}, "demo-override.tgz", archiveBytes)
-
 			req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 			req.Header.Set("Content-Type", contentType)
 			recorder := httptest.NewRecorder()
-
 			server.Handler().ServeHTTP(recorder, req)
-
 			mustStatus(t, recorder, http.StatusAccepted)
-
 			var response struct {
 				App       model.App       `json:"app"`
 				Operation model.Operation `json:"operation"`
 			}
 			mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
-
 			op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 			if op.DesiredSource == nil || op.DesiredSource.Type != model.AppSourceTypeUpload {
 				t.Fatalf("expected upload build source on override operation, got %+v", op.DesiredSource)
@@ -624,7 +487,6 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 			testkit.Equal(t, op.DesiredSource.ComposeService, "gateway", "expected compose service to be preserved on upload build source, got")
 			testkit.Equal(t, op.DesiredSource.ImageNameSuffix, "gateway", "expected image name suffix to be preserved on upload build source, got")
 			testkit.Requiref(t, !(len(op.DesiredSource.ComposeDependsOn) != 1 || op.DesiredSource.ComposeDependsOn[0] != "runtime"), "expected compose dependencies to be preserved on upload build source, got %+v", op.DesiredSource.ComposeDependsOn)
-
 			testkit.Require(t, op.DesiredOriginSource != nil, "expected override operation to record origin ownership")
 			if got := op.DesiredOriginSource.Type; got != tc.expectedOriginType {
 				t.Fatalf("expected origin source type %q, got %q", tc.expectedOriginType, got)
@@ -641,7 +503,6 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 
 func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name       string
 		request    importUploadRequest
@@ -655,17 +516,11 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 			wantFiles:  []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}},
 			wantStatus: http.StatusAccepted,
 		},
-		{
-			name:       "clear-and-files-conflict",
-			request:    importUploadRequest{ClearFiles: true, Files: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}},
-			wantStatus: http.StatusBadRequest,
-		},
+		{name: "clear-and-files-conflict", request: importUploadRequest{ClearFiles: true, Files: []model.AppFile{{Path: "/app/current.js", Content: "console.log('current')", Mode: 0o644}}}, wantStatus: http.StatusBadRequest},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			s := newStoreTestDatabase(t, "")
 			tenant := mustCreateTenant(t, s, "Upload Files Tenant")
 			project := mustCreateProject(t, s, tenant.ID, "web", "")
@@ -675,31 +530,21 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 				Replicas:  1,
 				RuntimeID: "runtime_managed_shared",
 				Files:     []model.AppFile{{Path: "/app/old.js", Content: "console.log('old')", Mode: 0o644}},
-			}, model.AppSource{
-				Type:          model.AppSourceTypeGitHubPublic,
-				RepoURL:       "https://github.com/example/demo",
-				RepoBranch:    "main",
-				BuildStrategy: model.AppBuildStrategyDockerfile,
-			}, model.AppRoute{}))(t)
-
+			}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{}))(t)
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "apps.example.com"})
 			archiveBytes := mustTarGz(t, map[string]string{"Dockerfile": "FROM nginx:alpine\n"})
 			reqBody := tc.request
 			reqBody.AppID = app.ID
 			body, contentType := newImportUploadMultipartBody(t, reqBody, "demo-override.tgz", archiveBytes)
-
 			req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 			req.Header.Set("Content-Type", contentType)
 			recorder := httptest.NewRecorder()
-
 			server.Handler().ServeHTTP(recorder, req)
-
 			testkit.Requiref(t, recorder.Code == tc.wantStatus, "expected status %d, got %d body=%s", tc.wantStatus, recorder.Code, recorder.Body.String())
 			if tc.wantStatus != http.StatusAccepted {
 				return
 			}
-
 			var response struct {
 				Operation model.Operation `json:"operation"`
 			}
@@ -713,10 +558,8 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 
 func newImportUploadMultipartBody(t *testing.T, req importUploadRequest, archiveName string, archiveBytes []byte) (*bytes.Buffer, string) {
 	t.Helper()
-
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-
 	requestJSON := testkit.Must(json.Marshal(req))(t)
 	mustNoErr(t, writer.WriteField("request", string(requestJSON)))
 	part := testkit.Must(writer.CreateFormFile("archive", archiveName))(t)
@@ -727,7 +570,6 @@ func newImportUploadMultipartBody(t *testing.T, req importUploadRequest, archive
 
 func mustTarGz(t *testing.T, files map[string]string) []byte {
 	t.Helper()
-
 	var buffer bytes.Buffer
 	gzipWriter := gzip.NewWriter(&buffer)
 	tarWriter := tar.NewWriter(gzipWriter)
@@ -743,7 +585,6 @@ func mustTarGz(t *testing.T, files map[string]string) []byte {
 
 func mustZip(t *testing.T, files map[string]string) []byte {
 	t.Helper()
-
 	var buffer bytes.Buffer
 	writer := zip.NewWriter(&buffer)
 	for name, content := range files {

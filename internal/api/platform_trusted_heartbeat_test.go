@@ -14,7 +14,6 @@ import (
 
 func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, tenantKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	keyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
 	server.auth.PlatformComponentIdentityKeyring = keyring
@@ -37,7 +36,6 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
-
 	boundHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 12, 42, 8, "nonce-value-api-0001")
 	heartbeat := boundHeartbeat
 	heartbeat.ConsumerID = ""
@@ -67,7 +65,6 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 	testkit.Requiref(t, !(len(heartbeatAudit) != 1 || heartbeatAudit[0].Action != "platform_consumer.heartbeat_accepted" ||
 		heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash), "trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
 	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(heartbeatAudit, chainID, server.heartbeatAuditKeyring))
-
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusConflict)
 	auditEvents = testkit.Must(storeState.ListAuditEvents("", true, 100))(t)
 	heartbeatAudit = heartbeatAudit[:0]
@@ -77,7 +74,6 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 		}
 	}
 	testkit.Requiref(t, len(heartbeatAudit) == 1, "rejected replay must not append a trusted audit event: %+v", heartbeatAudit)
-
 	impersonationTests := []struct {
 		name   string
 		nonce  string
@@ -122,13 +118,11 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, impersonated, http.StatusForbidden)
 		})
 	}
-
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", tenantKey, heartbeat, http.StatusUnauthorized)
 }
 
 func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollback(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	keyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-1", Keys: map[string]string{"component-key-1": "component-signing-secret"}}
 	server.auth.PlatformComponentIdentityKeyring = keyring
@@ -151,25 +145,18 @@ func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollb
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute))(t)
 	claims := testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keyring, token, now))(t)
-
 	acceptedHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 20, 42, 8, "nonce-value-api-1001")
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, acceptedHeartbeat, http.StatusOK)
-
 	rollbackHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now.Add(time.Second), 21, 41, 8, "nonce-value-api-1002")
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, rollbackHeartbeat, http.StatusConflict)
-
 	futureHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now.Add(2*time.Minute), 22, 43, 8, "nonce-value-api-1003")
 	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, futureHeartbeat, http.StatusUnprocessableEntity)
 }
 
 func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *testing.T) {
 	t.Parallel()
-
 	storeState, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	keyring := platformcontrol.PlatformComponentIdentityKeyring{
-		ActiveKeyID: "component-key-audit-required",
-		Keys:        map[string]string{"component-key-audit-required": "component-signing-secret-audit-required"},
-	}
+	keyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "component-key-audit-required", Keys: map[string]string{"component-key-audit-required": "component-signing-secret-audit-required"}}
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	server.heartbeatAuditKeyring = bundleauth.Keyring{}
 	now := time.Now().UTC().Truncate(time.Second)
@@ -211,7 +198,7 @@ func trustedPlatformHeartbeatRequest(
 	nonce string,
 ) platformcontrol.PlatformConsumerHeartbeatEnvelope {
 	t.Helper()
-	heartbeat, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
+	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
 		ArtifactKind:       set.ArtifactKind,
 		FencingToken:       fencingToken,
 		ProtocolVersion:    model.PlatformConsumerProtocolVersionV1,
@@ -223,9 +210,7 @@ func trustedPlatformHeartbeatRequest(
 		ActualGeneration:   set.ExpectedGeneration,
 		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
-	})
-	mustNoErr(t, err)
-	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	mustNoErr(t, err)
+	}))(t)
+	heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 	return heartbeat
 }

@@ -88,7 +88,6 @@ func TestOrdinaryReleaseRequiresMonotonicSequenceButRollbackDoesNot(t *testing.T
 func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *testing.T) {
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
 	artifact.Status = model.PlatformArtifactStatusDraft
-
 	soft := EvaluateArtifactReleaseWithOverride(
 		artifact,
 		model.PlatformArtifactReleaseChannelShadow,
@@ -101,7 +100,6 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 	testkit.Requiref(t, !(!soft.Pass ||
 		!decisionHasBypassedInvariant(soft, InvariantArtifactValidated) ||
 		len(soft.Violations) != 0), "soft override must bypass only ordinary validation status: %+v", soft)
-
 	tampered := artifact
 	tampered.Content = map[string]any{"version": "tampered"}
 	soft = EvaluateArtifactReleaseWithOverride(
@@ -116,7 +114,6 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 	testkit.Requiref(t, !(soft.Pass ||
 		!decisionHasInvariant(soft, InvariantArtifactContentHash) ||
 		decisionHasBypassedInvariant(soft, InvariantArtifactContentHash)), "soft override must not bypass content integrity: %+v", soft)
-
 	kernel := EvaluateArtifactReleaseWithOverride(
 		artifact,
 		model.PlatformArtifactReleaseChannelFull,
@@ -130,7 +127,6 @@ func TestPublicationOverridesCannotBypassImmutableIntegrityOrCanaryScope(t *test
 		!decisionHasBypassedInvariant(kernel, InvariantArtifactValidated) ||
 		!decisionHasBypassedInvariant(kernel, InvariantGenerationMonotonic) ||
 		!decisionHasBypassedInvariant(kernel, InvariantFullPinnedRollback)), "kernel break-glass must bypass only its explicit recovery allowlist: %+v", kernel)
-
 	kernel = EvaluateArtifactReleaseWithOverride(
 		artifact,
 		model.PlatformArtifactReleaseChannelGray,
@@ -150,18 +146,13 @@ func TestKernelBreakGlassAuthorizationRequiresBoundedTTLAndDualConfirmation(t *t
 	artifact := testSignedPlatformArtifact(t, map[string]any{"version": "v1"})
 	valid := &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(5 * time.Minute), Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}
 	testkit.NoErr(t, ValidateKernelBreakGlassAuthorization(valid, artifact, now), "valid bounded kernel break-glass authorization was rejected")
-
 	tests := []struct {
 		name          string
 		authorization *model.PlatformKernelBreakGlassRequest
 	}{
 		{name: "missing", authorization: nil},
 		{name: "expired", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now, Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}},
-		{name: "ttl-too-long", authorization: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          now.Add(KernelBreakGlassMaxTTL + time.Second),
-			Confirmation:       KernelBreakGlassConfirmation,
-			TargetConfirmation: artifact.ID,
-		}},
+		{name: "ttl-too-long", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(KernelBreakGlassMaxTTL + time.Second), Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID}},
 		{name: "bad-safety-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(time.Minute), Confirmation: "BYPASS", TargetConfirmation: artifact.ID}},
 		{name: "bad-target-confirmation", authorization: &model.PlatformKernelBreakGlassRequest{ExpiresAt: now.Add(time.Minute), Confirmation: KernelBreakGlassConfirmation, TargetConfirmation: "other-artifact"}},
 	}
@@ -203,19 +194,15 @@ func TestTamperEvidentAuditChainRejectsMutationAndBrokenLinks(t *testing.T) {
 	testkit.NoErrf(t, err, "sign second audit event: %v", err)
 	chain := []model.AuditEvent{first, second}
 	testkit.NoErr(t, VerifyTamperEvidentAuditChain(chain, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()), "valid audit chain was rejected")
-
 	tampered := append([]model.AuditEvent(nil), chain...)
 	tampered[0].Metadata = map[string]string{"reason": "rewritten"}
 	testkit.Require(t, VerifyTamperEvidentAuditChain(tampered, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "tampered audit event was accepted")
-
 	tamperedTenant := append([]model.AuditEvent(nil), chain...)
 	tamperedTenant[0].TenantID = "forged-tenant"
 	testkit.Require(t, VerifyTamperEvidentAuditChain(tamperedTenant, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "tampered audit tenant identity was accepted")
-
 	brokenLink := append([]model.AuditEvent(nil), chain...)
 	brokenLink[1].PreviousHash = strings.Repeat("0", 64)
 	testkit.Require(t, VerifyTamperEvidentAuditChain(brokenLink, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "broken audit chain link was accepted")
-
 	brokenSequence := append([]model.AuditEvent(nil), chain...)
 	brokenSequence[1].ChainSequence = 3
 	testkit.Require(t, VerifyTamperEvidentAuditChain(brokenSequence, PlatformSafetyAuditChainID, testPlatformSafetyKeyring()) != nil, "non-contiguous audit sequence was accepted")
@@ -226,28 +213,24 @@ func TestArtifactIntegrityRejectsSchemaSequenceSignatureAndRevocation(t *testing
 	if decision := EvaluateArtifactIntegrity(artifact, testPlatformSafetyKeyring()); !decision.Pass {
 		t.Fatalf("expected signed artifact integrity to pass: %+v", decision)
 	}
-
 	invalidSchema := artifact
 	invalidSchema.SchemaVersion = "2.0"
 	if decision := EvaluateArtifactIntegrity(invalidSchema, testPlatformSafetyKeyring()); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantArtifactSchema) {
 		t.Fatalf("unsupported schema must fail the schema invariant: %+v", decision)
 	}
-
 	invalidSequence := artifact
 	invalidSequence.GenerationSequence = 0
 	if decision := EvaluateArtifactIntegrity(invalidSequence, testPlatformSafetyKeyring()); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantArtifactSchema) {
 		t.Fatalf("non-positive generation sequence must fail the schema invariant: %+v", decision)
 	}
-
 	tamperedSignature := artifact
 	tamperedSignature.Metadata = map[string]string{"tampered": "true"}
 	if decision := EvaluateArtifactIntegrity(tamperedSignature, testPlatformSafetyKeyring()); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantArtifactSignature) {
 		t.Fatalf("tampered signed metadata must fail signature verification: %+v", decision)
 	}
-
 	revoked := bundleauth.NewKeyring("platform-safety-test-key", "platform-safety-test", "", "", []string{"platform-safety-test"})
 	if decision := EvaluateArtifactIntegrity(artifact, revoked); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantArtifactSignature) {
@@ -279,28 +262,24 @@ func TestLKGSnapshotRejectsExpiredCorruptAndSignatureInvalidState(t *testing.T) 
 	if decision := EvaluatePlatformLKGSnapshot(snapshot, artifact, testPlatformSafetyKeyring(), now); !decision.Pass {
 		t.Fatalf("expected signed fresh LKG snapshot to pass: %+v", decision)
 	}
-
 	expired := snapshot
 	expired.ExpiresAt = now.Add(-time.Second)
 	if decision := EvaluatePlatformLKGSnapshot(expired, artifact, testPlatformSafetyKeyring(), now); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantLKGNotExpired) {
 		t.Fatalf("expired LKG snapshot must fail: %+v", decision)
 	}
-
 	corrupt := snapshot
 	corrupt.ContentHash = "sha256:" + strings.Repeat("b", 64)
 	if decision := EvaluatePlatformLKGSnapshot(corrupt, artifact, testPlatformSafetyKeyring(), now); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantLKGContentIntegrity) {
 		t.Fatalf("corrupt LKG snapshot must fail: %+v", decision)
 	}
-
 	corruptScope := snapshot
 	corruptScope.Scope.Region = "unexpected"
 	if decision := EvaluatePlatformLKGSnapshot(corruptScope, artifact, testPlatformSafetyKeyring(), now); decision.Pass ||
 		!decisionHasInvariant(decision, InvariantLKGContentIntegrity) {
 		t.Fatalf("LKG snapshot with a mismatched structured scope must fail: %+v", decision)
 	}
-
 	invalidSignature := snapshot
 	invalidSignature.SnapshotProvenance.Signature = "invalid"
 	if decision := EvaluatePlatformLKGSnapshot(invalidSignature, artifact, testPlatformSafetyKeyring(), now); decision.Pass ||
@@ -319,7 +298,6 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 	testkit.Requiref(t, !(artifact.CreatedAt.Location() != time.UTC ||
 		artifact.CreatedAt.Nanosecond()%int(time.Microsecond) != 0 ||
 		artifact.Provenance.SignedAt != artifact.CreatedAt), "artifact signature time was not canonicalized to PostgreSQL precision: %+v", artifact)
-
 	snapshot, err := SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID:                       "lkg-timestamp-precision",
 		ArtifactID:               artifact.ID,
@@ -338,12 +316,7 @@ func TestPlatformSignaturesCanonicalizePostgresTimestampPrecision(t *testing.T) 
 		UpdatedAt:                rawTime,
 	}, testPlatformSafetyKeyring())
 	testkit.NoErrf(t, err, "sign LKG with nanosecond timestamp: %v", err)
-	for name, value := range map[string]time.Time{
-		"created_at": snapshot.CreatedAt,
-		"updated_at": snapshot.UpdatedAt,
-		"expires_at": snapshot.ExpiresAt,
-		"signed_at":  snapshot.SnapshotProvenance.SignedAt,
-	} {
+	for name, value := range map[string]time.Time{"created_at": snapshot.CreatedAt, "updated_at": snapshot.UpdatedAt, "expires_at": snapshot.ExpiresAt, "signed_at": snapshot.SnapshotProvenance.SignedAt} {
 		testkit.Requiref(t, !(value.Location() != time.UTC || value.Nanosecond()%int(time.Microsecond) != 0), "%s was not canonicalized to PostgreSQL precision: %s", name, value)
 	}
 	if decision := EvaluatePlatformLKGSnapshot(snapshot, artifact, testPlatformSafetyKeyring(), snapshot.CreatedAt); !decision.Pass {
@@ -375,14 +348,7 @@ func TestLKGPromotionRequiresCurrentFenceAndCompleteEvidence(t *testing.T) {
 		FencingToken:    7,
 		Reason:          "verified after canary",
 		AllowInitialLKG: true,
-		Evidence: model.PlatformArtifactVerificationEvidence{
-			ConsumerConvergence:        true,
-			LocalProbe:                 true,
-			PlatformEvidence:           true,
-			WatchWindow:                true,
-			BaselineMonotonic:          true,
-			DatabaseRollbackCompatible: true,
-		},
+		Evidence:        model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true},
 	}
 	if decision := EvaluateLKGPromotion(release, req, false); !decision.Pass {
 		t.Fatalf("expected complete verification evidence to pass: %+v", decision)

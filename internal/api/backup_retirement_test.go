@@ -51,11 +51,9 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 	}))
 	defer r2.Close()
 	db := newStoreTestDatabase(t, "")
-	backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "fixture", Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture", Prefix: "backups", Endpoint: r2.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "secret"}})
-	mustNoErr(t, err)
+	backend := testkit.Must(db.CreateBackupBackend(model.BackupBackend{Name: "fixture", Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture", Prefix: "backups", Endpoint: r2.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "secret"}}))(t)
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}
-	policy, err := db.UpsertBackupPolicy(model.BackupPolicy{Name: "fixture", Target: target, BackendID: backend.ID, Enabled: true})
-	mustNoErr(t, err)
+	policy := testkit.Must(db.UpsertBackupPolicy(model.BackupPolicy{Name: "fixture", Target: target, BackendID: backend.ID, Enabled: true}))(t)
 	create := func(suffix, status, provenance string, age time.Duration) {
 		t.Helper()
 		run := testkit.Must(db.CreateBackupRun(model.BackupRun{ID: "run-" + suffix, PolicyID: policy.ID, BackendID: backend.ID, Target: target, Status: status}))(t)

@@ -47,12 +47,7 @@ func TestExportObservationsClassifyWithoutChangingResultsOrInputs(t *testing.T) 
 	for _, tc := range []struct {
 		name string
 		err  error
-	}{
-		{"success", nil}, {"failed", privateErr},
-		{"deadline", fmt.Errorf("private: %w", context.DeadlineExceeded)},
-		{"canceled", fmt.Errorf("private: %w", context.Canceled)},
-		{"timeout", &net.OpError{Op: "private", Err: exportObservationTimeout{}}},
-	} {
+	}{{"success", nil}, {"failed", privateErr}, {"deadline", fmt.Errorf("private: %w", context.DeadlineExceeded)}, {"canceled", fmt.Errorf("private: %w", context.Canceled)}, {"timeout", &net.OpError{Op: "private", Err: exportObservationTimeout{}}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewPipeline(Config{}, nil)
 			ctx, cancel := context.WithCancel(t.Context())

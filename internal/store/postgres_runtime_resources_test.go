@@ -10,7 +10,6 @@ import (
 
 func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 	t.Parallel()
-
 	current := &model.AppPostgresSpec{RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768}}
 	omitted := &model.AppPostgresSpec{}
 	mustNoErr(t, reconcileManagedPostgresRuntimeResources(omitted, current))
@@ -18,10 +17,8 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 		t.Fatalf("runtime target was not preserved: %+v", omitted.RuntimeResources)
 	}
 	testkit.Require(t, omitted.RuntimeResources != current.RuntimeResources, "preserved runtime target aliases persisted state")
-
 	roundTrip := &model.AppPostgresSpec{RuntimeResources: model.CloneResourceSpec(current.RuntimeResources)}
 	mustNoErr(t, reconcileManagedPostgresRuntimeResources(roundTrip, current))
-
 	changed := &model.AppPostgresSpec{RuntimeResources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 768}}
 	if err := reconcileManagedPostgresRuntimeResources(changed, current); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected changed runtime target to fail closed, got %v", err)
@@ -34,11 +31,7 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 
 func TestNormalizePostgresSpecResourcesKeepsBootstrapAndRuntimeTargetsSeparate(t *testing.T) {
 	t.Parallel()
-
-	spec := &model.AppPostgresSpec{
-		Resources:        &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512},
-		RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1024},
-	}
+	spec := &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1024}}
 	mustNoErr(t, normalizePostgresSpecResources(spec))
 	testkit.Requiref(t, !(spec.Resources.CPUMilliCores != 100 || spec.Resources.MemoryMebibytes != 512), "bootstrap resources drifted: %+v", spec.Resources)
 	testkit.Requiref(t, !(spec.RuntimeResources.CPUMilliCores != 250 || spec.RuntimeResources.MemoryMebibytes != 768), "runtime resources drifted: %+v", spec.RuntimeResources)
@@ -47,17 +40,12 @@ func TestNormalizePostgresSpecResourcesKeepsBootstrapAndRuntimeTargetsSeparate(t
 
 func TestNormalizePostgresSpecResourcesRejectsInvalidRuntimeTarget(t *testing.T) {
 	t.Parallel()
-
-	spec := &model.AppPostgresSpec{
-		Resources:        &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512},
-		RuntimeResources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, CPULimitMilliCores: 250},
-	}
+	spec := &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, CPULimitMilliCores: 250}}
 	testkit.Require(t, normalizePostgresSpecResources(spec) != nil, "expected runtime request above limit to fail closed")
 }
 
 func TestPostgresEffectiveResourcesUsesRuntimeTarget(t *testing.T) {
 	t.Parallel()
-
 	bootstrap := model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
 	runtimeTarget := model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 640}
 	got := postgresEffectiveResources(model.AppPostgresSpec{Resources: &bootstrap, RuntimeResources: &runtimeTarget, StorageSize: "20Gi"})
@@ -66,7 +54,6 @@ func TestPostgresEffectiveResourcesUsesRuntimeTarget(t *testing.T) {
 
 func TestCloneBackingServiceDetachesRuntimeResources(t *testing.T) {
 	t.Parallel()
-
 	service := model.BackingService{Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250}}}}
 	cloned := cloneBackingService(service)
 	cloned.Spec.Postgres.RuntimeResources.CPUMilliCores = 500
@@ -75,7 +62,6 @@ func TestCloneBackingServiceDetachesRuntimeResources(t *testing.T) {
 
 func TestCreateManagedPostgresRejectsClientRuntimeResources(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "client-runtime-target")
 	project := mustCreateProject(t, s, tenant.ID, "client-runtime-target", "")

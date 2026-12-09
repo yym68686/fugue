@@ -14,7 +14,6 @@ import (
 
 func TestResolveCompanionLauncherOverrideUsesSiblingLauncher(t *testing.T) {
 	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/opt/runtime/process/web"}}}
-
 	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"sh", "-lc", "run-service --port 8080"}, []string{"--graceful"})
 	testkit.Require(t, ok, "expected companion launcher override")
 	testkit.Requiref(t, !(len(command) != 1 || command[0] != "/opt/runtime/lifecycle/launcher"), "unexpected companion launcher command: %#v", command)
@@ -23,14 +22,12 @@ func TestResolveCompanionLauncherOverrideUsesSiblingLauncher(t *testing.T) {
 
 func TestResolveCompanionLauncherOverrideSkipsNonProcessEntrypoint(t *testing.T) {
 	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/usr/local/bin/entrypoint"}}}
-
 	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"sh", "-lc", "run-service --port 8080"}, nil)
 	testkit.Requiref(t, !ok, "expected override to be skipped, got command=%#v args=%#v", command, args)
 }
 
 func TestResolveCompanionLauncherOverrideSkipsAlreadyWrappedCommand(t *testing.T) {
 	configFile := &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}
-
 	command, args, ok := resolveCompanionLauncherOverride(configFile, []string{"/cnb/lifecycle/launcher", "sh", "-lc", "python app.py"}, nil)
 	testkit.Requiref(t, !ok, "expected already wrapped command to be skipped, got command=%#v args=%#v", command, args)
 }
@@ -45,7 +42,6 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 		pushRef    = "registry.internal.example/fugue-apps/demo:git-abc123"
 		runtimeRef = "10.128.0.2:30500/fugue-apps/demo:git-abc123"
 	)
-
 	var inspected []string
 	svc := &Service{
 		registryPushBase: "registry.internal.example",
@@ -56,9 +52,7 @@ func TestAppWithResolvedLaunchOverridePrefersManagedRegistryRef(t *testing.T) {
 			return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/cnb/process/web"}}}, nil
 		},
 	}
-
 	app := model.App{Spec: model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}}}
-
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected managed registry ref to be inspected first, got %#v", inspected)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher"), "expected launcher command, got %#v", resolved.Spec.Command)
@@ -70,7 +64,6 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 		sourceRef  = "registry.internal.example/fugue-apps/demo:git-abc123"
 		runtimeRef = "ghcr.io/example/runtime:latest"
 	)
-
 	var inspected []string
 	svc := &Service{
 		registryPushBase: "registry.internal.example",
@@ -88,12 +81,7 @@ func TestAppWithResolvedLaunchOverrideFallsBackToExternalRuntimeRef(t *testing.T
 			}
 		},
 	}
-
-	app := model.App{
-		Spec:   model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}},
-		Source: &model.AppSource{ResolvedImageRef: sourceRef},
-	}
-
+	app := model.App{Spec: model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}}, Source: &model.AppSource{ResolvedImageRef: sourceRef}}
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 2 || inspected[0] != sourceRef || inspected[1] != runtimeRef), "expected managed ref fallback order, got %#v", inspected)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != "/cnb/lifecycle/launcher"), "expected launcher command after fallback, got %#v", resolved.Spec.Command)
@@ -104,7 +92,6 @@ func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T)
 		pushRef    = "registry.internal.example/fugue-apps/demo:git-abc123"
 		runtimeRef = "registry.fugue.internal:5000/fugue-apps/demo:git-abc123"
 	)
-
 	var inspected []string
 	svc := &Service{
 		registryPushBase: "registry.internal.example",
@@ -122,9 +109,7 @@ func TestAppWithResolvedLaunchOverrideSkipsPullBaseRuntimeFallback(t *testing.T)
 			return nil, nil
 		},
 	}
-
 	app := model.App{Spec: model.AppSpec{Image: runtimeRef, Command: []string{"sh", "-lc", "python app.py"}}}
-
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(inspected) != 1 || inspected[0] != pushRef), "expected only managed registry ref to be inspected, got %#v", inspected)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh"), "expected command to remain unchanged, got %#v", resolved.Spec.Command)
@@ -137,12 +122,10 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenInspectionFails(
 			return nil, errors.New("manifest unknown")
 		},
 	}
-
 	app := model.App{
 		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
 		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
 	}
-
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
 	testkit.Requiref(t, !(len(resolved.Spec.Args) != 3 || resolved.Spec.Args[0] != "sh" || resolved.Spec.Args[1] != "-lc" || resolved.Spec.Args[2] != "node server.js"), "unexpected buildpacks fallback launcher args: %#v", resolved.Spec.Args)
@@ -155,12 +138,10 @@ func TestAppWithResolvedLaunchOverrideUsesBuildpacksFallbackWhenEntrypointIsNotP
 			return &v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/usr/local/bin/entrypoint"}}}, nil
 		},
 	}
-
 	app := model.App{
 		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:upload-abc123", Command: []string{"sh", "-lc", "node server.js"}},
 		BuildSource: &model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyBuildpacks},
 	}
-
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 1 || resolved.Spec.Command[0] != defaultCNBLauncherPath), "expected buildpacks fallback launcher command, got %#v", resolved.Spec.Command)
 }
@@ -172,12 +153,7 @@ func TestAppWithResolvedLaunchOverrideDoesNotUseFallbackForDockerImageSource(t *
 			return nil, errors.New("manifest unknown")
 		},
 	}
-
-	app := model.App{
-		Spec:        model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:image-abc123", Command: []string{"sh", "-lc", "node server.js"}},
-		BuildSource: &model.AppSource{Type: model.AppSourceTypeDockerImage},
-	}
-
+	app := model.App{Spec: model.AppSpec{Image: "registry.internal.example/fugue-apps/demo:image-abc123", Command: []string{"sh", "-lc", "node server.js"}}, BuildSource: &model.AppSource{Type: model.AppSourceTypeDockerImage}}
 	resolved := svc.appWithResolvedLaunchOverride(context.Background(), app)
 	testkit.Requiref(t, !(len(resolved.Spec.Command) != 3 || resolved.Spec.Command[0] != "sh" || resolved.Spec.Command[2] != "node server.js"), "expected docker image source command to remain unchanged, got %#v", resolved.Spec.Command)
 	testkit.Requiref(t, len(resolved.Spec.Args) == 0, "expected docker image source args to remain empty, got %#v", resolved.Spec.Args)

@@ -21,15 +21,13 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 	req, policies, _, _, _ := celldns.CompletePublication(t, true, true)
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-source-generation", PublicationRole: platformconfig.PublicationRoleCellDNS,
 		AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource,
-		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy,
-			PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
+		IntervalSeconds: 30, RefreshSeconds: 120, DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *req.PreviousTrafficPublication.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
 	raw, err := json.Marshal(p)
 	var content map[string]any
 	testkit.Require(t, !(err != nil || json.Unmarshal(raw, &content) != nil), err)
 	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
 	mustNoErr(t, err)
-	policies = append(policies, celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
-		Scope: model.PlatformArtifactScope{Key: scope}, Generation: p.Generation, Content: content}, "neutral-dns-source", 1))
+	policies = append(policies, celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: p.Generation, Content: content}, "neutral-dns-source", 1))
 	for i, policy := range policies {
 		testkit.NoErr(t, testkit.Err(platformproducer.Decode(policy)), "complete fixture must have a valid exact policy identity")
 		for _, mutation := range []string{"valid", "missing", "mismatch"} {

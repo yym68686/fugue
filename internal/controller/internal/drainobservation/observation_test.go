@@ -89,12 +89,10 @@ func TestPodDrainProxyBodyFailureRetainsSafeCause(t *testing.T) {
 }
 
 func TestPodDrainObservationsRetainFailuresApartFromSuccessfulPolls(t *testing.T) {
-	failure := podDrainObservation{Namespace: "tenant-observation", Pod: "pod-failed", StartedAt: time.Now(),
-		FinishedAt: time.Now(), Stage: "request", Cause: "context_deadline", ActiveConnections: -1}
+	failure := podDrainObservation{Namespace: "tenant-observation", Pod: "pod-failed", StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "request", Cause: "context_deadline", ActiveConnections: -1}
 	recordPodDrainObservation(failure)
 	for i := 0; i < 300; i++ {
-		recordPodDrainObservation(podDrainObservation{Namespace: "tenant-observation", Pod: fmt.Sprintf("pod-%d", i),
-			StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "complete", ActiveConnections: 43})
+		recordPodDrainObservation(podDrainObservation{Namespace: "tenant-observation", Pod: fmt.Sprintf("pod-%d", i), StartedAt: time.Now(), FinishedAt: time.Now(), Stage: "complete", ActiveConnections: 43})
 	}
 	raw := testkit.Must(Snapshot(context.Background()))(t)
 	snapshot := raw.(map[string]any)

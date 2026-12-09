@@ -17,12 +17,7 @@ func TestClientProbeSeparatesTCPFromTLSAndBusinessWait(t *testing.T) {
 		connectErr error
 		proofErr   error
 		proofEdge  string
-	}{
-		{"verified", nil, nil, "edge-a"},
-		{"tcp_failed", errors.New("connection refused"), errors.New("dial failed"), ""},
-		{"tls_failed", nil, errors.New("certificate invalid"), ""},
-		{"wrong_physical_edge", nil, nil, "edge-b"},
-	} {
+	}{{"verified", nil, nil, "edge-a"}, {"tcp_failed", errors.New("connection refused"), errors.New("dial failed"), ""}, {"tls_failed", nil, errors.New("certificate invalid"), ""}, {"wrong_physical_edge", nil, nil, "edge-b"}} {
 		t.Run(test.name, func(t *testing.T) {
 			probe := func(ctx context.Context, host, path, address, state string, timeout time.Duration) (routeprobe.Proof, error) {
 				testkit.Require(t, !(host != "app.example.test" || path != "/" || address != "8.8.8.8" || state != "" || timeout != time.Second), "changed controlled probe destination")
@@ -47,12 +42,7 @@ func TestClientProbeUnavailableTimingStaysUnknown(t *testing.T) {
 }
 
 func TestClientProbeRejectsUnboundedPrivateOrAmbiguousTargets(t *testing.T) {
-	for _, targets := range [][]ClientProbeTarget{
-		nil,
-		{{EdgeID: "edge-a", Address: "127.0.0.1"}},
-		{{EdgeID: "edge-a", Address: "10.0.0.1"}},
-		{{EdgeID: "edge-a", Address: "8.8.8.8"}, {EdgeID: "edge-a", Address: "9.9.9.9"}},
-	} {
+	for _, targets := range [][]ClientProbeTarget{nil, {{EdgeID: "edge-a", Address: "127.0.0.1"}}, {{EdgeID: "edge-a", Address: "10.0.0.1"}}, {{EdgeID: "edge-a", Address: "8.8.8.8"}, {EdgeID: "edge-a", Address: "9.9.9.9"}}} {
 		testkit.WantErr(t, testkit.Err(CaptureClientPath(context.Background(), "app.example.test", "/", "observer", targets, 1, time.Minute, time.Second)), "accepted unsafe probe targets", targets)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

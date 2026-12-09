@@ -41,11 +41,7 @@ func TestReportBindsIdentityAndDiscardUncountableGraphEvidence(t *testing.T) {
 
 func TestReportRejectsDifferentUpdaterIdentity(t *testing.T) {
 	updater := model.NodeUpdater{MachineID: "machine", ClusterNodeName: "worker", RuntimeID: "runtime"}
-	for name, report := range map[string]Report{
-		"machine":     {Node: model.ImageCacheNodeInventory{NodeID: "other"}},
-		"legacy node": {ClusterNode: "other"},
-		"runtime":     {Node: model.ImageCacheNodeInventory{RuntimeID: "other"}},
-	} {
+	for name, report := range map[string]Report{"machine": {Node: model.ImageCacheNodeInventory{NodeID: "other"}}, "legacy node": {ClusterNode: "other"}, "runtime": {Node: model.ImageCacheNodeInventory{RuntimeID: "other"}}} {
 		t.Run(name, func(t *testing.T) {
 			node, manifests, err := report.Prepare(updater, time.Now())
 			testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "does not match authenticated updater") ||

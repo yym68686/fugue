@@ -141,18 +141,9 @@ func migrationImageEvidenceFixture(t *testing.T, strict bool) (*Service, model.A
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "migration-image-evidence")
 	now := time.Now().UTC()
-	app := model.App{
-		ID: "app_migration_image", TenantID: tenant.ID,
-		Spec: model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:v1", Replicas: 1, RuntimeID: "runtime-old"},
-	}
-	op := model.Operation{
-		ID: "op_migration_image", AppID: app.ID, TenantID: app.TenantID,
-		Type: model.OperationTypeMigrate, SourceRuntimeID: "runtime-old", TargetRuntimeID: "runtime-new",
-	}
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
-		TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image,
-		RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	})), "record source image location")
+	app := model.App{ID: "app_migration_image", TenantID: tenant.ID, Spec: model.AppSpec{Image: "registry.fugue.internal:5000/fugue-apps/demo:v1", Replicas: 1, RuntimeID: "runtime-old"}}
+	op := model.Operation{ID: "op_migration_image", AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeMigrate, SourceRuntimeID: "runtime-old", TargetRuntimeID: "runtime-new"}
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image, RuntimeID: "runtime-source", Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "record source image location")
 	svc := &Service{
 		Store: stateStore, Logger: log.New(io.Discard, "", 0),
 		Config: config.ControllerConfig{ImageStoreMode: map[bool]string{true: "distributed", false: "distributed-with-registry-fallback"}[strict]},
@@ -166,12 +157,8 @@ func TestMigrationTargetImageReplicationRequiresTargetScopedEvidence(t *testing.
 	svc, app, op, imageRef := migrationImageEvidenceFixture(t, true)
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
 	testkit.Requiref(t, !(err != nil || verified || reason == ""), "source image evidence must not verify target replication: verified=%v reason=%q err=%v", verified, reason, err)
-
 	now := time.Now().UTC()
-	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{
-		TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef,
-		RuntimeID: op.TargetRuntimeID, Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
-	})), "record target image location")
+	testkit.NoErr(t, testkit.Err(svc.Store.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: imageRef, RuntimeID: op.TargetRuntimeID, Status: model.ImageLocationStatusPresent, LastSeenAt: &now})), "record target image location")
 	verified, reason, err = svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "", true)
 	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "fresh target image evidence must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
@@ -194,7 +181,6 @@ func TestMigrationTargetImageReplicationUsesAppliedSchedulingNode(t *testing.T) 
 		RuntimeID: "runtime-physical-node", ClusterNodeName: "node-de",
 		Status: model.ImageLocationStatusPresent, LastSeenAt: &now,
 	})), "record physical target image location")
-
 	verified, reason, err := svc.verifyMigrationTargetImageReplication(context.Background(), app, op, imageRef, "node-de", true)
 	testkit.Requiref(t, !(err != nil || !verified || reason == ""), "applied target scheduling node must verify replication: verified=%v reason=%q err=%v", verified, reason, err)
 }
@@ -210,11 +196,9 @@ func TestSourceClusterIDForMigrationRequiresAuthoritativeRuntimeIdentity(t *test
 	svc, _, _, _ := migrationImageEvidenceFixture(t, false)
 	op := model.Operation{ID: "op-cluster-identity", SourceRuntimeID: "runtime-without-cluster-label", TargetRuntimeID: "runtime-target"}
 	testkit.WantErr(t, testkit.Err(svc.sourceClusterIDForMigration(op, "target-cluster")), "cross-runtime migration accepted a missing source cluster identity")
-
 	op.SourceRuntimeID = model.DefaultManagedRuntimeID
 	clusterID, err := svc.sourceClusterIDForMigration(op, "managed-cluster")
 	testkit.Requiref(t, !(err != nil || clusterID != "managed-cluster"), "managed source should use the controller's live Kubernetes identity: cluster=%q err=%v", clusterID, err)
-
 	op.SourceRuntimeID = op.TargetRuntimeID
 	clusterID, err = svc.sourceClusterIDForMigration(op, "target-cluster")
 	testkit.Requiref(t, !(err != nil || clusterID != "target-cluster"), "same-runtime migration should use the observed target identity: cluster=%q err=%v", clusterID, err)

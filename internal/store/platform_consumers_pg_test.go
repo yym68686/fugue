@@ -39,7 +39,6 @@ func consumerHeartbeatBusinessTransaction(t *testing.T, s *Store, claims platfor
 
 func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -68,7 +67,6 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		ApplyStatus:               model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:               model.PlatformConsumerProbeStatusPassed,
 	})
-
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*RETURNING`).
@@ -99,7 +97,6 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		ProbeStatus:               consumer.ProbeStatus,
 	}))(t)
 	assertPlatformConsumerEnvelope(t, created, issuedAt)
-
 	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE artifact_kind = \$1 AND scope_key = \$2`).
 		WithArgs(consumer.ArtifactKind, consumer.ScopeKey).
 		WillReturnRows(platformConsumerRows(t, consumer))
@@ -119,7 +116,6 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 
 func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testing.T, authority string) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -134,7 +130,6 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
 	verified, _ := testkit.Must2(platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
 		WithArgs(claims.ConsumerID(), heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
@@ -149,7 +144,6 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified.*EXCLUDED.sequence > fugue_platform_consumer_instances.sequence.*RETURNING`).
 		WillReturnRows(platformConsumerRows(t, verified))
 	mock.ExpectCommit()
-
 	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	))(t)
@@ -160,7 +154,6 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 
 func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomically(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -171,7 +164,6 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 	verified, _ := testkit.Must2(platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))(t)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 	chainID := platformConsumerHeartbeatAuditChainID(verified)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
 		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
@@ -196,7 +188,6 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 	mock.ExpectExec(`(?s)UPDATE fugue_security_audit_chain_state`).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-
 	audit := bundleauth.NewKeyring("audit-key", "heartbeat-audit:key", "", "", nil)
 	created := testkit.Must(consumerHeartbeatBusinessTransaction(t, s,
 		claims,
@@ -212,7 +203,6 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 
 func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -223,7 +213,6 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
 	bound, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, heartbeat)
 	mustNoErr(t, err)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
 		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
@@ -238,7 +227,6 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*EXCLUDED.nonce <> fugue_platform_consumer_instances.nonce.*RETURNING`).
 		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
 	mock.ExpectRollback()
-
 	_, err = consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
@@ -248,7 +236,6 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 
 func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -260,7 +247,6 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	existing, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
 	mustNoErr(t, err)
 	existing.ID = platformConsumerInstanceID(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
 		WithArgs(claims.Component+":"+claims.NodeID, heartbeat.ArtifactKind, claims.ScopeKey, heartbeat.GenerationSequence).
@@ -273,7 +259,6 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 		WithArgs(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey).
 		WillReturnRows(platformConsumerRows(t, existing))
 	mock.ExpectRollback()
-
 	_, err = consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
@@ -283,7 +268,6 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 
 func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -293,7 +277,6 @@ func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_consumer_instances .*WHERE NOT fugue_platform_consumer_instances.identity_verified\s+RETURNING`).
 		WillReturnRows(sqlmock.NewRows(platformConsumerColumns()))
 	mock.ExpectRollback()
-
 	_, err = s.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: "edge-worker:edge-node-1", ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, ScopeKey: "global"})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "legacy postgres heartbeat must not downgrade verified state, got %v", err)
 	mustNoErr(t, mock.ExpectationsWereMet())

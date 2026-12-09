@@ -14,10 +14,7 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	tenant := mustCreateTenant(t, s, "workspace-origin")
 	ws, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace-origin"})
 	mustNoErr(t, err)
-	transfer, err := s.CreateDataTransfer(model.DataTransfer{
-		WorkspaceID: ws.ID, Direction: model.DataTransferDirectionUpload,
-		Status: model.DataTransferStatusPlanned, Source: "cli", Target: "fixture-store",
-	})
+	transfer, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: ws.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned, Source: "cli", Target: "fixture-store"})
 	mustNoErr(t, err)
 	const object, upload = "blobs/fixture", "fixture-upload"
 	plan := transfer

@@ -11,14 +11,12 @@ import (
 
 func TestRepairBackupPolicySchedule(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, time.July, 12, 13, 30, 0, 0, time.UTC)
 	lastRunAt := time.Date(2026, time.July, 12, 7, 15, 0, 0, time.UTC)
 	policy := model.BackupPolicy{Enabled: true, Status: model.BackupPolicyStatusActive, Schedule: "0 */6 * * *"}
 	policy.CreatedAt = now.Add(-48 * time.Hour)
 	policy.LastRunAt = &lastRunAt
 	policy.NextRunAt = nil
-
 	repaired, changed := RepairPolicySchedule(policy, now)
 	testkit.Require(t, changed, "expected missing next_run_at to be repaired")
 	wantNext := time.Date(2026, time.July, 12, 12, 0, 0, 0, time.UTC)
@@ -26,19 +24,16 @@ func TestRepairBackupPolicySchedule(t *testing.T) {
 		t.Fatalf("expected repair to anchor after last run at %s, got %+v", wantNext, repaired.NextRunAt)
 	}
 	testkit.Requiref(t, repaired.UpdatedAt.Equal(now), "expected repair timestamp %s, got %s", now, repaired.UpdatedAt)
-
 	alreadyScheduled := policy
 	alreadyScheduled.NextRunAt = &wantNext
 	repaired, changed = RepairPolicySchedule(alreadyScheduled, now)
 	testkit.Requiref(t, !(changed || repaired.NextRunAt == nil || !repaired.NextRunAt.Equal(wantNext)), "expected repair to be idempotent for an already scheduled policy, got changed=%t policy=%+v", changed, repaired)
-
 	invalid := policy
 	invalid.ID = "policy_invalid"
 	invalid.Schedule = "not cron"
 	invalid.NextRunAt = nil
 	repaired, changed = RepairPolicySchedule(invalid, now)
 	testkit.Requiref(t, !(!changed || repaired.Status != model.BackupPolicyStatusError || repaired.NextRunAt != nil || !strings.Contains(repaired.DisabledReason, "invalid backup schedule")), "expected invalid active policy to fail closed, got %+v", repaired)
-
 	disabled := invalid
 	disabled.Enabled = false
 	disabled.Status = model.BackupPolicyStatusDisabled

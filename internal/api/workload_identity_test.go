@@ -12,23 +12,19 @@ import (
 
 func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "workload-identity")
-
 	tenant := mustCreateTenant(t, s, "Workload Tenant")
 	projectA := mustCreateProject(t, s, tenant.ID, "Project A", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "Project B", "")
 	gatewayApp, err := s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{Image: "ghcr.io/example/gateway:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
 	testkit.NoErr(t, testkit.Err(s.CreateApp(tenant.ID, projectB.ID, "other-project-app", "", model.AppSpec{Image: "ghcr.io/example/other:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})), "create other project app")
-
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
 	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	token := setAndIssueWorkloadToken(t, server, gatewayApp, workloadidentity.ModeChildManager)
 	sibling, err := s.CreateApp(tenant.ID, projectA.ID, "sibling-service", "", model.AppSpec{Image: "ghcr.io/example/service:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
-
 	// A child grant is not a storage grant. Reject non-isolated storage at
 	// admission, without provisioning or dispatching a child.
 	for label, fields := range map[string]map[string]any{
@@ -43,7 +39,6 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 			mustStatus(t, response, http.StatusForbidden)
 		})
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
 		"image_ref":          "ghcr.io/example/runtime:1.2.3",
 		"name":               "session-runtime",
@@ -52,13 +47,11 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 		"persistent_storage": map[string]any{"mode": model.AppPersistentStorageModeDedicatedPVC, "mounts": []map[string]any{{"kind": "directory", "path": "/data"}}},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var importResponse struct {
 		App model.App `json:"app"`
 	}
 	mustDecodeJSON(t, recorder, &importResponse)
 	testkit.Requiref(t, importResponse.App.ProjectID == projectA.ID, "expected imported app to stay in project A, got %q", importResponse.App.ProjectID)
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps", token, nil, http.StatusOK)
 	var listResponse struct {
 		Apps []model.App `json:"apps"`
@@ -70,10 +63,7 @@ func TestWorkloadTokenImportsIntoOwnProjectAndFiltersAppList(t *testing.T) {
 	}
 	childToken := setAndIssueWorkloadToken(t, server, importResponse.App, workloadidentity.ModeSelf)
 	for _, target := range []model.App{sibling, gatewayApp} {
-		for _, tc := range []struct{ method, suffix string }{
-			{http.MethodGet, ""}, {http.MethodGet, "/filesystem/file?path=/work/file"},
-			{http.MethodPut, "/filesystem/file"}, {http.MethodPost, "/restart"}, {http.MethodDelete, ""},
-		} {
+		for _, tc := range []struct{ method, suffix string }{{http.MethodGet, ""}, {http.MethodGet, "/filesystem/file?path=/work/file"}, {http.MethodPut, "/filesystem/file"}, {http.MethodPost, "/restart"}, {http.MethodDelete, ""}} {
 			response := mustJSONRequest(t, server, tc.method, "/v1/apps/"+target.ID+tc.suffix, childToken, nil, http.StatusForbidden)
 			if tc.suffix == "/filesystem/file" || tc.suffix == "/filesystem/file?path=/work/file" {
 				requestID := response.Header().Get("X-Request-ID")
@@ -136,19 +126,15 @@ UPDATE fugue_apps SET spec_json = jsonb_set(spec_json, '{image}', to_jsonb($2::t
 
 func TestWorkloadTokenRejectsOtherProjectAndForbiddenEndpoint(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Workload Tenant")
 	projectA := mustCreateProject(t, s, tenant.ID, "Project A", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "Project B", "")
 	gatewayApp := testkit.Must(s.CreateApp(tenant.ID, projectA.ID, "gateway", "", model.AppSpec{Image: "ghcr.io/example/gateway:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-
 	authenticator := auth.New(s, "signing-secret")
 	authenticator.WorkloadIdentitySigningKey = "signing-secret"
 	server := NewServer(s, authenticator, nil, ServerConfig{AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.internal.example"})
 	token := setAndIssueWorkloadToken(t, server, gatewayApp, workloadidentity.ModeChildManager)
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-image", token, map[string]any{
 		"project_id":   projectB.ID,
 		"image_ref":    "ghcr.io/example/runtime:1.2.3",
@@ -157,7 +143,6 @@ func TestWorkloadTokenRejectsOtherProjectAndForbiddenEndpoint(t *testing.T) {
 		"network_mode": model.AppNetworkModeInternal,
 	})
 	mustStatus(t, recorder, http.StatusForbidden)
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/projects", token, nil, http.StatusForbidden)
 }
 

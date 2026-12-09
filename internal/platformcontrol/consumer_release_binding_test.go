@@ -94,11 +94,7 @@ func TestMatchingFailedConsumerProbeIsNotMissingOrMismatchedEvidence(t *testing.
 		observed []model.PlatformConsumerInstance
 		at       time.Time
 		failed   bool
-	}{
-		{"matching", []model.PlatformConsumerInstance{c}, now, true},
-		{"stale", []model.PlatformConsumerInstance{c}, now.Add(time.Hour), false},
-		{"missing", nil, now, false},
-	} {
+	}{{"matching", []model.PlatformConsumerInstance{c}, now, true}, {"stale", []model.PlatformConsumerInstance{c}, now.Add(time.Hour), false}, {"missing", nil, now, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := EvaluateConsumerConvergence(set, tc.observed, tc.at, binding)
 			testkit.Require(t, !(s.Pass || MatchingFailedConsumerProbe(set, binding, s.Assessments[0]) != tc.failed), s)

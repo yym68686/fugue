@@ -24,13 +24,7 @@ func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
 		value  string
 		length int
 		valid  bool
-	}{
-		{value: "abc123", length: 6, valid: true},
-		{value: "0123456789abcdef", length: 16, valid: true},
-		{value: "ABC123", length: 6, valid: false},
-		{value: "abc12-", length: 6, valid: false},
-		{value: "abc12", length: 6, valid: false},
-	} {
+	}{{value: "abc123", length: 6, valid: true}, {value: "0123456789abcdef", length: 16, valid: true}, {value: "ABC123", length: 6, valid: false}, {value: "abc12-", length: 6, valid: false}, {value: "abc12", length: 6, valid: false}} {
 		if got := validKubernetesBootstrapTokenComponent(test.value, test.length); got != test.valid {
 			t.Fatalf("validKubernetesBootstrapTokenComponent(%q, %d) = %t, want %t", test.value, test.length, got, test.valid)
 		}
@@ -52,7 +46,6 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		[]string{"heartbeat", model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
 	))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
-
 	var mu sync.Mutex
 	nodePresent := false
 	postCount := 0
@@ -102,7 +95,6 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
 		RegistryPullBase:             "registry.example.internal:5000",
 		ClusterJoinRegistryEndpoint:  "https://registry.example.internal:5000",
@@ -113,7 +105,6 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	first, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, len(warnings) == 0, "unexpected first rejoin warnings: %v", warnings)
 	testkit.Requiref(t, !(first.Status != model.NodeUpdaterClusterRejoinStatusCredentialReady ||
@@ -134,11 +125,9 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	if got, want := string(persistedExpiration), first.Credential.ExpiresAt.Format(time.RFC3339); got != want {
 		t.Fatalf("persisted expiration = %q, credential expiration = %q", got, want)
 	}
-
 	second, warnings := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, len(warnings) == 0, "unexpected reused rejoin warnings: %v", warnings)
 	testkit.Requiref(t, !(second.Credential == nil || second.Credential.Token != first.Credential.Token || postCount != 1), "expected the active bounded credential to be reused: first=%+v second=%+v posts=%d", first, second, postCount)
-
 	mu.Lock()
 	nodePresent = true
 	mu.Unlock()
@@ -146,7 +135,6 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	testkit.Requiref(t, len(warnings) == 0, "unexpected cleanup warnings: %v", warnings)
 	testkit.Requiref(t, !(third.Status != model.NodeUpdaterClusterRejoinStatusNotRequired || third.Reason != "node_present"), "unexpected node-present plan: %+v", third)
 	testkit.Requiref(t, deleteCount == 1, "bootstrap Secret deletes = %d, want 1", deleteCount)
-
 	events := testkit.Must(stateStore.ListAuditEvents("", true, 100))(t)
 	actionCounts := map[string]int{}
 	for _, event := range events {
@@ -179,7 +167,6 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 	))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
 	updater.MachineID = "different-machine"
-
 	kubernetesClientCalls := 0
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
 		RegistryPullBase:             "registry.example.internal:5000",
@@ -191,7 +178,6 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 		kubernetesClientCalls++
 		return nil, nil
 	}
-
 	plan, _ := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, !(plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "machine_binding_mismatch"), "unexpected suppressed plan: %+v", plan)
 	testkit.Requiref(t, kubernetesClientCalls == 0, "Kubernetes client calls = %d, want 0 for a mismatched binding", kubernetesClientCalls)
@@ -212,14 +198,12 @@ func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t
 		[]string{model.NodeUpdaterCapabilityRejoinK3SNode},
 	))(t)
 	_, principal := testkit.Must2(stateStore.AuthenticateNodeUpdater(updaterToken))(t)
-
 	kubernetesClientCalls := 0
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{ClusterJoinServer: "https://control-plane.example:6443", ClusterJoinBootstrapTokenTTL: 15 * time.Minute})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		kubernetesClientCalls++
 		return nil, nil
 	}
-
 	plan, _ := server.nodeUpdaterClusterRejoin(context.Background(), principal, updater)
 	testkit.Requiref(t, !(plan.Status != model.NodeUpdaterClusterRejoinStatusSuppressed || plan.Reason != "safe_rejoin_capability_missing"), "unexpected legacy updater plan: %+v", plan)
 	testkit.Requiref(t, kubernetesClientCalls == 0, "Kubernetes client calls = %d, want 0 for a legacy updater", kubernetesClientCalls)
@@ -235,12 +219,10 @@ func TestNodeUpdaterScriptAppliesRejoinCredentialOnceWithoutLeakingMetadata(t *t
 	if _, err := exec.LookPath("openssl"); err != nil {
 		t.Skip("openssl not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	token := "abcdef.0123456789abcdef"
 	expiresAt := time.Now().UTC().Truncate(time.Second).Add(10*time.Minute + 123456789*time.Nanosecond).Format(time.RFC3339Nano)
 	harness := prefix + `
@@ -369,7 +351,6 @@ func TestNodeUpdaterClusterRejoinRestartUsesNonBlockingSystemdRequest(t *testing
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.nodeUpdaterInstallScript("https://api.fugue.pro")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
@@ -417,7 +398,6 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 		_, _ = w.Write([]byte(`{}`))
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	principal := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "operator-key"}
 	outcome := testkit.Must(server.deleteClusterNodeWithAudit(

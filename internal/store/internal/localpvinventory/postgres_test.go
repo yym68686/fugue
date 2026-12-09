@@ -21,7 +21,6 @@ func testRepository(t *testing.T) Repository {
 
 func TestLocalPVInventoryUpsertReplacesNodeSnapshot(t *testing.T) {
 	t.Parallel()
-
 	repo := testRepository(t)
 	first, err := repo.Upsert(model.LocalPVInventory{
 		NodeID:             "machine-1",
@@ -63,11 +62,7 @@ func TestLocalPVInventoryUnknownBindingsRoundTripAndFilters(t *testing.T) {
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	older, err := repo.Upsert(model.LocalPVInventory{ClusterNodeName: "worker", RuntimeID: "old-runtime", ObservedAt: at.Add(-time.Hour), BoundPVCount: -1})
 	testkit.NoErr(t, err)
-	newer, err := repo.Upsert(model.LocalPVInventory{
-		NodeID: " machine ", ClusterNodeName: "worker", RuntimeID: "runtime", ObservedAt: at,
-		BoundPVCount: 0, NodeRoles: []string{" worker ", "control", "worker"},
-		UnsafeReasons: []string{"kubectl_pv_unavailable"},
-	})
+	newer, err := repo.Upsert(model.LocalPVInventory{NodeID: " machine ", ClusterNodeName: "worker", RuntimeID: "runtime", ObservedAt: at, BoundPVCount: 0, NodeRoles: []string{" worker ", "control", "worker"}, UnsafeReasons: []string{"kubectl_pv_unavailable"}})
 	testkit.NoErr(t, err)
 	rows, err := repo.List(model.LocalPVInventoryFilter{ClusterNodeName: "worker"})
 	testkit.Requiref(t, !(err != nil || len(rows) != 2 || rows[0].ID != newer.ID || rows[1].ID != older.ID), "latest observation should be first: %+v, %v", rows, err)

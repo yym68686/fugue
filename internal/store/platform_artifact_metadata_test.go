@@ -32,7 +32,6 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 				t.Error(err)
 			}
 		})
-
 	}
 	for _, limit := range []int{1, 10} {
 		filter := model.PlatformArtifactFilter{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: " " + strings.ToUpper(scope) + " ", Limit: limit}

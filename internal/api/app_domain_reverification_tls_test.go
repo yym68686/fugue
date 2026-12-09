@@ -37,8 +37,7 @@ func TestDomainReverificationRestoresOnlyUsableOwnedSharedTLS(t *testing.T) {
 					certHost = "another.customer.test"
 				}
 				cert, private, metadata := generateTestTLSCertificateBundleAt(t, certHost, from, to)
-				stored := model.EdgeTLSCertificate{Hostname: host, AppID: app.ID, TenantID: app.TenantID,
-					CertificatePEM: cert, PrivateKeyPEM: private, MetadataJSON: metadata, IssuerStorage: "issuer", NotAfter: &to}
+				stored := model.EdgeTLSCertificate{Hostname: host, AppID: app.ID, TenantID: app.TenantID, CertificatePEM: cert, PrivateKeyPEM: private, MetadataJSON: metadata, IssuerStorage: "issuer", NotAfter: &to}
 				if mode == "wrong owner" {
 					stored.TenantID = "foreign"
 				}

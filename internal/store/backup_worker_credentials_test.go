@@ -16,10 +16,7 @@ func TestPostgresBackupWorkerCredentialBackfillAndRotation(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
 	create := func(name string, credentials model.DataBackendCredentials) model.BackupBackend {
 		t.Helper()
-		backend := testkit.Must(db.CreateBackupBackend(model.BackupBackend{
-			Name: name, Provider: model.DataBackendProviderCloudflareR2, Bucket: name,
-			Endpoint: "https://storage.example.test", Credentials: credentials,
-		}))(t)
+		backend := testkit.Must(db.CreateBackupBackend(model.BackupBackend{Name: name, Provider: model.DataBackendProviderCloudflareR2, Bucket: name, Endpoint: "https://storage.example.test", Credentials: credentials}))(t)
 		return backend
 	}
 	first := model.DataBackendCredentials{AccessKeyID: "first-access", SecretAccessKey: "first-secret", Token: "first-token"}

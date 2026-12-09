@@ -19,10 +19,7 @@ func TestMappingPolicyAndClientsBindExactTrustedInput(t *testing.T) {
 		StaticIntentArtifactID: "base", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64), TargetScope: "global",
 		IntervalSeconds: 60, RefreshSeconds: 300, DNSPolicyArtifactID: sourceID, DNSPolicyDigest: digest,
 	}
-	gate := model.PlatformArtifact{
-		ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: platformproducer.Scope,
-		Status: model.PlatformArtifactStatusValidated, Generation: policy.Generation,
-	}
+	gate := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: platformproducer.Scope, Status: model.PlatformArtifactStatusValidated, Generation: policy.Generation}
 	setPolicy := func() {
 		t.Helper()
 		raw := testkit.Must(json.Marshal(policy))(t)

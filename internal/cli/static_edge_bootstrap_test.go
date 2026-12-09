@@ -120,9 +120,7 @@ func TestStaticEdgeBootstrapCaddyConfigIsLocalAndBounded(t *testing.T) {
 }
 
 func TestStaticEdgeBootstrapCaddyfileRedactsCredentialHeaders(t *testing.T) {
-	config := staticEdgeBootstrapCaddyfile(staticEdgeBootstrapOptions{EdgeID: "test-edge",
-		Hostnames: []string{"example.test"}, OriginIP: "192.0.2.40", OriginPort: 19443,
-		OriginServerName: "origin.example.test"})
+	config := staticEdgeBootstrapCaddyfile(staticEdgeBootstrapOptions{EdgeID: "test-edge", Hostnames: []string{"example.test"}, OriginIP: "192.0.2.40", OriginPort: 19443, OriginServerName: "origin.example.test"})
 	for _, header := range []string{"Authorization", "Cookie", "Proxy-Authorization", "X-Api-Key", "Api-Key", "X-Auth-Token"} {
 		testkit.Requiref(t, strings.Count(config, "request>headers>"+header+" delete") == 2, "default and access loggers must both remove %s", header)
 	}

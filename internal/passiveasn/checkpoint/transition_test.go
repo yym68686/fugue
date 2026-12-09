@@ -19,11 +19,8 @@ func TestObservationApplyKeepsOnlySameProcessDNSProof(t *testing.T) {
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	prefix := netip.MustParsePrefix("198.51.100.0/24")
 	cohorts := []passiveasn.Binding{{Prefix: prefix, ASN: 64496}}
-	previous := DNSProof{Process: "process", PodUID: "pod", ScopeKey: "scope",
-		Publication: dnsserver.DNSDecisionPublication{ArtifactID: "test-artifact"}, Verified: true, WireVerified: true}
-	raw, err := json.Marshal(State{Mapping: "signed", Comparisons: map[string]edgequality.PassiveASNComparison{},
-		ObservedAt: now.Add(-time.Minute), Cohorts: cohorts,
-		DNSProofs: map[string]DNSProof{"same": previous, "replaced": previous, "missing": previous}})
+	previous := DNSProof{Process: "process", PodUID: "pod", ScopeKey: "scope", Publication: dnsserver.DNSDecisionPublication{ArtifactID: "test-artifact"}, Verified: true, WireVerified: true}
+	raw, err := json.Marshal(State{Mapping: "signed", Comparisons: map[string]edgequality.PassiveASNComparison{}, ObservedAt: now.Add(-time.Minute), Cohorts: cohorts, DNSProofs: map[string]DNSProof{"same": previous, "replaced": previous, "missing": previous}})
 	testkit.NoErr(t, err)
 	same := previous
 	same.Verified, same.WireVerified = false, false
@@ -87,10 +84,7 @@ func TestObservationApplyDoesNotPromoteOneLiveWindowToBootstrap(t *testing.T) {
 		name string
 		last State
 		want time.Time
-	}{
-		{"legacy historical snapshot", State{FleetSnapshots: map[int]FleetSnapshot{4: legacy}}, now},
-		{"modern snapshot from just one window", State{FleetSnapshots: map[int]FleetSnapshot{4: legacy}, FleetLive: map[int][2]FleetSnapshot{4: {legacy}}}, time.Time{}},
-	} {
+	}{{"legacy historical snapshot", State{FleetSnapshots: map[int]FleetSnapshot{4: legacy}}, now}, {"modern snapshot from just one window", State{FleetSnapshots: map[int]FleetSnapshot{4: legacy}, FleetLive: map[int][2]FleetSnapshot{4: {legacy}}}, time.Time{}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.last.Mapping = "signed"
 			tc.last.Comparisons = map[string]edgequality.PassiveASNComparison{pair.Key(): pair}

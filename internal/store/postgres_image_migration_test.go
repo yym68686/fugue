@@ -37,15 +37,12 @@ func TestPostgresImageMigrationOnlyPersistsVerifiedImage(t *testing.T) {
 func independentImageMigrationStoreFixture(t *testing.T) managedPostgresResizeFixture {
 	t.Helper()
 	f := newManagedPostgresResizeFixture(t)
-	app, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: f.app.Spec.RuntimeID})
-	mustNoErr(t, err)
+	app := testkit.Must(f.store.CreateApp(f.tenant.ID, f.project.ID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: f.app.Spec.RuntimeID}))(t)
 	p := model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 	p.ServiceName = "independent-postgres"
-	svc, err := f.store.CreateBackingService(f.tenant.ID, f.project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p})
-	mustNoErr(t, err)
+	svc := testkit.Must(f.store.CreateBackingService(f.tenant.ID, f.project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p}))(t)
 	testkit.NoErr(t, testkit.Err(f.store.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil)))
-	f.app, err = f.store.GetApp(app.ID)
-	mustNoErr(t, err)
+	f.app = testkit.Must(f.store.GetApp(app.ID))(t)
 	f.service = svc
 	return f
 }

@@ -28,14 +28,9 @@ func (f volumeSourceFunc) ObserveNodeFileVolume(ctx context.Context, target Targ
 
 func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 	e, pod, claim, volume := nodeFileVolumeFixture()
-	key, private, err := ed25519.GenerateKey(nil)
-	testkit.NoErr(t, err)
-	doc, err := json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: claim.Name, Volume: e})
-	testkit.NoErr(t, err)
-	policy := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "incarnation", ResourceVersion: "1"},
-		Data:       map[string]string{csiEnrollmentDataKey: string(doc)},
-	}
+	key, private := testkit.Must2(ed25519.GenerateKey(nil))(t)
+	doc := testkit.Must(json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: claim.Name, Volume: e}))(t)
+	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "enrollment", Namespace: "control", UID: "incarnation", ResourceVersion: "1"}, Data: map[string]string{csiEnrollmentDataKey: string(doc)}}
 	var policyReads, sourceReads int
 	current := policy
 	s := CSIReadService{
@@ -61,8 +56,7 @@ func TestReadServiceChecksCurrentEnrollmentAndOnlyAdmitsReads(t *testing.T) {
 			}),
 		},
 	}
-	server, err := s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()})
-	testkit.NoErr(t, err)
+	server := testkit.Must(s.HTTPServer(&tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: x509.NewCertPool()}))(t)
 	peer := &x509.Certificate{DNSNames: []string{s.ClientIdentity}}
 	do := func(req Request, wantPolicyReads, wantSourceReads int) {
 		t.Helper()

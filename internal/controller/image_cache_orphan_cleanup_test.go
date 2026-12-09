@@ -16,7 +16,6 @@ import (
 
 func TestScheduleImageCacheInventoryReportsRequiresCapability(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	for _, item := range []struct {
 		node         string
@@ -35,7 +34,6 @@ func TestScheduleImageCacheInventoryReportsRequiresCapability(t *testing.T) {
 
 func TestScheduleOrphanImageCachePruneObservePersistsPlanOnly(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
 	upsertControllerImageCacheManifest(t, stateStore)
@@ -62,7 +60,6 @@ func TestScheduleOrphanImageCachePruneObservePersistsPlanOnly(t *testing.T) {
 
 func TestScheduleOrphanImageCachePruneDryRunCreatesNonDeletingTask(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
 	upsertControllerImageCacheManifest(t, stateStore)
@@ -93,7 +90,6 @@ func TestScheduleOrphanImageCachePruneDryRunCreatesNonDeletingTask(t *testing.T)
 
 func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
@@ -135,7 +131,6 @@ func TestScheduleOrphanImageCachePruneDeleteCreatesLimitedDeletingTask(t *testin
 
 func TestScheduleOrphanImageCachePruneDeleteRefusesUntrackedManifest(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
 	upsertControllerImageCacheManifest(t, stateStore)
@@ -159,7 +154,6 @@ func TestScheduleOrphanImageCachePruneDeleteRefusesUntrackedManifest(t *testing.
 
 func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
 	upsertControllerImageCacheManifest(t, stateStore)
@@ -172,12 +166,7 @@ func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask
 		FilesystemUsedPercent: 91,
 		UnreferencedBlobCount: 1,
 		UnreferencedBlobBytes: 1 << 30,
-		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{
-			Digest:             "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-			SizeBytes:          1 << 30,
-			PlannedDeleteBytes: 1 << 30,
-			Reason:             "unreferenced_blob",
-		}},
+		UnreferencedBlobs:     []model.ImageCachePruneBlobCandidate{{Digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", SizeBytes: 1 << 30, PlannedDeleteBytes: 1 << 30, Reason: "unreferenced_blob"}},
 	}, nil)), "upsert blob inventory")
 	svc := &Service{
 		Store: stateStore,
@@ -198,7 +187,6 @@ func TestScheduleOrphanImageCachePruneDeleteKeepsUnsafeManifestOutOfBlobOnlyTask
 
 func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingStallGlobal(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	coldUpdater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-cold", "https://worker-cold.example.com", nil, "machine-cold", "fingerprint-worker-cold", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-pressure", "https://worker-pressure.example.com", nil, "machine-pressure", "fingerprint-worker-pressure", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll pressure updater")
@@ -211,12 +199,7 @@ func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingSta
 		Status:                "reported",
 		UnreferencedBlobCount: 1,
 		UnreferencedBlobBytes: 1 << 30,
-		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{
-			Digest:             "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-			SizeBytes:          1 << 30,
-			PlannedDeleteBytes: 1 << 30,
-			Reason:             "unreferenced_blob",
-		}},
+		UnreferencedBlobs:     []model.ImageCachePruneBlobCandidate{{Digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111", SizeBytes: 1 << 30, PlannedDeleteBytes: 1 << 30, Reason: "unreferenced_blob"}},
 	}, nil)), "upsert cold inventory")
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
 		NodeID:                "machine-pressure",
@@ -227,12 +210,7 @@ func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingSta
 		FilesystemUsedPercent: 91,
 		UnreferencedBlobCount: 1,
 		UnreferencedBlobBytes: 8 << 30,
-		UnreferencedBlobs: []model.ImageCachePruneBlobCandidate{{
-			Digest:             "sha256:2222222222222222222222222222222222222222222222222222222222222222",
-			SizeBytes:          8 << 30,
-			PlannedDeleteBytes: 8 << 30,
-			Reason:             "unreferenced_blob",
-		}},
+		UnreferencedBlobs:     []model.ImageCachePruneBlobCandidate{{Digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222", SizeBytes: 8 << 30, PlannedDeleteBytes: 8 << 30, Reason: "unreferenced_blob"}},
 	}, nil)), "upsert pressure inventory")
 	testkit.NoErr(t, testkit.Err(stateStore.CreateNodeUpdateTask(controllerImageCachePrunePrincipal(), coldUpdater.ID, coldUpdater.ClusterNodeName, coldUpdater.RuntimeID, model.NodeUpdateTaskTypePruneImageCache, map[string]string{"prune_reason": "image-cache-orphan"})), "create existing pending prune task")
 	svc := &Service{
@@ -263,7 +241,6 @@ func TestScheduleOrphanImageCachePrunePrioritizesPressureAndDoesNotLetPendingSta
 
 func TestControllerImageCacheProtectsDigestWorkloadRef(t *testing.T) {
 	t.Parallel()
-
 	digest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	protected := controllerImageCacheProtectedSet{
 		availableRefs:        map[string]struct{}{},
@@ -292,20 +269,11 @@ func TestControllerImageCacheProtectsDigestWorkloadRef(t *testing.T) {
 
 func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testing.T) {
 	t.Parallel()
-
 	stateStore, _ := newImageCacheControllerTestStore(t)
 	digest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	created := time.Now().UTC().Add(-48 * time.Hour)
 	now := time.Now().UTC()
-	node := model.ImageCacheNodeInventory{
-		NodeID:          "machine-1",
-		ClusterNodeName: "worker-1",
-		RuntimeID:       "runtime-1",
-		CacheEndpoint:   "http://worker-1:5000",
-		ManifestCount:   2,
-		ObservedAt:      now,
-		Status:          "reported",
-	}
+	node := model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", CacheEndpoint: "http://worker-1:5000", ManifestCount: 2, ObservedAt: now, Status: "reported"}
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(node, []model.ImageCacheManifest{
 		{
 			ImageRef:          "registry.fugue.internal:5000/fugue-apps/demo:current",
@@ -334,14 +302,7 @@ func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testin
 	liveKeys := controllerImageReferenceKeys(liveRef, "")
 	addControllerImageKeys(protected.liveRefs, liveKeys...)
 	addControllerImageDetails(protected.workloadRefsByRef, liveKeys, liveRef)
-	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreOrphanPruneGracePeriod:           time.Hour,
-			ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi",
-			ImageCacheInventoryTTL:                     2 * time.Hour,
-		},
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi", ImageCacheInventoryTTL: 2 * time.Hour}}
 	plan := testkit.Must(svc.computeControllerImageCachePrunePlan(context.Background(), node, protected, model.ImageCachePruneModeObserve))(t)
 	testkit.Requiref(t, !(plan.CandidateManifestCount != 0 || plan.ProtectedManifestCount != 2), "expected both digest aliases protected, got %+v", plan)
 	testkit.Requiref(t, !(plan.ProtectionSummary["current_workload"] != 1 || plan.ProtectionSummary["shared_digest_protected_alias"] != 1), "unexpected protection summary: %+v", plan.ProtectionSummary)
@@ -360,7 +321,6 @@ func TestControllerImageCachePrunePlanProtectsAliasesSharingLiveDigest(t *testin
 
 func TestControllerImageCacheDoesNotProtectSameRepoHistoryWithCurrentTag(t *testing.T) {
 	t.Parallel()
-
 	currentDigest := "sha256:570d3b2870631111111111111111111111111111111111111111111111111111"
 	oldDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	protected := controllerImageCacheProtectedSet{
@@ -395,18 +355,11 @@ func TestControllerImageCacheDoesNotProtectSameRepoHistoryWithCurrentTag(t *test
 
 func TestScheduleOrphanImageCachePruneDeleteAllowsStaleReplicaCandidateReasons(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache})), "enroll updater")
 	digest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        "tenant_1",
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: "tenant_1", AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
@@ -450,7 +403,6 @@ func TestScheduleOrphanImageCachePruneDeleteAllowsStaleReplicaCandidateReasons(t
 
 func TestScheduleOrphanImageCachePruneSkipsWhenPruneAlreadyActive(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
 	upsertControllerImageCacheManifest(t, stateStore)
@@ -473,16 +425,11 @@ func TestScheduleOrphanImageCachePruneSkipsWhenPruneAlreadyActive(t *testing.T) 
 
 func TestScheduleOrphanImageCachePrunePausesAfterControllerFailure(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
 	upsertControllerImageCacheManifest(t, stateStore)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID: "tenant_1", AppID: "app_1",
-		ImageRef:       "registry.fugue.internal:5000/fugue-apps/demo:old",
-		LifecycleState: model.ImageLifecycleDeleted,
-	})))
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: "tenant_1", AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", LifecycleState: model.ImageLifecycleDeleted})))
 	task := testkit.Must(stateStore.CreateNodeUpdateTask(controllerImageCachePrunePrincipal(), updater.ID, "", "", model.NodeUpdateTaskTypePruneImageCache, map[string]string{"prune_reason": "image-cache-orphan"}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.ClaimNodeUpdateTask(task.ID, updater.ID)), "claim prune task")
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteNodeUpdateTask(task.ID, updater.ID, model.NodeUpdateTaskStatusFailed, "failed", "post inventory failed")), "fail prune task")
@@ -504,7 +451,6 @@ func TestScheduleOrphanImageCachePrunePausesAfterControllerFailure(t *testing.T)
 
 func TestControllerImageCachePruneDoesNotHaltAfterPreExecutionRefusal(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	updater, _ := testkit.Must2(stateStore.EnrollNodeUpdater(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "machine-1", "fingerprint-worker-1", "v10", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePruneImageCache}))(t)
 	task := testkit.Must(stateStore.CreateNodeUpdateTask(controllerImageCachePrunePrincipal(), updater.ID, "", "", model.NodeUpdateTaskTypePruneImageCache, map[string]string{"prune_reason": "image-cache-orphan"}))(t)
@@ -516,17 +462,10 @@ func TestControllerImageCachePruneDoesNotHaltAfterPreExecutionRefusal(t *testing
 
 func TestControllerImageCachePrunePlanClassifiesStaleReplica(t *testing.T) {
 	t.Parallel()
-
 	stateStore, _, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	digest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	image := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        "tenant_1",
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	}))(t)
+	image := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: "tenant_1", AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
@@ -551,13 +490,8 @@ func TestControllerImageCachePrunePlanClassifiesStaleReplica(t *testing.T) {
 	}
 	upsertControllerImageCacheManifestWithDigest(t, stateStore, digest)
 	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreOrphanPruneGracePeriod:           time.Hour,
-			ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi",
-			ImageStoreOrphanPruneMinReplicaCount:       1,
-			ImageCacheInventoryTTL:                     2 * time.Hour,
-		},
+		Store:  stateStore,
+		Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi", ImageStoreOrphanPruneMinReplicaCount: 1, ImageCacheInventoryTTL: 2 * time.Hour},
 	}
 	protected := testkit.Must(svc.controllerImageCacheProtectedSet(context.Background()))(t)
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1"}
@@ -567,7 +501,6 @@ func TestControllerImageCachePrunePlanClassifiesStaleReplica(t *testing.T) {
 
 func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Active App Retention Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
@@ -581,13 +514,7 @@ func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testin
 		CanonicalDigest: currentDigest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})), "upsert current image")
-	oldImage := testkit.Must(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           app.ID,
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: oldDigest,
-		LifecycleState:  model.ImageLifecycleDeleting,
-	}))(t)
+	oldImage := testkit.Must(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: app.ID, ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: oldDigest, LifecycleState: model.ImageLifecycleDeleting}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         oldImage.ID,
 		TenantID:        tenant.ID,
@@ -599,15 +526,9 @@ func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testin
 		Status:          model.ImageReplicaStatusStale,
 	})), "upsert stale replica")
 	upsertControllerImageCacheManifestWithDigest(t, stateStore, oldDigest)
-
 	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreOrphanPruneGracePeriod:           time.Hour,
-			ImageStoreOrphanPruneMaxDeleteBytesPerNode: "10Gi",
-			ImageStoreOrphanPruneMinReplicaCount:       1,
-			ImageCacheInventoryTTL:                     2 * time.Hour,
-		},
+		Store:  stateStore,
+		Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "10Gi", ImageStoreOrphanPruneMinReplicaCount: 1, ImageCacheInventoryTTL: 2 * time.Hour},
 	}
 	protected := testkit.Must(svc.controllerImageCacheProtectedSet(context.Background()))(t)
 	if _, ok := protected.protectedBlobDigests[currentDigest]; !ok {
@@ -623,26 +544,14 @@ func TestControllerImageCacheActiveAppDoesNotProtectDeletingGeneration(t *testin
 
 func TestControllerImageCachePrunePlanClassifiesDeletedGeneration(t *testing.T) {
 	t.Parallel()
-
 	stateStore, _, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	digest := "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        "tenant_1",
-		AppID:           "app_1",
-		ImageRef:        "registry.fugue.internal:5000/fugue-apps/demo:old",
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleDeleted,
-	})), "upsert deleted image")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: "tenant_1", AppID: "app_1", ImageRef: "registry.fugue.internal:5000/fugue-apps/demo:old", CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleted})), "upsert deleted image")
 	upsertControllerImageCacheManifestWithDigest(t, stateStore, digest)
 	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreOrphanPruneGracePeriod:           time.Hour,
-			ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi",
-			ImageStoreOrphanPruneMinReplicaCount:       1,
-			ImageCacheInventoryTTL:                     2 * time.Hour,
-		},
+		Store:  stateStore,
+		Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi", ImageStoreOrphanPruneMinReplicaCount: 1, ImageCacheInventoryTTL: 2 * time.Hour},
 	}
 	protected := testkit.Must(svc.controllerImageCacheProtectedSet(context.Background()))(t)
 	node := model.ImageCacheNodeInventory{NodeID: "machine-1", RuntimeID: "runtime-1", ClusterNodeName: "worker-1"}
@@ -652,7 +561,6 @@ func TestControllerImageCachePrunePlanClassifiesDeletedGeneration(t *testing.T) 
 
 func TestControllerImageCachePrunePlanRetiresAuthorizedManifestGraph(t *testing.T) {
 	t.Parallel()
-
 	stateStore, _, fixture := newImageCacheControllerTestStoreWithPath(t)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
 	const (
@@ -667,24 +575,11 @@ func TestControllerImageCachePrunePlanRetiresAuthorizedManifestGraph(t *testing.
 		LifecycleState:  model.ImageLifecycleDeleting,
 	})), "upsert deleting graph root")
 	created := time.Now().UTC().Add(-48 * time.Hour)
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
-		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
-		ObservedAt: time.Now().UTC(), Status: "reported", ManifestCount: 2,
-	}, []model.ImageCacheManifest{
-		{
-			Repo: "fugue-apps/graph", Target: "parent", Digest: parentDigest,
-			ReferencedManifests: []string{childDigest}, CreatedAtObserved: &created,
-			LastSeenAt: time.Now().UTC(), Present: true,
-		},
-		{
-			Repo: "fugue-apps/graph", Target: childDigest, Digest: childDigest,
-			CreatedAtObserved: &created, LastSeenAt: time.Now().UTC(), Present: true,
-		},
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1", ObservedAt: time.Now().UTC(), Status: "reported", ManifestCount: 2}, []model.ImageCacheManifest{
+		{Repo: "fugue-apps/graph", Target: "parent", Digest: parentDigest, ReferencedManifests: []string{childDigest}, CreatedAtObserved: &created, LastSeenAt: time.Now().UTC(), Present: true},
+		{Repo: "fugue-apps/graph", Target: childDigest, Digest: childDigest, CreatedAtObserved: &created, LastSeenAt: time.Now().UTC(), Present: true},
 	})), "upsert manifest graph")
-	svc := &Service{Store: stateStore, Config: config.ControllerConfig{
-		ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi",
-		ImageStoreOrphanPruneMinReplicaCount: 1, ImageCacheInventoryTTL: 2 * time.Hour,
-	}}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: time.Hour, ImageStoreOrphanPruneMaxDeleteBytesPerNode: "1Gi", ImageStoreOrphanPruneMinReplicaCount: 1, ImageCacheInventoryTTL: 2 * time.Hour}}
 	protected := testkit.Must(svc.controllerImageCacheProtectedSet(context.Background()))(t)
 	plan := testkit.Must(svc.computeControllerImageCachePrunePlan(context.Background(), model.ImageCacheNodeInventory{NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1"}, protected, model.ImageCachePruneModeObserve))(t)
 	testkit.Requiref(t, len(plan.Candidates) == 2, "expected root and child candidates, got %+v", plan)

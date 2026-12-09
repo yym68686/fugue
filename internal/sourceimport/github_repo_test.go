@@ -21,7 +21,6 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
 	t.Setenv("GIT_COMMITTER_NAME", "Fixture")
 	t.Setenv("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
-
 	root := t.TempDir()
 	git := func(args ...string) string {
 		t.Helper()
@@ -49,14 +48,12 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	write(origin, "pinned source")
 	git("-C", origin, "commit", "-qm", "Select input")
 	pinned := git("-C", origin, "rev-parse", "HEAD")
-
 	write(dep, "newer dependency")
 	git("-C", dep, "commit", "-qm", "Advance dependency")
 	git("-C", filepath.Join(origin, "dep"), "pull", "--ff-only")
 	git("-C", origin, "add", "dep")
 	write(origin, "newer source")
 	git("-C", origin, "commit", "-qm", "Advance while queued")
-
 	run := func(repoURL, sha, dst string) (string, error) {
 		t.Helper()
 		init := buildGitCloneInitContainers(repoURL, "main", sha, "")

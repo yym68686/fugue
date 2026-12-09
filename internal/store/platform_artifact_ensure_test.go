@@ -17,29 +17,24 @@ import (
 
 func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 	t.Parallel()
-
 	s := newPlatformArtifactEnsureTestStore(t)
 	input := platformArtifactEnsureFixture("routegen_one", 100)
 	first, created := testkit.Must2(s.EnsurePlatformArtifact(input))(t)
 	testkit.Requiref(t, !(!created || first.GenerationSequence != 1 || first.ID == ""), "expected first ensure to create sequence 1: created=%t artifact=%+v", created, first)
 	validated := testkit.Must(s.ValidatePlatformArtifact(first.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}))(t)
 	testkit.Requiref(t, validated.Status == model.PlatformArtifactStatusValidated, "expected validated artifact, got %+v", validated)
-
 	repeatedInput := platformArtifactEnsureFixture("routegen_one", 100)
 	repeatedInput.ID = "caller-generated-different-id"
 	repeated, created := testkit.Must2(s.EnsurePlatformArtifact(repeatedInput))(t)
 	testkit.Requiref(t, !(created || repeated.ID != first.ID || repeated.GenerationSequence != first.GenerationSequence || repeated.Status != model.PlatformArtifactStatusValidated), "equivalent ensure did not return existing lifecycle state: created=%t first=%+v repeated=%+v", created, first, repeated)
-
 	second, created := testkit.Must2(s.EnsurePlatformArtifact(platformArtifactEnsureFixture("routegen_two", 80)))(t)
 	testkit.Requiref(t, !(!created || second.GenerationSequence != 2 || second.ID == first.ID), "expected second generation sequence 2: created=%t artifact=%+v", created, second)
-
 	artifacts := testkit.Must(s.ListPlatformArtifacts(model.PlatformArtifactFilter{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: first.ScopeKey}))(t)
 	testkit.Requiref(t, len(artifacts) == 2, "expected exactly two generations, got %+v", artifacts)
 }
 
 func TestEnsurePlatformArtifactJSONRejectsImmutableConflicts(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name   string
 		mutate func(*model.PlatformArtifact)
@@ -86,7 +81,6 @@ func TestEnsurePlatformArtifactJSONRejectsImmutableConflicts(t *testing.T) {
 
 func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 	t.Parallel()
-
 	s := newPlatformArtifactEnsureTestStore(t)
 	const writers = 32
 	start := make(chan struct{})
@@ -109,7 +103,6 @@ func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 	close(start)
 	wait.Wait()
 	close(results)
-
 	createdCount := 0
 	artifactID := ""
 	for result := range results {
@@ -131,7 +124,6 @@ func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 
 func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -141,7 +133,6 @@ func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 	normalized.GenerationSequence = 7
 	normalized.Status = model.PlatformArtifactStatusValidated
 	normalized = testkit.Must(platformsafety.SignPlatformArtifact(normalized, s.platformArtifactSigningKeyring()))(t)
-
 	mock.ExpectQuery(`(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`).
 		WithArgs(normalized.ArtifactKind, normalized.ScopeKey, normalized.Generation).
 		WillReturnRows(platformArtifactEnsureRows(t, normalized))
@@ -152,7 +143,6 @@ func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 
 func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
@@ -161,7 +151,6 @@ func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *tes
 	existing := testkit.Must(normalizePlatformArtifactForStore(input))(t)
 	existing.GenerationSequence = 1
 	existing = testkit.Must(platformsafety.SignPlatformArtifact(existing, s.platformArtifactSigningKeyring()))(t)
-
 	exactIdentityQuery := `(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`
 	mock.ExpectQuery(exactIdentityQuery).
 		WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).
@@ -182,7 +171,6 @@ func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *tes
 	mock.ExpectQuery(exactIdentityQuery).
 		WithArgs(existing.ArtifactKind, existing.ScopeKey, existing.Generation).
 		WillReturnRows(platformArtifactEnsureRows(t, existing))
-
 	ensured, created := testkit.Must2(s.EnsurePlatformArtifact(input))(t)
 	testkit.Requiref(t, !(created || ensured.ID != existing.ID || ensured.GenerationSequence != existing.GenerationSequence), "concurrent Postgres ensure did not return winner: created=%t artifact=%+v", created, ensured)
 	mustNoErr(t, mock.ExpectationsWereMet())

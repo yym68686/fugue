@@ -17,15 +17,7 @@ func TestGitCloneArgsIncludesRecursiveSubmodules(t *testing.T) {
 
 func TestGitCloneArgsIncludesBranch(t *testing.T) {
 	got := gitCloneArgs("https://github.com/yym68686/Cerebr", "/tmp/repo", "main")
-	want := []string{
-		"clone",
-		"--depth", "1",
-		"--recurse-submodules",
-		"--shallow-submodules",
-		"--branch", "main",
-		"https://github.com/yym68686/Cerebr",
-		"/tmp/repo",
-	}
+	want := []string{"clone", "--depth", "1", "--recurse-submodules", "--shallow-submodules", "--branch", "main", "https://github.com/yym68686/Cerebr", "/tmp/repo"}
 	testkit.Requiref(t, reflect.DeepEqual(got, want), "unexpected clone args:\nwant: %#v\ngot:  %#v", want, got)
 }
 
@@ -33,7 +25,6 @@ func TestDetectDockerBuildInputs(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "deploy"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "deploy", "Dockerfile.api"), []byte("FROM scratch\n"), 0o644))
-
 	dockerfilePath, contextDir := testkit.Must2(detectDockerBuildInputs(repoDir, "deploy/Dockerfile.api", "."))(t)
 	testkit.Requiref(t, dockerfilePath == "deploy/Dockerfile.api", "unexpected dockerfile path: %s", dockerfilePath)
 	testkit.Requiref(t, contextDir == ".", "unexpected context dir: %s", contextDir)
@@ -41,7 +32,6 @@ func TestDetectDockerBuildInputs(t *testing.T) {
 
 func TestDefaultImportedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 	t.Parallel()
-
 	got := defaultImportedImageRef("registry.push.example", "fugue-apps", clonedGitHubRepo{RepoOwner: "Example", RepoName: "Demo", CommitSHA: "abcdef1234567890"}, "", nil)
 	want := "registry.push.example/fugue-apps/example-demo:git-abcdef123456"
 	testkit.Requiref(t, got == want, "unexpected imported image ref:\nwant: %s\ngot:  %s", want, got)
@@ -49,7 +39,6 @@ func TestDefaultImportedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 
 func TestDefaultUploadedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 	t.Parallel()
-
 	got := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "", nil)
 	want := "registry.push.example/fugue-apps/demo-app:upload-abcdef123456"
 	testkit.Requiref(t, got == want, "unexpected uploaded image ref:\nwant: %s\ngot:  %s", want, got)
@@ -57,11 +46,9 @@ func TestDefaultUploadedImageRefOmitsBlankOptionalSuffix(t *testing.T) {
 
 func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 	t.Parallel()
-
 	labelsA := map[string]string{"fugue.pro/operation-id": "op_1784803448_7194c4c59000"}
 	labelsB := map[string]string{"fugue.pro/operation-id": "op_1784803917_1778733cf6fd"}
 	repo := clonedGitHubRepo{RepoOwner: "Example", RepoName: "Demo", CommitSHA: "abcdef1234567890"}
-
 	githubA := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA)
 	githubB := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsB)
 	testkit.Requiref(t, githubA != githubB, "different build operations reused one GitHub image tag: %q", githubA)
@@ -71,7 +58,6 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 	if repeated := defaultImportedImageRef("registry.push.example", "fugue-apps", repo, "web", labelsA); repeated != githubA {
 		t.Fatalf("one build operation produced unstable GitHub image refs: first=%q repeated=%q", githubA, repeated)
 	}
-
 	uploadA := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsA)
 	uploadB := defaultUploadedImageRef("registry.push.example", "fugue-apps", "Demo App", "abcdef1234567890", "web", labelsB)
 	testkit.Requiref(t, uploadA != uploadB, "different build operations reused one uploaded-source image tag: %q", uploadA)
@@ -82,7 +68,6 @@ func TestManagedBuildImageRefsAreScopedToTheOperation(t *testing.T) {
 
 func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) {
 	t.Parallel()
-
 	tag := operationScopedBuildTag("git-abcdef123456", map[string]string{builderOperationIDLabel: strings.Repeat("invalid/operation/", 32)})
 	testkit.Requiref(t, len(tag) <= maximumImageTagLength, "operation-scoped tag length = %d, want <= %d: %q", len(tag), maximumImageTagLength, tag)
 	testkit.Requiref(t, validImageTag(tag), "operation-scoped fallback tag is invalid: %q", tag)
@@ -90,13 +75,11 @@ func TestOperationScopedBuildTagBoundsUnexpectedOperationIdentity(t *testing.T) 
 
 func TestIsInsecureRegistryHostTreatsClusterServiceAsInsecure(t *testing.T) {
 	t.Parallel()
-
 	testkit.Requiref(t, isInsecureRegistryHost("fugue-fugue-registry.fugue-system.svc.cluster.local"), "expected cluster-local registry host to be treated as insecure")
 }
 
 func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T) {
 	t.Parallel()
-
 	args := kanikoDestinationArgs(
 		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
 		"--context=dir:///workspace/generated",
@@ -109,7 +92,6 @@ func TestKanikoDestinationArgsIncludeInsecureFlagsForClusterService(t *testing.T
 
 func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
 	t.Parallel()
-
 	args := kanikoDestinationArgs(
 		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
 		"--context=dir:///workspace/generated",
@@ -122,7 +104,6 @@ func TestKanikoDestinationArgsIncludeDefaultRegistryMirror(t *testing.T) {
 func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
 	t.Setenv("FUGUE_KANIKO_SNAPSHOT_MODE", "")
 	t.Setenv("FUGUE_KANIKO_EXTRA_ARGS", "")
-
 	args := kanikoDestinationArgs(
 		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
 		"--context=dir:///workspace/generated",
@@ -135,7 +116,6 @@ func TestKanikoDestinationArgsUseRedoSnapshotModeByDefault(t *testing.T) {
 func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.T) {
 	t.Setenv("FUGUE_KANIKO_SNAPSHOT_MODE", "full")
 	t.Setenv("FUGUE_KANIKO_EXTRA_ARGS", "--cache=true --cache-run-layers")
-
 	args := kanikoDestinationArgs(
 		"fugue-fugue-registry.fugue-system.svc.cluster.local:5000/fugue-apps/demo:git-abc123",
 		"--context=dir:///workspace/generated",
@@ -149,7 +129,6 @@ func TestKanikoDestinationArgsAllowSnapshotModeAndExtraArgsOverrides(t *testing.
 
 func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T) {
 	t.Parallel()
-
 	jobObject := testkit.Must(buildKanikoJobObject("fugue-system", "build-demo", dockerfileBuildRequest{
 		RepoURL:         "https://github.com/yym68686/sample-api-web",
 		Branch:          "main",
@@ -158,7 +137,6 @@ func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T
 		BuildContextDir: "apps/api",
 		ImageRef:        "10.128.0.2:30500/fugue-apps/yym68686-sample-api-web-api:git-225181059526",
 	}))(t)
-
 	spec := jobObject["spec"].(map[string]any)
 	template := spec["template"].(map[string]any)
 	podSpec := template["spec"].(map[string]any)

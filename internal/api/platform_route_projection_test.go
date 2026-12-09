@@ -56,7 +56,6 @@ func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 		_, pinned := routes["pinned.example.test"]
 		testkit.Requiref(t, pinned == (group == "edge-group-test-a"), "pinned route leaked across groups: %s %+v", group, routes)
 	}
-
 	// Validation timestamps are mutable runtime facts and must not rotate the
 	// semantic identities of otherwise identical routes.
 	artifact := compiled.RouteArtifact
@@ -97,9 +96,7 @@ func TestPlatformRouteProjectionRejectsAmbiguousPayload(t *testing.T) {
 		"duplicate hostname": {"routes": []any{map[string]any{"hostname": "DUP.example.test.", "enabled": false}, map[string]any{"hostname": "dup.example.test", "enabled": false}}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := projectPlatformRouteArtifact(model.PlatformArtifact{Content: content}); err == nil {
-				t.Fatal("ambiguous payload was accepted")
-			}
+			testkit.WantErr(t, testkit.Err(projectPlatformRouteArtifact(model.PlatformArtifact{Content: content})), "ambiguous payload was accepted")
 		})
 	}
 }

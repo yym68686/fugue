@@ -152,7 +152,6 @@ func TestPhysicalQualityBatchSnapshotReusesFreshNodeCapacity(t *testing.T) {
 		cap.NodeUID = "node-" + edgeID + "-" + address
 		return &cap, nil
 	}
-
 	first, err := snap.readCapacity(context.Background(), "edge-a", "203.0.113.5", fetch)
 	if err != nil || first == nil || calls.Load() != 1 {
 		t.Fatalf("first read failed: cap=%v err=%v calls=%d", first, err, calls.Load())

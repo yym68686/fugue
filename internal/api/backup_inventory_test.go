@@ -18,11 +18,7 @@ import (
 )
 
 func newBackupInventoryTestWriter(db *store.Store, cfg BackupInventoryConfig) *inventoryscan.Service {
-	return inventoryscan.New(legacyBackupInventoryFixture{
-		backupInventoryReader: backupInventoryReader{db: db},
-		db:                    db,
-		checkpoints:           db.BackupInventoryCheckpointWriter(),
-	}, backupinventory.OpenObjectReader, cfg, backupFailedRunGCGrace)
+	return inventoryscan.New(legacyBackupInventoryFixture{backupInventoryReader: backupInventoryReader{db: db}, db: db, checkpoints: db.BackupInventoryCheckpointWriter()}, backupinventory.OpenObjectReader, cfg, backupFailedRunGCGrace)
 }
 
 // The legacy fixture seeds the historical checkpoint format consumed by the API.

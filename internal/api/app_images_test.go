@@ -36,14 +36,10 @@ func mustRuntimeDigestRefForAppImagesTest(t *testing.T, pushBase, pullBase, imag
 
 func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, project, app, _, oldImageRef, newImageRef, _ := setupAppImagesTestServer(t)
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
-
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, response.AppID == app.ID, "expected app id %q, got %q", app.ID, response.AppID)
 	testkit.Require(t, response.RegistryConfigured, "expected registry inventory to be configured")
 	testkit.Requiref(t, response.Summary.VersionCount == 2, "expected two image versions, got %#v", response.Summary)
@@ -54,19 +50,16 @@ func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 	testkit.Requiref(t, response.Summary.StaleSizeBytes == 160, "expected stale size 160, got %d", response.Summary.StaleSizeBytes)
 	testkit.Requiref(t, response.Summary.ReclaimableSizeBytes == 60, "expected reclaimable size 60, got %d", response.Summary.ReclaimableSizeBytes)
 	testkit.Requiref(t, len(response.Versions) == 2, "expected two versions in response, got %#v", response.Versions)
-
 	versionByImageRef := make(map[string]appImageVersion, len(response.Versions))
 	for _, version := range response.Versions {
 		versionByImageRef[version.ImageRef] = version
 	}
-
 	currentVersion, ok := versionByImageRef[newImageRef]
 	testkit.Requiref(t, ok, "expected current image %q in response", newImageRef)
 	testkit.Requiref(t, currentVersion.Current, "expected %q to be current: %#v", newImageRef, currentVersion)
 	testkit.Requiref(t, currentVersion.Status == appImageStatusAvailable, "expected current version to be available, got %#v", currentVersion)
 	testkit.Requiref(t, !currentVersion.DeleteSupported, "expected current version to be non-deletable, got %#v", currentVersion)
 	testkit.Requiref(t, currentVersion.RedeploySupported, "expected current version to be redeployable, got %#v", currentVersion)
-
 	staleVersion, ok := versionByImageRef[oldImageRef]
 	testkit.Requiref(t, ok, "expected stale image %q in response", oldImageRef)
 	testkit.Requiref(t, !staleVersion.Current, "expected %q to be stale: %#v", oldImageRef, staleVersion)
@@ -79,7 +72,6 @@ func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 
 func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, fakeRegistry, _, newImageRef, _ := setupAppImagesTestServer(t)
 	delete(fakeRegistry.images, newImageRef)
 	runtimeImageRef := server.runtimeImageRefFromManagedRef(newImageRef)
@@ -93,12 +85,9 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 		Status:          model.ImageLocationStatusPresent,
 		SizeBytes:       123,
 	})), "upsert image location")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
-
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	versionByImageRef := make(map[string]appImageVersion, len(response.Versions))
 	for _, version := range response.Versions {
 		versionByImageRef[version.ImageRef] = version
@@ -117,19 +106,14 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 
 func TestHandleListProjectImageUsageReturnsProjectSummary(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, project, app, _, _, _, _ := setupAppImagesTestServer(t)
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
-
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Require(t, response.RegistryConfigured, "expected registry inventory to be configured")
 	testkit.Requiref(t, !response.ReclaimRequiresGC, "expected project image usage to report immediate cleanup, got %#v", response)
 	testkit.Requiref(t, response.ReclaimNote == "", "expected no reclaim note in project usage response, got %q", response.ReclaimNote)
 	testkit.Requiref(t, len(response.Projects) == 1, "expected one project summary, got %#v", response.Projects)
-
 	summary := response.Projects[0]
 	testkit.Requiref(t, summary.ProjectID == project.ID, "expected project id %q, got %#v", project.ID, summary)
 	testkit.Requiref(t, !(summary.VersionCount != 2 || summary.StaleVersionCount != 1), "expected one stale and two total versions, got %#v", summary)
@@ -140,33 +124,28 @@ func TestHandleListProjectImageUsageReturnsProjectSummary(t *testing.T) {
 
 func TestCachedProjectImageUsageColdMissWaitsForInitialSnapshot(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, tenant, project, app, fakeRegistry, _, _, _ := setupAppImagesTestServer(t)
 	inspectStarted := make(chan struct{}, 1)
 	inspectRelease := make(chan struct{})
 	fakeRegistry.inspectStarted = inspectStarted
 	fakeRegistry.inspectRelease = inspectRelease
-
 	principal := model.Principal{TenantID: tenant.ID}
 	resultCh := make(chan projectImageUsageLoadResult, 1)
 	go func() {
 		response, err := server.cachedProjectImageUsageResponse(context.Background(), principal)
 		resultCh <- projectImageUsageLoadResult{response: response, err: err}
 	}()
-
 	select {
 	case <-inspectStarted:
 	case <-time.After(time.Second):
 		t.Fatal("timed out waiting for the initial image inventory load to start")
 	}
-
 	select {
 	case result := <-resultCh:
 		close(inspectRelease)
 		t.Fatalf("cold-cache request returned before its first truthful snapshot: response=%#v err=%v", result.response, result.err)
 	case <-time.After(2 * projectImageUsageSoftWait):
 	}
-
 	close(inspectRelease)
 	select {
 	case result := <-resultCh:
@@ -186,7 +165,6 @@ func TestCachedProjectImageUsageColdMissWaitsForInitialSnapshot(t *testing.T) {
 
 func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, tenant, project, app, fakeRegistry, _, _, _ := setupAppImagesTestServer(t)
 	principal := model.Principal{TenantID: tenant.ID}
 	key := projectImageUsageCacheKey(principal)
@@ -204,25 +182,21 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 	})
 	server.projectImageUsageCache.Publish(key, stale, time.Time{})
 	clock.Add(int64(2 * time.Minute))
-
 	inspectStarted := make(chan struct{}, 1)
 	inspectRelease := make(chan struct{})
 	fakeRegistry.inspectStarted = inspectStarted
 	fakeRegistry.inspectRelease = inspectRelease
-
 	resultCh := make(chan projectImageUsageLoadResult, 1)
 	go func() {
 		response, err := server.cachedProjectImageUsageResponse(context.Background(), principal)
 		resultCh <- projectImageUsageLoadResult{response: response, err: err}
 	}()
-
 	select {
 	case <-inspectStarted:
 	case <-time.After(time.Second):
 		close(inspectRelease)
 		t.Fatal("timed out waiting for the stale image usage refresh to start")
 	}
-
 	select {
 	case result := <-resultCh:
 		if result.err != nil {
@@ -237,7 +211,6 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 		close(inspectRelease)
 		t.Fatal("timed out waiting for stale-while-revalidate response")
 	}
-
 	close(inspectRelease)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -251,43 +224,22 @@ func TestCachedProjectImageUsageExpiredEntryUsesStaleWhileRevalidate(t *testing.
 
 func TestHandleListProjectImageUsageCachesRegistryFanout(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, _, fakeRegistry, _, _, _ := setupAppImagesTestServer(t)
-
 	mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
-
 	mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
-
 	testkit.Equal(t, fakeRegistry.inspectCalls.Load(), 2, "expected cached project image usage to inspect two images once, got")
 }
 
 func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, project, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
 	oldDigest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	newDigest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node-a", ClusterNodeName: "worker-a", ObservedAt: now}, []model.ImageCacheManifest{
-		{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-111111111111",
-			Digest:            oldDigest,
-			ManifestSizeBytes: 10,
-			TotalBlobBytes:    160,
-			LastSeenAt:        now,
-			Present:           true,
-		},
-		{
-			Repo:              "fugue-apps/example-demo-web",
-			Target:            "git-222222222222",
-			Digest:            newDigest,
-			ManifestSizeBytes: 12,
-			TotalBlobBytes:    180,
-			LastSeenAt:        now,
-			Present:           true,
-		},
+		{Repo: "fugue-apps/example-demo-web", Target: "git-111111111111", Digest: oldDigest, ManifestSizeBytes: 10, TotalBlobBytes: 160, LastSeenAt: now, Present: true},
+		{Repo: "fugue-apps/example-demo-web", Target: "git-222222222222", Digest: newDigest, ManifestSizeBytes: 12, TotalBlobBytes: 180, LastSeenAt: now, Present: true},
 	})), "upsert distributed image cache inventory")
 	// The same digest is present on a second node. It must not be counted twice
 	// in one app/project summary.
@@ -309,7 +261,6 @@ func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) 
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &now,
 	})), "upsert distributed image location")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -322,7 +273,6 @@ func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) 
 
 func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
@@ -344,7 +294,6 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &now,
 	})), "upsert distributed image location")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -361,18 +310,11 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 
 func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})), "upsert distributed image metadata")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})), "upsert distributed image metadata")
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
@@ -399,7 +341,6 @@ func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T)
 		LastSeenAt:        now,
 		Present:           true,
 	}})), "upsert complete cache inventory")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -409,18 +350,11 @@ func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T)
 
 func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingIncompleteBytes(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		CanonicalDigest: digest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})), "upsert distributed image metadata")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})), "upsert distributed image metadata")
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
@@ -439,7 +373,6 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 		LastSeenAt:        now,
 		Present:           true,
 	}})), "upsert complete cache inventory")
-
 	for index, reason := range []string{"missing_child_manifest", "missing_blob", "missing_blob"} {
 		raw := testkit.Must(json.Marshal(map[string]any{
 			"repo":                 "fugue-apps/example-demo-web",
@@ -460,7 +393,6 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 			t.Fatalf("upsert incomplete cache inventory %d: %v", index, err)
 		}
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -473,19 +405,12 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 
 func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
 	canonicalDigest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	conflictingDigest := "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        app.TenantID,
-		AppID:           app.ID,
-		ImageRef:        newImageRef,
-		CanonicalDigest: canonicalDigest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})), "upsert canonical distributed image metadata")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: newImageRef, CanonicalDigest: canonicalDigest, LifecycleState: model.ImageLifecycleAvailable})), "upsert canonical distributed image metadata")
 	for _, inventory := range []struct {
 		nodeID   string
 		nodeName string
@@ -501,7 +426,6 @@ func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *t
 			Present:           true,
 		}})), "upsert distributed image cache inventory")
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -514,7 +438,6 @@ func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *t
 
 func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -527,7 +450,6 @@ func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence
 		BlobBytes:         180,
 		LifecycleState:    model.ImageLifecycleAvailable,
 	})), "upsert distributed image metadata")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -542,7 +464,6 @@ func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence
 
 func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
@@ -554,7 +475,6 @@ func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 		LastSeenAt:        now,
 		Present:           true,
 	}})), "upsert manifest-only cache inventory")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -567,7 +487,6 @@ func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 
 func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
@@ -585,7 +504,6 @@ func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testi
 			t.Fatalf("upsert conflicting same-digest cache inventory %d: %v", index, err)
 		}
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -600,7 +518,6 @@ func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testi
 
 func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	now := time.Now().UTC()
@@ -628,7 +545,6 @@ func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 			t.Fatalf("upsert conflicting cache inventory %d: %v", index, err)
 		}
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -643,7 +559,6 @@ func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 
 func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, _, _, app, _, _, newImageRef, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	staleSeen := time.Now().UTC().Add(-defaultImageCacheInventoryTTL - time.Minute)
@@ -656,7 +571,6 @@ func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T)
 		Status:          model.ImageLocationStatusPresent,
 		LastSeenAt:      &staleSeen,
 	})), "upsert stale image location")
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -669,7 +583,6 @@ func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T)
 
 func TestHandleListProjectImageUsageDoesNotSerializeNullProjectsWhenDistributedEvidenceMissing(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, _, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
@@ -689,15 +602,12 @@ func TestHandleListProjectImageUsageDoesNotSerializeNullProjectsWhenDistributedE
 
 func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, tenant, _, _, _, _, _, _ := setupAppImagesTestServer(t)
 	server.billingImageStorageRefresh = imagebilling.NewScheduler(5*time.Millisecond, time.Second)
 	t.Cleanup(func() {
 		server.billingImageStorageRefresh.Wait()
 	})
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
-
 	deadline := time.Now().Add(time.Second)
 	for {
 		summary := testkit.Must(stateStore.GetTenantBillingSummary(tenant.ID))(t)
@@ -709,14 +619,11 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Equal(t, response.Billing.ManagedCommitted.StorageGibibytes, 1, "expected billing committed storage to include 1 GiB of image inventory, got")
 	testkit.Requiref(t, !response.Billing.OverCap, "expected default 5 GiB storage cap to absorb 1 GiB of image inventory, got %#v", response.Billing)
 	priceBook := model.DefaultBillingPriceBook()
@@ -725,22 +632,17 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 		freeCap.MemoryMebibytes*priceBook.MemoryMicroCentsPerMiBHour +
 		freeCap.StorageGibibytes*priceBook.StorageMicroCentsPerGiBHour
 	testkit.Requiref(t, response.Billing.HourlyRateMicroCents == expectedHourly, "expected hourly rate %d with image inventory storage, got %d", expectedHourly, response.Billing.HourlyRateMicroCents)
-
 	summary := testkit.Must(stateStore.GetTenantBillingSummary(tenant.ID))(t)
 	testkit.Equal(t, summary.ManagedCommitted.StorageGibibytes, 1, "expected synced store billing summary to retain 1 GiB image storage, got")
 }
 
 func TestHandleRedeployAppImageQueuesHistoricalDeploy(t *testing.T) {
 	t.Parallel()
-
 	s, server, apiKey, _, _, app, _, oldImageRef, _, oldRuntimeImageRef := setupAppImagesTestServer(t)
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/redeploy", apiKey, map[string]any{"image_ref": oldImageRef})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response appImageRedeployResponse
 	mustDecodeJSON(t, recorder, &response)
-
 	op := testkit.Must(s.GetOperation(response.Operation.ID))(t)
 	testkit.Requiref(t, op.Type == model.OperationTypeDeploy, "expected deploy operation, got %#v", op)
 	if op.DesiredSpec == nil || op.DesiredSpec.Image != oldRuntimeImageRef {
@@ -784,7 +686,6 @@ func TestHandleRedeployAppImageRejectsUnsafePlans(t *testing.T) {
 
 func TestHandleDeleteAppImageBlocksWhenLiveReferenceScanIncomplete(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, app, fakeRegistry, oldImageRef, _, _ := setupAppImagesTestServer(t)
 	gcRequests := 0
 	server.requestRegistryGC = func(_ context.Context, reason string) error {
@@ -792,25 +693,19 @@ func TestHandleDeleteAppImageBlocksWhenLiveReferenceScanIncomplete(t *testing.T)
 		testkit.Require(t, reason != "", "expected registry GC request reason")
 		return nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/delete", apiKey, map[string]any{"image_ref": oldImageRef})
 	mustStatus(t, recorder, http.StatusConflict)
-
 	testkit.Requiref(t, len(fakeRegistry.deleted) == 0, "deleted image despite incomplete live reference scan: %#v", fakeRegistry.deleted)
-
 }
 
 func TestHandleDeleteAppImageBlocksBeforeRegistryGCWhenLiveReferenceScanIncomplete(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _, _, app, fakeRegistry, oldImageRef, _, _ := setupAppImagesTestServer(t)
 	server.requestRegistryGC = func(context.Context, string) error {
 		return errors.New("queue failed")
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/delete", apiKey, map[string]any{"image_ref": oldImageRef})
 	mustStatus(t, recorder, http.StatusConflict)
-
 	var response struct {
 		Error string `json:"error"`
 	}
@@ -860,13 +755,10 @@ func (f *fakeAppImageRegistry) DeleteImage(_ context.Context, imageRef string) (
 
 func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, model.Tenant, model.Project, model.App, *fakeAppImageRegistry, string, string, string) {
 	t.Helper()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Images Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "gallery", "")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "app.delete"})
-
 	const (
 		pushBase       = "registry.push.example"
 		pullBase       = "registry.pull.example"
@@ -881,7 +773,6 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	oldRuntimeImageRef := pullBase + "/fugue-apps/" + imageRepoPath + ":git-111111111111"
 	newRuntimeImageRef := pullBase + "/fugue-apps/" + imageRepoPath + ":git-222222222222"
 	oldPinnedRuntimeImageRef := mustRuntimeDigestRefForAppImagesTest(t, pushBase, pullBase, oldImageRef, oldImageDigest)
-
 	oldSource := model.AppSource{
 		Type:              model.AppSourceTypeGitHubPublic,
 		RepoURL:           "https://github.com/example/demo",
@@ -893,7 +784,6 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	}
 	oldSpec := model.AppSpec{Image: oldRuntimeImageRef, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
-
 	oldDeployOp := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
@@ -904,13 +794,11 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 		DesiredSource:   &oldSource,
 	}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
-
 	newSource := oldSource
 	newSource.CommitSHA = newCommit
 	newSource.CommitCommittedAt = "2026-03-02T08:00:00Z"
 	newSpec := oldSpec
 	newSpec.Image = newRuntimeImageRef
-
 	newDeployOp := testkit.Must(s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
@@ -921,9 +809,7 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 		DesiredSource:   &newSource,
 	}))(t)
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperationWithResult(newDeployOp.ID, "/tmp/new.yaml", "new deployed", &newSpec, &newSource)), "complete new deploy operation")
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ControlPlaneNamespace:       "fugue-system",
 		ControlPlaneReleaseInstance: "fugue",
@@ -936,23 +822,10 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	server.requestRegistryGC = func(context.Context, string) error { return nil }
 	fakeRegistry := &fakeAppImageRegistry{
 		images: map[string]appImageRegistryInspectResult{
-			oldImageRef: {
-				ImageRef:  oldImageRef,
-				Digest:    oldImageDigest,
-				Exists:    true,
-				SizeBytes: 160,
-				BlobSizes: map[string]int64{"sha256:manifest-old": 10, "sha256:config-old": 20, "sha256:layer-base": 100, "sha256:layer-old": 30},
-			},
-			newImageRef: {
-				ImageRef:  newImageRef,
-				Digest:    newImageDigest,
-				Exists:    true,
-				SizeBytes: 180,
-				BlobSizes: map[string]int64{"sha256:manifest-new": 10, "sha256:config-new": 20, "sha256:layer-base": 100, "sha256:layer-new": 50},
-			},
+			oldImageRef: {ImageRef: oldImageRef, Digest: oldImageDigest, Exists: true, SizeBytes: 160, BlobSizes: map[string]int64{"sha256:manifest-old": 10, "sha256:config-old": 20, "sha256:layer-base": 100, "sha256:layer-old": 30}},
+			newImageRef: {ImageRef: newImageRef, Digest: newImageDigest, Exists: true, SizeBytes: 180, BlobSizes: map[string]int64{"sha256:manifest-new": 10, "sha256:config-new": 20, "sha256:layer-base": 100, "sha256:layer-new": 50}},
 		},
 	}
 	server.appImageRegistry = fakeRegistry
-
 	return s, server, apiKey, tenant, project, app, fakeRegistry, oldImageRef, newImageRef, oldPinnedRuntimeImageRef
 }

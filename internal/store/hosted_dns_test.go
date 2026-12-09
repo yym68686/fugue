@@ -16,16 +16,12 @@ func TestHostedDNSFlattenObservationFencesConcurrentIntent(t *testing.T) {
 	s := newHostedDNSTestStore(t)
 	installHostedDNSWorkerFunctions(t, s)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "dns-owner"), "example.com")
-	record := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"old.example.net"},
-		TTL: 300, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive,
-	})
+	record := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"old.example.net"}, TTL: 300, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
 	now := time.Now().UTC()
 	result := record
 	result.FlattenStatus = model.DNSRecordFlattenStatusResolved
 	result.FlattenedA = []string{"1.1.1.1"}
 	result.LastResolvedAt = &now
-
 	changedIntent := record
 	changedIntent.Values = []string{"new.example.net"}
 	changedIntent.FlattenTarget = "new.example.net"
@@ -77,16 +73,13 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 
 func TestHostedDNSZonesAreTenantScoped(t *testing.T) {
 	t.Parallel()
-
 	s := newHostedDNSTestStore(t)
 	a := createHostedDNSTestTenant(t, s, "tenant-a")
 	b := createHostedDNSTestTenant(t, s, "tenant-b")
 	putHostedDNSTestZone(t, s, a, "example.com")
 	putHostedDNSTestZone(t, s, b, "example.net")
-
 	zones := testkit.Must(s.ListHostedZones(a, false))(t)
 	testkit.Requiref(t, !(len(zones) != 1 || zones[0].ZoneName != "example.com"), "expected tenant scoped zones, got %+v", zones)
-
 	allZones := testkit.Must(s.ListHostedZones("", true))(t)
 	testkit.Requiref(t, len(allZones) == 2, "expected platform admin to see both zones, got %+v", allZones)
 }
@@ -97,10 +90,7 @@ func TestHostedDNSPatchKeepsObservationCommittedWhileWaitingForZone(t *testing.T
 	defer cancel()
 	s := newHostedDNSTestStore(t)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "dns-patch"), "example.com")
-	record := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"target.example.net"},
-		TTL: 300, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive,
-	})
+	record := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"target.example.net"}, TTL: 300, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
 	worker, err := s.db.BeginTx(ctx, nil)
 	mustNoErr(t, err)
 	defer worker.Rollback()
@@ -148,53 +138,24 @@ flatten_status='resolved', last_resolved_at=clock_timestamp(), updated_at=clock_
 
 func TestHostedDNSRecordConflictsProtectSystemRecords(t *testing.T) {
 	t.Parallel()
-
 	s := newHostedDNSTestStore(t)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "tenant-a"), "example.com")
-	putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name:   "@",
-		Type:   model.DNSRecordTypeNS,
-		Values: []string{"ns1.dns.fugue.pro"},
-		Source: model.DNSRecordSourceSystem,
-		Status: model.DNSRecordStatusActive,
-	})
-
-	_, err := s.PutDNSRecord(zone, model.DNSRecord{
-		Name:   "@",
-		Type:   model.DNSRecordTypeA,
-		Values: []string{"203.0.113.20"},
-		Source: model.DNSRecordSourceUser,
-		Status: model.DNSRecordStatusActive,
-	}, true)
+	putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeNS, Values: []string{"ns1.dns.fugue.pro"}, Source: model.DNSRecordSourceSystem, Status: model.DNSRecordStatusActive})
+	_, err := s.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeA, Values: []string{"203.0.113.20"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive}, true)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected system record conflict, got %v", err)
 }
 
 func TestHostedDNSRecordConflictsRejectApexAddressPublishers(t *testing.T) {
 	t.Parallel()
-
 	s := newHostedDNSTestStore(t)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "tenant-a"), "example.com")
-	putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name:   "@",
-		Type:   model.DNSRecordTypeA,
-		Values: []string{"203.0.113.20"},
-		Source: model.DNSRecordSourceUser,
-		Status: model.DNSRecordStatusActive,
-	})
-
-	_, err := s.PutDNSRecord(zone, model.DNSRecord{
-		Name:   "@",
-		Type:   model.DNSRecordTypeALIAS,
-		Values: []string{"target.example.net"},
-		Source: model.DNSRecordSourceUser,
-		Status: model.DNSRecordStatusActive,
-	}, false)
+	putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeA, Values: []string{"203.0.113.20"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
+	_, err := s.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeALIAS, Values: []string{"target.example.net"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive}, false)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected apex A/ALIAS conflict, got %v", err)
 }
 
 func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 	t.Parallel()
-
 	s := newHostedDNSTestStore(t)
 	zone := putHostedDNSTestZone(t, s, createHostedDNSTestTenant(t, s, "tenant-a"), "example.com")
 	managed := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
@@ -206,14 +167,7 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 		SourceRefID:   "example.com",
 		Status:        model.DNSRecordStatusActive,
 	})
-	manual := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{
-		Name:   "www",
-		Type:   model.DNSRecordTypeA,
-		Values: []string{"203.0.113.30"},
-		Source: model.DNSRecordSourceUser,
-		Status: model.DNSRecordStatusActive,
-	})
-
+	manual := putHostedDNSTestRecord(t, s, zone, model.DNSRecord{Name: "www", Type: model.DNSRecordTypeA, Values: []string{"203.0.113.30"}, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive})
 	deleted := testkit.Must(s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com"))(t)
 	testkit.Requiref(t, !(len(deleted) != 1 || deleted[0].ID != managed.ID), "expected only managed source ref record to be deleted, got %+v", deleted)
 	testkit.NoErr(t, testkit.Err(s.GetDNSRecord(zone.ID, manual.ID)), "manual record must survive source ref delete")

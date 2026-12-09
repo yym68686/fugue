@@ -47,8 +47,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		t.Cleanup(server.Close)
 		return server.Listener.Addr().String()
 	}
-	cfg := Config{ActiveSlotFile: path, EdgeGroupID: testActivationGroup, RequireActivationState: true,
-		DialTimeout: time.Second, Slots: map[string]SlotTargets{"a": {HTTPAddress: worker("a")}, "b": {HTTPAddress: worker("b")}}}
+	cfg := Config{ActiveSlotFile: path, EdgeGroupID: testActivationGroup, RequireActivationState: true, DialTimeout: time.Second, Slots: map[string]SlotTargets{"a": {HTTPAddress: worker("a")}, "b": {HTTPAddress: worker("b")}}}
 	if bounded {
 		cfg.EdgeID = "fixture-node"
 		cfg.WorkerDrainFrontUID = "01234567-89ab-cdef-0123-456789abcdef"
@@ -101,7 +100,6 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 		_ = response.Body.Close()
 		testkit.Requiref(t, !(err != nil || response.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != wantSlot+":/"+name), "stream %s: want Worker %s; got HTTP %d, body %q, error %v", name, wantSlot, response.StatusCode, body, err)
 	}
-
 	old, oldReader := dial()
 	roundTrip(old, oldReader, "before", "a")
 	serving := change(ActivationOperationPromote, 1, "a", "b", 0)
@@ -109,11 +107,7 @@ func testFrontWorkerStreams(t *testing.T, bounded bool) {
 	roundTrip(promoted, promotedReader, "new-after-promotion", "b")
 	roundTrip(old, oldReader, "existing-after-promotion", "a")
 	if bounded {
-		g := WorkerDrainGrant{
-			Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID,
-			Previous: previous, Serving: serving, Start: serving.UpdatedAt,
-			Deadline: serving.UpdatedAt.Add(WorkerDrainLimit), HealthyAt: serving.UpdatedAt,
-		}
+		g := WorkerDrainGrant{Schema: WorkerDrainSchema, FrontUID: cfg.WorkerDrainFrontUID, Node: cfg.EdgeID, Previous: previous, Serving: serving, Start: serving.UpdatedAt, Deadline: serving.UpdatedAt.Add(WorkerDrainLimit), HealthyAt: serving.UpdatedAt}
 		writeDrainFixture(t, cfg, g)
 		testkit.NoErr(t, front.reconcileWorkerDrain(cfg, g.Deadline.Add(-time.Second)))
 		roundTrip(old, oldReader, "existing-before-deadline", "a")

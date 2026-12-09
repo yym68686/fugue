@@ -15,8 +15,7 @@ import (
 func TestStorageObservationReportsCommittedWorkerHeartbeatProgress(t *testing.T) {
 	path := t.TempDir()
 	policy := testRetentionPolicy()
-	raw, err := json.Marshal(policy)
-	mustNoErr(t, err)
+	raw := testkit.Must(json.Marshal(policy))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(path, "observation-retention.json"), raw, 0600))
 	for _, owner := range []string{"worker", "api"} {
 		t.Run(owner, func(t *testing.T) {

@@ -13,10 +13,7 @@ import (
 func TestRuntimeWritesHaveExplicitOwners(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "..")
 	mutation := regexp.MustCompile(`(?i)\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?)\s+(?:public\.)?fugue_(?:runtimes|runtime_access_grants)\b`)
-	commands := map[string]map[string]bool{
-		".SyncManagedSharedLocationRuntimes(":  {"internal/api/internal/sharedlocation/location.go": true},
-		".EnsureManagedSharedLocationRuntime(": {"internal/controller/internal/sharedplacement/runtime.go": true},
-	}
+	commands := map[string]map[string]bool{".SyncManagedSharedLocationRuntimes(": {"internal/api/internal/sharedlocation/location.go": true}, ".EnsureManagedSharedLocationRuntime(": {"internal/controller/internal/sharedplacement/runtime.go": true}}
 	for _, tree := range []string{"internal", "cmd"} {
 		testkit.NoErr(t, filepath.WalkDir(filepath.Join(root, tree), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {

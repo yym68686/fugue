@@ -149,9 +149,7 @@ func TestSelectorRejectsExpiredRevokedAndTamperedPermission(t *testing.T) {
 	raw := encodeGrant(t, g, private)
 	bad := []byte(strings.Replace(string(raw), "8.8.8.8", "1.1.1.1", 1))
 	testkit.Require(t, s.Install(bad, keys, g.Audience, g.Origin, now) != nil, "tampered permission installed")
-	if _, err := s.Current(keys, now); err != nil {
-		t.Fatal("rejected grant discarded existing live permission")
-	}
+	testkit.NoErr(t, testkit.Err(s.Current(keys, now)), "rejected grant discarded existing live permission")
 	key := keys["key-one"]
 	key.Revoked = true
 	testkit.WantErr(t, testkit.Err(s.Current(map[string]TrustKey{"key-one": key}, now)), "revoked trust continued serving")

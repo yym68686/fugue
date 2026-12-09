@@ -32,8 +32,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 			Bindings:             []platformconfig.DNSRouteBinding{{Hostname: host, PathPrefix: "/", AppID: "web"}, {Hostname: host, PathPrefix: "/api", AppID: "app"}},
 		}
 	}, true)
-	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
-		BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
+	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
 	mustNoErr(t, err)
 	expected := map[string]string{}
@@ -54,7 +53,6 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 	go tcpServer.ActivateAndServe()
 	defer udpServer.Shutdown()
 	defer tcpServer.Shutdown()
-
 	for _, missing := range []string{"/api", ""} {
 		now := time.Now().UTC()
 		checkpoint := dnsServingCheckpoint{AppliedAt: now, Parent: parent, Candidate: candidate, Positive: true}

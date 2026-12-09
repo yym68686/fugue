@@ -74,7 +74,6 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 			next := bundle
 			next.Version = "current"
 			current.recordSyncSuccess(next, "", time.Now(), false)
-
 			streamDone := make(chan struct{})
 			var once sync.Once
 			releaseStream := func() { once.Do(func() { close(streamDone) }) }
@@ -166,7 +165,6 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 					t.Fatal("ordinary application error changed", status, string(body), err, connects.Load())
 				}
 			}
-
 			// HTTP/2 can multiplex business traffic on the same connection. A
 			// GOAWAY must leave this stream alive until it finishes normally.
 			var stream *http.Response

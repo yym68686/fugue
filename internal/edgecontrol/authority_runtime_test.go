@@ -73,14 +73,7 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 }
 
 func TestAuthorityRuntimeSkipsStableInputsUntilRefresh(t *testing.T) {
-	runtime := &AuthorityRuntime{
-		lastRouteIntentGen:  "route-1",
-		lastInventoryDigest: "inventory-1",
-		lastInventoryKnown:  true,
-		lastReconcileAt:     time.Date(2026, 9, 7, 0, 0, 0, 0, time.UTC),
-		hasBatch:            true,
-	}
-
+	runtime := &AuthorityRuntime{lastRouteIntentGen: "route-1", lastInventoryDigest: "inventory-1", lastInventoryKnown: true, lastReconcileAt: time.Date(2026, 9, 7, 0, 0, 0, 0, time.UTC), hasBatch: true}
 	testkit.Require(t, runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(4*time.Minute+59*time.Second)) == true, "stable inputs should use the cached batch before the refresh interval")
 	testkit.Require(t, !runtime.cachedBatchValid("route-1", "inventory-1", true, runtime.lastReconcileAt.Add(authorityRuntimeRefreshInterval)), "cached batch must refresh at the bounded interval")
 	testkit.Require(t, !runtime.cachedBatchValid("route-2", "inventory-1", true, runtime.lastReconcileAt.Add(time.Minute)), "route intent changes must force reconciliation")

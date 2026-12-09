@@ -32,10 +32,7 @@ func TestPostgresRecordsMigrationLedgerArchiveBeforeRetentionPrune(t *testing.T)
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	now := time.Now().UTC()
-	ledger := model.NormalizeAppMigrationLedger(model.AppMigrationLedger{
-		ID: "migration-archive", TenantID: "tenant-archive", AppID: "app-archive", OperationID: "op-archive",
-		NewRuntimeID: "runtime-new", NewClusterID: "cluster-new", ObservedAt: now,
-	}, now)
+	ledger := model.NormalizeAppMigrationLedger(model.AppMigrationLedger{ID: "migration-archive", TenantID: "tenant-archive", AppID: "app-archive", OperationID: "op-archive", NewRuntimeID: "runtime-new", NewClusterID: "cluster-new", ObservedAt: now}, now)
 	mock.ExpectBegin()
 	mock.ExpectExec(`(?s)INSERT INTO fugue_app_migration_ledgers`).
 		WithArgs(
@@ -58,14 +55,7 @@ func TestPostgresLatestMigrationLedgerArchiveIsBoundedPerOperation(t *testing.T)
 	defer db.Close()
 	createdAt := time.Now().UTC().Add(-48 * time.Hour)
 	collectedAt := time.Now().UTC()
-	ledger := model.AppMigrationLedger{
-		ID:          "migration-latest",
-		TenantID:    "tenant-archive",
-		AppID:       "app-archive",
-		OperationID: "op-archive",
-		CreatedAt:   createdAt.Add(24 * time.Hour),
-		UpdatedAt:   collectedAt,
-	}
+	ledger := model.AppMigrationLedger{ID: "migration-latest", TenantID: "tenant-archive", AppID: "app-archive", OperationID: "op-archive", CreatedAt: createdAt.Add(24 * time.Hour), UpdatedAt: collectedAt}
 	payload := testkit.Must(json.Marshal(ledger))(t)
 	mock.ExpectQuery(`(?s)WITH latest AS \(.*SELECT DISTINCT ON \(operation_id\).*earliest AS \(.*MIN\(created_at\).*GROUP BY operation_id.*JOIN earliest USING \(operation_id\)`).
 		WillReturnRows(sqlmock.NewRows([]string{"operation_id", "tenant_id", "app_id", "ledger_json", "collected_at", "created_at"}).

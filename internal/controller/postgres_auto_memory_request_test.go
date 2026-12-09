@@ -228,10 +228,7 @@ func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 }
 
 func TestManagedPostgresAutoMemoryWithoutEligibleServicesSkipsStore(t *testing.T) {
-	s := &Service{Config: config.ControllerConfig{
-		KubectlApply:                 true,
-		ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, AutoMemoryRequestResizeEnabled: true, MemoryRequestUpscaleEnabled: true},
-	}}
+	s := &Service{Config: config.ControllerConfig{KubectlApply: true, ManagedPostgresInPlaceResize: config.ManagedPostgresInPlaceResizeConfig{Enabled: true, AutoMemoryRequestResizeEnabled: true, MemoryRequestUpscaleEnabled: true}}}
 	app := model.App{ID: "app-a", TenantID: "tenant-a", BackingServices: []model.BackingService{
 		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged},
 		{Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Suspended: true}}},

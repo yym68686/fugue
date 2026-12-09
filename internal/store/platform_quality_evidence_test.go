@@ -127,7 +127,6 @@ SET ROLE %[1]s;`, legacyRole))))
 	assertPresent(digest("a"), false)
 	assertPresent(digest("b"), false)
 	assertPresent(newDigest, true)
-
 	testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, `INSERT INTO fugue_platform_quality_evidence
    (content_hash, evidence, size_bytes, created_at, expires_at)
    SELECT 'sha256:' || repeat('0',60) || lpad(to_hex(i),4,'0'), decode('61','hex'), 1, $1, $2

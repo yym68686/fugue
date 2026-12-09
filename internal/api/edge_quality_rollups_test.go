@@ -38,7 +38,6 @@ func firstPositiveFloat(values ...float64) float64 {
 
 func TestBuildEdgeQualityRollupsIncludesWindowsQuantilesAndPlatformFallback(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	samples := []model.EdgePerformanceSample{
 		{
@@ -78,7 +77,6 @@ func TestBuildEdgeQualityRollupsIncludesWindowsQuantilesAndPlatformFallback(t *t
 			SampledAt:             now.Add(-1 * time.Minute),
 		},
 	}
-
 	rollups := buildEdgeQualityRollupsForWindow(samples, "5m", now.Add(-5*time.Minute), now, now)
 	hostnameGroup := findEdgeQualityRollup(t, rollups, "api.fugue.pro", "global", "global", "edge-group-country-us", "")
 	testkit.Requiref(t, !(hostnameGroup.RequestCount != 40 || hostnameGroup.SampleCount != 2), "unexpected hostname group counts: %+v", hostnameGroup)
@@ -92,7 +90,6 @@ func TestBuildEdgeQualityRollupsIncludesWindowsQuantilesAndPlatformFallback(t *t
 
 func TestEdgeQualityRollupStaticCacheHitRatioAffectsScore(t *testing.T) {
 	t.Parallel()
-
 	highHit := model.EdgeQualityRollup{
 		Window:                "30m",
 		TrafficClass:          "static_cacheable",
@@ -110,7 +107,6 @@ func TestEdgeQualityRollupStaticCacheHitRatioAffectsScore(t *testing.T) {
 	lowHit := highHit
 	lowHit.CacheHitCount = 10
 	lowHit.CacheHitRate = 0.10
-
 	highScore, highBreakdown := scoreEdgeQualityRollup(highHit)
 	lowScore, lowBreakdown := scoreEdgeQualityRollup(lowHit)
 	testkit.Requiref(t, lowScore > highScore, "expected low cache hit ratio to score worse, high=%f low=%f", highScore, lowScore)
@@ -119,23 +115,13 @@ func TestEdgeQualityRollupStaticCacheHitRatioAffectsScore(t *testing.T) {
 
 func TestEdgeQualityStreamingDoesNotTreatLongTotalDurationLikeDynamicLatency(t *testing.T) {
 	t.Parallel()
-
-	streamShort := model.EdgeQualityRollup{
-		Window:       "30m",
-		TrafficClass: "streaming",
-		RequestCount: 100,
-		SampleCount:  20,
-		P95TTFBMS:    120,
-		AvgTotalMS:   1000,
-		Confidence:   1,
-	}
+	streamShort := model.EdgeQualityRollup{Window: "30m", TrafficClass: "streaming", RequestCount: 100, SampleCount: 20, P95TTFBMS: 120, AvgTotalMS: 1000, Confidence: 1}
 	streamLong := streamShort
 	streamLong.AvgTotalMS = 600000
 	dynamicShort := streamShort
 	dynamicShort.TrafficClass = "dynamic_api"
 	dynamicLong := streamLong
 	dynamicLong.TrafficClass = "dynamic_api"
-
 	streamShortScore, _ := scoreEdgeQualityRollup(streamShort)
 	streamLongScore, _ := scoreEdgeQualityRollup(streamLong)
 	dynamicShortScore, _ := scoreEdgeQualityRollup(dynamicShort)
@@ -147,7 +133,6 @@ func TestEdgeQualityStreamingDoesNotTreatLongTotalDurationLikeDynamicLatency(t *
 
 func TestEdgeQualityOriginGlobalSlowDoesNotPromoteSingleEdgeDecision(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	groups := map[string]*edgeDNSLatencyGroupAccumulator{}
 	for _, groupID := range []string{"edge-group-a", "edge-group-b"} {
@@ -171,7 +156,6 @@ func TestEdgeQualityOriginGlobalSlowDoesNotPromoteSingleEdgeDecision(t *testing.
 
 func TestEdgeQualitySingleEdgeOriginSlowAffectsThatEdge(t *testing.T) {
 	t.Parallel()
-
 	now := time.Now().UTC()
 	groups := map[string]*edgeDNSLatencyGroupAccumulator{}
 	edgeDNSLatencyAccumulate(groups, "edge-group-fast-origin", model.EdgePerformanceSample{
@@ -200,7 +184,6 @@ func TestEdgeQualitySingleEdgeOriginSlowAffectsThatEdge(t *testing.T) {
 		SampleCount:   80,
 		SampledAt:     now.Add(-10 * time.Minute),
 	})
-
 	profile := buildEdgeDNSLatencyProfile("api.fugue.pro", edgeDNSLatencyScope{}, groups)
 	testkit.Requiref(t, !(profile == nil || profile.BestEdgeGroupID != "edge-group-fast-origin"), "expected edge with fast origin path to win, got %+v", profile)
 	slow := profile.Candidates["edge-group-slow-origin"]
@@ -209,19 +192,9 @@ func TestEdgeQualitySingleEdgeOriginSlowAffectsThatEdge(t *testing.T) {
 
 func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	samples := []model.EdgePerformanceSample{
-		{
-			ID:           "healthy",
-			EdgeGroupID:  "edge-group-healthy",
-			Hostname:     "api.fugue.pro",
-			TrafficClass: "large_body_api",
-			TTFBMS:       120,
-			TotalMS:      160,
-			SampleCount:  40,
-			SampledAt:    now.Add(-2 * time.Minute),
-		},
+		{ID: "healthy", EdgeGroupID: "edge-group-healthy", Hostname: "api.fugue.pro", TrafficClass: "large_body_api", TTFBMS: 120, TotalMS: 160, SampleCount: 40, SampledAt: now.Add(-2 * time.Minute)},
 		{
 			ID:                  "degraded",
 			EdgeGroupID:         "edge-group-degraded",
@@ -236,7 +209,6 @@ func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
 			SampledAt:           now.Add(-2 * time.Minute),
 		},
 	}
-
 	degraded := edgeDNSSevereDegradeGroups(samples, now)
 	testkit.Requiref(t, !(degraded["edge-group-degraded"] <= 0 || degraded["edge-group-healthy"] != 0), "expected only degraded group to receive severe degrade penalty, got %+v", degraded)
 	profile := &edgeDNSLatencyProfile{
@@ -255,7 +227,6 @@ func TestEdgeQualityFiveMinuteSevereDegradePenalizesQuickly(t *testing.T) {
 
 func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	response := (&Server{}).buildEdgeQualityRankResponseFromRollups(edgeQualityRankQuery{
 		Hostname:       "api.fugue.pro",
@@ -265,26 +236,8 @@ func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
 		Since:          now.Add(-30 * time.Minute),
 		GeneratedAt:    now,
 	}, []model.EdgeNode{
-		{
-			ID:                 "edge-us-1",
-			EdgeGroupID:        "edge-group-country-us",
-			Healthy:            true,
-			RouteBundleVersion: "routegen",
-			CaddyRouteCount:    1,
-			TLSStatus:          model.EdgeTLSStatusReady,
-			LastSeenAt:         &now,
-			LastHeartbeatAt:    &now,
-		},
-		{
-			ID:                 "edge-de-1",
-			EdgeGroupID:        "edge-group-country-de",
-			Healthy:            true,
-			RouteBundleVersion: "routegen",
-			CaddyRouteCount:    1,
-			TLSStatus:          model.EdgeTLSStatusReady,
-			LastSeenAt:         &now,
-			LastHeartbeatAt:    &now,
-		},
+		{ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Healthy: true, RouteBundleVersion: "routegen", CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady, LastSeenAt: &now, LastHeartbeatAt: &now},
+		{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Healthy: true, RouteBundleVersion: "routegen", CaddyRouteCount: 1, TLSStatus: model.EdgeTLSStatusReady, LastSeenAt: &now, LastHeartbeatAt: &now},
 	}, model.EdgeRoutePolicy{}, []model.EdgeQualityRollup{
 		{
 			Window:                "30m",
@@ -323,18 +276,15 @@ func TestEdgeQualityRankResponseUsesPlatformFallbackRollup(t *testing.T) {
 			ScoreBreakdown:        map[string]float64{"latency": 500},
 		},
 	})
-
 	testkit.Requiref(t, !(response.FallbackLevel == 0 || !strings.Contains(response.FallbackReason, "platform global")), "expected platform fallback to be explicit, got %+v", response)
 	testkit.Requiref(t, !(len(response.Candidates) != 2 || response.Candidates[0].EdgeGroupID != "edge-group-country-us"), "expected platform rollup candidates to rank edges, got %+v", response.Candidates)
 }
 
 func TestEdgeQualityRankRejectsStaleRollupResponses(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 23, 4, 30, 0, 0, time.UTC)
 	fresh := now.Add(-edgeQualityRollupBuilderInterval)
 	stale := now.Add(-4 * time.Hour)
-
 	testkit.Require(t, edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &fresh}}}, now), "expected recent rollup response to be fresh")
 	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{LastSampledAt: &stale}}}, now), "expected stale rollup response to fall back to raw samples")
 	testkit.Require(t, !edgeQualityRankRollupResponseFreshEnough(model.EdgeQualityRankResponse{Candidates: []model.EdgeQualityRankCandidate{{}}}, now), "expected response without rollup timestamps to be stale")
@@ -342,7 +292,6 @@ func TestEdgeQualityRankRejectsStaleRollupResponses(t *testing.T) {
 
 func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	profile := &edgeDNSLatencyProfile{
 		Hostname:        "api.fugue.pro",
@@ -364,7 +313,6 @@ func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {
 		CreatedAt:           now.Add(-5 * time.Minute),
 		UpdatedAt:           now.Add(-5 * time.Minute),
 	}
-
 	updated, decision := applyEdgeDNSRoutingDecision(profile, existing, now)
 	testkit.Requiref(t, !(updated.BestEdgeGroupID != "edge-group-previous" ||
 		decision.SelectedEdgeGroupID != "edge-group-previous" ||
@@ -374,7 +322,6 @@ func TestEdgeQualityRecoveryUsesHysteresisCooldown(t *testing.T) {
 
 func findEdgeQualityRollup(t *testing.T, rollups []model.EdgeQualityRollup, hostname, scopeKind, scopeValue, edgeGroupID, edgeID string) model.EdgeQualityRollup {
 	t.Helper()
-
 	for _, rollup := range rollups {
 		if rollup.Hostname == hostname &&
 			rollup.ClientScopeKind == scopeKind &&

@@ -9,14 +9,10 @@ import (
 )
 
 func TestImageReplicationTaskAdvisoryLockIdentityIsTextSafeAndUnambiguous(t *testing.T) {
-	first := model.ImageReplicationTask{
-		ID: "", ImageID: "image", SourceReplicaID: "a\x00b", TargetNodeID: "c",
-		TargetRuntimeID: "runtime", TargetClusterNodeName: "node", Priority: "normal",
-	}
+	first := model.ImageReplicationTask{ID: "", ImageID: "image", SourceReplicaID: "a\x00b", TargetNodeID: "c", TargetRuntimeID: "runtime", TargetClusterNodeName: "node", Priority: "normal"}
 	second := first
 	second.SourceReplicaID = "a"
 	second.TargetNodeID = "b\x00c"
-
 	left, err := imageReplicationTaskAdvisoryLockIdentity(first)
 	mustNoErr(t, err)
 	right, err := imageReplicationTaskAdvisoryLockIdentity(second)

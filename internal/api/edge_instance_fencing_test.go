@@ -24,7 +24,6 @@ func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)), "seed instance heartbeat")
 	}
 	activateExactEpochForAPITest(t, storeState, b)
-
 	a.Node.Status, a.Node.Healthy = model.EdgeHealthUnhealthy, false
 	for index := 0; index < 4; index++ {
 		testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(a)), "late A heartbeat")
@@ -32,7 +31,6 @@ func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {
 	healthy, nodeIDs, _, _, err := server.edgeRouteGroupInventory(context.Background())
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!healthy["edge-group-country-de"] || len(nodeIDs["edge-group-country-de"]) != 1 || nodeIDs["edge-group-country-de"][0] != "edge-shared"), "inactive A polluted healthy B: healthy=%v node_ids=%v", healthy, nodeIDs)
-
 	b.FailureClass = model.EdgeInstanceFailureSignatureInvalid
 	testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(b)), "record active signature failure")
 	healthy, _, _, _, err = server.edgeRouteGroupInventory(context.Background())

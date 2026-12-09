@@ -32,21 +32,16 @@ import (
 
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	mustNoErr(t, err)
-	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test relay CA"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
-	der, err := x509.CreateCertificate(rand.Reader, ca, ca, pub, priv)
-	mustNoErr(t, err)
-	root, err := x509.ParseCertificate(der)
-	mustNoErr(t, err)
+	pub, priv := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
+	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test relay CA"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	der := testkit.Must(x509.CreateCertificate(rand.Reader, ca, ca, pub, priv))(t)
+	root := testkit.Must(x509.ParseCertificate(der))(t)
 	pool := x509.NewCertPool()
 	pool.AddCert(root)
 	return root, pool, func(name string, serial int64) tls.Certificate {
 		t.Helper()
 		pub, key := testkit.Must2(ed25519.GenerateKey(rand.Reader))(t)
-		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
-			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 		leafDER := testkit.Must(x509.CreateCertificate(rand.Reader, tmpl, root, pub, priv))(t)
 		leaf := testkit.Must(x509.ParseCertificate(leafDER))(t)
 		return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: key, Leaf: leaf}
@@ -83,8 +78,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		Hostname: host, PathPrefix: "/v1", RouteKind: model.EdgeRouteKindCustomDomain, AppID: "app-test", TenantID: "tenant-test", EdgeGroupID: group,
 		RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: originURL,
 		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
-		Upstreams: []model.EdgeRouteUpstream{{ReleaseID: "release-test", Role: "stable", Weight: 100, UpstreamURL: originURL,
-			UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}},
+		Upstreams: []model.EdgeRouteUpstream{{ReleaseID: "release-test", Role: "stable", Weight: 100, UpstreamURL: originURL, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}},
 	}
 	if direct {
 		route.RuntimeID = "fixture-runtime"
@@ -99,8 +93,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	}
 	bundle := model.EdgeRouteBundle{Version: "live", ValidUntil: now.Add(time.Hour), Routes: []model.EdgeRouteBinding{route}}
 	makeEdge := func(id, tlsName string, serial int64) *edgeOriginRelay {
-		s := NewService(config.EdgeConfig{CaddyEnabled: true, EdgeID: id, EdgeSlot: "slot-a", EdgeGroupID: group,
-			RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 2048, RequestBodyBufferTotalMaxBytes: 4096}, log.New(io.Discard, "", 0))
+		s := NewService(config.EdgeConfig{CaddyEnabled: true, EdgeID: id, EdgeSlot: "slot-a", EdgeGroupID: group, RequestBodyBufferPath: t.TempDir(), RequestBodyBufferMaxBytes: 2048, RequestBodyBufferTotalMaxBytes: 4096}, log.New(io.Discard, "", 0))
 		if direct {
 			s.RouteBundleSource = vipTestConfig()
 			s.RouteBundleSource.OriginDirectTargets = route.TenantID + "/" + route.AppID
@@ -182,10 +175,8 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	digest := relayRouteDigest(route)
 	ap := relayroute.Endpoint{Edge: aID, TLSName: aTLS, Slot: "slot-a", Address: "10.0.0.1:8001"}
 	bp := relayroute.Endpoint{Edge: bID, TLSName: bTLS, Slot: "slot-a", Address: peer.Listener.Addr().String()}
-	binding := relayroute.Binding{ID: "test-binding", Source: aID, Peer: bID, Host: host, Path: path, Tenant: route.TenantID, App: route.AppID,
-		Release: "release-test", Origin: originURL, SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 2048}
-	p := &relayroute.Policy{Mode: "active", RelayPercent: 100, MaxConcurrent: 2, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute),
-		Endpoints: []relayroute.Endpoint{ap, bp}, Bindings: []relayroute.Binding{binding}, Hash: [32]byte{1}}
+	binding := relayroute.Binding{ID: "test-binding", Source: aID, Peer: bID, Host: host, Path: path, Tenant: route.TenantID, App: route.AppID, Release: "release-test", Origin: originURL, SourceDigest: digest, PeerDigest: digest, MaxBodyBytes: 2048}
+	p := &relayroute.Policy{Mode: "active", RelayPercent: 100, MaxConcurrent: 2, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), Endpoints: []relayroute.Endpoint{ap, bp}, Bindings: []relayroute.Binding{binding}, Hash: [32]byte{1}}
 	a.policy.Store(p)
 	b.policy.Store(p)
 	for _, r := range []*edgeOriginRelay{a, b} {
@@ -208,8 +199,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		r.Header.Set("Authorization", "Bearer test")
 		r.Header.Set("Idempotency-Key", "kept-but-not-replayed")
 		r.Header.Set(relayPermitHeader, "untrusted")
-		o := edgeProxyObservation{Host: host, Route: route, NetworkRoute: &route, ReleaseID: "release-test", BundleVersion: "live",
-			RequestBodyBuffered: true, RequestBodyEOF: true, EdgeRequestID: relayRandomID(), TraceID: relayRandomID()}
+		o := edgeProxyObservation{Host: host, Route: route, NetworkRoute: &route, ReleaseID: "release-test", BundleVersion: "live", RequestBodyBuffered: true, RequestBodyEOF: true, EdgeRequestID: relayRandomID(), TraceID: relayRandomID()}
 		w := httptest.NewRecorder()
 		chosen := a.tryForward(newEdgeProxyObservationResponseWriter(w, time.Now(), &o), r, host, &o)
 		return chosen, w, o
@@ -221,7 +211,6 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatalf("shadow changed traffic: %+v", o)
 	}
 	a.policy.Store(p)
-
 	// A stale B directory with the same human binding ID must not accept a
 	// preflight (including if the route currently resolves to the same app).
 	stale := *p
@@ -231,7 +220,6 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatalf("stale directory authorized: %+v", o)
 	}
 	b.policy.Store(p)
-
 	if direct {
 		configured := b.s.RouteBundleSource
 		b.s.RouteBundleSource = RouteBundleSourceConfig{}
@@ -240,23 +228,19 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		}
 		b.s.RouteBundleSource = configured
 	}
-
 	wrong := makeEdge("edge-wrong", "wrong.example.test", 4)
 	defer wrong.client(bp).CloseIdleConnections()
 	testkit.WantErr(t, testkit.Err(wrong.control(t.Context(), bp, "state", relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:])})), "trusted CA certificate without exact authorized SAN was accepted")
-
 	if chose, w, o := call(); !chose || !o.RelayDispatched || w.Code != http.StatusOK || count.Load() != 1 ||
 		w.Body.String() != "data: observed\n\ndata: done\n\n" || !w.Flushed {
 		t.Fatalf("relay failed: chosen=%v status=%d origin calls=%d reason=%s", chose, w.Code, count.Load(), o.RelayReason)
 	}
-
 	drop.Store(true)
 	if chose, w, o := call(); !chose || !o.RelayDispatched || w.Code != http.StatusBadGateway || count.Load() != 2 {
 		t.Fatalf("unknown result fell through: chose=%v status=%d origin calls=%d reason=%s", chose, w.Code, count.Load(), o.RelayReason)
 	}
 	drop.Store(false)
-	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: receiptDispatch,
-		QueryHash: relayQueryHash("z=1&a=x%20y"), Bytes: 7}
+	cmd := relayRequest{Binding: binding.ID, PolicyHash: hex.EncodeToString(p.Hash[:]), Dispatch: receiptDispatch, QueryHash: relayQueryHash("z=1&a=x%20y"), Bytes: 7}
 	bound, ok := a.bound(a.s.currentRouteIndex(), binding, true, now)
 	testkit.Require(t, ok, "relay binding unavailable")
 	if cmd.OriginVIP, ok = a.relayOriginIdentity(bound, now); !ok {
@@ -307,11 +291,9 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatalf("revoked permit started origin: %d, count %d", code, count.Load())
 	}
 	b.policy.Store(p)
-
 	if direct {
 		cmd.Dispatch = relayRandomID()
-		prepared, err = a.control(t.Context(), bp, "prepare", cmd)
-		mustNoErr(t, err)
+		prepared = testkit.Must(a.control(t.Context(), bp, "prepare", cmd))(t)
 		rebound := route
 		rebound.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
 		replacement := *route.Upstreams[0].OriginBinding
@@ -326,7 +308,6 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		}
 		b.s.routeIndex.Store(index)
 	}
-
 	// A genuine public request must reach the relay only after the existing
 	// upload buffer reaches EOF; verify flush and cancellation on real sockets.
 	a.s.originRelay = a

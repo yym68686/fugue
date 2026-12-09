@@ -11,10 +11,7 @@ import (
 
 func TestServiceLeaseSurvivesDeletionAndRejectsReissuance(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
-		UID: "original", ResourceVersion: "2", Finalizers: []string{"fixture.test/unrelated"},
-		Annotations: map[string]string{"fixture.test/note": "preserved"},
-	}}
+	service := &corev1.Service{ObjectMeta: metav1.ObjectMeta{UID: "original", ResourceVersion: "2", Finalizers: []string{"fixture.test/unrelated"}, Annotations: map[string]string{"fixture.test/note": "preserved"}}}
 	issued, until, change, err := Reserve(service, now)
 	testkit.Requiref(t, !(err != nil || change == nil || change.UID != "original" || change.ResourceVersion != "2" ||
 		change.Annotations["fixture.test/note"] != "preserved" || until.Sub(issued) != MaxLifetime), "reserve: %v, %+v", err, change)

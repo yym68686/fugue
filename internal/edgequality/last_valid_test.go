@@ -140,8 +140,7 @@ func TestLastValidOlderCompleteComparisonCannotReplaceNewerHistory(t *testing.T)
 			// The exact previously published order also has an original clock;
 			// it remains useful even when raw comparison history is unavailable.
 			fresh.PreviousSelection = model.CloneDNSPhysicalSelection(history.HistoricalEvidence.Selection)
-			fresh.HistoricalOrder = &PublishedOrderEvidence{SourceArtifactID: "verified-parent", InputDigest: history.HistoricalEvidence.InputDigest,
-				EvidenceDigest: history.HistoricalEvidence.Receipt.Digest, Selection: fresh.PreviousSelection}
+			fresh.HistoricalOrder = &PublishedOrderEvidence{SourceArtifactID: "verified-parent", InputDigest: history.HistoricalEvidence.InputDigest, EvidenceDigest: history.HistoricalEvidence.Receipt.Digest, Selection: fresh.PreviousSelection}
 			fresh.HistoricalEvidence = nil
 			result = evaluateNetwork(fresh)
 			testkit.Require(t, !(result.QualityState != "retained" || result.ProposedEdgeID != "edge-b" || result.History == nil || result.History.EvidenceKind != "published_order" ||

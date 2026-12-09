@@ -77,11 +77,7 @@ func csrFor(t *testing.T, key *ecdsa.PrivateKey, template *x509.CertificateReque
 func testCA(t *testing.T, now time.Time) (*x509.Certificate, *ecdsa.PrivateKey) {
 	t.Helper()
 	k := newKey(t)
-	cert := &x509.Certificate{
-		Subject: pkix.Name{CommonName: "diagnostics-test-ca"}, SerialNumber: big.NewInt(1),
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
-		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
-	}
+	cert := &x509.Certificate{Subject: pkix.Name{CommonName: "diagnostics-test-ca"}, SerialNumber: big.NewInt(1), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, cert, k.Public(), k))(t)
 	result := testkit.Must(x509.ParseCertificate(der))(t)
 	return result, k
@@ -108,12 +104,8 @@ func fixture(t *testing.T, kind, role string) (*Issuer, *testCluster, Binding) {
 		}},
 		pod: &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: "fixture-pod", Namespace: "system", UID: "pod-uid", OwnerReferences: []metav1.OwnerReference{owner}},
-			Spec: corev1.PodSpec{ServiceAccountName: binding.ServiceAccount, NodeName: "fixture-node",
-				Containers: []corev1.Container{{Name: binding.Container, Image: binding.Image}}},
-			Status: corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
-				Name: binding.Container, ImageID: binding.Image, ContainerID: "containerd://fixture",
-				State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}},
-			}}},
+			Spec:       corev1.PodSpec{ServiceAccountName: binding.ServiceAccount, NodeName: "fixture-node", Containers: []corev1.Container{{Name: binding.Container, Image: binding.Image}}},
+			Status:     corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{Name: binding.Container, ImageID: binding.Image, ContainerID: "containerd://fixture", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}},
 		},
 	}
 	if kind == "Deployment" {
@@ -228,12 +220,8 @@ func TestIssueRejectsAmbiguousAudienceAndCallerIdentityBeforeReview(t *testing.T
 
 func TestIssueFailsClosedOnReviewAndShortCALifetime(t *testing.T) {
 	i, cluster, binding := fixture(t, "Deployment", Worker)
-	if _, err := New(cluster, i.ca, newKey(t), []Binding{binding}); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("accepted mismatched CA key")
-	}
-	if _, err := New(cluster, i.ca, i.key, []Binding{binding, binding}); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("accepted ambiguous binding")
-	}
+	testkit.ErrIs(t, testkit.Err(New(cluster, i.ca, newKey(t), []Binding{binding})), ErrUnavailable, "accepted mismatched CA key")
+	testkit.ErrIs(t, testkit.Err(New(cluster, i.ca, i.key, []Binding{binding, binding})), ErrUnavailable, "accepted ambiguous binding")
 	valid := token(`["` + Audience + `"]`)
 	der := csrFor(t, newKey(t), &x509.CertificateRequest{})
 	cluster.reviewErr = errors.New("private upstream detail")
@@ -254,16 +242,10 @@ func TestIssueAdmitsOnlyExplicitRollbackImage(t *testing.T) {
 	cluster.pod.Spec.Containers[0].Image = binding.RollbackImage
 	valid := token(`["` + Audience + `"]`)
 	der := csrFor(t, newKey(t), &x509.CertificateRequest{})
-	if _, err := i.Issue(t.Context(), valid, der); !errors.Is(err, ErrDenied) {
-		t.Fatal("undeclared rollback image admitted")
-	}
-	if _, err := withRollback.Issue(t.Context(), valid, der); !errors.Is(err, ErrDenied) {
-		t.Fatal("issued while the running image still differed from the spec")
-	}
+	testkit.ErrIs(t, testkit.Err(i.Issue(t.Context(), valid, der)), ErrDenied, "undeclared rollback image admitted")
+	testkit.ErrIs(t, testkit.Err(withRollback.Issue(t.Context(), valid, der)), ErrDenied, "issued while the running image still differed from the spec")
 	cluster.pod.Status.ContainerStatuses[0].ImageID = "docker-pullable://" + binding.RollbackImage
 	testkit.NoErr(t, testkit.Err(withRollback.Issue(t.Context(), valid, der)), "declared rollback image rejected")
 	binding.RollbackImage = "wrong.example/diagnostics@sha256:" + strings.Repeat("b", 64)
-	if _, err := New(cluster, i.ca, i.key, []Binding{binding}); !errors.Is(err, ErrUnavailable) {
-		t.Fatal("accepted rollback from a different repository")
-	}
+	testkit.ErrIs(t, testkit.Err(New(cluster, i.ca, i.key, []Binding{binding})), ErrUnavailable, "accepted rollback from a different repository")
 }

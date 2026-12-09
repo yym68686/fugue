@@ -70,11 +70,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 	for _, tc := range []struct {
 		name                   string
 		declared, rollback, ok bool
-	}{
-		{"same signed declaration", true, true, true},
-		{"declaration absent", false, true, false},
-		{"no exact rollback message", true, false, false},
-	} {
+	}{{"same signed declaration", true, true, true}, {"declaration absent", false, true, false}, {"no exact rollback message", true, false, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			const fixture, target, held = "restore-discovery", "alias.example.test", "9.9.9.9"
 			const previous, selected = "verified-full", "rollback-full"
@@ -103,8 +99,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			}
 			var content map[string]any
 			mustNoErr(t, json.Unmarshal([]byte(asJSON(payload)), &content))
-			child, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
-				Generation: "dns", Status: model.PlatformArtifactStatusValidated, Content: content, Metadata: pc.LineageMetadata(lineage)})
+			child, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "dns", Status: model.PlatformArtifactStatusValidated, Content: content, Metadata: pc.LineageMetadata(lineage)})
 			mustNoErr(t, err)
 			parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 				Generation: "publication", Status: model.PlatformArtifactStatusValidated,
@@ -145,8 +140,7 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 					VALUES('rollback-message',$1,$2,$3,$4,$5,$6,'full','rollback',$7)`,
 					selected, parent.ID, parent.ArtifactKind, parent.ScopeKey, asJSON(parent.Scope), parent.Generation, at)
 			}
-			s.hostedDeclarationRestore = &pc.HostedDeclarationRestorePlan{Target: target, Family: "A", Held: pc.HostedAddressHold{EdgeID: "edge-b", EdgeGroupID: "cell-b", Address: held},
-				History: pc.PreviousTrafficPublicationReference{FencingToken: 8}}
+			s.hostedDeclarationRestore = &pc.HostedDeclarationRestorePlan{Target: target, Family: "A", Held: pc.HostedAddressHold{EdgeID: "edge-b", EdgeGroupID: "cell-b", Address: held}, History: pc.PreviousTrafficPublicationReference{FencingToken: 8}}
 			plan, base, err := s.discoverHostedDeclarationRestore(t.Context(), platformproducer.Policy{Mode: "serving", InputSource: "business-static-intent", TargetScope: pc.GlobalScopeKey})
 			testkit.Requiref(t, !(plan != nil || base.ID != "" || (tc.ok && err != nil) || (!tc.ok && (err == nil || !strings.Contains(err.Error(), "needs a newer verified full")))), "unexpected discovery: plan=%+v base=%+v err=%v", plan, base, err)
 			_, current, found, err := st.GetActivePlatformArtifactWithReaderContext(t.Context(), parent.ArtifactKind, parent.ScopeKey, "full", nil)

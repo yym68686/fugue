@@ -56,7 +56,6 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 	authority := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: oldest.RecordDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 1}
 	authorityRaw, _ := declarativerelease.CanonicalJSON(authority)
 	objects = append(objects, retentionConfigMap(currentAuthorityName(group), now, authorityLabels(group), nil, map[string]string{"authority.json": string(authorityRaw)}, false))
-
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
 	mustNoErr(t, err)
@@ -91,12 +90,10 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 		"fugue.pro/component":          key.Component,
 		"fugue.pro/config-sha":         state.ConfigSHA,
 	}, nil, map[string]string{"recordName": monitorNames[9], "state.json": string(stateRaw)}, false))
-
 	guardian, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
 	mustNoErr(t, err)
 	guardianRaw, _ := declarativerelease.CanonicalJSON(guardian)
 	objects = append(objects, retentionConfigMap(releaseRecordName(key, guardian.RecordDigest), now.Add(-48*time.Hour), guardianLabels(key), nil, map[string]string{"guardian-record.json": string(guardianRaw), "lkg-monitor-record-digest": monitorRecords[0].RecordDigest}, true))
-
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10})
 	mustNoErr(t, err)
@@ -145,22 +142,15 @@ func retentionConfigMap(name string, created time.Time, baseLabels, extraLabels,
 	}
 	value := immutable
 	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: "fugue-system", UID: types.UID("uid-" + name), ResourceVersion: fmt.Sprintf("%d", created.Unix()),
-			CreationTimestamp: metav1.NewTime(created), Labels: labels,
-		},
-		Immutable: &value,
-		Data:      data,
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "fugue-system", UID: types.UID("uid-" + name), ResourceVersion: fmt.Sprintf("%d", created.Unix()), CreationTimestamp: metav1.NewTime(created), Labels: labels},
+		Immutable:  &value,
+		Data:       data,
 	}
 }
 
 func TestArtifactRetentionReferenceClosureIsOrderIndependent(t *testing.T) {
 	keep := map[string]bool{"execution": true}
-	refs := map[string][]string{
-		"execution": {"candidate"}, "candidate": {"rollback", "monitor"},
-		"rollback": {"ancestor", "old-monitor"}, "ancestor": {"rollback"},
-		"unreachable": {"unreachable-monitor"},
-	}
+	refs := map[string][]string{"execution": {"candidate"}, "candidate": {"rollback", "monitor"}, "rollback": {"ancestor", "old-monitor"}, "ancestor": {"rollback"}, "unreachable": {"unreachable-monitor"}}
 	protectArtifactClosure(keep, refs)
 	for _, name := range []string{"candidate", "rollback", "monitor", "ancestor", "old-monitor"} {
 		testkit.Requiref(t, keep[name], "lost transitive recovery dependency %s", name)
@@ -229,8 +219,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 					if changeReference {
 						record.RecordDigest = otherDigest
 					}
-					canary, err = NewCanaryResult(record, HealthHealthy, testDigest, now.Add(time.Second), now.Add(2*time.Minute))
-					mustNoErr(t, err)
+					canary = testkit.Must(NewCanaryResult(record, HealthHealthy, testDigest, now.Add(time.Second), now.Add(2*time.Minute)))(t)
 					raw, _ = declarativerelease.CanonicalJSON(canary)
 					canaryObject.Data["result.json"] = string(raw)
 					state.LastCheckedAt = now.Add(time.Second).Format(time.RFC3339Nano)

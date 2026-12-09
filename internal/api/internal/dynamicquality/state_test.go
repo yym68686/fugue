@@ -152,9 +152,7 @@ func TestDynamicQualityRefreshFailureDropsChangedOrExpiredSelection(t *testing.T
 
 func TestDynamicQualitySuccessfulRefreshReplacesRetainedEvidence(t *testing.T) {
 	now := time.Now().UTC()
-	state := State{entries: map[string]Entry{
-		"job": {ContextDigest: "same", Failure: "probe timeout", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-time.Minute)}}},
-	}}
+	state := State{entries: map[string]Entry{"job": {ContextDigest: "same", Failure: "probe timeout", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now.Add(-time.Minute)}}}}}
 	entry := Entry{Attempted: now, ContextDigest: "same", Compiled: CompiledSelection{Selection: &model.DNSPhysicalSelection{CapturedAt: now}, Evidence: json.RawMessage(`{"receipt":"new"}`)}}
 	state.Finished("job", entry, model.PhysicalEdgeQualityPolicy{EvidenceMaxAgeSeconds: 120}, now)
 	testkit.Require(t, reflect.DeepEqual(state.entries["job"], entry), "successful refresh retained old evidence or failure", state.entries["job"])

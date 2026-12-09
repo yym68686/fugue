@@ -13,9 +13,7 @@ import (
 
 func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Acme")
 	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "demo")
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "demo", model.AppSpec{Image: "registry.example.com/demo:current", RuntimeID: "runtime_managed_shared", Replicas: 1}))(t)
@@ -40,16 +38,12 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 		},
 	}))(t)
 	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read"})
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID, nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		SourceUpload model.SourceUploadInspection `json:"source_upload"`
 	}

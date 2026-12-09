@@ -15,12 +15,10 @@ import (
 
 func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *testing.T) {
 	t.Parallel()
-
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 	tenant, project, app, policy := createAutomationIntentParents(t, stateStore, "Primary")
 	otherTenant := mustCreateTenant(t, stateStore, "Other Automation Tenant")
-
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
 	created, wasCreated := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	testkit.Requiref(t, !(!wasCreated ||
@@ -28,7 +26,6 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 		created.CreatedAt.IsZero() ||
 		!created.CreatedAt.Equal(created.UpdatedAt) ||
 		created.ProductionMutationAllowed), "unexpected created intent: %+v created=%t", created, wasCreated)
-
 	reused, wasCreated := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || reused.IdempotencyKey != created.IdempotencyKey), "immutable replay was not reused: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 	laterReplay := intent
@@ -36,7 +33,6 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated = testkit.Must2(stateStore.CreateAutomationActionIntent(laterReplay))(t)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID || !reused.Decision.EvaluatedAt.Equal(created.Decision.EvaluatedAt)), "later replay did not return the first immutable record: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
-
 	listed := testkit.Must(stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{
 		TenantID:  tenant.ID,
 		ProjectID: project.ID,
@@ -53,11 +49,9 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	if _, err := stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("unscoped non-admin list error=%v, want invalid input", err)
 	}
-
 	listed[0].Evidence.RequestOutcomes[0].Count = 999
 	again := testkit.Must(stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false))(t)
 	testkit.Require(t, again.Evidence.RequestOutcomes[0].Count != 999, "mutating a returned intent changed persisted evidence")
-
 	reopened := newStoreTestDatabase(t, storePath)
 	persisted := testkit.Must(reopened.GetAutomationActionIntent(created.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, !(persisted.IdempotencyKey != created.IdempotencyKey ||
@@ -66,14 +60,12 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 
 func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant, _, app, policy := createAutomationIntentParents(t, stateStore, "History")
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
 	created, _ := testkit.Must2(stateStore.CreateAutomationActionIntent(intent))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.DeleteAutomationPolicy(policy.ID, tenant.ID, false, policy.Generation)), "delete source policy")
 	testkit.NoErr(t, testkit.Err(stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false)), "append-only intent disappeared with policy")
-
 	testkit.NoErr(t, testkit.Err(stateStore.DeleteTenant(tenant.ID)), "delete tenant")
 	intents := testkit.Must(stateStore.ListAutomationActionIntents(AutomationActionIntentFilter{PlatformAdmin: true, Limit: 10}))(t)
 	testkit.Requiref(t, len(intents) == 0, "tenant deletion left automation intents: %+v", intents)
@@ -81,11 +73,9 @@ func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t
 
 func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant, _, app, policy := createAutomationIntentParents(t, stateStore, "Reject")
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
-
 	update := policy
 	update.Description = "new generation"
 	updated := testkit.Must(stateStore.UpdateAutomationPolicy(update, tenant.ID, false, policy.Generation))(t)
@@ -93,7 +83,6 @@ func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testin
 	if _, _, err := stateStore.CreateAutomationActionIntent(intent); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale-generation intent error=%v, want conflict", err)
 	}
-
 	currentIntent := testObservedAutomationIntent(t, updated, app, time.Now().UTC())
 	currentIntent.ProductionMutationAllowed = true
 	if _, _, err := stateStore.CreateAutomationActionIntent(currentIntent); !errors.Is(err, ErrInvalidInput) {
@@ -103,14 +92,8 @@ func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testin
 
 func TestAutomationActionIntentListRejectsUnknownFiltersAndLimits(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-	for _, filter := range []AutomationActionIntentFilter{
-		{PlatformAdmin: true, Source: "unknown"},
-		{PlatformAdmin: true, Status: "pending"},
-		{PlatformAdmin: true, Limit: -1},
-		{PlatformAdmin: true, Limit: maxAutomationActionIntentLimit + 1},
-	} {
+	for _, filter := range []AutomationActionIntentFilter{{PlatformAdmin: true, Source: "unknown"}, {PlatformAdmin: true, Status: "pending"}, {PlatformAdmin: true, Limit: -1}, {PlatformAdmin: true, Limit: maxAutomationActionIntentLimit + 1}} {
 		if _, err := stateStore.ListAutomationActionIntents(filter); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("filter=%+v error=%v, want invalid input", filter, err)
 		}
@@ -119,7 +102,6 @@ func TestAutomationActionIntentListRejectsUnknownFiltersAndLimits(t *testing.T) 
 
 func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testing.T) {
 	t.Parallel()
-
 	grants := strings.Join(recoverygrant.Defaults(), "\n")
 	for _, required := range []string{
 		"fugue_automation_action_intents:select",
@@ -133,15 +115,9 @@ func TestAutomationActionIntentPermissionAndSchemaBoundaryIsAppendOnly(t *testin
 	} {
 		testkit.Requiref(t, strings.Contains(grants, required), "default permission audit is missing %q", required)
 	}
-	for _, forbidden := range []string{
-		"fugue_automation_action_intents:update",
-		"fugue_automation_action_intents:delete",
-		"fugue_automation_action_dispatches:delete",
-		"fugue_automation_action_fencing:delete",
-	} {
+	for _, forbidden := range []string{"fugue_automation_action_intents:update", "fugue_automation_action_intents:delete", "fugue_automation_action_dispatches:delete", "fugue_automation_action_fencing:delete"} {
 		testkit.Requiref(t, !strings.Contains(grants, forbidden), "append-only intent table unexpectedly requires %q", forbidden)
 	}
-
 	schema := strings.Join(postgresSchemaStatements, "\n")
 	for _, required := range []string{
 		"CREATE TABLE IF NOT EXISTS fugue_automation_action_intents",

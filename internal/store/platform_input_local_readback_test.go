@@ -14,10 +14,7 @@ import (
 
 func TestLocalInputReadbackRequiresExactBoundBeforeDatabaseAccess(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
-	for _, options := range []CompilerInputLocalReadbackOptions{
-		{Digest: digest}, {Digest: "invalid", MaxRawBytes: 1},
-		{Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputMaxBytes + 1},
-	} {
+	for _, options := range []CompilerInputLocalReadbackOptions{{Digest: digest}, {Digest: "invalid", MaxRawBytes: 1}, {Digest: digest, MaxRawBytes: -1}, {Digest: digest, MaxRawBytes: inputMaxBytes + 1}} {
 		report, err := RunCompilerInputLocalReadback(t.Context(), "invalid", options)
 		testkit.Require(t, !(!errors.Is(err, ErrInvalidInput) || report.Verified || report.RetirementAuthorized || !report.ReadOnly), "invalid local readback intent reached the database or granted authority", report, err)
 	}

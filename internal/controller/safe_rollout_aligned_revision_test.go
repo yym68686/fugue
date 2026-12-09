@@ -39,15 +39,13 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	objectMapField(f.deployment, "metadata")["labels"].(map[string]any)[runtime.FugueLabelAppReleaseID] = r.ID
 	mapSlice(nestedObjectValue(f.deployment, "spec", "template", "spec", "containers"))[0]["image"] = app.Spec.Image
 	canonical := map[string]any{
-		"metadata": map[string]any{"name": r.DeploymentName, "uid": "canonical-uid", "generation": 1,
-			"labels": map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}},
+		"metadata": map[string]any{"name": r.DeploymentName, "uid": "canonical-uid", "generation": 1, "labels": map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}},
 		"spec": map[string]any{"replicas": app.Spec.Replicas, "template": map[string]any{
 			"metadata": map[string]any{"annotations": map[string]any{runtime.FugueAnnotationReleaseKey: "canonical-key"}},
 			"spec":     nestedObjectValue(f.deployment, "spec", "template", "spec")}},
 		"status": map[string]any{"observedGeneration": 1, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1},
 	}
-	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID,
-		runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppWorkload: r.DeploymentName}
+	labels := map[string]any{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppWorkload: r.DeploymentName}
 	f.replicas = append(f.replicas, map[string]any{"metadata": map[string]any{"name": "canonical-rs", "uid": "canonical-rs-uid", "labels": labels,
 		"ownerReferences": []map[string]any{{"kind": "Deployment", "name": r.DeploymentName, "uid": "canonical-uid", "controller": true}}}})
 	var canonicalPod map[string]any
@@ -80,8 +78,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 			_ = json.NewEncoder(w).Encode(canonical)
 			return true
 		case strings.HasSuffix(req.URL.Path, "/services/"+r.ServiceName):
-			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "canonical-service-uid", "labels": labels},
-				"spec": map[string]any{"selector": map[string]any{runtime.FugueLabelAppWorkload: r.DeploymentName}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"uid": "canonical-service-uid", "labels": labels}, "spec": map[string]any{"selector": map[string]any{runtime.FugueLabelAppWorkload: r.DeploymentName}}})
 			return true
 		case strings.HasSuffix(req.URL.Path, "/endpointslices"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"endpoints": []map[string]any{{"addresses": []string{"192.0.2.1"}, "conditions": map[string]any{"ready": true}}}}}})

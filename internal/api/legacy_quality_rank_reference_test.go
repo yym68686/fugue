@@ -65,7 +65,6 @@ func (s *Server) buildEdgeQualityRankResponseFromRollups(query edgeQualityRankQu
 			break
 		}
 	}
-
 	groupRollups := make(map[string]model.EdgeQualityRollup)
 	nodeRollups := make(map[string]model.EdgeQualityRollup)
 	for _, rollup := range selectedRollups {
@@ -75,7 +74,6 @@ func (s *Server) buildEdgeQualityRankResponseFromRollups(query edgeQualityRankQu
 		}
 		groupRollups[strings.TrimSpace(rollup.EdgeGroupID)] = rollup
 	}
-
 	candidates := make([]model.EdgeQualityRankCandidate, 0, len(nodes))
 	hardGated := make([]model.EdgeQualityRankCandidate, 0)
 	quarantineByNode := s.activeNodeQuarantineByName()
@@ -141,11 +139,7 @@ func edgeQualityShadowComparison(policy model.EdgeRoutePolicy, candidates []mode
 	if legacyGroupID == "" || !edgeQualityCandidatesContainGroup(candidates, legacyGroupID) {
 		legacyGroupID = edgeQualityLegacyCandidateGroup(candidates)
 	}
-	comparison := &model.EdgeQualityShadowComparison{
-		LegacySelectedEdgeGroupID:  legacyGroupID,
-		QualitySelectedEdgeGroupID: qualityGroupID,
-		Changed:                    legacyGroupID != "" && qualityGroupID != "" && legacyGroupID != qualityGroupID,
-	}
+	comparison := &model.EdgeQualityShadowComparison{LegacySelectedEdgeGroupID: legacyGroupID, QualitySelectedEdgeGroupID: qualityGroupID, Changed: legacyGroupID != "" && qualityGroupID != "" && legacyGroupID != qualityGroupID}
 	if comparison.Changed {
 		comparison.Reason = "quality ranking would select a different edge group"
 	} else {
@@ -226,12 +220,7 @@ func edgeQualityApplyRollup(candidate *model.EdgeQualityRankCandidate, rollup mo
 }
 
 func edgeQualityRankFallbackFilters(query edgeQualityRankQuery) []edgeQualityRankFilter {
-	full := edgeQualityRankFilter{
-		TrafficClass:     strings.TrimSpace(query.TrafficClass),
-		RequestSizeClass: strings.TrimSpace(query.RequestSizeClass),
-		Method:           strings.TrimSpace(query.Method),
-		PathPrefixBucket: strings.TrimSpace(query.PathPrefixBucket),
-	}
+	full := edgeQualityRankFilter{TrafficClass: strings.TrimSpace(query.TrafficClass), RequestSizeClass: strings.TrimSpace(query.RequestSizeClass), Method: strings.TrimSpace(query.Method), PathPrefixBucket: strings.TrimSpace(query.PathPrefixBucket)}
 	out := []edgeQualityRankFilter{full}
 	if full.RequestSizeClass != "" {
 		next := full

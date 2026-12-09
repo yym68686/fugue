@@ -89,7 +89,6 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 		_ = admin.RbacV1().ClusterRoles().Delete(ctx, ns.Name, metav1.DeleteOptions{})
 		_ = admin.CoreV1().Namespaces().Delete(ctx, ns.Name, metav1.DeleteOptions{})
 	})
-
 	account := func(name string) *corev1.ServiceAccount {
 		t.Helper()
 		sa, err := admin.CoreV1().ServiceAccounts(ns.Name).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: name}}, create)
@@ -100,30 +99,17 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	rbac := admin.RbacV1()
 	group := rbacv1.GroupName
 	subjects := []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: ns.Name, Name: reviewer.Name}}
-	_, err = rbac.ClusterRoles().Create(ctx, &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: ns.Name},
-		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"create"}, APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"tokenreviews"}}},
-	}, create)
+	_, err = rbac.ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{Name: ns.Name}, Rules: []rbacv1.PolicyRule{{Verbs: []string{"create"}, APIGroups: []string{"authentication.k8s.io"}, Resources: []string{"tokenreviews"}}}}, create)
 	mustRehearse(t, "create TokenReview-only cluster role", err)
-	_, err = rbac.ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: ns.Name}, Subjects: subjects,
-		RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "ClusterRole", Name: ns.Name},
-	}, create)
+	_, err = rbac.ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: metav1.ObjectMeta{Name: ns.Name}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "ClusterRole", Name: ns.Name}}, create)
 	mustRehearse(t, "bind TokenReview-only cluster role", err)
 	_, err = rbac.Roles(ns.Name).Create(ctx, &rbacv1.Role{
 		ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"},
-		Rules: []rbacv1.PolicyRule{
-			{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}},
-			{Verbs: []string{"get"}, APIGroups: []string{"apps"}, Resources: []string{"replicasets"}},
-		},
+		Rules:      []rbacv1.PolicyRule{{Verbs: []string{"get"}, APIGroups: []string{""}, Resources: []string{"pods"}}, {Verbs: []string{"get"}, APIGroups: []string{"apps"}, Resources: []string{"replicasets"}}},
 	}, create)
 	mustRehearse(t, "create read-only namespaced role", err)
-	_, err = rbac.RoleBindings(ns.Name).Create(ctx, &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"}, Subjects: subjects,
-		RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "Role", Name: "workload-identity"},
-	}, create)
+	_, err = rbac.RoleBindings(ns.Name).Create(ctx, &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{Name: "workload-identity"}, Subjects: subjects, RoleRef: rbacv1.RoleRef{APIGroup: group, Kind: "Role", Name: "workload-identity"}}, create)
 	mustRehearse(t, "bind read-only namespaced role", err)
-
 	mint := func(sa string, audience []string, bound *authv1.BoundObjectReference) string {
 		t.Helper()
 		issued, err := admin.CoreV1().ServiceAccounts(ns.Name).CreateToken(ctx, sa, &authv1.TokenRequest{Spec: authv1.TokenRequestSpec{Audiences: audience, BoundObjectRef: bound}}, create)
@@ -138,19 +124,16 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	testkit.Require(t, apierrors.IsForbidden(err), "reviewer must not be authorized to read Secrets")
 	kube, err := newKubeCluster(reviewCfg)
 	mustRehearse(t, "open issuer Kubernetes client", err)
-
 	// The pinned Kind node already contains this multi-platform pause image.
 	// The rehearsal setup exposes its exact repo digest locally, without an
 	// external registry. The application container itself must be running.
 	labels := map[string]string{"app": "diagnostic-fixture"}
 	image := "registry.k8s.io/pause@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a"
 	no := false
-	template := corev1.PodSpec{ServiceAccountName: frontend.Name, AutomountServiceAccountToken: &no,
-		Containers: []corev1.Container{{Name: "front", Image: image, ImagePullPolicy: corev1.PullNever}}}
+	template := corev1.PodSpec{ServiceAccountName: frontend.Name, AutomountServiceAccountToken: &no, Containers: []corev1.Container{{Name: "front", Image: image, ImagePullPolicy: corev1.PullNever}}}
 	deploy, err := admin.AppsV1().Deployments(ns.Name).Create(ctx, &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: "fixture"},
-		Spec: appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels},
-			Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: template}},
+		Spec:       appsv1.DeploymentSpec{Selector: &metav1.LabelSelector{MatchLabels: labels}, Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: labels}, Spec: template}},
 	}, create)
 	mustRehearse(t, "create fixture Deployment", err)
 	pods := admin.CoreV1().Pods(ns.Name)
@@ -169,16 +152,11 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 		return pod
 	}
 	pod := running("app=diagnostic-fixture", "front")
-
 	ownedToken := func(pod corev1.Pod, audience ...string) string {
 		return mint(frontend.Name, audience, &authv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: pod.Name, UID: pod.UID})
 	}
 	ca, key := testCA(t, time.Now())
-	binding := Binding{
-		Namespace: ns.Name, ServiceAccount: frontend.Name, ServiceAccountUID: string(frontend.UID),
-		Kind: "Deployment", Name: deploy.Name, UID: string(deploy.UID),
-		Container: "front", Image: image, Role: observationdiagnostics.Front,
-	}
+	binding := Binding{Namespace: ns.Name, ServiceAccount: frontend.Name, ServiceAccountUID: string(frontend.UID), Kind: "Deployment", Name: deploy.Name, UID: string(deploy.UID), Container: "front", Image: image, Role: observationdiagnostics.Front}
 	signer, err := New(kube, ca, key, []Binding{binding})
 	mustRehearse(t, "configure fixture signer", err)
 	csr := csrFor(t, newKey(t), &x509.CertificateRequest{})
@@ -194,16 +172,10 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	_, err = leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: name, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}})
 	mustRehearse(t, "verify signed Pod-scoped server leaf", err)
 	testkit.Require(t, !(len(leaf.DNSNames) != 1 || len(leaf.ExtKeyUsage) != 1), "the fixture leaf was authorized for more than one identity or use")
-
 	template.NodeName = pod.Spec.NodeName
 	unowned, err := pods.Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "unowned"}, Spec: template}, create)
 	mustRehearse(t, "create fixture with the same account and image but without a Deployment owner", err)
-	for _, bad := range []string{
-		mint(frontend.Name, []string{Audience}, nil),
-		ownedToken(pod, "another-purpose"),
-		ownedToken(pod, Audience, "another-purpose"),
-		ownedToken(*unowned, Audience),
-	} {
+	for _, bad := range []string{mint(frontend.Name, []string{Audience}, nil), ownedToken(pod, "another-purpose"), ownedToken(pod, Audience, "another-purpose"), ownedToken(*unowned, Audience)} {
 		if out, err := signer.Issue(ctx, bad, csr); len(out) != 0 || !errors.Is(err, ErrDenied) {
 			t.Fatal("a token without the exact audience and workload binding was not denied")
 		}
@@ -219,7 +191,6 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 			t.Fatal("an undeclared workload UID or image was not denied")
 		}
 	}
-
 	workerLabels := map[string]string{"app": "observer-fixture"}
 	daemon, err := admin.AppsV1().DaemonSets(ns.Name).Create(ctx, &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{Name: "observer"},
@@ -232,10 +203,7 @@ func TestRealKubernetesPodBoundEnrollment(t *testing.T) {
 	mustRehearse(t, "create the observer workload fixture", err)
 	workerPod := running("app=observer-fixture", "observation")
 	workerToken := mint(worker.Name, []string{Audience}, &authv1.BoundObjectReference{APIVersion: "v1", Kind: "Pod", Name: workerPod.Name, UID: workerPod.UID})
-	signer, err = New(kube, ca, key, []Binding{binding, {
-		Namespace: ns.Name, ServiceAccount: worker.Name, ServiceAccountUID: string(worker.UID),
-		Kind: "DaemonSet", Name: daemon.Name, UID: string(daemon.UID), Container: "observation", Image: image, Role: Worker,
-	}})
+	signer, err = New(kube, ca, key, []Binding{binding, {Namespace: ns.Name, ServiceAccount: worker.Name, ServiceAccountUID: string(worker.UID), Kind: "DaemonSet", Name: daemon.Name, UID: string(daemon.UID), Container: "observation", Image: image, Role: Worker}})
 	mustRehearse(t, "configure both diagnostic identities", err)
 	rehearseMutualTLS(t, ctx, signer, ns.Name, string(pod.UID), name, bound, workerToken)
 }
@@ -269,7 +237,6 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	wrongRole, err := observationdiagnostics.NewWorkerRenewalWithTrust(t.TempDir(), trustFile, fetch(frontToken))
 	mustRehearse(t, "configure role mismatch test", err)
 	testkit.WantErr(t, testkit.Err(wrongRole.Refresh(ctx)), "a genuine Front token produced an accepted observer credential")
-
 	server, listener, err := observationdiagnostics.ListenWithTrust("127.0.0.1:0", frontDir, trustFile, namespace, uid, observationdiagnostics.Front,
 		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "{\"ready\":true}\n") }))
 	mustRehearse(t, "open the scoped Front diagnostic listener", err)
@@ -277,7 +244,6 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 	go func() { _ = server.Serve(listener) }()
 	defer server.Close()
 	defer listener.Close()
-
 	clientCert := func(dir string) tls.Certificate {
 		t.Helper()
 		bundle, err := os.ReadFile(filepath.Join(dir, "credentials.pem"))
@@ -300,8 +266,7 @@ func rehearseMutualTLS(t *testing.T, ctx context.Context, signer *Issuer, namesp
 		{"diagnostics cannot mutate", http.MethodPost, passivePath, frontName, []tls.Certificate{workerCert}, http.StatusNotFound},
 		{"no credentials", http.MethodGet, passivePath, frontName, nil, 0},
 		{"wrong peer use", http.MethodGet, passivePath, frontName, []tls.Certificate{frontCert}, 0},
-		{"old serving Pod cannot claim replacement identity", http.MethodGet, passivePath,
-			"replacement-pod." + namespace + ".front.observation.fugue.internal", []tls.Certificate{workerCert}, 0},
+		{"old serving Pod cannot claim replacement identity", http.MethodGet, passivePath, "replacement-pod." + namespace + ".front.observation.fugue.internal", []tls.Certificate{workerCert}, 0},
 	} {
 		req, err := http.NewRequestWithContext(ctx, tc.method, "https://"+listener.Addr().String()+tc.path, nil)
 		mustRehearse(t, "create local diagnostic probe", err)

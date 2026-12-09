@@ -34,10 +34,7 @@ func TestReceiverDoesNotDiscoverPodsUntilAuthorized(t *testing.T) {
 	p.ctx = t.Context()
 	c.nodeReader = &nodeLogReader{}
 	holder := ""
-	api := &checkpointLeaseAPI{lease: &coordinationv1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{logCheckpointReceiverNodeAnnotation: "node-uid"}},
-		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &holder},
-	}, updateErr: errors.New("an unselected receiver cannot update its lease")}
+	api := &checkpointLeaseAPI{lease: &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{logCheckpointReceiverNodeAnnotation: "node-uid"}}, Spec: coordinationv1.LeaseSpec{HolderIdentity: &holder}}, updateErr: errors.New("an unselected receiver cannot update its lease")}
 	c.checkpoint = checkpointStore(t, api)
 	c.checkpoint.requireReceiver = true
 	loaded := false

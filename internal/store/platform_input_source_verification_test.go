@@ -20,8 +20,7 @@ import (
 func sourceVerificationFixture(t *testing.T, s *Store) (model.PlatformArtifact, []model.PlatformArtifact) {
 	t.Helper()
 	generation := model.NewID("source_verify")
-	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: generation + "-intent"}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: generation + "-policy"}})
-	mustNoErr(t, err)
+	compiled := testkit.Must(platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: generation + "-intent"}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: generation + "-policy"}}))(t)
 	create := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a = testkit.Must(s.CreatePlatformArtifact(a))(t)

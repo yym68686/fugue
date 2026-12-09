@@ -26,10 +26,7 @@ func TestPodHTTPFailurePreservesBoundedEvidenceWithoutBody(t *testing.T) {
 		body     string
 		phase    string
 		complete bool
-	}{
-		{name: "unhealthy", status: http.StatusServiceUnavailable, body: "private-upstream-detail", phase: "status", complete: true},
-		{name: "oversized", status: http.StatusOK, body: strings.Repeat("x", (1<<20)+9), phase: "body_limit"},
-	} {
+	}{{name: "unhealthy", status: http.StatusServiceUnavailable, body: "private-upstream-detail", phase: "status", complete: true}, {name: "oversized", status: http.StatusOK, body: strings.Repeat("x", (1<<20)+9), phase: "body_limit"}} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				response.WriteHeader(test.status)

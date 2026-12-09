@@ -99,8 +99,7 @@ func TestRetainedComparisonNeverPromotesLearningOrReplacesNewerEvidence(t *testi
 func TestPreparedHistoricalFactsAreSharedWithoutStorageReads(t *testing.T) {
 	source := qualityInputSource{parent: model.PlatformArtifact{ID: "signed-parent"}}
 	fact := historicalQualityFact{fact: platformconfig.DNSSelectionObservation{NodeID: "dns-a", Hostname: "app.example.test"}, artifactID: "signed-parent"}
-	p := &historicalQualityPreparation{source: source, original: true, expires: time.Now().Add(time.Minute),
-		facts: map[string][]historicalQualityFact{"dns-a\x00app.example.test": {fact}}}
+	p := &historicalQualityPreparation{source: source, original: true, expires: time.Now().Add(time.Minute), facts: map[string][]historicalQualityFact{"dns-a\x00app.example.test": {fact}}}
 	ctx := context.WithValue(t.Context(), historicalQualityPreparationKey{}, p)
 	// No store: every concurrent candidate must consume the batch's immutable
 	// read, rather than hashing/decoding the entire compiler input again.
@@ -154,12 +153,10 @@ func TestReplayablePhysicalHistoryMetaCachesPositiveAndNegativeResults(t *testin
 	good, _ := json.Marshal(measured)
 	learning, _ := businessPublicationFixture(t)
 	bad, _ := json.Marshal(learning)
-
 	at1, digest1, ok1 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
 	testkit.Requiref(t, !(!ok1 || at1.IsZero() || digest1 == ""), "expected positive replayable meta, got ok=%t at=%v digest=%q", ok1, at1, digest1)
 	at2, digest2, ok2 := replayablePhysicalHistoryMeta(good, measured.Snapshot.Hostname)
 	testkit.Requiref(t, !(!ok2 || !at2.Equal(at1) || digest2 != digest1), "cached positive meta drifted: (%v,%q,%t) vs (%v,%q,%t)", at2, digest2, ok2, at1, digest1, ok1)
-
 	if _, _, ok := replayablePhysicalHistoryMeta(bad, measured.Snapshot.Hostname); ok {
 		t.Fatal("learning receipt must not be replayable")
 	}
@@ -179,7 +176,6 @@ func TestPriorQualityHistoryIndexCacheStoreLookupEvict(t *testing.T) {
 	key := priorQualityHistoryIndexKey{digest: "sha256:test-prior-index", intentGeneration: "i1", policyGeneration: "p1"}
 	evictPriorQualityHistoryIndex(key)
 	t.Cleanup(func() { evictPriorQualityHistoryIndex(key) })
-
 	if _, ok := lookupPriorQualityHistoryIndex(key); ok {
 		t.Fatal("unexpected cache hit before store")
 	}

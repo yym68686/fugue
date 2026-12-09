@@ -35,9 +35,7 @@ type testAuthority struct {
 func newTestAuthority(t *testing.T) testAuthority {
 	t.Helper()
 	k := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
-	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fixture"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
-		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "fixture"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	raw := testkit.Must(x509.CreateCertificate(rand.Reader, cert, cert, &k.PublicKey, k))(t)
 	parsed := testkit.Must(x509.ParseCertificate(raw))(t)
 	return testAuthority{k, parsed, raw}
@@ -47,9 +45,7 @@ func (a testAuthority) issue(t *testing.T, name string, usage x509.ExtKeyUsage) 
 	t.Helper()
 	k := testkit.Must(ecdsa.GenerateKey(elliptic.P256(), rand.Reader))(t)
 	serial := testkit.Must(rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128)))(t)
-	cert := &x509.Certificate{SerialNumber: serial, DNSNames: []string{name},
-		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Minute),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
+	cert := &x509.Certificate{SerialNumber: serial, DNSNames: []string{name}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage}}
 	der := testkit.Must(x509.CreateCertificate(rand.Reader, cert, a.cert, &k.PublicKey, a.key))(t)
 	key := testkit.Must(x509.MarshalPKCS8PrivateKey(k))(t)
 	dir := t.TempDir()
@@ -231,7 +227,6 @@ func TestDiagnosticClientReadsSelectedNetworkIdentity(t *testing.T) {
 	testkit.Require(t, client.ReadFront(t.Context(), ep, &got) != nil, "used stale worker credentials")
 	testkit.NoErr(t, os.Rename(held, original))
 	testkit.NoErr(t, client.ReadFront(t.Context(), ep, &got), "worker credential recovery")
-
 	replaceBundle := func(destination string, bundle []byte) {
 		t.Helper()
 		replacement := filepath.Join(destination, "next.pem")

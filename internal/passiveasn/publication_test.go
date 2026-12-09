@@ -22,13 +22,9 @@ func TestPassiveASNObservationAssignmentAndExploration(t *testing.T) {
 		Mode: "active", DNSArtifactID: "artifact", DNSDigest: "digest", ReleaseSetID: "release", ConsumerSetID: "set",
 		FencingToken: 1, NodeID: "authority", ObservedAt: now, ExpiresAt: now.Add(PublicationTTL),
 		ResolverSourceAt: now.Add(-time.Hour), Resolvers: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
-		Bindings: []Binding{{prefix, 64496}}, Pairs: []edgequality.PassiveASNComparison{{
-			ASN: 64496, Family: 4, Left: a, Right: b, Preferred: "a", ObservedAt: now.Add(-7 * 24 * time.Hour),
-			SharedWindows: 3, LeftWinWindows: 3, Prefixes: []netip.Prefix{prefix},
-		}},
+		Bindings: []Binding{{prefix, 64496}}, Pairs: []edgequality.PassiveASNComparison{{ASN: 64496, Family: 4, Left: a, Right: b, Preferred: "a", ObservedAt: now.Add(-7 * 24 * time.Hour), SharedWindows: 3, LeftWinWindows: 3, Prefixes: []netip.Prefix{prefix}}},
 	}
-	assignment := model.PlatformConsumerAssignment{ArtifactID: p.DNSArtifactID, ContentHash: p.DNSDigest,
-		ReleaseSetID: p.ReleaseSetID, ExpectedConsumerSetID: p.ConsumerSetID, FencingToken: p.FencingToken}
+	assignment := model.PlatformConsumerAssignment{ArtifactID: p.DNSArtifactID, ContentHash: p.DNSDigest, ReleaseSetID: p.ReleaseSetID, ExpectedConsumerSetID: p.ConsumerSetID, FencingToken: p.FencingToken}
 	keys := bundleauth.NewKeyring("observation-key", "key-id", "", "", nil)
 	artifact := testkit.Must(Sign(p, keys))(t)
 	view := testkit.Must(Verify(artifact, assignment, p.NodeID, keys, now))(t)

@@ -14,7 +14,6 @@ import (
 
 func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	t.Parallel()
-
 	db, mock, err := sqlmock.New()
 	mustNoErr(t, err)
 	defer db.Close()
@@ -27,7 +26,6 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	storedRow.ExpiresAt = storedRow.ExpiresAt.Round(time.Microsecond)
 	storedRow.CreatedAt = now.Round(time.Microsecond)
 	storedRow.UpdatedAt = now.Round(time.Microsecond)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE idempotency_key = \$1 FOR SHARE`).
 		WithArgs(intent.IdempotencyKey).
@@ -45,24 +43,20 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 		).
 		WillReturnRows(automationActionIntentSQLRows(t, storedRow))
 	mock.ExpectCommit()
-
 	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!wasCreated || created.ID != intent.ID), "unexpected create result: intent=%+v created=%t", created, wasCreated)
-
 	mock.ExpectBegin()
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE idempotency_key = \$1 FOR SHARE`).
 		WithArgs(intent.IdempotencyKey).
 		WillReturnRows(automationActionIntentSQLRows(t, storedRow))
 	mock.ExpectCommit()
-
 	laterReplay := intent
 	laterReplay.Decision.EvaluatedAt = laterReplay.Decision.EvaluatedAt.Add(time.Second)
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(laterReplay)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(wasCreated || reused.ID != created.ID), "unexpected reuse result: intent=%+v created=%t", reused, wasCreated)
-
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE tenant_id = \$1 AND project_id = \$2 AND policy_id = \$3 AND scope_type = 'app' AND scope_id = \$4 AND source = \$5 AND status = \$6\s+ORDER BY created_at DESC, id DESC\s+LIMIT \$7`).
 		WithArgs(
 			intent.TenantID,
@@ -85,20 +79,17 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(intents) != 1 || intents[0].ID != intent.ID), "unexpected intent list: %+v", intents)
-
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 AND tenant_id = \$2`).
 		WithArgs(intent.ID, intent.TenantID).
 		WillReturnRows(automationActionIntentSQLRows(t, storedRow))
 	got, err := stateStore.GetAutomationActionIntent(intent.ID, intent.TenantID, false)
 	testkit.Requiref(t, !(err != nil || got.ID != intent.ID), "tenant get error=%v intent=%+v", err, got)
-
 	mock.ExpectQuery(`(?s)FROM fugue_automation_action_intents\s+WHERE id = \$1 AND tenant_id = \$2`).
 		WithArgs(intent.ID, "tenant_other").
 		WillReturnRows(automationActionIntentSQLRows(t))
 	if _, err := stateStore.GetAutomationActionIntent(intent.ID, "tenant_other", false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("cross-tenant get error=%v, want not found", err)
 	}
-
 	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
@@ -134,12 +125,7 @@ func postgresAutomationIntentFixture(
 	now time.Time,
 ) (model.AutomationPolicy, model.App) {
 	t.Helper()
-	app := model.App{
-		ID:        "app_intent",
-		TenantID:  "tenant_intent",
-		ProjectID: "project_intent",
-		Spec:      model.AppSpec{Image: "ghcr.io/example/intent:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"},
-	}
+	app := model.App{ID: "app_intent", TenantID: "tenant_intent", ProjectID: "project_intent", Spec: model.AppSpec{Image: "ghcr.io/example/intent:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}}
 	policy := testAutomationPolicy(app.TenantID, app.ProjectID, "Intent Policy")
 	policy.ID = "automation_policy_intent"
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}

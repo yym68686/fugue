@@ -40,18 +40,8 @@ func (r *recordingImporter) ImportDockerImageSource(_ context.Context, req sourc
 		return output, nil
 	}
 	return sourceimport.GitHubSourceImportOutput{
-		ImportResult: sourceimport.GitHubImportResult{
-			DetectedProvider:     model.AppSourceTypeDockerImage,
-			ImageRef:             "registry.push.example/fugue-apps/demo:image-abc123",
-			DetectedPort:         9090,
-			ExposesPublicService: true,
-		},
-		Source: model.AppSource{
-			Type:             model.AppSourceTypeDockerImage,
-			ImageRef:         req.ImageRef,
-			ResolvedImageRef: "registry.push.example/fugue-apps/demo:image-abc123",
-			DetectedProvider: model.AppSourceTypeDockerImage,
-		},
+		ImportResult: sourceimport.GitHubImportResult{DetectedProvider: model.AppSourceTypeDockerImage, ImageRef: "registry.push.example/fugue-apps/demo:image-abc123", DetectedPort: 9090, ExposesPublicService: true},
+		Source:       model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: req.ImageRef, ResolvedImageRef: "registry.push.example/fugue-apps/demo:image-abc123", DetectedProvider: model.AppSourceTypeDockerImage},
 	}, nil
 }
 
@@ -64,18 +54,8 @@ func (r *recordingImporter) ImportGitHubSource(_ context.Context, req sourceimpo
 		return output, nil
 	}
 	return sourceimport.GitHubSourceImportOutput{
-		ImportResult: sourceimport.GitHubImportResult{
-			BuildStrategy:        model.AppBuildStrategyDockerfile,
-			ImageRef:             "registry.push.example/fugue-apps/demo:git-abc123",
-			DetectedPort:         8080,
-			ExposesPublicService: true,
-		},
-		Source: model.AppSource{
-			Type:          model.AppSourceTypeGitHubPublic,
-			RepoURL:       req.RepoURL,
-			RepoBranch:    "main",
-			BuildStrategy: model.AppBuildStrategyDockerfile,
-		},
+		ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyDockerfile, ImageRef: "registry.push.example/fugue-apps/demo:git-abc123", DetectedPort: 8080, ExposesPublicService: true},
+		Source:       model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: req.RepoURL, RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile},
 	}, nil
 }
 
@@ -112,7 +92,6 @@ func inspectManagedImageAlwaysExists(context.Context, string) (bool, map[string]
 
 func TestStrictDistributedResolveImportedManagedImageRefUsesBuilderEvidenceWithoutRegistry(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.fugue.internal:5000/fugue-apps/app-1:git-abc"
 	svc := &Service{
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed"},
@@ -127,7 +106,6 @@ func TestStrictDistributedResolveImportedManagedImageRefUsesBuilderEvidenceWitho
 			return "", nil
 		},
 	}
-
 	managedRef, runtimeRef := testkit.Must2(svc.resolveImportedManagedImageRef(
 		context.Background(),
 		model.App{ID: "app_1", TenantID: "tenant_1"},
@@ -158,14 +136,10 @@ func mustRewriteImportedDigestRef(t *testing.T, imageRef, pushBase, pullBase, di
 
 func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com"}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -179,7 +153,6 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	}))(t)
 	const managedImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(t, "registry.push.example/fugue-apps/demo:image-abc123", "registry.push.example", "registry.pull.example", managedImageDigest)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:                        stateStore,
@@ -190,11 +163,9 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 		inspectManagedImage:          inspectManagedImageAlwaysExists,
 		resolveManagedImageDigestRef: resolveManagedImageDigestRefStub(map[string]string{"registry.push.example/fugue-apps/demo:image-abc123": managedImageDigest}),
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
 	testkit.Requiref(t, importer.dockerImageReq.ImageRef == "nginx:1.27", "expected image ref nginx:1.27, got %q", importer.dockerImageReq.ImageRef)
-
 	ops := testkit.Must(stateStore.ListOperations(tenant.ID, false))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -211,7 +182,6 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	testkit.Require(t, deployOp.DesiredSource != nil, "expected desired source on deploy operation")
 	testkit.Requiref(t, deployOp.DesiredSource.Type == model.AppSourceTypeDockerImage, "expected deploy source type %q, got %q", model.AppSourceTypeDockerImage, deployOp.DesiredSource.Type)
 	testkit.Requiref(t, deployOp.DesiredSource.ResolvedImageRef == "registry.push.example/fugue-apps/demo:image-abc123", "expected resolved image ref to be persisted, got %q", deployOp.DesiredSource.ResolvedImageRef)
-
 	completedImport := testkit.Must(stateStore.GetOperation(op.ID))(t)
 	testkit.Require(t, completedImport.DesiredSpec != nil, "expected completed import operation to persist desired spec")
 	testkit.Requiref(t, completedImport.DesiredSpec.RestartToken == deployOp.DesiredSpec.RestartToken, "expected completed import restart token %q, got %q", deployOp.DesiredSpec.RestartToken, completedImport.DesiredSpec.RestartToken)
@@ -219,9 +189,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 
 func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCacheWhenCentralRegistryUnavailable(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -236,9 +204,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: updater.RuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27"}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -250,26 +216,13 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	const managedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
 	const destinationImageRef = "203.0.113.10:5000/fugue-apps/demo:image-abc123"
 	expectedRuntimeImageRef := testkit.Must(rewriteImportedImageRef(managedImageRef, "registry.push.example", "registry.pull.example"))(t)
-
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				DetectedProvider:     model.AppSourceTypeDockerImage,
-				ImageRef:             managedImageRef,
-				DestinationImageRef:  destinationImageRef,
-				DetectedPort:         9090,
-				ExposesPublicService: true,
-			},
-			Source: model.AppSource{
-				Type:             model.AppSourceTypeDockerImage,
-				ImageRef:         "nginx:1.27",
-				ResolvedImageRef: managedImageRef,
-				DetectedProvider: model.AppSourceTypeDockerImage,
-			},
+			ImportResult: sourceimport.GitHubImportResult{DetectedProvider: model.AppSourceTypeDockerImage, ImageRef: managedImageRef, DestinationImageRef: destinationImageRef, DetectedPort: 9090, ExposesPublicService: true},
+			Source:       model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27", ResolvedImageRef: managedImageRef, DetectedProvider: model.AppSourceTypeDockerImage},
 		},
 	}
 	svc := &Service{
@@ -284,13 +237,11 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 			return false, nil, errors.New("central registry unavailable")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
 	if got, want := importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.10:5000"; got != want {
 		t.Fatalf("expected docker import to target runtime cache %q, got %q", want, got)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -305,7 +256,6 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
 		t.Fatalf("expected logical resolved image ref %q, got %q", managedImageRef, got)
 	}
-
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	wantRefs := map[string]bool{managedImageRef: false, expectedRuntimeImageRef: false}
 	for _, location := range locations {
@@ -324,9 +274,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 
 func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSource(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -341,7 +289,6 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
-
 	const managedImageRef = "registry.push.example/fugue-apps/runtime:upload-abc123"
 	const runtimeImageRef = "registry.pull.example/fugue-apps/runtime:upload-abc123"
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
@@ -353,9 +300,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		CacheEndpoint:   "http://203.0.113.10:5000",
 		Status:          model.ImageLocationStatusPresent,
 	})), "record image location")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: updater.RuntimeID, Ports: []int{7777}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: runtimeImageRef}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -367,7 +312,6 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:                   stateStore,
@@ -385,12 +329,10 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 			return "", errors.New("central registry manifest missing")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected managed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -412,9 +354,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 
 func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuilderRegistryFlag(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -440,16 +380,9 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
-
 	const imageRef = "registry.fugue.internal:5000/fugue-apps/runtime:git-abc123"
 	const imageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{
-		TenantID:        tenant.ID,
-		AppID:           "app_template",
-		ImageRef:        imageRef,
-		CanonicalDigest: imageDigest,
-		LifecycleState:  model.ImageLifecycleAvailable,
-	})), "record verified image identity")
+	testkit.NoErr(t, testkit.Err(stateStore.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_template", ImageRef: imageRef, CanonicalDigest: imageDigest, LifecycleState: model.ImageLifecycleAvailable})), "record verified image identity")
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
 		TenantID:        tenant.ID,
 		AppID:           "app_template",
@@ -460,9 +393,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		CacheEndpoint:   "http://203.0.113.10:5000",
 		Status:          model.ImageLocationStatusPresent,
 	})), "record image location")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: targetUpdater.RuntimeID, Ports: []int{7777}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: imageRef}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -474,7 +405,6 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Config:           config.ControllerConfig{ImageStoreMode: "distributed"},
@@ -492,12 +422,10 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 			return "", nil
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected distributed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -518,12 +446,9 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 
 func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedTarget(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	const managedImageRef = "registry.push.example/fugue-apps/runtime:git-abc123"
 	const runtimeImageRef = "registry.pull.example/fugue-apps/runtime:git-abc123"
 	testkit.NoErr(t, testkit.Err(stateStore.UpsertImageLocation(model.ImageLocation{
@@ -535,9 +460,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		CacheEndpoint:   "http://203.0.113.40:5000",
 		Status:          model.ImageLocationStatusPresent,
 	})), "record image location")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared", Ports: []int{7777}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: runtimeImageRef}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -549,7 +472,6 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:                         stateStore,
@@ -568,12 +490,10 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 			return "", errors.New("central registry manifest missing")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected managed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -595,9 +515,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 
 func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -612,14 +530,12 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: updater.RuntimeID}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -631,7 +547,6 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	const managedImageRef = "registry.push.example/fugue-apps/demo:git-abc123"
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
@@ -643,13 +558,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 				DetectedPort:         8080,
 				ExposesPublicService: true,
 			},
-			Source: model.AppSource{
-				Type:             model.AppSourceTypeGitHubPublic,
-				RepoURL:          "https://github.com/example/demo",
-				RepoBranch:       "main",
-				BuildStrategy:    model.AppBuildStrategyDockerfile,
-				ResolvedImageRef: managedImageRef,
-			},
+			Source: model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile, ResolvedImageRef: managedImageRef},
 		},
 	}
 	svc := &Service{
@@ -664,13 +573,11 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 			return false, nil, errors.New("central registry unavailable")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.githubReq != nil, "expected importer to receive github request")
 	if got, want := importer.githubReq.DestinationRegistryPushBase, "203.0.113.30:5000"; got != want {
 		t.Fatalf("expected github import to target runtime cache %q, got %q", want, got)
 	}
-
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Require(t, len(locations) != 0, "expected target image location records")
 	for _, location := range locations {
@@ -680,9 +587,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 
 func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -698,7 +603,6 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
 	upload := testkit.Must(stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes")))(t)
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: updater.RuntimeID}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -709,7 +613,6 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -721,7 +624,6 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	managedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
@@ -757,7 +659,6 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 			return false, nil, errors.New("central registry unavailable")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.uploadReq != nil, "expected importer to receive upload request")
 	if got, want := importer.uploadReq.DestinationRegistryPushBase, "203.0.113.40:5000"; got != want {
@@ -767,9 +668,7 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 
 func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImportToSelectedNodeCache(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -785,7 +684,6 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.SetRuntimePoolMode(updater.RuntimeID, model.RuntimePoolModeInternalShared)), "set runtime pool mode")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
@@ -796,7 +694,6 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 			Mounts:           []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
 		},
 	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27"}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -808,7 +705,6 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	nodeName := updater.ClusterNodeName
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -833,26 +729,13 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		}
 	}))
 	defer kubeServer.Close()
-
 	const managedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
 	const destinationImageRef = "203.0.113.20:5000/fugue-apps/demo:image-abc123"
 	expectedRuntimeImageRef := testkit.Must(rewriteImportedImageRef(managedImageRef, "registry.push.example", "registry.pull.example"))(t)
-
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				DetectedProvider:     model.AppSourceTypeDockerImage,
-				ImageRef:             managedImageRef,
-				DestinationImageRef:  destinationImageRef,
-				DetectedPort:         9090,
-				ExposesPublicService: true,
-			},
-			Source: model.AppSource{
-				Type:             model.AppSourceTypeDockerImage,
-				ImageRef:         "nginx:1.27",
-				ResolvedImageRef: managedImageRef,
-				DetectedProvider: model.AppSourceTypeDockerImage,
-			},
+			ImportResult: sourceimport.GitHubImportResult{DetectedProvider: model.AppSourceTypeDockerImage, ImageRef: managedImageRef, DestinationImageRef: destinationImageRef, DetectedPort: 9090, ExposesPublicService: true},
+			Source:       model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27", ResolvedImageRef: managedImageRef, DetectedProvider: model.AppSourceTypeDockerImage},
 		},
 	}
 	svc := &Service{
@@ -870,13 +753,11 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 			return false, nil, errors.New("central registry unavailable")
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
 	if got, want := importer.dockerImageReq.DestinationRegistryPushBase, "203.0.113.20:5000"; got != want {
 		t.Fatalf("expected docker import to target selected shared node cache %q, got %q", want, got)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -891,7 +772,6 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 	if got := deployOp.DesiredSource.ResolvedImageRef; got != managedImageRef {
 		t.Fatalf("expected logical resolved image ref %q, got %q", managedImageRef, got)
 	}
-
 	locations := testkit.Must(stateStore.ListImageLocations(model.ImageLocationFilter{TenantID: tenant.ID, AppID: app.ID, RuntimeID: updater.RuntimeID, Status: model.ImageLocationStatusPresent}))(t)
 	testkit.Require(t, len(locations) != 0, "expected image locations on selected shared node cache")
 	for _, location := range locations {
@@ -902,7 +782,6 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 
 func TestControllerReachableImageCacheEndpointRejectsAbstractAndLoopbackHosts(t *testing.T) {
 	t.Parallel()
-
 	svc := &Service{builderRegistryPushBase: "127.0.0.1:5000"}
 	for _, endpoint := range []string{"in-cluster", "127.0.0.1", "http://localhost:9443", "https://[::1]:9443"} {
 		if registryBase, cacheEndpoint := svc.controllerReachableImageCacheEndpoint(model.Runtime{Endpoint: endpoint}); registryBase != "" || cacheEndpoint != "" {
@@ -915,15 +794,11 @@ func TestControllerReachableImageCacheEndpointRejectsAbstractAndLoopbackHosts(t 
 
 func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	const originalRuntimeImageRef = "registry.pull.example/fugue-apps/template-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: originalRuntimeImageRef}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -935,10 +810,8 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	const managedImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(t, "registry.push.example/fugue-apps/demo:image-abc123", "registry.push.example", "registry.pull.example", managedImageDigest)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:                        stateStore,
@@ -949,13 +822,11 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		inspectManagedImage:          inspectManagedImageAlwaysExists,
 		resolveManagedImageDigestRef: resolveManagedImageDigestRefStub(map[string]string{"registry.push.example/fugue-apps/demo:image-abc123": managedImageDigest}),
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.dockerImageReq != nil, "expected importer to receive docker image request")
 	if got, want := importer.dockerImageReq.ImageRef, "registry.push.example/fugue-apps/template-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"; got != want {
 		t.Fatalf("expected controller-reachable image ref %q, got %q", want, got)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -975,24 +846,10 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 
 func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
-	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:        "registry.pull.example/fugue-apps/demo:git-abc123",
-		Replicas:     1,
-		RuntimeID:    "runtime_managed_shared",
-		RestartToken: "restart_old",
-	}, model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyDockerfile,
-	}, model.AppRoute{}))(t)
-
+	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-abc123", Replicas: 1, RuntimeID: "runtime_managed_shared", RestartToken: "restart_old"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{}))(t)
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1004,7 +861,6 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:               stateStore,
@@ -1014,9 +870,7 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1031,16 +885,12 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 
 func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportResult(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	upload := testkit.Must(stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes")))(t)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(t, expectedManagedImageRef, "registry.push.example", "registry.pull.example", "sha256:"+upload.SHA256)
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -1051,7 +901,6 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1063,22 +912,10 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				BuildStrategy:        model.AppBuildStrategyDockerfile,
-				ImageRef:             expectedManagedImageRef,
-				BuildJobName:         "fugue-build-demo-upload",
-				DetectedPort:         8080,
-				ExposesPublicService: true,
-			},
-			Source: model.AppSource{
-				Type:            model.AppSourceTypeUpload,
-				BuildStrategy:   model.AppBuildStrategyDockerfile,
-				DockerfilePath:  "Dockerfile",
-				BuildContextDir: ".",
-			},
+			ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyDockerfile, ImageRef: expectedManagedImageRef, BuildJobName: "fugue-build-demo-upload", DetectedPort: 8080, ExposesPublicService: true},
+			Source:       model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: "."},
 		},
 	}
 	svc := &Service{
@@ -1093,10 +930,8 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 			return imageRef == expectedManagedImageRef, nil, nil
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.uploadReq != nil, "expected importer to receive upload request")
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1122,20 +957,13 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 
 func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	upload := testkit.Must(stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes")))(t)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(t, expectedManagedImageRef, "registry.push.example", "registry.pull.example", "sha256:"+upload.SHA256)
-
-	composeRuntime := &model.AppComposeRuntime{
-		Readiness:       &model.AppExecReadiness{Command: []string{"check-health"}, PeriodSeconds: 5, TimeoutSeconds: 2, FailureThreshold: 3},
-		HealthyServices: []string{"runtime"},
-	}
+	composeRuntime := &model.AppComposeRuntime{Readiness: &model.AppExecReadiness{Command: []string{"check-health"}, PeriodSeconds: 5, TimeoutSeconds: 2, FailureThreshold: 3}, HealthyServices: []string{"runtime"}}
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:          "registry.pull.example/fugue-apps/demo:git-current",
 		Replicas:       1,
@@ -1154,7 +982,6 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		ComposeService:   "gateway",
 		ComposeDependsOn: []string{"runtime"},
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	overrideSource := model.AppSource{
 		Type:             model.AppSourceTypeUpload,
@@ -1179,7 +1006,6 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		DesiredSource:       &overrideSource,
 		DesiredOriginSource: model.AppOriginSource(app),
 	}))(t)
-
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
 			ImportResult: sourceimport.GitHubImportResult{
@@ -1213,9 +1039,7 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 			return imageRef == expectedManagedImageRef, nil, nil
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1246,7 +1070,6 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	testkit.Equal(t, deployOp.DesiredOriginSource.RepoURL, "https://github.com/example/demo", "expected deploy origin repo url to be preserved, got")
 	testkit.Equal(t, deployOp.DesiredOriginSource.CommitSHA, "git-current", "expected deploy origin commit sha to be preserved, got")
 	testkit.Equal(t, deployOp.DesiredOriginSource.ComposeService, "gateway", "expected deploy origin compose service to be preserved, got")
-
 	completedImport := testkit.Must(stateStore.GetOperation(op.ID))(t)
 	if completedImport.DesiredSource == nil || completedImport.DesiredSource.Type != model.AppSourceTypeUpload {
 		t.Fatalf("expected import operation to retain upload source history, got %+v", completedImport.DesiredSource)
@@ -1254,7 +1077,6 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	if completedImport.DesiredOriginSource == nil || completedImport.DesiredOriginSource.Type != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected import operation to retain github ownership metadata, got %+v", completedImport.DesiredOriginSource)
 	}
-
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed")), "complete deploy operation")
 	persistedApp := testkit.Must(stateStore.GetApp(app.ID))(t)
 	testkit.Require(t, persistedApp.Source != nil, "expected app source after deploy")
@@ -1280,15 +1102,11 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 
 func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
 	mustNoErr(t, err)
-
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -1300,7 +1118,6 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
 	mustNoErr(t, err)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op, err := stateStore.CreateOperation(model.Operation{
@@ -1313,7 +1130,6 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 		DesiredSource:   &sourceCopy,
 	})
 	mustNoErr(t, err)
-
 	importerErr := errors.New("select builder placement: no eligible builder nodes for profile heavy")
 	importer := &recordingImporter{uploadErr: importerErr}
 	svc := &Service{
@@ -1325,11 +1141,9 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	err = svc.executeManagedImportOperation(context.Background(), op, app)
 	testkit.Requiref(t, errors.Is(err, importerErr), "expected importer error %q, got %v", importerErr, err)
 	testkit.Requiref(t, !strings.Contains(err.Error(), "did not report a managed image reference"), "expected upload importer error to be preserved, got %v", err)
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	for _, candidate := range ops {
 		testkit.Requiref(t, candidate.Type != model.OperationTypeDeploy, "did not expect deploy op when upload import fails, got %+v", candidate)
@@ -1338,16 +1152,12 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 
 func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
 	mustNoErr(t, err)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
-
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -1359,7 +1169,6 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
 	mustNoErr(t, err)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op, err := stateStore.CreateOperation(model.Operation{
@@ -1372,21 +1181,10 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 		DesiredSource:   &sourceCopy,
 	})
 	mustNoErr(t, err)
-
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				BuildStrategy:        model.AppBuildStrategyDockerfile,
-				ImageRef:             expectedManagedImageRef,
-				DetectedPort:         8080,
-				ExposesPublicService: true,
-			},
-			Source: model.AppSource{
-				Type:            model.AppSourceTypeUpload,
-				BuildStrategy:   model.AppBuildStrategyDockerfile,
-				DockerfilePath:  "Dockerfile",
-				BuildContextDir: ".",
-			},
+			ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyDockerfile, ImageRef: expectedManagedImageRef, DetectedPort: 8080, ExposesPublicService: true},
+			Source:       model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: "."},
 		},
 	}
 	svc := &Service{
@@ -1401,7 +1199,6 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 			return false, nil, nil
 		},
 	}
-
 	err = svc.executeManagedImportOperation(context.Background(), op, app)
 	testkit.Require(t, err != nil, "expected import to fail when upload build omits builder evidence")
 	testkit.Requiref(t, strings.Contains(err.Error(), "did not report builder job evidence"), "expected missing builder evidence failure, got %v", err)
@@ -1409,15 +1206,11 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 
 func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27"}, model.AppRoute{})
 	mustNoErr(t, err)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op, err := stateStore.CreateOperation(model.Operation{
@@ -1430,7 +1223,6 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 		DesiredSource:   &sourceCopy,
 	})
 	mustNoErr(t, err)
-
 	inspectCalls := 0
 	svc := &Service{
 		Store:                         stateStore,
@@ -1446,12 +1238,10 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 			return false, nil, nil
 		},
 	}
-
 	err = svc.executeManagedImportOperation(context.Background(), op, app)
 	testkit.Require(t, err != nil, "expected import to fail when the managed image stays missing")
 	testkit.Requiref(t, inspectCalls == 3, "expected 3 registry inspect attempts before failing, got %d", inspectCalls)
 	testkit.Requiref(t, strings.Contains(err.Error(), "were not confirmed in the registry"), "expected registry confirmation failure, got %v", err)
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	for _, candidate := range ops {
 		testkit.Requiref(t, candidate.Type != model.OperationTypeDeploy, "expected no deploy operation after missing direct image, got %+v", candidate)
@@ -1460,15 +1250,11 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 
 func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
 	mustNoErr(t, err)
-
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -1480,7 +1266,6 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
 	mustNoErr(t, err)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op, err := stateStore.CreateOperation(model.Operation{
@@ -1493,16 +1278,10 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 		DesiredSource:   &sourceCopy,
 	})
 	mustNoErr(t, err)
-
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
 			ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyDockerfile, DetectedPort: 8080, ExposesPublicService: true},
-			Source: model.AppSource{
-				Type:            model.AppSourceTypeUpload,
-				BuildStrategy:   model.AppBuildStrategyDockerfile,
-				DockerfilePath:  "Dockerfile",
-				BuildContextDir: ".",
-			},
+			Source:       model.AppSource{Type: model.AppSourceTypeUpload, BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile", BuildContextDir: "."},
 		},
 	}
 	svc := &Service{
@@ -1519,11 +1298,9 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 			return false, nil, nil
 		},
 	}
-
 	err = svc.executeManagedImportOperation(context.Background(), op, app)
 	testkit.Require(t, err != nil, "expected import to fail when the importer omits the managed image reference")
 	testkit.Requiref(t, strings.Contains(err.Error(), "did not report a managed image reference"), "expected missing importer image failure, got %v", err)
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	for _, candidate := range ops {
 		testkit.Requiref(t, candidate.Type != model.OperationTypeDeploy, "expected no deploy operation after inferred image confirmation failure, got %+v", candidate)
@@ -1532,14 +1309,10 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 
 func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main"}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1551,7 +1324,6 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := newControlledImporter()
 	svc := &Service{
 		Store:               stateStore,
@@ -1561,23 +1333,17 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	resultCh := make(chan error, 1)
 	go func() {
 		resultCh <- svc.executeManagedImportOperation(context.Background(), op, app)
 	}()
-
 	startedOpID := <-importer.started
 	testkit.Requiref(t, startedOpID == op.ID, "expected importer start for op %s, got %s", op.ID, startedOpID)
-
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(op.ID, "build canceled so the app can be force deleted")), "fail import operation")
-
 	importer.release(op.ID)
-
 	if err := <-resultCh; !errors.Is(err, errOperationNoLongerActive) {
 		t.Fatalf("expected %v after force delete, got %v", errOperationNoLongerActive, err)
 	}
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	for _, candidate := range ops {
 		testkit.Requiref(t, candidate.Type != model.OperationTypeDeploy, "expected no deploy operation after force delete, got %+v", candidate)
@@ -1586,14 +1352,10 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 
 func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "nginx:1.27"}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1605,7 +1367,6 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	svc := &Service{
 		Store:                   stateStore,
 		Logger:                  log.New(io.Discard, "", 0),
@@ -1620,9 +1381,7 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 			return true, map[string]int64{"sha256:manifest": 32, "sha256:config": 64}, nil
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	deadline := time.After(2 * time.Second)
 	for {
 		summary := testkit.Must(stateStore.GetTenantBillingSummary(tenant.ID))(t)
@@ -1639,20 +1398,16 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 
 func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	runtimeObj, _ := testkit.Must2(stateStore.CreateRuntime("", "internal-cluster-tokyo", model.RuntimeTypeManagedShared, "in-cluster", map[string]string{"region": "ap-northeast-1", "country_code": "JP"}))(t)
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Ports: []int{80, 2525}, Replicas: 1, RuntimeID: runtimeObj.ID}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 8080}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1664,19 +1419,10 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
-
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.githubReq != nil, "expected importer to receive github request")
-
 	selector := importer.githubReq.PlacementNodeSelector
 	testkit.Requiref(t, len(selector) == 0, "expected source build to use the builder pool without app runtime placement selector, got %v", selector)
 	ops := testkit.Must(stateStore.ListOperations(tenant.ID, false))(t)
@@ -1693,11 +1439,9 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 
 func TestImportBuilderMemoryCeilingUsesPoolCapInsteadOfTenantQuota(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Builder Budget Tenant")
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4_000, MemoryMebibytes: 4 * 1024, StorageGibibytes: 20})), "update tenant billing")
-
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 	want := sourceimport.MaxBuilderHeavyMemoryLimitBytes()
 	if got := svc.importBuilderMemoryCeilingBytes(tenant.ID); got != want {
@@ -1710,13 +1454,10 @@ func TestImportBuilderMemoryCeilingUsesPoolCapInsteadOfTenantQuota(t *testing.T)
 
 func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCustomValues(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	testkit.NoErr(t, testkit.Err(stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 30})), "raise billing cap")
-
 	primaryApp := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-api", "", model.AppSpec{
 		Env:       map[string]string{"KEEP": "custom-value"},
 		Ports:     []int{8080},
@@ -1732,7 +1473,6 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 		ComposeService:   "api",
 		ComposeDependsOn: []string{"web"},
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 8080}))(t)
-
 	testkit.NoErr(t, testkit.Err(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-web", "", model.AppSpec{Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:           model.AppSourceTypeGitHubPublic,
 		RepoURL:        "https://github.com/example/demo",
@@ -1751,25 +1491,15 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{githubComposeEnv: map[string]string{"KEEP": "default-value", "NEW_KEY": "from-compose", "PORT": "8080"}}
-	svc := &Service{
-		Store:               stateStore,
-		Logger:              log.New(io.Discard, "", 0),
-		importer:            importer,
-		registryPushBase:    "registry.push.example",
-		inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
-
+	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, primaryApp))
 	testkit.Require(t, importer.githubComposeEnvReq != nil, "expected compose env refresh request")
-
 	wantHosts := map[string]string{"api": runtime.ComposeServiceAliasName(project.ID, "api"), "web": runtime.ComposeServiceAliasName(project.ID, "web")}
 	testkit.Requiref(t, reflect.DeepEqual(importer.githubComposeEnvReq.AppHosts, wantHosts), "expected compose app hosts %v, got %v", wantHosts, importer.githubComposeEnvReq.AppHosts)
 	if spec, ok := importer.githubComposeEnvReq.ManagedPostgresByOwner["api"]; !ok || spec.ServiceName != "demo-api-postgres" {
 		t.Fatalf("expected api postgres spec to be forwarded, got %v", importer.githubComposeEnvReq.ManagedPostgresByOwner)
 	}
-
 	ops := testkit.Must(stateStore.ListOperations(tenant.ID, false))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1795,18 +1525,13 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 
 func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *testing.T) {
 	t.Parallel()
-
 	db := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, db, "Tenant")
 	project := mustCreateProject(t, db, tenant.ID, "site", "")
 	fixture := githubTopologyApp("site", "Dockerfile", ".", 80)
 	fixture.Source.ComposeService = "frontend"
 	fixture.Source.ComposeDependsOn = []string{"backend"}
-	fixture.Spec.ComposeRuntime = &model.AppComposeRuntime{
-		GitHubTopologyManaged: true, GitHubCanonicalServiceOnly: true,
-		GitHubDependencyApps: map[string]string{"backend": "bound-backend-id"},
-		HealthyServices:      []string{"backend"},
-	}
+	fixture.Spec.ComposeRuntime = &model.AppComposeRuntime{GitHubTopologyManaged: true, GitHubCanonicalServiceOnly: true, GitHubDependencyApps: map[string]string{"backend": "bound-backend-id"}, HealthyServices: []string{"backend"}}
 	app := testkit.Must(db.CreateImportedApp(tenant.ID, project.ID, fixture.Name, "", fixture.Spec, *fixture.Source, model.AppRoute{}))(t)
 	source := *app.Source
 	source.CommitSHA = ""
@@ -1816,10 +1541,7 @@ func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *t
 		DesiredSpec: &app.Spec, DesiredSource: &source, DesiredOriginSource: &source,
 	}))(t)
 	importer := &recordingImporter{}
-	svc := &Service{
-		Store: db, Logger: log.New(io.Discard, "", 0), importer: importer,
-		registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists,
-	}
+	svc := &Service{Store: db, Logger: log.New(io.Discard, "", 0), importer: importer, registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists}
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	testkit.Require(t, importer.githubComposeEnvReq == nil, "manual rebuild should retain the stored dependency bindings")
 	ops := testkit.Must(db.ListOperationsByApp(tenant.ID, false, app.ID))(t)
@@ -1835,19 +1557,15 @@ func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *t
 
 func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1859,7 +1577,6 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
 			ImportResult: sourceimport.GitHubImportResult{
@@ -1888,9 +1605,7 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1903,7 +1618,6 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 	if got := deployOp.DesiredSpec.Env["PORT"]; got != "5000" {
 		t.Fatalf("expected suggested PORT env to be preserved, got %q", got)
 	}
-
 	completedImport := testkit.Must(stateStore.GetOperation(op.ID))(t)
 	testkit.Require(t, completedImport.DesiredSpec != nil, "expected completed import operation to persist desired spec")
 	testkit.Requiref(t, reflect.DeepEqual(completedImport.DesiredSpec.Command, []string{"sh", "-lc", "python app.py"}), "expected completed import operation to persist inferred command, got %#v", completedImport.DesiredSpec.Command)
@@ -1911,19 +1625,15 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 
 func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Command: []string{"sh", "-lc", "python -m custom"}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -1935,7 +1645,6 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
 			ImportResult: sourceimport.GitHubImportResult{
@@ -1963,9 +1672,7 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -1979,18 +1686,14 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 
 func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{NetworkMode: model.AppNetworkModeBackground, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeDockerImage,
 		ImageRef:      "ghcr.io/example/worker:latest",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -2002,7 +1705,6 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store:               stateStore,
@@ -2012,9 +1714,7 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -2029,14 +1729,10 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 
 func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicServiceSignal(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/worker:latest"}, model.AppRoute{}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -2048,7 +1744,6 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
 			ImportResult: sourceimport.GitHubImportResult{
@@ -2075,9 +1770,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -2092,19 +1785,15 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 
 func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServiceSignal(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/worker",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{Hostname: "worker.example.com", BaseDomain: "example.com", PublicURL: "https://worker.example.com"}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -2116,15 +1805,9 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				BuildStrategy:        model.AppBuildStrategyBuildpacks,
-				ImageRef:             "registry.push.example/fugue-apps/worker:git-abc123",
-				DetectedPort:         8000,
-				ExposesPublicService: false,
-			},
+			ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyBuildpacks, ImageRef: "registry.push.example/fugue-apps/worker:git-abc123", DetectedPort: 8000, ExposesPublicService: false},
 			Source: model.AppSource{
 				Type:             model.AppSourceTypeGitHubPublic,
 				RepoURL:          "https://github.com/example/worker",
@@ -2143,9 +1826,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {
@@ -2160,12 +1841,9 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 
 func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicServiceSignal(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "stack", "")
-
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-web", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:           model.AppSourceTypeGitHubPublic,
 		RepoURL:        "https://github.com/example/stack",
@@ -2173,7 +1851,6 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		BuildStrategy:  model.AppBuildStrategyBuildpacks,
 		ComposeService: "web",
 	}, model.AppRoute{Hostname: "demo-web.example.com", BaseDomain: "example.com", PublicURL: "https://demo-web.example.com"}))(t)
-
 	specCopy := app.Spec
 	sourceCopy := *app.Source
 	op := testkit.Must(stateStore.CreateOperation(model.Operation{
@@ -2185,15 +1862,9 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	}))(t)
-
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
-			ImportResult: sourceimport.GitHubImportResult{
-				BuildStrategy:        model.AppBuildStrategyBuildpacks,
-				ImageRef:             "registry.push.example/fugue-apps/demo-web:git-abc123",
-				DetectedPort:         3000,
-				ExposesPublicService: false,
-			},
+			ImportResult: sourceimport.GitHubImportResult{BuildStrategy: model.AppBuildStrategyBuildpacks, ImageRef: "registry.push.example/fugue-apps/demo-web:git-abc123", DetectedPort: 3000, ExposesPublicService: false},
 			Source: model.AppSource{
 				Type:             model.AppSourceTypeGitHubPublic,
 				RepoURL:          "https://github.com/example/stack",
@@ -2213,9 +1884,7 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		registryPullBase:    "registry.pull.example",
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-
 	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
-
 	ops := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	var deployOp model.Operation
 	for _, candidate := range ops {

@@ -210,8 +210,7 @@ func originalExportFixture(t *testing.T) (*PersistentGroupStore, *fixtureGroupSi
 func originalExportKeys(t *testing.T, group, keyID string, key []byte) string {
 	t.Helper()
 	dir := privateStateDir(t)
-	keys := groupBundleSigningKeyringFile{Schema: GroupBundleSigningKeyringSchemaV1, Generation: 7,
-		Group: groupBundleSigningKey{GroupID: group, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)}}
+	keys := groupBundleSigningKeyringFile{Schema: GroupBundleSigningKeyringSchemaV1, Generation: 7, Group: groupBundleSigningKey{GroupID: group, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)}}
 	raw, _ := json.Marshal(keys)
 	mustNoErr(t, os.WriteFile(filepath.Join(dir, group+".json"), raw, 0o600))
 	return dir

@@ -103,12 +103,7 @@ func TestCursorRetainedRecoveryRequiresTerminalRejectionAndSourceIdentity(t *tes
 		name, message string
 		code          int
 		invalidUID    bool
-	}{
-		{"other bad request", "invalid request", 400, false},
-		{"forbidden", "container is terminated", 403, false},
-		{"server failure", "container is terminated", 500, false},
-		{"missing identity", "container is terminated", 400, true},
-	} {
+	}{{"other bad request", "invalid request", 400, false}, {"forbidden", "container is terminated", 403, false}, {"server failure", "container is terminated", 500, false}, {"missing identity", "container is terminated", 400, true}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			c, target, _, _ := rotationFixture(t, 10, "", "")
 			if scenario.invalidUID {

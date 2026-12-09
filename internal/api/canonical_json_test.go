@@ -23,12 +23,9 @@ func legacyMarshalCanonicalPhysicalEvidence(v any) ([]byte, error) {
 
 func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
-	want, err := legacyMarshalCanonicalPhysicalEvidence(receipt)
-	mustNoErr(t, err)
-	got, err := marshalCanonicalPhysicalEvidence(receipt)
-	mustNoErr(t, err)
+	want := testkit.Must(legacyMarshalCanonicalPhysicalEvidence(receipt))(t)
+	got := testkit.Must(marshalCanonicalPhysicalEvidence(receipt))(t)
 	testkit.Requiref(t, bytes.Equal(got, want), "canonical bytes mismatch:\ngot:  %s\nwant: %s", string(got), string(want))
-
 	// Verify nested objects, arrays, escaped keys, numbers, booleans, nulls, and empty containers.
 	samples := []string{
 		`{"z":1,"a":{"d":true,"b":[3,{"y":"a\"b\\c","x":null},false,[]],"c":{}},"m":1.25e-4}`,

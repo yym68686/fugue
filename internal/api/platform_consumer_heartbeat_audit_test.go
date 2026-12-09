@@ -15,12 +15,10 @@ func TestNewServerCopiesPlatformConsumerHeartbeatAuditKeyring(t *testing.T) {
 		"heartbeat-audit:previous",
 		[]string{"heartbeat-audit:revoked"},
 	)
-
 	server := NewServer(nil, nil, nil, ServerConfig{HeartbeatAuditKeyring: configured})
 	configured.PrimaryKey = "mutated-current-key"
 	configured.RevokedKeyIDs["heartbeat-audit:mutated"] = struct{}{}
 	delete(configured.RevokedKeyIDs, "heartbeat-audit:revoked")
-
 	got := server.heartbeatAuditKeyring
 	testkit.Requiref(t, !(got.PrimaryKey != "audit-current-key" || got.PrimaryKeyID != "heartbeat-audit:current"), "current audit key was not copied: %+v", got)
 	testkit.Requiref(t, !(got.PreviousKey != "audit-previous-key" || got.PreviousKeyID != "heartbeat-audit:previous"), "previous audit key was not copied: %+v", got)

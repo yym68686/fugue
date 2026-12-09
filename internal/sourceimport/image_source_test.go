@@ -13,21 +13,18 @@ import (
 
 func TestNormalizeContainerImageRefAppliesDefaultRegistryAndTag(t *testing.T) {
 	t.Parallel()
-
 	got := testkit.Must(normalizeContainerImageRef("nginx"))(t)
 	testkit.Requiref(t, got == "index.docker.io/library/nginx:latest", "unexpected normalized image ref: %q", got)
 }
 
 func TestDetectExposedPortFromImageConfigPrefersSmallestNumericPort(t *testing.T) {
 	t.Parallel()
-
 	got := detectExposedPortFromImageConfig(&v1.ConfigFile{Config: v1.Config{ExposedPorts: map[string]struct{}{"3000/tcp": {}, "8080/tcp": {}, "80/tcp": {}}}})
 	testkit.Requiref(t, got == 80, "expected smallest exposed port 80, got %d", got)
 }
 
 func TestDefaultMirroredImageRefUsesDigestTagAndSluggedRepoName(t *testing.T) {
 	t.Parallel()
-
 	got := defaultMirroredImageRef(
 		"registry.internal.example",
 		"fugue-apps",
@@ -41,7 +38,6 @@ func TestDefaultMirroredImageRefUsesDigestTagAndSluggedRepoName(t *testing.T) {
 
 func TestDefaultMirroredImageRefIgnoresAppNameForSameDockerSource(t *testing.T) {
 	t.Parallel()
-
 	left := defaultMirroredImageRef(
 		"registry.internal.example",
 		"fugue-apps",
@@ -63,22 +59,18 @@ func TestDefaultMirroredImageRefIgnoresAppNameForSameDockerSource(t *testing.T) 
 
 func TestImageRefWithRegistryBaseRewritesOnlyMatchingRegistry(t *testing.T) {
 	t.Parallel()
-
 	got := imageRefWithRegistryBase("registry.push.example/fugue-apps/demo:image-abc123", "registry.push.example", "203.0.113.10:5000")
 	testkit.Requiref(t, got == "203.0.113.10:5000/fugue-apps/demo:image-abc123", "unexpected rewritten ref: %q", got)
-
 	unchanged := imageRefWithRegistryBase("other.registry.example/fugue-apps/demo:image-abc123", "registry.push.example", "203.0.113.10:5000")
 	testkit.Requiref(t, unchanged == "other.registry.example/fugue-apps/demo:image-abc123", "expected non-matching registry to stay unchanged, got %q", unchanged)
 }
 
 func TestValidateMirroredImageReferenceWithClients(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.internal.example/fugue-apps/demo:image-0123456789ab"
 	expectedDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	wantDigestRef := "registry.internal.example/fugue-apps/demo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	manifestRefs := make([]string, 0, 2)
-
 	testkit.NoErr(t, validateMirroredImageReferenceWithClients(
 		imageRef,
 		expectedDigest,
@@ -96,10 +88,8 @@ func TestValidateMirroredImageReferenceWithClients(t *testing.T) {
 
 func TestValidateMirroredImageReferenceWithClientsDetectsDigestMismatch(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.internal.example/fugue-apps/demo:image-0123456789ab"
 	expectedDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
 	err := validateMirroredImageReferenceWithClients(
 		imageRef,
 		expectedDigest,
@@ -115,10 +105,8 @@ func TestValidateMirroredImageReferenceWithClientsDetectsDigestMismatch(t *testi
 
 func TestValidateMirroredImageReferenceWithClientsDetectsMissingDigestManifest(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.internal.example/fugue-apps/demo:image-0123456789ab"
 	expectedDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
 	err := validateMirroredImageReferenceWithClients(
 		imageRef,
 		expectedDigest,
@@ -137,7 +125,6 @@ func TestValidateMirroredImageReferenceWithClientsDetectsMissingDigestManifest(t
 
 func TestMirroredImageReferenceMatchesDigestWithClients(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.internal.example/fugue-apps/demo:image-0123456789ab"
 	expectedDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	matches := testkit.Must(mirroredImageReferenceMatchesDigestWithClients(
@@ -155,7 +142,6 @@ func TestMirroredImageReferenceMatchesDigestWithClients(t *testing.T) {
 
 func TestMirroredImageReferenceMatchesDigestWithClientsDetectsMismatch(t *testing.T) {
 	t.Parallel()
-
 	imageRef := "registry.internal.example/fugue-apps/demo:image-0123456789ab"
 	expectedDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	matches := testkit.Must(mirroredImageReferenceMatchesDigestWithClients(
@@ -173,7 +159,6 @@ func TestMirroredImageReferenceMatchesDigestWithClientsDetectsMismatch(t *testin
 
 func TestDigestReferenceFromImageRef(t *testing.T) {
 	t.Parallel()
-
 	got := testkit.Must(DigestReferenceFromImageRef(
 		"registry.internal.example/fugue-apps/demo:image-0123456789ab",
 		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
@@ -184,7 +169,6 @@ func TestDigestReferenceFromImageRef(t *testing.T) {
 
 func TestDetectImageBackgroundOverrideFromImageDetectsDualModePythonBot(t *testing.T) {
 	t.Parallel()
-
 	img, configFile := newTestImageWithConfig(t, map[string]string{
 		"/home/bot.py": `from telegram.ext import ApplicationBuilder
 
@@ -197,7 +181,6 @@ else:
 `,
 		"/home/pyproject.toml": "[project]\nname='demo-bot'\n",
 	}, v1.Config{Entrypoint: []string{"python", "-u", "/home/bot.py"}, WorkingDir: "/home", ExposedPorts: map[string]struct{}{"8000/tcp": {}}})
-
 	stack, suppress := testkit.Must2(detectImageBackgroundOverrideFromImage(img, configFile))(t)
 	testkit.Requiref(t, stack == "python", "expected detected stack python, got %q", stack)
 	testkit.Require(t, suppress, "expected dual-mode python bot image to suppress public-service readiness")
@@ -205,7 +188,6 @@ else:
 
 func TestDetectImageBackgroundOverrideFromImageKeepsPythonWebServicePublic(t *testing.T) {
 	t.Parallel()
-
 	img, configFile := newTestImageWithConfig(t, map[string]string{
 		"/app/service.py": `from flask import Flask
 
@@ -216,7 +198,6 @@ if __name__ == "__main__":
 `,
 		"/app/pyproject.toml": "[project]\nname='demo-web'\n",
 	}, v1.Config{Entrypoint: []string{"python", "-u", "/app/service.py"}, WorkingDir: "/app", ExposedPorts: map[string]struct{}{"8000/tcp": {}}})
-
 	stack, suppress := testkit.Must2(detectImageBackgroundOverrideFromImage(img, configFile))(t)
 	testkit.Requiref(t, stack == "python", "expected detected stack python, got %q", stack)
 	testkit.Require(t, !suppress, "expected python web service image to keep public-service readiness")
@@ -224,7 +205,6 @@ if __name__ == "__main__":
 
 func TestPythonImageAnalysisDirSupportsShellWrappedPythonEntrypoint(t *testing.T) {
 	t.Parallel()
-
 	got, ok := pythonImageAnalysisDir(&v1.ConfigFile{Config: v1.Config{Entrypoint: []string{"/bin/sh", "-c", "exec python -u /home/bot.py"}, WorkingDir: "/home"}})
 	testkit.Require(t, ok, "expected shell-wrapped python entrypoint to be recognized")
 	testkit.Requiref(t, got == "/home", "expected /home analysis dir, got %q", got)
@@ -232,19 +212,14 @@ func TestPythonImageAnalysisDirSupportsShellWrappedPythonEntrypoint(t *testing.T
 
 func newTestImageWithConfig(t *testing.T, files map[string]string, config v1.Config) (v1.Image, *v1.ConfigFile) {
 	t.Helper()
-
 	fileMap := make(map[string][]byte, len(files))
 	for path, content := range files {
 		fileMap[path] = []byte(content)
 	}
-
 	img := testkit.Must(crane.Image(fileMap))(t)
-
 	configFile := testkit.Must(img.ConfigFile())(t)
 	configFile.Config = config
-
 	img = testkit.Must(mutate.ConfigFile(img, configFile))(t)
-
 	configFile = testkit.Must(img.ConfigFile())(t)
 	return img, configFile
 }

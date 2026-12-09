@@ -9,11 +9,9 @@ import (
 
 func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Generated Env")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:        "nginx:1.27",
 		Ports:        []int{80},
@@ -24,19 +22,11 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 	first := app.Spec.Env["APP_SECRET"]
 	testkit.Require(t, first != "", "expected generated APP_SECRET")
 	testkit.Requiref(t, len(first) == 24, "expected 12 random bytes encoded as 24 hex chars, got %q", first)
-
-	deploySpec := model.AppSpec{
-		Image:        app.Spec.Image,
-		Ports:        []int{80},
-		Replicas:     1,
-		RuntimeID:    app.Spec.RuntimeID,
-		GeneratedEnv: map[string]model.AppGeneratedEnvSpec{"APP_SECRET": {}},
-	}
+	deploySpec := model.AppSpec{Image: app.Spec.Image, Ports: []int{80}, Replicas: 1, RuntimeID: app.Spec.RuntimeID, GeneratedEnv: map[string]model.AppGeneratedEnvSpec{"APP_SECRET": {}}}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Env["APP_SECRET"] != first {
 		t.Fatalf("expected deploy desired spec to reuse generated secret, got %+v", op.DesiredSpec)
 	}
-
 	deploySpec.Env = nil
 	updated := testkit.Must(s.SyncObservedManagedAppBaseline(app.ID, deploySpec, nil))(t)
 	if got := updated.Spec.Env["APP_SECRET"]; got != first {

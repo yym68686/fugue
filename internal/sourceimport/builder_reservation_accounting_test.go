@@ -11,10 +11,7 @@ func TestBuilderReservationAccountingUsesOnlyMatchingPodRequestsAndUsage(t *test
 	acquired := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	deletionTime := acquired.Add(time.Minute)
 	const gib = int64(1 << 30)
-	reservation := builderReservation{
-		Name: "build-one", NodeName: "worker", Attempt: "current-attempt", AcquiredAt: acquired,
-		Demand: builderResourceDemand{CPUMilli: 500, MemoryBytes: 8 * gib, EphemeralBytes: 3 * gib},
-	}
+	reservation := builderReservation{Name: "build-one", NodeName: "worker", Attempt: "current-attempt", AcquiredAt: acquired, Demand: builderResourceDemand{CPUMilli: 500, MemoryBytes: 8 * gib, EphemeralBytes: 3 * gib}}
 	for _, tc := range []struct {
 		name, node, namespace, phase, attempt, reservationAttempt, statsUID string
 		createdAt                                                           time.Time

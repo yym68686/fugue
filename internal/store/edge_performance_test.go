@@ -10,9 +10,7 @@ import (
 
 func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	now := time.Date(2026, 5, 18, 10, 0, 0, 0, time.UTC)
 	testkit.NoErr(t, s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
 		{
@@ -72,16 +70,9 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 			ClientTCPDeliveryBPS:      2 * 1024 * 1024,
 			SampledAt:                 now.Add(-30 * time.Minute),
 		},
-		{
-			ID:          "other-host",
-			EdgeGroupID: "edge-group-country-hk",
-			Hostname:    "other.fugue.pro",
-			TTFBMS:      90,
-			SampledAt:   now.Add(-20 * time.Minute),
-		},
+		{ID: "other-host", EdgeGroupID: "edge-group-country-hk", Hostname: "other.fugue.pro", TTFBMS: 90, SampledAt: now.Add(-20 * time.Minute)},
 	}, time.Time{}), "record samples")
 	mustNoErr(t, s.RecordEdgePerformanceSamples(nil, now.Add(-2*time.Hour)))
-
 	samples := testkit.Must(s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{}))(t)
 	testkit.Requiref(t, len(samples) == 1, "expected one recent demo sample, got %+v", samples)
 	testkit.Requiref(t, !(samples[0].ID != "recent-hk" ||
@@ -111,7 +102,6 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 
 func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	writeRollups := func(rollups []model.EdgeQualityRollup, retention map[string]time.Time) error {
@@ -157,7 +147,6 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 		},
 	}, nil), "upsert rollups")
 	mustNoErr(t, writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}))
-
 	rollups := testkit.Must(s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute)))(t)
 	testkit.Requiref(t, len(rollups) == 1, "expected one retained rollup, got %+v", rollups)
 	rollup := rollups[0]

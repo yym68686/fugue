@@ -14,10 +14,7 @@ func TestReleaseRetirementReleaseSourceOwnership(t *testing.T) {
 	cases := []struct {
 		path string
 		want []string
-	}{
-		{"internal/releaseretirement/scheduler.go", []string{"controller"}},
-		{"internal/releaseretirement/contract/lifecycle.go", []string{"api", "controller", "ssh-control"}},
-	}
+	}{{"internal/releaseretirement/scheduler.go", []string{"controller"}}, {"internal/releaseretirement/contract/lifecycle.go", []string{"api", "controller", "ssh-control"}}}
 	for _, tc := range cases {
 		var got []string
 		for _, component := range registry.Components {

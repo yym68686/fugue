@@ -155,7 +155,6 @@ type inventoryReceiverDeploymentSpec struct {
 
 func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolatesGroups(t *testing.T) {
 	t.Parallel()
-
 	receiptRaw, err := os.ReadFile(inventoryReceiverReceiptPath)
 	mustNoErr(t, err)
 	var receipt inventoryReceiverCandidateReceipt
@@ -172,7 +171,6 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 		receipt.GroupRegistry != "deploy/releases/edge-groups.json" || receipt.Rollout.ArtifactBatches != 1 ||
 		receipt.Rollout.GroupSource != "edge_group_registry" || !receipt.Rollout.GroupsAreSequential ||
 		receipt.Rollback.AutomaticCrossGroupAction), "unsafe inventory receiver receipt: %+v", receipt)
-
 	registryFile, err := os.Open(filepath.Join("../..", receipt.GroupRegistry))
 	mustNoErr(t, err)
 	registry, err := declarativerelease.DecodeEdgeGroupRegistry(registryFile)

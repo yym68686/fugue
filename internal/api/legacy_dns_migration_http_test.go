@@ -15,7 +15,6 @@ func (s *legacyDNSPublisherFixture) handleMigrationDNSBundleForTest(w http.Respo
 	if !ok {
 		return
 	}
-
 	options, err := s.edgeDNSBundleOptionsFromRequest(r)
 	if err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
@@ -58,7 +57,6 @@ func writeEdgeDNSBundleResponse(w http.ResponseWriter, bundle model.EdgeDNSBundl
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("X-Fugue-DNS-Bundle-Version", bundle.Version)
-
 	// DNS bundles carry signed validity windows. Re-send unchanged content so
 	// DNS nodes can refresh valid_until instead of going stale behind a 304.
 	httpx.WriteJSON(w, http.StatusOK, bundle)

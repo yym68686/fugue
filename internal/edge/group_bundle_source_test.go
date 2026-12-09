@@ -36,7 +36,6 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	cachePath := filepath.Join(root, "routes-cache.json")
-
 	type publication struct {
 		bundle   model.EdgeRouteBundle
 		sequence uint64
@@ -70,7 +69,6 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer caddy.Close()
-
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
 		APIURL:               "http://127.0.0.1:1",
 		EdgeDesiredStateURL:  "http://127.0.0.1:1/v1/edge/nodes/edge-us-1/desired-state",
@@ -89,7 +87,6 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
 	testkit.Requiref(t, !(status.RouteBundleSource != edgeControlRouteSourceV1 || status.PublicationSequence != 1 || status.RecoveryEpoch != 0 || status.ServingGeneration != "generation-one"), "unexpected first publication status: %+v", status)
-
 	// An HTTP 200 replay cannot advance the worker's durable publication CAS.
 	service.mu.Lock()
 	service.etag = ""
@@ -98,7 +95,6 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	if got := service.Status(); got.PublicationSequence != 1 || got.ServingGeneration != "generation-one" || !got.Healthy {
 		t.Fatalf("replay did not preserve the group LKG: %+v", got)
 	}
-
 	// A newer, correctly signed publication that blackholes every route is also
 	// rejected before cache promotion.
 	blackhole := signedEdgeControlTestBundle(groupID, "generation-blackhole", 2, 0, keyID, key)
@@ -115,7 +111,6 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	}
 	state, healthy, serving, bootstrap := inventoryProducerHealth(service.Status(), service.Config)
 	testkit.Require(t, !(state != model.EdgeHealthHealthy || !healthy || !serving || bootstrap || !service.Status().StaleCache), "rejected signed candidate invalidated the applied LKG's serving inventory")
-
 	// A process restart verifies and restores the independently signed group LKG
 	// without consulting Core.
 	restarted := NewServiceWithRouteBundleSource(service.Config, service.RouteBundleSource, log.New(io.Discard, "", 0))
@@ -192,7 +187,6 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	activationFile := writeInventoryActivationFixtureWithBundle(t, now, groupID, model.EdgeSlotA, strings.Repeat("1", 40), "generation-current")
-
 	current := signedEdgeControlTestBundle(groupID, "generation-current", 1, 0, keyID, key)
 	canaryRoute := current.Routes[0]
 	canaryRoute.Hostname = "candidate-canary.example.test"
@@ -201,7 +195,6 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	current.Routes = []model.EdgeRouteBinding{canaryRoute, stableRoute}
 	current.Signature, current.Signatures = "", nil
 	current = bundleauth.SignEdgeRouteBundleWithKeyring(current, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
-
 	// This is a valid, signed and routable candidate, but deliberately lacks
 	// the canary route. The inactive worker may load it; CurrentAuthority must
 	// remain on slot A and ordinary traffic must retain the current bundle.
@@ -209,7 +202,6 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	candidate.Routes = []model.EdgeRouteBinding{stableRoute}
 	candidate.Signature, candidate.Signatures = "", nil
 	candidate = bundleauth.SignEdgeRouteBundleWithKeyring(candidate, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
-
 	var currentRequests, candidateRequests int
 	routeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodGet || request.Header.Get("Authorization") != "Bearer "+readerToken ||
@@ -239,15 +231,8 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 		_ = json.NewEncoder(w).Encode(bundle)
 	}))
 	defer routeServer.Close()
-
 	newWorker := func(slot, cacheName string) *Service {
-		return NewServiceWithRouteBundleSource(config.EdgeConfig{
-			APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-" + slot,
-			EdgeGroupID: groupID, EdgeSlot: slot, CachePath: filepath.Join(root, cacheName), HTTPTimeout: time.Second,
-		}, RouteBundleSourceConfig{
-			URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath,
-			TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile,
-		}, log.New(io.Discard, "", 0))
+		return NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-" + slot, EdgeGroupID: groupID, EdgeSlot: slot, CachePath: filepath.Join(root, cacheName), HTTPTimeout: time.Second}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	}
 	active := newWorker(model.EdgeSlotA, "active-cache.json")
 	inactive := newWorker(model.EdgeSlotB, "inactive-cache.json")
@@ -281,19 +266,14 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
-
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
 		APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB,
 		CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second, MaxStale: time.Hour,
-	}, RouteBundleSourceConfig{
-		URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath,
-		TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile,
-	}, log.New(io.Discard, "", 0))
+	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), time.Now().UTC(), false)
 	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
 	testkit.Requiref(t, !(!status.Healthy || status.StaleCache || status.LastError != "" || status.ServingGeneration != current.Generation), "empty candidate degraded cached worker: %+v", status)
-
 	// A settled inactive slot continues to receive 204 after its immutable
 	// candidate has been cleared. Bundle age remains visible, but it must not
 	// make the standby DaemonSet unready or block the next safe transition.
@@ -304,14 +284,12 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusOK, "expired inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
-
 	service.recordNoCandidate(current.ValidUntil.Add(edgeEmergencyLKGMaxAge + time.Minute))
 	status = service.Status()
 	testkit.Requiref(t, !(status.Healthy || status.Status != "unhealthy"), "inactive standby exceeded emergency retention but remained ready: %+v", status)
 	recorder = httptest.NewRecorder()
 	service.Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	testkit.Requiref(t, recorder.Code == http.StatusServiceUnavailable, "over-retained inactive standby readiness=%d body=%s", recorder.Code, recorder.Body.String())
-
 	service.Config.CaddyEnabled = true
 	service.mu.Lock()
 	service.metrics.CaddyLastError = "caddy admin unavailable"
@@ -396,14 +374,10 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
-
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
 		APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-us-b", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB,
 		CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second,
-	}, RouteBundleSourceConfig{
-		URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath,
-		TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile,
-	}, log.New(io.Discard, "", 0))
+	}, RouteBundleSourceConfig{URL: routeServer.URL + edgeControlBundlePath, CandidateURL: routeServer.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	current := signedEdgeControlTestBundle(groupID, "generation-current", 1, 0, keyID, key)
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), now, false)
 	if err := service.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "authority changed") {
@@ -455,7 +429,6 @@ func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
 			ActivationStateFile: activationFile,
 		}, log.New(io.Discard, "", 0))
 	}
-
 	active, known := newWorker(model.EdgeSlotB).servingActiveForHeartbeat()
 	testkit.Requiref(t, !(!known || !active), "front-selected B slot was not reported active: known=%t active=%t", known, active)
 	inactive, known := newWorker(model.EdgeSlotA).servingActiveForHeartbeat()
@@ -464,8 +437,7 @@ func TestHeartbeatServingAuthorityFollowsFrontActiveSlot(t *testing.T) {
 
 func TestActiveWorkerRejectsCurrentPublicationOutsideActivationGeneration(t *testing.T) {
 	selection := routeSourceSelection{candidate: false, activeSlot: model.EdgeSlotB, activationGeneration: 2, expectedGeneration: "verified-candidate-generation"}
-	oldCurrent := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de",
-		Generation: "old-current-generation", PublicationSequence: 40, RecoveryEpoch: 3}
+	oldCurrent := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de", Generation: "old-current-generation", PublicationSequence: 40, RecoveryEpoch: 3}
 	testkit.Require(t, validateRouteBundleActivationBinding(selection, oldCurrent) != nil, "active worker accepted old current during authority CAS window")
 	promoted := oldCurrent
 	promoted.Generation = selection.expectedGeneration
@@ -476,10 +448,8 @@ func TestActiveWorkerRejectsCurrentPublicationOutsideActivationGeneration(t *tes
 }
 
 func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
-	selection := routeSourceSelection{candidate: false, activeSlot: model.EdgeSlotA, activationGeneration: 37,
-		expectedGeneration: "routes-current", expectedPublicationSequence: 11341, expectedRecoveryEpoch: 109}
-	current := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de",
-		Generation: "routes-current", PublicationSequence: 11341, RecoveryEpoch: 109}
+	selection := routeSourceSelection{candidate: false, activeSlot: model.EdgeSlotA, activationGeneration: 37, expectedGeneration: "routes-current", expectedPublicationSequence: 11341, expectedRecoveryEpoch: 109}
+	current := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de", Generation: "routes-current", PublicationSequence: 11341, RecoveryEpoch: 109}
 	mustNoErr(t, validateRouteBundleActivationBinding(selection, current))
 	refreshed := current
 	refreshed.PublicationSequence++
@@ -508,10 +478,7 @@ func TestActivatedCandidateAttestationFollowsPromotedCurrentPublications(t *test
 		PublicationSequence: 11502, Candidate: true, CandidatePublicationSequence: 11502, CandidateRecord: "sha256:" + strings.Repeat("a", 64),
 		ReleaseRecord: "sha256:" + strings.Repeat("b", 64), WorkerSlot: model.EdgeSlotB,
 	}
-	promoted := routePublicationMetadata{
-		Source: edgeControlRouteSourceV1, GroupID: loadedCandidate.GroupID, Generation: loadedCandidate.Generation,
-		PublicationSequence: 11502, RecoveryEpoch: 41,
-	}
+	promoted := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: loadedCandidate.GroupID, Generation: loadedCandidate.Generation, PublicationSequence: 11502, RecoveryEpoch: 41}
 	promoted = retainActivatedCandidateAttestation(selection, model.EdgeSlotB, loadedCandidate, promoted)
 	testkit.Requiref(t, !(promoted.Candidate || promoted.CandidateRecord != loadedCandidate.CandidateRecord ||
 		promoted.ReleaseRecord != loadedCandidate.ReleaseRecord || promoted.WorkerSlot != loadedCandidate.WorkerSlot || promoted.CandidatePublicationSequence != loadedCandidate.PublicationSequence), "promoted current lost candidate attestation: %+v", promoted)
@@ -535,13 +502,7 @@ func TestActivatedCandidateAttestationFollowsPromotedCurrentPublications(t *test
 }
 
 func TestCandidatePublicationMayStartAtIndependentRecoveryEpoch(t *testing.T) {
-	current := routePublicationMetadata{
-		Source:              edgeControlRouteSourceV1,
-		GroupID:             "edge-group-country-de",
-		Generation:          "current-generation",
-		PublicationSequence: 11233,
-		RecoveryEpoch:       3,
-	}
+	current := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de", Generation: "current-generation", PublicationSequence: 11233, RecoveryEpoch: 3}
 	candidate := current
 	candidate.Generation = "candidate-generation"
 	candidate.PublicationSequence = 11448
@@ -607,10 +568,7 @@ func signedEdgeControlTestBundle(groupID, generation string, sequence, recoveryE
 
 func writeEdgeVerifierKeyring(t *testing.T, path, groupID, keyID string, key []byte) {
 	t.Helper()
-	value := edgeRouteVerifierKeyringFile{
-		Schema: edgeControlSigningKeyringSchemaV1, Generation: 1,
-		Group: edgeRouteVerifierKeyring{GroupID: groupID, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)},
-	}
+	value := edgeRouteVerifierKeyringFile{Schema: edgeControlSigningKeyringSchemaV1, Generation: 1, Group: edgeRouteVerifierKeyring{GroupID: groupID, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)}}
 	raw := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }

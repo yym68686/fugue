@@ -89,10 +89,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 		Endpoint: "https://backup.example.test", Credentials: model.DataBackendCredentials{AccessKeyID: "test-access", SecretAccessKey: "test-secret"},
 	})
 	mustNoErr(t, err)
-	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{
-		Name: "credential-policy", BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive,
-		Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-	})
+	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{Name: "credential-policy", BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}})
 	mustNoErr(t, err)
 	run, err := s.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, BackendID: backend.ID, Target: policy.Target})
 	mustNoErr(t, err)
@@ -196,10 +193,7 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	if exists, err := restricted.BackupArtifactExistsForRun(run.ID); err != nil || exists {
 		t.Fatalf("empty worker run unexpectedly had artifacts: %v %v", exists, err)
 	}
-	artifact := model.BackupArtifact{
-		ID: model.NewID("backup_artifact"), RunID: run.ID, BackendID: backend.ID, Target: policy.Target,
-		Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "control-plane.dump", SizeBytes: 42, LogicalBytes: 61,
-	}
+	artifact := model.BackupArtifact{ID: model.NewID("backup_artifact"), RunID: run.ID, BackendID: backend.ID, Target: policy.Target, Kind: model.BackupArtifactKindControlPlanePGDump, ObjectKey: "control-plane.dump", SizeBytes: 42, LogicalBytes: 61}
 	if _, err := restricted.CreateBackupArtifactForRun(artifact, token); !errors.Is(err, ErrConflict) {
 		t.Fatalf("prior attempt registered an artifact: %v", err)
 	}
@@ -283,7 +277,6 @@ func TestPostgresBackupExecutionCredentialRequiresLiveWorkerClaim(t *testing.T) 
 	}
 	testkit.NoErr(t, testkit.Err(restricted.ClaimBackupRun(queuedRetry.ID, "retry", time.Now(), time.Minute)))
 	testkit.NoErr(t, testkit.Err(restricted.FinishBackupRun(queuedRetry.ID, "retry", BackupRunFinish{Status: model.BackupRunStatusSucceeded})))
-
 	for _, engine := range []string{model.BackupEngineLogicalPGDump, model.BackupEngineLonghornSnapshot} {
 		target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: engine}
 		queued, err := s.CreateBackupRun(model.BackupRun{BackendID: backend.ID, Target: target, Trigger: model.BackupRunTriggerManual})
@@ -397,10 +390,7 @@ func checkRestrictedBackupMaintenanceQueue(t *testing.T, s *Store, worker *backu
 	mustNoErr(t, err)
 	workspace, err := s.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "transfer-expiry", Execute: true})
 	mustNoErr(t, err)
-	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{
-		Name: "maintenance-retention", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase},
-		RetainCount: 2, Retention: model.BackupRetentionPolicy{ProtectLatest: 1, RetainDays: 7},
-	})
+	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{Name: "maintenance-retention", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, RetainCount: 2, Retention: model.BackupRetentionPolicy{ProtectLatest: 1, RetainDays: 7}})
 	mustNoErr(t, err)
 	artifactIDs := make([]string, 4)
 	t.Cleanup(func() {

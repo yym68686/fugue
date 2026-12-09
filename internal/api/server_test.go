@@ -27,7 +27,6 @@ import (
 
 func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	server := NewServer(stateStore, nil, nil, ServerConfig{
 		APIPublicDomain:              "api.fugue.pro",
@@ -37,7 +36,6 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 		RegistryPullBase:             "registry.fugue.internal:5000",
 		ClusterJoinRegistryEndpoint:  "127.0.0.1:30500",
 	})
-
 	for _, tc := range []struct {
 		name string
 		path string
@@ -48,13 +46,10 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-
 			req := httptest.NewRequest(http.MethodGet, tc.path, nil)
 			req.Host = "fugue-fugue.fugue-system.svc.cluster.local:80"
 			recorder := httptest.NewRecorder()
-
 			server.Handler().ServeHTTP(recorder, req)
-
 			mustStatus(t, recorder, http.StatusOK)
 			body := recorder.Body.String()
 			if !strings.Contains(body, tc.want) {
@@ -67,19 +62,14 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 
 func TestCreateNodeKeyAllowsEmptyBodyForTenantKey(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Empty Body Tenant")
 	_, secret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"runtime.attach"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/node-keys", nil)
 	req.Header.Set("Authorization", "Bearer "+secret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusCreated)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, `"label":"default"`), "expected default label in response body, got %s", body)
@@ -91,15 +81,12 @@ func TestInternalControlPlaneHostsBypassAppProxy(t *testing.T) {
 	// lookup for these hosts, the request fails before it reaches /healthz.
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{AppBaseDomain: "fugue.pro"})
-
 	for _, host := range []string{"10.42.0.198", "fugue-fugue", "fugue-fugue.fugue-system.svc.cluster.local"} {
 		t.Run(host, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "http://"+host+"/healthz", nil)
 			req.Host = host
 			recorder := httptest.NewRecorder()
-
 			server.Handler().ServeHTTP(recorder, req)
-
 			mustStatus(t, recorder, http.StatusOK)
 		})
 	}
@@ -107,9 +94,7 @@ func TestInternalControlPlaneHostsBypassAppProxy(t *testing.T) {
 
 func TestReadyzReportsHealthyDependencies(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/fugue-system/deployments" {
 			w.Header().Set("Content-Type", "application/json")
@@ -119,17 +104,13 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{`"status":"ok"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"ok"}`} {
@@ -139,10 +120,8 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 
 func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -163,7 +142,6 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	}
 	testkit.Require(t, !(strings.Contains(body, "fugue_storage_lifecycle_") || strings.Contains(body, "fugue_observation_retention_")), "API still exports storage or retention metrics owned by dedicated workers")
 	testkit.Require(t, !strings.Contains(body, "fugue_dns_observation_"), "API still exports retired DNS ranking poll metrics")
-
 	server.SetReady(false)
 	recorder = httptest.NewRecorder()
 	mustNoErr(t, server.refreshMetrics(context.Background()))
@@ -173,32 +151,24 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 
 func TestHandlerDoesNotRegisterLegacyCoreEdgeRoutes(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	server := NewServer(s, auth.New(s, "edge-secret"), nil, ServerConfig{})
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/edge/routes?token=edge-secret", nil)
-
 	server.Handler().ServeHTTP(recorder, request)
-
 	mustStatus(t, recorder, http.StatusNotFound)
 }
 
 func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return nil, errors.New("cluster unavailable")
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{`"status":"degraded"`, `"store":{"status":"ok"}`, `"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`} {
@@ -208,15 +178,11 @@ func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *t
 
 func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
@@ -230,15 +196,11 @@ func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 
 func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{Observability: observability.Config{Enabled: true}})
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
@@ -251,15 +213,11 @@ func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *te
 
 func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{Observability: observability.Config{Enabled: true, MetricsQueryURL: "https://metrics.example.test/api/v1/query"}})
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{`"status":"ok"`, `"observability":{"status":"ok","message":"configured backends: metrics; retention: 24h0m0s"}`} {
@@ -269,39 +227,30 @@ func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 
 func TestReadyzCachesKubernetesDependencyDegradation(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	var clientFactoryCalls int32
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		atomic.AddInt32(&clientFactoryCalls, 1)
 		return nil, errors.New("cluster unavailable")
 	}
-
 	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
 		recorder := httptest.NewRecorder()
-
 		server.Handler().ServeHTTP(recorder, req)
-
 		mustStatus(t, recorder, http.StatusOK)
 		if body := recorder.Body.String(); !strings.Contains(body, `"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`) {
 			t.Fatalf("expected cached degraded kubernetes status, got %s", body)
 		}
 	}
-
 	testkit.Equal(t, atomic.LoadInt32(&clientFactoryCalls), 1, "expected one kubernetes readiness check, got")
 }
 
 func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Audit Events Limit Tenant")
 	_, secret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.read"})
-
 	now := time.Now().UTC()
 	for i := 0; i < defaultAuditEventListLimit+5; i++ {
 		if err := s.AppendAuditEvent(model.AuditEvent{
@@ -316,10 +265,8 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 			t.Fatalf("append audit event %d: %v", i, err)
 		}
 	}
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events", secret, nil, http.StatusOK)
-
 	var response struct {
 		AuditEvents []model.AuditEvent `json:"audit_events"`
 	}
@@ -327,21 +274,17 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 	testkit.Requiref(t, len(response.AuditEvents) == defaultAuditEventListLimit, "expected default limit %d, got %d", defaultAuditEventListLimit, len(response.AuditEvents))
 	testkit.Equal(t, response.AuditEvents[0].TargetID, "event-204", "expected newest event first, got")
 	testkit.Equal(t, response.AuditEvents[len(response.AuditEvents)-1].TargetID, "event-005", "expected oldest returned event to respect default limit, got")
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=3", secret, nil, http.StatusOK)
 	response.AuditEvents = nil
 	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	testkit.Requiref(t, len(response.AuditEvents) == 3, "expected three audit events, got %+v", response.AuditEvents)
 	testkit.Equal(t, response.AuditEvents[2].TargetID, "event-202", "expected custom limit to keep three newest events, got")
-
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=1001", secret, nil, http.StatusBadRequest)
 }
 
 func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Join Cluster Tenant")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	var createdSecret map[string]any
@@ -357,7 +300,6 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ClusterJoinServer:            "https://100.64.0.1:6443",
 		ClusterJoinServerFallbacks:   "https://100.64.0.2:6443, https://100.64.0.3:6443",
@@ -373,16 +315,13 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	form := url.Values{}
 	form.Set("node_key", nodeSecret)
 	form.Set("node_name", "alicehk2")
 	req := httptest.NewRequest(http.MethodPost, "/v1/nodes/join-cluster/env", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_SERVER='https://100.64.0.1:6443'"), "expected join server in response body, got %s", body)
@@ -423,11 +362,9 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 
 func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Edge Only Join Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "edge"))(t)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -439,7 +376,6 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ClusterJoinServer:            "https://100.64.0.1:6443",
 		ClusterJoinCAHash:            "deadbeef",
@@ -450,7 +386,6 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	form := url.Values{}
 	form.Set("node_key", nodeSecret)
 	form.Set("node_name", "edge-1")
@@ -467,9 +402,7 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/nodes/join-cluster/env", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, runtime.EdgeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge role label in join env, got %s", body)
@@ -485,7 +418,6 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	testkit.Requiref(t, !strings.Contains(body, runtime.AppRuntimeRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit app-runtime label, got %s", body)
 	testkit.Requiref(t, !strings.Contains(body, runtime.DNSRoleLabelKey+"="+runtime.NodeRoleLabelValue), "expected edge-only join env to omit dns label, got %s", body)
 	testkit.Requiref(t, strings.Contains(body, runtime.DedicatedTaintKey+"="+runtime.DedicatedEdgeValue+":NoSchedule"), "expected edge dedicated taint in join env, got %s", body)
-
 	machine := testkit.Must(s.GetMachineByClusterNodeName("edge-1"))(t)
 	testkit.Requiref(t, !(machine.Policy.AllowAppRuntime || !machine.Policy.AllowEdge), "expected stored edge-only machine policy, got %#v", machine.Policy)
 	testkit.Requiref(t, !(machine.Labels[runtime.LocationCountryCodeLabelKey] != "JP" ||
@@ -497,12 +429,9 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 
 func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Join Cluster Audit Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -514,7 +443,6 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ClusterJoinServer:            "https://100.64.0.1:6443",
 		ClusterJoinCAHash:            "deadbeef",
@@ -525,23 +453,18 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	form := url.Values{}
 	form.Set("node_key", nodeSecret)
 	form.Set("node_name", "VM-0-17-ubuntu-2")
 	form.Set("machine_name", "VM-0-17-ubuntu")
 	form.Set("machine_fingerprint", "cluster-name-fingerprint")
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/nodes/join-cluster/env", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_NODE_NAME='vm-0-17-ubuntu-2'"), "expected normalized node name in response body, got %s", body)
-
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	testkit.Requiref(t, len(events) == 1, "expected one audit event, got %+v", events)
 	testkit.Requiref(t, events[0].Action == auditActionNodeJoinClusterRequested, "expected audit action %q, got %q", auditActionNodeJoinClusterRequested, events[0].Action)
@@ -550,12 +473,9 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 
 func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Join Cluster Invalid Name Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ClusterJoinServer:            "https://100.64.0.1:6443",
 		ClusterJoinCAHash:            "deadbeef",
@@ -567,30 +487,23 @@ func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 		t.Fatal("cluster client should not be created for invalid node names")
 		return nil, nil
 	}
-
 	form := url.Values{}
 	form.Set("node_key", nodeSecret)
 	form.Set("node_name", "VM_0_17_ubuntu")
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/nodes/join-cluster/env", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusBadRequest)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "invalid cluster node name"), "expected invalid node name error, got %s", recorder.Body.String())
-
 	events := testkit.Must(s.ListAuditEvents(tenant.ID, false, 0))(t)
 	testkit.Requiref(t, len(events) == 0, "expected no audit events for invalid node name, got %+v", events)
 }
 
 func TestJoinClusterInstallScriptAddsTopologyLabels(t *testing.T) {
 	t.Parallel()
-
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-
 	for _, want := range []string{
 		`FUGUE_NODE_PUBLIC_IP`,
 		`FUGUE_NODE_REGION`,
@@ -635,13 +548,10 @@ func TestJoinClusterInstallScriptAddsTopologyLabels(t *testing.T) {
 
 func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
 	t.Parallel()
-
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-
 	testkit.Equal(t, strings.Count(script, `run_systemd_action_and_wait restart k3s-agent 900`), 1, "expected exactly one k3s-agent restart request in install script, got")
 	testkit.Requiref(t, !strings.Contains(script, `systemctl restart tailscaled`), "expected tailscaled to avoid unconditional restarts")
-
 	for _, want := range []string{
 		`log_step() {`,
 		`detect_package_manager() {`,
@@ -735,10 +645,8 @@ func TestJoinClusterInstallScriptAvoidsRedundantRestarts(t *testing.T) {
 
 func TestJoinClusterInstallScriptSupportsResourceCaps(t *testing.T) {
 	t.Parallel()
-
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
-
 	for _, want := range []string{
 		`FUGUE_LIMIT_CPU`,
 		`FUGUE_K3S_VERSION`,
@@ -781,16 +689,13 @@ func TestJoinClusterInstallScriptSupportsResourceCaps(t *testing.T) {
 
 func TestJoinClusterInstallScriptHasValidBashSyntax(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
 	scriptPath := filepath.Join(t.TempDir(), "join-cluster.sh")
 	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
-
 	cmd := exec.Command("bash", "-n", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("bash -n %s: %v\n%s", scriptPath, err, output)
@@ -799,37 +704,26 @@ func TestJoinClusterInstallScriptHasValidBashSyntax(t *testing.T) {
 
 func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Join Cluster Cleanup Tenant")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-
 	_, staleRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "alicehk2", "https://alicehk2.example.com", nil, "alicehk2", "stale-store-fingerprint"))(t)
 	_, currentRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "fortedrape8", "https://fortedrape8.example.com", nil, "fortedrape8", "machine-123"))(t)
-
 	deletedNodes := make([]string, 0, 1)
 	deletedTokens := make([]string, 0, 1)
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":   "alicehk2",
-							"labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
+						"metadata": map[string]any{"name": "alicehk2", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID}},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
 					},
 					{
-						"metadata": map[string]any{
-							"name":   "fortedrape8",
-							"labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
+						"metadata": map[string]any{"name": "fortedrape8", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID}},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
 					},
 				},
 			})
@@ -859,18 +753,10 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
-	server := &Server{
-		store:                        s,
-		clusterJoinServer:            "https://100.64.0.1:6443",
-		clusterJoinBootstrapTokenTTL: time.Minute,
-		registryPullBase:             "10.128.0.2:30500",
-		clusterJoinRegistryEndpoint:  "100.64.0.1:30500",
-	}
+	server := &Server{store: s, clusterJoinServer: "https://100.64.0.1:6443", clusterJoinBootstrapTokenTTL: time.Minute, registryPullBase: "10.128.0.2:30500", clusterJoinRegistryEndpoint: "100.64.0.1:30500"}
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	form := url.Values{}
 	form.Set("node_key", nodeSecret)
 	form.Set("machine_fingerprint", "machine-123")
@@ -879,9 +765,7 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/nodes/join-cluster/cleanup", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	recorder := httptest.NewRecorder()
-
 	server.handleJoinClusterCleanup(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODE_COUNT='1'"), "expected cleanup node count in response body, got %s", body)
@@ -890,13 +774,11 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	testkit.Requiref(t, strings.Contains(body, "FUGUE_JOIN_CLEANUP_BOOTSTRAP_TOKEN_REMOVED='true'"), "expected bootstrap token cleanup result in response body, got %s", body)
 	testkit.Requiref(t, slices.Equal(deletedNodes, []string{"alicehk2"}), "expected kube delete for alicehk2, got %+v", deletedNodes)
 	testkit.Requiref(t, slices.Equal(deletedTokens, []string{"abc123"}), "expected bootstrap token delete for abc123, got %+v", deletedTokens)
-
 	staleRuntime = testkit.Must(s.GetRuntime(staleRuntime.ID))(t)
 	testkit.Requiref(t, staleRuntime.Status == model.RuntimeStatusOffline, "expected stale runtime offline, got %q", staleRuntime.Status)
 	testkit.Requiref(t, staleRuntime.NodeKeyID == "", "expected stale runtime node key cleared, got %q", staleRuntime.NodeKeyID)
 	testkit.Requiref(t, staleRuntime.ClusterNodeName == "", "expected stale runtime cluster node name cleared, got %q", staleRuntime.ClusterNodeName)
 	testkit.Requiref(t, !(staleRuntime.FingerprintHash != "" || staleRuntime.FingerprintPrefix != ""), "expected stale runtime fingerprint cleared, got prefix=%q hash=%q", staleRuntime.FingerprintPrefix, staleRuntime.FingerprintHash)
-
 	currentRuntime = testkit.Must(s.GetRuntime(currentRuntime.ID))(t)
 	testkit.Requiref(t, currentRuntime.Status == model.RuntimeStatusActive, "expected current runtime active, got %q", currentRuntime.Status)
 	testkit.Require(t, currentRuntime.ClusterNodeName != "", "expected current runtime to remain attached to its cluster node")
@@ -904,9 +786,7 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 
 func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Revoke Cleanup Tenant")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	runtimeObj := testkit.Must(func() (model.Runtime, error) {
@@ -914,7 +794,6 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 		return runtimeObj, err
 	}())(t)
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "runtime-attach", []string{"runtime.attach"})
-
 	deletedNodes := make([]string, 0, 1)
 	deletedTokens := make([]string, 0, 1)
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -933,23 +812,14 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
-	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
-		ClusterJoinServer:            "https://100.64.0.1:6443",
-		ClusterJoinBootstrapTokenTTL: time.Minute,
-		RegistryPullBase:             "10.128.0.2:30500",
-		ClusterJoinRegistryEndpoint:  "100.64.0.1:30500",
-	})
+	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ClusterJoinServer: "https://100.64.0.1:6443", ClusterJoinBootstrapTokenTTL: time.Minute, RegistryPullBase: "10.128.0.2:30500", ClusterJoinRegistryEndpoint: "100.64.0.1:30500"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/node-keys/"+key.ID+"/revoke", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, `"status":"revoked"`), "expected revoked node key in response body, got %s", body)
@@ -957,7 +827,6 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 	testkit.Requiref(t, strings.Contains(body, `"deleted_bootstrap_token_ids":["abc123"]`), "expected deleted bootstrap token id in response body, got %s", body)
 	testkit.Requiref(t, slices.Equal(deletedNodes, []string{runtimeObj.ClusterNodeName}), "expected deleted managed-owned node %q, got %+v", runtimeObj.ClusterNodeName, deletedNodes)
 	testkit.Requiref(t, slices.Equal(deletedTokens, []string{"abc123"}), "expected deleted bootstrap token abc123, got %+v", deletedTokens)
-
 	updatedRuntime := testkit.Must(s.GetRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, updatedRuntime.Status == model.RuntimeStatusOffline, "expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
 	testkit.Requiref(t, updatedRuntime.NodeKeyID == "", "expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
@@ -966,9 +835,7 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 
 func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinConfig(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "External Revoke Tenant")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	runtimeObj, runtimeKey := testkit.Must2(func() (model.Runtime, string, error) {
@@ -977,19 +844,15 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 	}())(t)
 	testkit.NoErr(t, testkit.Err2(s.AuthenticateRuntimeKey(runtimeKey)), "authenticate runtime key before revoke")
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "runtime-attach", []string{"runtime.attach"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/node-keys/"+key.ID+"/revoke", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, `"status":"revoked"`), "expected revoked node key in response body, got %s", body)
 	testkit.Requiref(t, strings.Contains(body, `"detached_runtime_ids":["`+runtimeObj.ID+`"]`), "expected detached external runtime id in response body, got %s", body)
-
 	updatedRuntime := testkit.Must(s.GetRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, updatedRuntime.Status == model.RuntimeStatusOffline, "expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
 	testkit.Requiref(t, updatedRuntime.NodeKeyID == "", "expected runtime node key cleared after revoke cleanup, got %q", updatedRuntime.NodeKeyID)
@@ -1001,23 +864,18 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 
 func TestNodesEndpointIsDeprecatedCompatibilityView(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Nodes Compatibility Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", nil, "worker", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap node: %v", err)
 	}
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/nodes", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	testkit.Requiref(t, recorder.Header().Get("Deprecation") == "true", "expected deprecation header, got %q", recorder.Header().Get("Deprecation"))
 	testkit.Requiref(t, strings.Contains(recorder.Header().Get("Warning"), "/v1/runtimes and /v1/cluster/nodes"), "expected warning header, got %q", recorder.Header().Get("Warning"))
@@ -1025,23 +883,18 @@ func TestNodesEndpointIsDeprecatedCompatibilityView(t *testing.T) {
 
 func TestNodeKeyUsagesEndpointReturnsRuntimes(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Node Key Usages Tenant")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", nil, "worker", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap node: %v", err)
 	}
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/node-keys/"+key.ID+"/usages", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	testkit.Requiref(t, strings.Contains(body, `"usage_count":1`), "expected usage_count in response body, got %s", body)
@@ -1050,28 +903,21 @@ func TestNodeKeyUsagesEndpointReturnsRuntimes(t *testing.T) {
 
 func TestListRuntimesAllowsSkippingManagedLocationSync(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Runtime Sync Skip Tenant")
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	clusterClientCalls := 0
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		clusterClientCalls++
 		return nil, errors.New("unexpected cluster inventory lookup")
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/v1/runtimes?sync_locations=false", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
 	testkit.Requiref(t, clusterClientCalls == 0, "expected managed location sync to be skipped, got %d calls", clusterClientCalls)
-
 	serverTiming := recorder.Header().Get("Server-Timing")
 	testkit.Requiref(t, strings.Contains(serverTiming, "store_runtimes;dur="), "expected store_runtimes timing metric, got %q", serverTiming)
 	testkit.Requiref(t, !strings.Contains(serverTiming, "runtime_sync;dur="), "expected runtime_sync timing metric to be absent, got %q", serverTiming)

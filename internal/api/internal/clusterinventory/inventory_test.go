@@ -35,7 +35,6 @@ func TestStaleReadPublishesOnlyAfterReconciliation(t *testing.T) {
 	inventory := New[string](FreshFor, func() time.Time { return now }, nil)
 	inventory.Set("stale")
 	now = initial.Add(FreshFor + time.Second)
-
 	reconciling := make(chan struct{})
 	finish := make(chan struct{})
 	var release sync.Once

@@ -84,8 +84,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	lease(TLSIssuanceAPIWriter, "old-api", now.Add(time.Hour))
 	api := TLSIssuanceEffect{Writer: TLSIssuanceAPIWriter, Attempt: "old-api", Policy: policy, Domain: domain}
 	worker := TLSIssuanceEffect{Writer: TLSIssuanceWorkerWriter, Attempt: "worker", Policy: policy, Domain: domain}
-	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: "proof", Owner: policy.IssuerID,
-		CreatedBy: "tls-issuer", ExpiresAt: now.Add(time.Hour)}
+	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: "proof", Owner: policy.IssuerID, CreatedBy: "tls-issuer", ExpiresAt: now.Add(time.Hour)}
 	first, err := s.PresentIssuerDNSChallenge(ctx, challenge, api)
 	mustNoErr(t, err)
 	if _, err = s.PresentIssuerDNSChallenge(ctx, challenge, worker); !errors.Is(err, tlsissuance.ErrDeferred) {
@@ -106,8 +105,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	}
 	testkit.NoErr(t, testkit.Err(s.RemoveIssuerDNSChallenge(ctx, second, worker)), "current proof cleanup failed")
 	notAfter := now.Add(24 * time.Hour)
-	cert := model.EdgeTLSCertificate{Hostname: host, TenantID: tenant, AppID: app, CertificatePEM: "fixture-certificate",
-		PrivateKeyPEM: "fixture-key", CertificateSHA256: strings.Repeat("a", 64), NotAfter: &notAfter}
+	cert := model.EdgeTLSCertificate{Hostname: host, TenantID: tenant, AppID: app, CertificatePEM: "fixture-certificate", PrivateKeyPEM: "fixture-key", CertificateSHA256: strings.Repeat("a", 64), NotAfter: &notAfter}
 	if _, err = s.PublishIssuedAppDomainCertificate(ctx, cert, project, "", api); !errors.Is(err, tlsissuance.ErrDeferred) {
 		t.Fatalf("old API published a certificate: %v", err)
 	}

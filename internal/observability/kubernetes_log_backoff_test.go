@@ -173,12 +173,7 @@ func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) 
 		testkit.Requiref(t, !logNodeUnavailable(err), "local filesystem errno falsely classified as node fault: %v", err)
 		testkit.Requiref(t, isBenignKubernetesLogReadError(err), "ENOENT should be benign: %v", err)
 	}
-	for _, err := range []error{
-		&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
-		errors.New("http2: client connection lost"),
-		errors.New("http2: server sent GOAWAY and closed the connection"),
-		errors.New("http2: response body closed"),
-	} {
+	for _, err := range []error{&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}, errors.New("http2: client connection lost"), errors.New("http2: server sent GOAWAY and closed the connection"), errors.New("http2: response body closed")} {
 		testkit.Requiref(t, logNodeUnavailable(err), "transport disconnect missed by node circuit: %v", err)
 	}
 }
@@ -187,7 +182,6 @@ func TestLogNodeWarningSuppressionAndFlapDamping(t *testing.T) {
 	p := NewPipeline(Config{Enabled: true, KubernetesLogPollInterval: 2 * time.Minute}, nil)
 	c := newKubernetesLogCollectorWithClient(p, nil)
 	now := time.Now().UTC().Truncate(time.Second)
-
 	ticket, _, _ := c.beginLogNodeRead("node", now)
 	testkit.Require(t, c.finishLogNodeRead(ticket, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), now, nil), "initial unavailability should emit warning")
 	next := c.nodeRetries["node"].NextAttempt
@@ -197,7 +191,6 @@ func TestLogNodeWarningSuppressionAndFlapDamping(t *testing.T) {
 	later := next.Add(kubernetesLogWarningRepeatInterval)
 	probe, _, _ = c.beginLogNodeRead("node", later)
 	testkit.Require(t, c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), later, nil), "sustained failure past repeat interval should emit reminder warning")
-
 	recTime := c.nodeRetries["node"].NextAttempt
 	probe, _, _ = c.beginLogNodeRead("node", recTime)
 	c.finishLogNodeRead(probe, nil, recTime, nil)

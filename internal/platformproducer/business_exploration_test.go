@@ -59,11 +59,7 @@ func TestBusinessExplorationRemovalRequiresExpiredLease(t *testing.T) {
 	for _, scenario := range []struct {
 		name string
 		now  time.Time
-	}{
-		{name: "before expiry", now: expires.Add(-time.Nanosecond)},
-		{name: "at expiry", now: expires},
-		{name: "after expiry", now: expires.Add(time.Nanosecond)},
-	} {
+	}{{name: "before expiry", now: expires.Add(-time.Nanosecond)}, {name: "at expiry", now: expires}, {name: "after expiry", now: expires.Add(time.Nanosecond)}} {
 		t.Run(scenario.name, func(t *testing.T) {
 			next := cloneBusinessProjectionPolicy(prior)
 			next.Generation = "after"

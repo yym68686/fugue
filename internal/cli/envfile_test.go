@@ -10,12 +10,10 @@ import (
 
 func TestLoadDeploymentEnvWithManifestDefaultUsesTopLevelEnvFile(t *testing.T) {
 	t.Parallel()
-
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "fugue.yaml"), "version: 1\nenv_file: .env.fugue\nservices: {}\n")
 	writeTestFile(t, filepath.Join(dir, ".env"), "APP_ENV=wrong\n")
 	writeTestFile(t, filepath.Join(dir, ".env.fugue"), "APP_ENV=fugue\nFUGUE_ONLY=true\n")
-
 	env, path := testkit.Must2(loadDeploymentEnvWithManifestDefault(dir, "", false))(t)
 	testkit.Requiref(t, path == filepath.Join(dir, ".env.fugue"), "expected .env.fugue path, got %q", path)
 	testkit.Requiref(t, !(env["APP_ENV"] != "fugue" || env["FUGUE_ONLY"] != "true"), "expected manifest env file values, got %#v", env)
@@ -23,12 +21,10 @@ func TestLoadDeploymentEnvWithManifestDefaultUsesTopLevelEnvFile(t *testing.T) {
 
 func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T) {
 	t.Parallel()
-
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "fugue.yaml"), "version: 1\nenv_file: .env.fugue\nservices: {}\n")
 	writeTestFile(t, filepath.Join(dir, ".env.fugue"), "APP_ENV=fugue\n")
 	writeTestFile(t, filepath.Join(dir, "custom.env"), "APP_ENV=custom\n")
-
 	env, path := testkit.Must2(loadDeploymentEnvWithManifestDefault(dir, "custom.env", true))(t)
 	testkit.Requiref(t, path == filepath.Join(dir, "custom.env"), "expected explicit env path, got %q", path)
 	testkit.Requiref(t, env["APP_ENV"] == "custom", "expected explicit env file to win, got %#v", env)
@@ -36,10 +32,8 @@ func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T
 
 func TestLoadDeploymentEnvWithManifestDefaultRejectsNonStringEnvFile(t *testing.T) {
 	t.Parallel()
-
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "fugue.yaml"), "version: 1\nenv_file:\n  - .env.fugue\nservices: {}\n")
-
 	_, _, err := loadDeploymentEnvWithManifestDefault(dir, "", false)
 	testkit.Requiref(t, err != nil, "expected error")
 	testkit.Requiref(t, strings.Contains(err.Error(), "top-level env_file"), "expected top-level env_file error, got %v", err)

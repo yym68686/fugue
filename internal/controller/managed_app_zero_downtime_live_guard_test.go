@@ -20,12 +20,10 @@ func TestManagedAppLiveGuardAllowsInitialDeploymentOnlyWhenDeploymentIsAbsent(t 
 	app := managedAppLiveGuardTestApp(nil)
 	managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
 	client := managedAppLiveGuardClient(t, managed, kubeDeployment{}, false, false, nil)
-
 	prepared := testkit.Must((&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	))(t)
 	testkit.Requiref(t, prepared.ID == app.ID, "unexpected prepared app: %+v", prepared)
-
 	managed.Status.CurrentReleaseReadyAt = "2026-07-28T00:00:00Z"
 	if _, err := (&Service{Renderer: runtime.Renderer{}}).prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
@@ -46,7 +44,6 @@ func TestManagedAppLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testin
 	live.Spec.Strategy.RollingUpdate.MaxUnavailable = nil
 	live.Spec.Strategy.RollingUpdate.MaxSurge = nil
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	))(t)
@@ -59,17 +56,12 @@ func TestManagedAppLiveGuardAllowsTerminalUnavailableStatelessRecovery(t *testin
 	desired := current
 	desired.Spec.Image = "registry.example/live-guard:v2"
 	managed := managedAppLiveGuardObject(t, current, runtime.SchedulingConstraints{})
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:         runtime.ManagedAppPhaseError,
-		ReadyReplicas: 0,
-		Conditions:    []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True"}},
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 0, Conditions: []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True"}}}
 	svc := &Service{Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected rendered deployment")
 	managedAppLiveGuardMarkTerminalUnavailable(&live)
 	client := managedAppLiveGuardClient(t, managed, live, true, false, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	))(t)
@@ -82,12 +74,7 @@ func TestManagedAppLiveGuardRecoversCrashLoopAfterSuccessfulRelease(t *testing.T
 		name                      string
 		endpoint, readyPod, stale bool
 		wantError                 bool
-	}{
-		{name: "crash loop"},
-		{name: "serving endpoint", endpoint: true, wantError: true},
-		{name: "ready replica", readyPod: true, wantError: true},
-		{name: "unobserved generation", stale: true, wantError: true},
-	} {
+	}{{name: "crash loop"}, {name: "serving endpoint", endpoint: true, wantError: true}, {name: "ready replica", readyPod: true, wantError: true}, {name: "unobserved generation", stale: true, wantError: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			current := managedAppLiveGuardTestApp(nil)
 			desired := current
@@ -97,10 +84,7 @@ func TestManagedAppLiveGuardRecoversCrashLoopAfterSuccessfulRelease(t *testing.T
 			live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), runtime.SchedulingConstraints{})
 			testkit.Require(t, found, "missing deployment")
 			managedAppLiveGuardMarkTerminalUnavailable(&live)
-			live.Status.Conditions = []runtime.ManagedAppCondition{
-				{Type: "Progressing", Status: "True", Reason: "NewReplicaSetAvailable"},
-				{Type: "Available", Status: "False", Reason: "MinimumReplicasUnavailable"},
-			}
+			live.Status.Conditions = []runtime.ManagedAppCondition{{Type: "Progressing", Status: "True", Reason: "NewReplicaSetAvailable"}, {Type: "Available", Status: "False", Reason: "MinimumReplicasUnavailable"}}
 			if tc.readyPod {
 				live.Status.ReadyReplicas = 1
 			}
@@ -120,11 +104,7 @@ func TestManagedAppLiveGuardRecoversCrashLoopAfterSuccessfulRelease(t *testing.T
 func TestManagedAppLiveGuardAllowsTerminalUnavailableAuxiliaryTemplateRecoveryWithoutOnlineIntent(t *testing.T) {
 	app := managedAppLiveGuardTestApp(nil)
 	managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
-	managed.Status = runtime.ManagedAppStatus{
-		Phase:         runtime.ManagedAppPhaseError,
-		ReadyReplicas: 0,
-		Conditions:    []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True"}},
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 0, Conditions: []runtime.ManagedAppCondition{{Type: "ZeroDowntimeBlocked", Status: "True"}}}
 	svc := &Service{Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected rendered deployment")
@@ -135,7 +115,6 @@ func TestManagedAppLiveGuardAllowsTerminalUnavailableAuxiliaryTemplateRecoveryWi
 		}
 	}
 	client := managedAppLiveGuardClient(t, managed, live, true, false, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	))(t)
@@ -175,7 +154,6 @@ func TestManagedAppLiveGuardUnavailableRecoveryRemainsFailClosedWithoutProof(t *
 		{name: "service still has a ready endpoint", readyEndpoint: true},
 		{name: "workload has local single-writer storage", storage: localStorage},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			current := managedAppLiveGuardTestApp(tt.storage)
@@ -191,7 +169,6 @@ func TestManagedAppLiveGuardUnavailableRecoveryRemainsFailClosedWithoutProof(t *
 				tt.mutate(&live)
 			}
 			client := managedAppLiveGuardClient(t, managed, live, true, tt.readyEndpoint, nil)
-
 			_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
 				context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 			)
@@ -202,7 +179,6 @@ func TestManagedAppLiveGuardUnavailableRecoveryRemainsFailClosedWithoutProof(t *
 
 func TestManagedAppLiveGuardRestoresProvenReadyPreviousCohort(t *testing.T) {
 	t.Parallel()
-
 	previous := managedAppLiveGuardTestApp(nil)
 	previous.Spec.RuntimeID = "runtime-source"
 	sourceScheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime-source"}}
@@ -211,7 +187,6 @@ func TestManagedAppLiveGuardRestoresProvenReadyPreviousCohort(t *testing.T) {
 	attempted.Spec.RuntimeID = "runtime-target"
 	managed := managedAppLiveGuardObject(t, attempted, targetScheduling)
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ReadyReplicas: 1}
-
 	svc := &Service{Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(attempted), targetScheduling)
 	testkit.Require(t, found, "expected attempted deployment")
@@ -219,12 +194,10 @@ func TestManagedAppLiveGuardRestoresProvenReadyPreviousCohort(t *testing.T) {
 	live.Status.Replicas = 2
 	live.Status.UpdatedReplicas = 1
 	live.Status.UnavailableReplicas = 1
-
 	previousDeployment, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(previous), sourceScheduling)
 	testkit.Require(t, found, "expected previous deployment")
 	previousPod := readyTemplatePod("previous-ready", previousDeployment, kubeResourceRequirements{})
 	client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, []kubePod{previousPod}, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, previous, model.OperationTypeMigrate, sourceScheduling,
 	))(t)
@@ -247,7 +220,6 @@ func TestManagedAppLiveGuardRefusesUnknownReleaseIdentity(t *testing.T) {
 	managedAppLiveGuardMarkReady(&live, 1)
 	live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = "unknown-live-release"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	)
@@ -269,27 +241,16 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Pending release recovery")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
-	source := model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "registry.example/live-guard:latest",
-		ResolvedImageRef: "registry.example/live-guard:v1",
-	}
+	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:latest", ResolvedImageRef: "registry.example/live-guard:v1"}
 	app, err := stateStore.CreateImportedAppWithoutRoute(
 		tenant.ID,
 		project.ID,
 		"live-guard",
 		"",
-		model.AppSpec{
-			Image:     "registry.example/live-guard:v1",
-			Ports:     []int{8080},
-			Replicas:  1,
-			RuntimeID: "runtime_managed_shared",
-			Env:       map[string]string{"MODE": "old"},
-		},
+		model.AppSpec{Image: "registry.example/live-guard:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"MODE": "old"}},
 		source,
 	)
 	mustNoErr(t, err)
-
 	failedSpec := *cloneControllerAppSpec(&app.Spec)
 	failedSpec.Image = "registry.example/live-guard:v2"
 	failedSpec.RestartToken = "restart_failed_attempt"
@@ -309,7 +270,6 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	testkit.NoErr(t, testkit.Err(stateStore.FailOperation(failedDeploy.ID, "status publish failed after rollout became ready")), "fail prior deploy")
 	failedDeploy, err = stateStore.GetOperation(failedDeploy.ID)
 	testkit.Require(t, !(err != nil || failedDeploy.CompletedAt == nil), "failed deploy must have a durable completion timestamp", err)
-
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	pendingApp := app
 	pendingApp.Spec = failedSpec
@@ -318,7 +278,6 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	pendingApp = svc.Renderer.PrepareApp(pendingApp)
 	pendingKey := svc.Renderer.ManagedAppReleaseKey(pendingApp, runtime.SchedulingConstraints{})
 	testkit.Require(t, strings.TrimSpace(pendingKey) != "", "expected pending release key")
-
 	managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
@@ -332,7 +291,6 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	testkit.Require(t, found, "expected pending deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	nextSpec := *cloneControllerAppSpec(&failedSpec)
 	nextSpec.RestartToken = "restart_next_attempt"
 	activeDeploy, err := stateStore.CreateOperation(model.Operation{
@@ -361,7 +319,6 @@ func TestManagedAppLiveGuardRecoversControllerAuthoredPendingDeploySnapshot(t *t
 	))(t)
 	testkit.Requiref(t, !(prepared.Spec.Image != nextSpec.Image || prepared.Spec.RestartToken != nextSpec.RestartToken), "unexpected prepared desired spec: %+v", prepared.Spec)
 	testkit.Requiref(t, prepared.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected pending image to become the current baseline for a restart-only retry, got %q", prepared.Spec.RolloutIntent)
-
 	// Older failed status publication could promote the serving key directly to
 	// CurrentReleaseKey and clear PendingReleaseKey. The exact failed operation
 	// proof must make that representation recoverable as well.
@@ -392,20 +349,15 @@ func TestManagedAppLiveGuardRecoversPromotedServingSnapshotDuringBackgroundRecon
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "live-guard", "", model.AppSpec{Image: "registry.example/live-guard:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1", ResolvedImageRef: "registry.example/live-guard:v1"})
 	mustNoErr(t, err)
-
 	servingSpec := *cloneControllerAppSpec(&app.Spec)
 	servingSpec.Image = "registry.example/live-guard:v2"
 	servingSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v2", ResolvedImageRef: "registry.example/live-guard:v2"}
-	failed, err := stateStore.CreateOperation(model.Operation{
-		TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &servingSpec,
-		DesiredSource: &servingSource, DesiredOriginSource: &servingSource,
-	})
+	failed, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &servingSpec, DesiredSource: &servingSource, DesiredOriginSource: &servingSource})
 	mustNoErr(t, err)
 	failed, claimed, err := stateStore.TryClaimPendingOperation(failed.ID)
 	testkit.Requiref(t, !(err != nil || !claimed), "claim deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "status commit interrupted after workload became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
-
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	serving := app
 	serving.Spec = servingSpec
@@ -438,28 +390,22 @@ func TestManagedAppLiveGuardRecoversPromotedServingSnapshotDuringBackgroundRecon
 	if recoverErr != nil || !ok {
 		t.Fatalf("expected promoted serving snapshot recovery before reconcile: ok=%v err=%v key=%s current=%s", ok, recoverErr, servingKey, svc.Renderer.ManagedAppReleaseKey(recovered.App, runtime.SchedulingConstraints{}))
 	}
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, "", runtime.SchedulingConstraints{},
 	))(t)
 	testkit.Requiref(t, !(prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate), "expected recovered serving baseline to prepare desired image rollout, got image=%q intent=%q", prepared.Spec.Image, prepared.Spec.RolloutIntent)
-
 	// A rollout may be marked failed while its unschedulable candidate remains
 	// pending, then become Ready after capacity changes. The status still carries
 	// the failed attempt in PendingReleaseKey and Phase=Error. The exact failed
 	// operation proof must make that late-serving snapshot recoverable so the
 	// durable desired release can replace it without downtime.
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseError, ObservedGeneration: 2,
-		PendingReleaseKey: servingKey, PendingReleaseStartedAt: servingStartedAt.UTC().Format(time.RFC3339Nano),
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ObservedGeneration: 2, PendingReleaseKey: servingKey, PendingReleaseStartedAt: servingStartedAt.UTC().Format(time.RFC3339Nano)}
 	recovered, ok, recoverErr = svc.recoverManagedAppPendingDeploySnapshot(context.Background(), managed, currentSnapshot, servingKey)
 	testkit.Requiref(t, !(recoverErr != nil || !ok), "expected failed pending serving snapshot recovery: ok=%v err=%v", ok, recoverErr)
 	prepared = testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, "", runtime.SchedulingConstraints{},
 	))(t)
 	testkit.Requiref(t, !(prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate), "expected failed pending baseline to prepare desired image rollout, got image=%q intent=%q", prepared.Spec.Image, prepared.Spec.RolloutIntent)
-
 	// A blocked status may retain the serving release without a pending key.
 	// Preserve that proven serving baseline after a controller restart too.
 	managed.Status = runtime.ManagedAppStatus{
@@ -486,7 +432,6 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	oldSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/candidate:v1", ResolvedImageRef: "registry.example/candidate:v1"}
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "candidate", "", model.AppSpec{Image: "registry.example/candidate:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, oldSource)
 	mustNoErr(t, err)
-
 	failedSpec := *cloneControllerAppSpec(&app.Spec)
 	failedSpec.Image = "registry.example/candidate:v2-broken"
 	failedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: failedSpec.Image, ResolvedImageRef: failedSpec.Image}
@@ -500,7 +445,6 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "candidate runtime dependency was unavailable")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
-
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	attempted := app
 	attempted.Spec = failedSpec
@@ -509,7 +453,6 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	attempted = svc.Renderer.PrepareApp(attempted)
 	attemptedKey := svc.Renderer.ManagedAppReleaseKey(attempted, runtime.SchedulingConstraints{})
 	servingKey := svc.Renderer.ManagedAppReleaseKey(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
-
 	desired := app
 	desired.Spec.Image = "registry.example/candidate:v3-fixed"
 	fixedSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: desired.Spec.Image, ResolvedImageRef: desired.Spec.Image}
@@ -529,7 +472,6 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 		CurrentReleaseKey: servingKey, CurrentReleaseStartedAt: attemptStartedAt.Add(-time.Minute).UTC().Format(time.RFC3339Nano),
 		CurrentReleaseReadyAt: attemptStartedAt.Add(-30 * time.Second).UTC().Format(time.RFC3339Nano),
 	}
-
 	live, found := svc.expectedManagedAppDeployment(attempted, runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected failed candidate deployment")
 	live.Metadata.Generation = 2
@@ -544,7 +486,6 @@ func testManagedAppFailedCandidateRecovery(t *testing.T, managedSpecIsCandidate 
 	testkit.Require(t, found, "expected serving LKG deployment")
 	servingPod := readyTemplatePod("serving-lkg", servingDeployment, kubeResourceRequirements{})
 	client := managedAppLiveGuardClientWithPods(t, managed, live, true, true, []kubePod{servingPod}, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, "", runtime.SchedulingConstraints{},
 	))(t)
@@ -602,7 +543,6 @@ func TestManagedAppLiveGuardRecoversFailedRuntimeMoveUsingTargetScheduling(t *te
 	mustNoErr(t, err)
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "runtime-move", "", model.AppSpec{Image: "registry.example/runtime-move:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: sourceRuntime.ID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/runtime-move:v1", ResolvedImageRef: "registry.example/runtime-move:v1"})
 	mustNoErr(t, err)
-
 	failedSpec := *cloneControllerAppSpec(&app.Spec)
 	failedSpec.Image = "registry.example/runtime-move:v2"
 	failedSpec.RuntimeID = targetRuntime.ID
@@ -618,7 +558,6 @@ func TestManagedAppLiveGuardRecoversFailedRuntimeMoveUsingTargetScheduling(t *te
 	testkit.Requiref(t, !(err != nil || !claimed), "claim failed deploy: claimed=%v err=%v", claimed, err)
 	failed, err = stateStore.FailOperation(failed.ID, "status publish interrupted after runtime move became ready")
 	testkit.Requiref(t, !(err != nil || failed.CompletedAt == nil), "fail deploy: %+v err=%v", failed, err)
-
 	svc := &Service{Store: stateStore, Renderer: runtime.Renderer{}}
 	serving := app
 	serving.Spec = failedSpec
@@ -633,15 +572,10 @@ func TestManagedAppLiveGuardRecoversFailedRuntimeMoveUsingTargetScheduling(t *te
 	if failed.StartedAt != nil {
 		startedAt = *failed.StartedAt
 	}
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseError, ObservedGeneration: 2,
-		PendingReleaseKey: servingKey, PendingReleaseStartedAt: startedAt.UTC().Format(time.RFC3339Nano),
-	}
-
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseError, ObservedGeneration: 2, PendingReleaseKey: servingKey, PendingReleaseStartedAt: startedAt.UTC().Format(time.RFC3339Nano)}
 	recovered, ok, recoverErr := svc.recoverManagedAppPendingDeploySnapshot(context.Background(), managed, app, servingKey)
 	testkit.Requiref(t, !(recoverErr != nil || !ok), "failed runtime-move release must recover with target scheduling: ok=%v err=%v", ok, recoverErr)
 	testkit.Requiref(t, !(recovered.App.Spec.RuntimeID != targetRuntime.ID || recovered.App.Spec.Image != failedSpec.Image), "unexpected recovered target snapshot: runtime=%q image=%q", recovered.App.Spec.RuntimeID, recovered.App.Spec.Image)
-
 	live, found := svc.expectedManagedAppDeployment(serving, targetScheduling)
 	testkit.Require(t, found, "expected failed runtime-move deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
@@ -667,7 +601,6 @@ func TestManagedAppLiveGuardRefusesLocalRWOReplacementWithoutExactNodeProof(t *t
 	live, _ := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(current), runtime.SchedulingConstraints{})
 	managedAppLiveGuardMarkReady(&live, 1)
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	)
@@ -688,13 +621,7 @@ func TestManagedAppLiveGuardPreservesIntentAndRefusesIgnoredDrainTemplateDriftWi
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	testkit.Require(t, found, "expected rendered deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
-	for _, key := range []string{
-		"fugue.io/drain-mode",
-		"fugue.io/drain-timeout-seconds",
-		"fugue.io/drain-quiet-period-seconds",
-		"fugue.io/drain-agent-port",
-		"fugue.io/termination-grace-min-seconds",
-	} {
+	for _, key := range []string{"fugue.io/drain-mode", "fugue.io/drain-timeout-seconds", "fugue.io/drain-quiet-period-seconds", "fugue.io/drain-agent-port", "fugue.io/termination-grace-min-seconds"} {
 		delete(live.Spec.Template.Metadata.Annotations, key)
 	}
 	initContainers := make([]kubeContainerSpec, 0, len(live.Spec.Template.Spec.InitContainers))
@@ -708,7 +635,6 @@ func TestManagedAppLiveGuardPreservesIntentAndRefusesIgnoredDrainTemplateDriftWi
 		live.Spec.Template.Spec.Containers[index].Lifecycle = nil
 	}
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(), client, managed.Metadata.Namespace, managed, app, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	)
@@ -720,15 +646,12 @@ func TestManagedRolloutIntentPreservationRequiresUnchangedDesiredStateAndSchedul
 	current.Spec.RolloutIntent = model.AppRolloutIntentOnlineRestart
 	desired := current
 	desired.Spec.RolloutIntent = ""
-
 	if got := managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{}); got != current.Spec.RolloutIntent {
 		t.Fatalf("expected unchanged desired state to preserve %q, got %q", current.Spec.RolloutIntent, got)
 	}
-
 	changedSpec := desired
 	changedSpec.Spec.Ports = []int{9090}
 	testkit.Equal(t, managedRolloutIntentForDesiredState(current, changedSpec, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{}), "", "an unclassified desired-state change must not reuse stale rollout intent, got")
-
 	changedScheduling := runtime.SchedulingConstraints{NodeSelector: map[string]string{kubeHostnameLabelKey: "node-b"}}
 	testkit.Equal(t, managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, changedScheduling), "", "a scheduling change must not reuse stale rollout intent, got")
 }
@@ -736,10 +659,8 @@ func TestManagedRolloutIntentPreservationRequiresUnchangedDesiredStateAndSchedul
 func TestManagedRolloutIntentAllowsCanonicalPostgresServiceNameRepair(t *testing.T) {
 	current, desired := managedPostgresCanonicalizationRolloutApps()
 	svc := &Service{Renderer: runtime.Renderer{}}
-
 	intent := svc.managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, intent == model.AppRolloutIntentOnlineEnvironmentUpdate, "expected MecGod -> mecgod to use an online environment rollout, got %q", intent)
-
 	desired.Spec.RolloutIntent = intent
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired.Spec}
 	decision := svc.zeroDowntimeRolloutGuardDecision(op, current, desired, runtime.SchedulingConstraints{})
@@ -755,7 +676,6 @@ func TestManagedAppLiveGuardAllowsDatabaseLocalizeToRepairCanonicalPostgresName(
 	testkit.Require(t, found, "expected a live deployment fixture")
 	managedAppLiveGuardMarkReady(&live, 1)
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(),
 		client,
@@ -780,7 +700,6 @@ func TestManagedRolloutIntentPreservesValidatedIntentAcrossPostgresPlacementOnly
 	desiredPostgres.Instances = 1
 	desiredPostgres.PrimaryPlacementPendingRebalance = false
 	desiredPostgres.SynchronousReplicas = 0
-
 	intent := (&Service{Renderer: runtime.Renderer{}}).managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, intent == current.Spec.RolloutIntent, "expected placement-only finalization to preserve %q, got %q", current.Spec.RolloutIntent, intent)
 }
@@ -789,7 +708,6 @@ func TestManagedRolloutIntentDoesNotHidePostgresCredentialChangeBehindCanonicali
 	current, desired := managedPostgresCanonicalizationRolloutApps()
 	desired.BackingServices[0].Spec.Postgres.Password = "rotated-secret"
 	desired.Bindings[0].Env["DB_PASSWORD"] = "rotated-secret"
-
 	intent := (&Service{Renderer: runtime.Renderer{}}).managedRolloutIntentForDesiredState(current, desired, runtime.SchedulingConstraints{}, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, intent == "", "a credential change must remain fail-closed, got rollout intent %q", intent)
 }
@@ -806,31 +724,15 @@ func managedPostgresCanonicalizationRolloutApps() (model.App, model.App) {
 		Type:        model.BackingServiceTypePostgres,
 		Provisioner: model.BackingServiceProvisionerManaged,
 		Status:      model.BackingServiceStatusActive,
-		Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-			Database:    "mecgod",
-			User:        "mecgod",
-			Password:    "stable-secret",
-			ServiceName: "MecGod",
-			RuntimeID:   "runtime_managed_shared",
-			StorageSize: "1Gi",
-			Instances:   1,
-		}},
+		Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "mecgod", User: "mecgod", Password: "stable-secret", ServiceName: "MecGod", RuntimeID: "runtime_managed_shared", StorageSize: "1Gi", Instances: 1}},
 	}}
 	current.Bindings = []model.ServiceBinding{{
 		ID:        "binding-postgres",
 		TenantID:  current.TenantID,
 		AppID:     current.ID,
 		ServiceID: "service-postgres",
-		Env: map[string]string{
-			"DB_HOST":     "MecGod-rw",
-			"DB_NAME":     "mecgod",
-			"DB_USER":     "mecgod",
-			"DB_PASSWORD": "stable-secret",
-			"DB_PORT":     "5432",
-			"DB_TYPE":     "postgres",
-		},
+		Env:       map[string]string{"DB_HOST": "MecGod-rw", "DB_NAME": "mecgod", "DB_USER": "mecgod", "DB_PASSWORD": "stable-secret", "DB_PORT": "5432", "DB_TYPE": "postgres"},
 	}}
-
 	desired := current
 	desired.Spec = *cloneControllerAppSpec(&current.Spec)
 	desired.Spec.RolloutIntent = ""
@@ -850,7 +752,6 @@ func TestManagedAppLiveGuardReturnsRefinedRolloutIdentity(t *testing.T) {
 	current.Spec.Image = "registry.example/live-guard:v2"
 	current.Spec.RestartToken = "restart_previous_attempt"
 	current.Spec.RolloutIntent = model.AppRolloutIntentOnlineImageUpdate
-
 	managed := managedAppLiveGuardObject(t, current, runtime.SchedulingConstraints{})
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
 	svc := &Service{Renderer: runtime.Renderer{}}
@@ -858,7 +759,6 @@ func TestManagedAppLiveGuardReturnsRefinedRolloutIdentity(t *testing.T) {
 	testkit.Require(t, found, "expected rendered deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	desired := current
 	desired.Spec.RestartToken = "restart_current_attempt"
 	// The operation classified this from its older durable-store baseline. The
@@ -869,7 +769,6 @@ func TestManagedAppLiveGuardReturnsRefinedRolloutIdentity(t *testing.T) {
 		context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, runtime.SchedulingConstraints{},
 	))(t)
 	testkit.Requiref(t, applied.Spec.RolloutIntent == model.AppRolloutIntentOnlineRestart, "expected live guard rollout intent %q, got %q", model.AppRolloutIntentOnlineRestart, applied.Spec.RolloutIntent)
-
 	staleWaiterHash := expectedManagedAppSpecHash(desired, runtime.SchedulingConstraints{})
 	appliedWaiterHash := expectedManagedAppSpecHash(applied, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, staleWaiterHash != appliedWaiterHash, "expected live guard refinement to change rollout identity, both were %q", staleWaiterHash)
@@ -884,18 +783,9 @@ func TestManagedAppLiveGuardHydratesOriginSourceForResourceRestore(t *testing.T)
 	current.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 145, MemoryMebibytes: 512}
 	current.Spec.RightSizing = &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12}
 	current.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
-	origin := model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "registry.example/live-guard:origin",
-		ResolvedImageRef: "registry.example/live-guard:v1",
-	}
-	build := model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "registry.example/live-guard:build",
-		ResolvedImageRef: current.Spec.Image,
-	}
+	origin := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:origin", ResolvedImageRef: "registry.example/live-guard:v1"}
+	build := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:build", ResolvedImageRef: current.Spec.Image}
 	model.SetAppSourceState(&current, &origin, &build)
-
 	managed := managedAppLiveGuardObject(t, current, runtime.SchedulingConstraints{})
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
 	svc := &Service{Renderer: runtime.Renderer{}}
@@ -903,13 +793,11 @@ func TestManagedAppLiveGuardHydratesOriginSourceForResourceRestore(t *testing.T)
 	testkit.Require(t, found, "expected rendered deployment")
 	managedAppLiveGuardMarkReady(&live, 1)
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
-
 	desired := current
 	desired.Spec = *cloneControllerAppSpec(&current.Spec)
 	desired.Spec.Resources = &model.ResourceSpec{CPUMilliCores: 190, MemoryMebibytes: 512}
 	desired.Spec.RightSizing = &model.AppRightSizingSpec{Mode: model.AppRightSizingModeRecommend, WindowHours: 168, MinSamples: 12}
 	desired.Spec.RolloutIntent = ""
-
 	prepared := testkit.Must(svc.prepareManagedAppReconcileRolloutWithEvidence(
 		context.Background(),
 		client,
@@ -933,7 +821,6 @@ func TestApplyManagedAppDesiredStateDoesNotWriteBeforeLiveIdentityProof(t *testi
 	writes := 0
 	client := managedAppLiveGuardClient(t, managed, live, true, true, &writes)
 	svc.newKubeClient = func(string) (*kubeClient, error) { return client, nil }
-
 	err := svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{})
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "matches neither current snapshot")), "expected live identity refusal, got %v", err)
 	testkit.Requiref(t, writes == 0, "zero-downtime refusal must happen before every Kubernetes write, got %d writes", writes)
@@ -967,7 +854,6 @@ func TestPatchManagedAppZeroDowntimeBlockedStatusPreservesServingStateAndIsDetec
 		return okJSONResponse(`{}`), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: managed.Metadata.Namespace}
-
 	if err := patchManagedAppZeroDowntimeBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); !errors.Is(err, cause) {
 		t.Fatalf("expected original refusal error, got %v", err)
 	}
@@ -978,10 +864,7 @@ func TestPatchManagedAppZeroDowntimeBlockedStatusPreservesServingStateAndIsDetec
 func TestPatchManagedAppErrorStatusPreservesServingReplicaEvidence(t *testing.T) {
 	app := managedAppLiveGuardTestApp(nil)
 	managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
-	managed.Status = runtime.ManagedAppStatus{
-		Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1,
-		CurrentReleaseKey: "release-current", CurrentReleaseReadyAt: "2026-07-28T00:00:05Z",
-	}
+	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, CurrentReleaseKey: "release-current", CurrentReleaseReadyAt: "2026-07-28T00:00:05Z"}
 	cause := errors.New("post-apply bookkeeping failed")
 	var patched runtime.ManagedAppStatus
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -1002,7 +885,6 @@ func TestPatchManagedAppErrorStatusPreservesServingReplicaEvidence(t *testing.T)
 
 func TestPreserveManagedAppServingDeploymentTemplateForSameReleaseAuxiliaryDrift(t *testing.T) {
 	t.Parallel()
-
 	storage := &model.AppPersistentStorageSpec{
 		Mode:             model.AppPersistentStorageModeMovableRWO,
 		StorageClassName: model.AppStorageClassFugueWorkspaceRWO,
@@ -1013,30 +895,24 @@ func TestPreserveManagedAppServingDeploymentTemplateForSameReleaseAuxiliaryDrift
 	desiredObjects := svc.Renderer.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil)
 	desired := firstManagedAppDeploymentObject(desiredObjects, runtime.RuntimeAppResourceName(app))
 	testkit.Require(t, desired != nil, "expected desired deployment")
-
 	live := cloneKubeMap(desired)
 	liveSpec := nestedObjectMap(live, "spec")
 	liveSpec["strategy"] = map[string]any{"type": "Recreate", "rollingUpdate": map[string]any{"maxUnavailable": 0, "maxSurge": 1}}
 	liveTemplate := nestedObjectMap(live, "spec", "template")
 	liveTemplateMetadata := nestedObjectMap(liveTemplate, "metadata")
 	desiredAnnotations := objectStringMapValue(nestedObjectValue(desired, "metadata", "annotations"))
-	liveTemplateMetadata["annotations"] = map[string]any{
-		runtime.FugueAnnotationReleaseKey: desiredAnnotations[runtime.FugueAnnotationReleaseKey],
-		"fugue.io/drain-mode":             "connection-aware",
-	}
+	liveTemplateMetadata["annotations"] = map[string]any{runtime.FugueAnnotationReleaseKey: desiredAnnotations[runtime.FugueAnnotationReleaseKey], "fugue.io/drain-mode": "connection-aware"}
 	liveTemplateSpec := nestedObjectMap(liveTemplate, "spec")
 	liveTemplateSpec["terminationGracePeriodSeconds"] = 120
 	live["status"] = map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1}
 	liveMetadata := nestedObjectMap(live, "metadata")
 	liveMetadata["generation"] = 1
 	liveData := testkit.Must(json.Marshal(live))(t)
-
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		testkit.Requiref(t, !(req.Method != http.MethodGet || req.URL.Path != deploymentAPIPath(runtime.NamespaceForTenant(app.TenantID), runtime.RuntimeAppResourceName(app))), "unexpected request %s %s", req.Method, req.URL.Path)
 		return okJSONResponse(string(liveData)), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: runtime.NamespaceForTenant(app.TenantID)}
-
 	objects := svc.preserveManagedAppServingDeploymentTemplate(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app, desiredObjects)
 	prepared := firstManagedAppDeploymentObject(objects, runtime.RuntimeAppResourceName(app))
 	testkit.Require(t, prepared != nil, "expected prepared deployment")
@@ -1050,14 +926,7 @@ func managedAppLiveGuardTestApp(storage *model.AppPersistentStorageSpec) model.A
 		TenantID:  "tenant_live_guard",
 		ProjectID: "project_live_guard",
 		Name:      "live-guard",
-		Spec: model.AppSpec{
-			Image:             "registry.example/live-guard:v1",
-			Ports:             []int{8080},
-			Replicas:          1,
-			RuntimeID:         "runtime_managed_shared",
-			Env:               map[string]string{"MODE": "old"},
-			PersistentStorage: storage,
-		},
+		Spec:      model.AppSpec{Image: "registry.example/live-guard:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"MODE": "old"}, PersistentStorage: storage},
 	}
 }
 

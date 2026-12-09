@@ -11,7 +11,6 @@ import (
 
 func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 	t.Parallel()
-
 	boundary := NewBoundary(true)
 	for _, path := range []string{"/healthz", "/readyz", "/v1/status"} {
 		recorder := httptest.NewRecorder()
@@ -27,7 +26,6 @@ func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 
 func TestBoundaryExposesNoMutationEndpoint(t *testing.T) {
 	t.Parallel()
-
 	handler := NewBoundary(false).Handler()
 	for _, request := range []*http.Request{
 		httptest.NewRequest(http.MethodPost, "/v1/status", strings.NewReader("{}")),
@@ -44,7 +42,6 @@ func TestBoundaryExposesNoMutationEndpoint(t *testing.T) {
 
 func TestBoundaryMetricsAreStaticAndNonAuthoritative(t *testing.T) {
 	t.Parallel()
-
 	recorder := httptest.NewRecorder()
 	NewBoundary(true).Handler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	testkit.Requiref(t, !(recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `authority="none",mode="boundary-only"`)), "unexpected metrics response: status=%d body=%q", recorder.Code, recorder.Body.String())

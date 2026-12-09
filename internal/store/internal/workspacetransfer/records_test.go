@@ -17,9 +17,7 @@ func TestCompleteRejectsStaleTransferBeforeChangingWorkspace(t *testing.T) {
 	defer db.Close()
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	workspace := model.DataWorkspace{ID: "workspace", TenantID: "tenant", StorageBackendID: "source"}
-	transfer := model.DataTransfer{ID: "transfer", WorkspaceID: workspace.ID,
-		Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusCompleted,
-		Source: "source", Target: "target", UpdatedAt: now.Add(-time.Second)}
+	transfer := model.DataTransfer{ID: "transfer", WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusCompleted, Source: "source", Target: "target", UpdatedAt: now.Add(-time.Second)}
 	mock.ExpectBegin()
 	mock.ExpectQuery(`FROM fugue_data_transfers WHERE id = \$1 FOR UPDATE`).WithArgs(transfer.ID).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "workspace_id", "snapshot_id", "version", "message", "direction", "status", "source", "target", "manifest_json", "plan_blobs_json", "part_size", "expires_at", "bytes_total", "bytes_done", "files_total", "files_done", "error_code", "error_message", "created_at", "updated_at", "started_at", "finished_at", "prewarm_cache_json"}).

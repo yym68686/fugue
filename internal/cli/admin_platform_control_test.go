@@ -17,7 +17,6 @@ import (
 
 func TestAdminPlatformControlCommands(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 8, 0, 0, 0, time.UTC)
 	invariant := model.InvariantDefinition{
 		ID:                      "test.invariant",
@@ -48,7 +47,6 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 		KillSwitchEnv:     "FUGUE_TEST_ACTION_KILL_SWITCH",
 		RunbookRef:        "docs/runbooks/action-safety-evaluator.md",
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "unexpected auth header")
 		w.Header().Set("Content-Type", "application/json")
@@ -95,18 +93,10 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	requestPath := filepath.Join(t.TempDir(), "action-safety.json")
-	request := model.ActionSafetyRequest{
-		ActionType:       contract.ActionType,
-		ContractID:       contract.ID,
-		TriggerInvariant: contract.TriggerInvariant,
-		Scope:            contract.Scope,
-		Subject:          "platform",
-	}
+	request := model.ActionSafetyRequest{ActionType: contract.ActionType, ContractID: contract.ID, TriggerInvariant: contract.TriggerInvariant, Scope: contract.Scope, Subject: "platform"}
 	payload := testkit.Must(json.Marshal(request))(t)
 	mustNoErr(t, os.WriteFile(requestPath, payload, 0o600))
-
 	cases := []struct {
 		name string
 		args []string
@@ -135,7 +125,6 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 
 func TestReadActionSafetyRequestRejectsUnknownFields(t *testing.T) {
 	t.Parallel()
-
 	_, err := readActionSafetyRequest("-", strings.NewReader(`{"contract_id":"test","unknown":true}`))
 	testkit.Requiref(t, !(err == nil || !strings.Contains(err.Error(), "unknown field")), "expected strict JSON decode error, got %v", err)
 }

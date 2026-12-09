@@ -36,11 +36,8 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				t.Skip("Postgres concurrency")
 			}
 			s := New(address)
-
 			s = platformStatePostgresFixture(t)
-
 			configureTestPlatformArtifactSigning(s)
-
 			scope := "rollback-" + model.NewID("test")
 			old := preparePromotionFixture(t, s, scope)
 			now := time.Now().UTC()
@@ -49,10 +46,8 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			prepareCompiledInputPin(t, s, compiled)
 			children := []model.PlatformArtifact{}
 			for _, a := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
-				a, err = s.CreatePlatformArtifact(a)
-				mustNoErr(t, err)
-				a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-				mustNoErr(t, err)
+				a = testkit.Must(s.CreatePlatformArtifact(a))(t)
+				a = testkit.Must(s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}}))(t)
 				children = append(children, a)
 			}
 			parent, err := s.CreatePlatformArtifact(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{children[0].ID, children[1].ID, children[2].ID}, now))
@@ -83,10 +78,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			if fromShadow {
 				// Model a newly enrolled consumer that has only observed shadow;
 				// the fixture's established serving publication remains selected.
-
-				_, err = s.db.Exec(`DELETE FROM fugue_platform_consumer_instances WHERE scope_key=$1`, scope)
-
-				mustNoErr(t, err)
+				testkit.NoErr(t, testkit.Err(s.db.Exec(`DELETE FROM fugue_platform_consumer_instances WHERE scope_key=$1`, scope)))
 			}
 			reportTrafficLKGFixture(t, s, newer)
 			channel := "gray"
@@ -163,7 +155,6 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 					t.Fatal(err)
 				}
 			}
-
 			switch scenario {
 			case "ordinary message":
 				_, err = s.db.Exec(`UPDATE fugue_platform_release_messages SET message_type='release' WHERE release_id=$1`, rollback.ID)
@@ -173,7 +164,6 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				_, err = s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey)
 			}
 			mustNoErr(t, err)
-
 			accept := func() error {
 				_, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
 				return err

@@ -44,7 +44,6 @@ func TestPostgresPassiveASNCheckpointFencesDelayedAPIWriter(t *testing.T) {
 			return []byte(`{"mapping":"next","comparisons":{}}`), nil
 		})
 		testkit.Requiref(t, !(err != nil || !committed), "compatible API write: committed=%t err=%v", committed, err)
-
 		// The running pass has collected evidence, but has not committed its
 		// next write. Change the writer under the exclusive transaction lock.
 		tx, err := transfer.db.BeginTx(ctx, nil)
@@ -92,11 +91,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 		ClientNetwork: &model.EdgeClientNetworkSample{
 			ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:198.51.100.0/24",
 			StartedAt: now, ObservedAt: now,
-			Backend: &model.EdgeClientNetworkBackend{
-				Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1",
-				ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1",
-				EndpointsDigest: "sha256:" + strings.Repeat("a", 64),
-			},
+			Backend: &model.EdgeClientNetworkBackend{Namespace: "front", PodName: "pod-a", PodUID: "pod-uid", PodVersion: "1", ServiceName: "service-a", ServiceUID: "service-uid", ServiceVersion: "1", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
 		},
 	}
 	batch := []model.EdgeNetworkSample{sample}

@@ -35,7 +35,6 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 	insert("failed", tenant, model.OperationTypeDeploy, model.OperationStatusFailed, now)
 	insert("import", tenant, model.OperationTypeImport, model.OperationStatusCompleted, now)
 	insert("foreign", foreign, model.OperationTypeDeploy, model.OperationStatusCompleted, now)
-
 	seen := map[string]bool{}
 	var cursor *CompletedDeployCursor
 	for {

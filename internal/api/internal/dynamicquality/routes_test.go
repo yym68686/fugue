@@ -9,11 +9,7 @@ import (
 )
 
 func TestJobsForRoutesIndexesFactsWithoutChangingAddressFamilyStatus(t *testing.T) {
-	records := []platformconfig.DNSIntent{
-		{Hostname: "dual.test", Application: &platformconfig.DNSApplicationIntent{}},
-		{Hostname: "ipv6.test", Application: &platformconfig.DNSApplicationIntent{}},
-		{Hostname: "static.test"},
-	}
+	records := []platformconfig.DNSIntent{{Hostname: "dual.test", Application: &platformconfig.DNSApplicationIntent{}}, {Hostname: "ipv6.test", Application: &platformconfig.DNSApplicationIntent{}}, {Hostname: "static.test"}}
 	facts := []platformconfig.DNSSelectionObservation{
 		{Hostname: "dual.test", NodeID: "node-z", Type: "AAAA"},
 		{Hostname: "dual.test", NodeID: "node-b", Type: "A"},

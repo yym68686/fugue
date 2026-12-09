@@ -32,11 +32,9 @@ func TestDataWorkspacePushPullAndConflictPreflight(t *testing.T) {
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	sourceDir := filepath.Join(t.TempDir(), "my-training-project")
 	testkit.NoErr(t, os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755), "create data dir")
 	testkit.NoErr(t, os.WriteFile(filepath.Join(sourceDir, "data", "sample.txt"), []byte("training-data"), 0o644), "write source file")
-
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "./data")
 	pushOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", "before-provider-move")
 	testkit.Requiref(t, strings.Contains(pushOut, "before-provider-move"), "expected push output to mention version, got %s", pushOut)
@@ -47,7 +45,6 @@ func TestDataWorkspacePushPullAndConflictPreflight(t *testing.T) {
 	testkit.NoErrf(t, err, "direct blob request: %v", err)
 	_ = resp.Body.Close()
 	testkit.Requiref(t, resp.StatusCode == http.StatusForbidden, "expected direct blob write without transfer_id to be forbidden, got %d", resp.StatusCode)
-
 	targetDir := filepath.Join(t.TempDir(), "target")
 	testkit.NoErr(t, os.MkdirAll(targetDir, 0o755), "create target dir")
 	runDataCLIInDir(t, targetDir, "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "use", "my-training-project")
@@ -61,7 +58,6 @@ func TestDataWorkspacePushPullAndConflictPreflight(t *testing.T) {
 	testkit.Requiref(t, !(!strings.Contains(firstAuto, "Created version") || strings.Contains(firstAuto, "version: latest")), "expected default push to create a concrete version, got %s", firstAuto)
 	secondAuto := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push")
 	testkit.Requiref(t, !(!strings.Contains(secondAuto, "Created version") || strings.Contains(secondAuto, "version: latest")), "expected repeated default push to create a concrete version, got %s", secondAuto)
-
 	conflictDir := filepath.Join(t.TempDir(), "conflict")
 	testkit.NoErr(t, os.MkdirAll(conflictDir, 0o755), "create conflict dir")
 	runDataCLIInDir(t, conflictDir, "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "use", "my-training-project")
@@ -81,11 +77,7 @@ func TestDataWorkspaceShowRendersLatestAssetSizes(t *testing.T) {
 	testkit.NoErrf(t, err, "create tenant: %v", err)
 	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read"})
 	testkit.NoErrf(t, err, "create api key: %v", err)
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID: tenant.ID,
-		Name:     "training-project",
-		Assets:   []model.DataAsset{{Name: "checkpoints", Path: "./checkpoints"}, {Name: "data", Path: "./data"}},
-	})
+	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "training-project", Assets: []model.DataAsset{{Name: "checkpoints", Path: "./checkpoints"}, {Name: "data", Path: "./data"}}})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
@@ -101,7 +93,6 @@ func TestDataWorkspaceShowRendersLatestAssetSizes(t *testing.T) {
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	out := runDataCLIInDir(t, t.TempDir(), "--base-url", httpServer.URL, "--token", secret, "data", "workspace", "show", "training-project")
 	for _, want := range []string{"Latest files", "Latest size", "17 B", "Files", "checkpoints", "10 B", "data", "7 B"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected workspace show output to contain %q, got %s", want, out)
@@ -118,35 +109,28 @@ func TestDataEvictFreesAndRestoresTrackedAssets(t *testing.T) {
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	sourceDir := filepath.Join(t.TempDir(), "evict-project")
 	testkit.NoErr(t, os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755), "create data dir")
 	sourceFile := filepath.Join(sourceDir, "data", "sample.txt")
 	testkit.NoErr(t, os.WriteFile(sourceFile, []byte("training-data"), 0o644), "write source file")
-
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "./data")
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", "safe-to-evict", "--no-progress")
-
 	planOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "evict", "--no-progress")
 	testkit.Requiref(t, !(!strings.Contains(planOut, "dry-run") || !strings.Contains(planOut, "fugue data evict --confirm")), "expected dry-run evict plan, got %s", planOut)
 	testkit.NoErr(t, testkit.Err(os.Stat(sourceFile)), "dry-run evict removed source file")
-
 	evictOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "evict", "--confirm", "--no-progress")
 	testkit.Requiref(t, !(!strings.Contains(evictOut, "Evicted assets") || !strings.Contains(evictOut, "safe-to-evict")), "expected evict output, got %s", evictOut)
 	if _, err := os.Stat(filepath.Join(sourceDir, "data")); !os.IsNotExist(err) {
 		t.Fatalf("expected data directory to be removed, stat err=%v", err)
 	}
 	testkit.NoErr(t, testkit.Err(os.Stat(filepath.Join(sourceDir, ".fugue/data.yaml"))), "evict should preserve local data config")
-
 	statusOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "status", "--no-progress")
 	testkit.Requiref(t, strings.Contains(statusOut, "evicted"), "expected status to show evicted asset, got %s", statusOut)
-
 	pullOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull", "--verify", "--no-progress")
 	testkit.Requiref(t, strings.Contains(pullOut, "Restored version"), "expected pull restore output, got %s", pullOut)
 	restored, err := os.ReadFile(sourceFile)
 	testkit.NoErrf(t, err, "read restored file: %v", err)
 	testkit.Requiref(t, string(restored) == "training-data", "unexpected restored content %q", string(restored))
-
 	testkit.NoErr(t, os.WriteFile(sourceFile, []byte("local-change"), 0o644), "write local change")
 	stdout, stderr, err := runDataCLIInDirErr(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "evict", "--confirm", "--no-progress")
 	testkit.Requiref(t, err != nil, "expected evict to block changed local data, stdout=%s stderr=%s", stdout, stderr)
@@ -166,28 +150,23 @@ func TestDataPullAcceptsPositionalAssetSelectors(t *testing.T) {
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	sourceDir := filepath.Join(t.TempDir(), "selector-project")
 	sourceFile := filepath.Join(sourceDir, "kernel.pt")
 	testkit.NoErr(t, os.MkdirAll(sourceDir, 0o755), "create source dir")
 	testkit.NoErr(t, os.WriteFile(sourceFile, []byte("weights"), 0o644), "write source file")
-
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "kernel.pt")
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", "weights-v1", "--no-progress")
-
 	testkit.NoErr(t, os.Remove(sourceFile), "remove source file")
 	pullOut := runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull", "kernel.pt", "--verify", "--no-progress")
 	testkit.Requiref(t, strings.Contains(pullOut, "Restored version"), "expected positional pull output, got %s", pullOut)
 	if restored, err := os.ReadFile(sourceFile); err != nil || string(restored) != "weights" {
 		t.Fatalf("unexpected restored content %q err=%v", string(restored), err)
 	}
-
 	testkit.NoErr(t, os.Remove(sourceFile), "remove restored file")
 	runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull", "kernel-pt", "--verify", "--no-progress")
 	if restored, err := os.ReadFile(sourceFile); err != nil || string(restored) != "weights" {
 		t.Fatalf("unexpected restored content by asset name %q err=%v", string(restored), err)
 	}
-
 	stdout, stderr, err := runDataCLIInDirErr(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "pull", "kernel.pt", "--asset", "kernel-pt", "--no-progress")
 	testkit.Requiref(t, err != nil, "expected --asset plus positional selector to fail, stdout=%s stderr=%s", stdout, stderr)
 	testkit.Requiref(t, strings.Contains(err.Error(), "either --asset or positional"), "expected selector conflict error, stdout=%s stderr=%s err=%v", stdout, stderr, err)
@@ -210,37 +189,21 @@ func TestDataStatusWithoutLocalBindingShowsAccountOverview(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "before-provider-move",
-		Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "sample.bin",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         42,
-			SHA256:       strings.Repeat("a", 64),
-		}}},
+		Manifest:    model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.bin", Kind: model.DataManifestEntryKindFile, Size: 42, SHA256: strings.Repeat("a", 64)}}},
 	})), "create snapshot")
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})
 	httpServer := httptest.NewServer(server.Handler())
 	defer httpServer.Close()
-
 	unboundDir := t.TempDir()
 	out := runDataCLIInDir(t, unboundDir, "--base-url", httpServer.URL, "--token", secret, "data", "status")
-	for _, want := range []string{
-		"No local data workspace is bound in this directory.",
-		"Your data workspaces:",
-		"lanyun-tmp",
-		"prod-r2",
-		"42 B",
-		"fugue data workspace use <workspace>",
-	} {
+	for _, want := range []string{"No local data workspace is bound in this directory.", "Your data workspaces:", "lanyun-tmp", "prod-r2", "42 B", "fugue data workspace use <workspace>"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected status output to contain %q, got %s", want, out)
 	}
 	if _, err := os.Stat(filepath.Join(unboundDir, ".fugue/data.yaml")); !os.IsNotExist(err) {
 		t.Fatalf("expected status not to create %s, stat err=%v", ".fugue/data.yaml", err)
 	}
-
 	jsonOut := runDataCLIInDir(t, unboundDir, "--base-url", httpServer.URL, "--token", secret, "data", "status", "--json")
 	testkit.Requiref(t, !(!strings.Contains(jsonOut, `"local_bound": false`) || !strings.Contains(jsonOut, `"lanyun-tmp"`)), "expected json account status, got %s", jsonOut)
-
 	invalidDir := t.TempDir()
 	testkit.NoErr(t, os.MkdirAll(filepath.Join(invalidDir, ".fugue"), 0o755), "create .fugue")
 	testkit.NoErr(t, os.WriteFile(filepath.Join(invalidDir, ".fugue/data.yaml"), []byte("version: 1\n"), 0o644), "write invalid config")
@@ -284,7 +247,6 @@ func TestS3CompatibleDataWorkspacePushPullIntegration(t *testing.T) {
 				}
 			}))
 			defer objectServer.Close()
-
 			stateStore := newStoreTestDatabase(t, "")
 			testkit.NoErr(t, stateStore.Init(), "init store")
 			tenant, err := stateStore.CreateTenant("Data Tenant")
@@ -309,12 +271,7 @@ func TestS3CompatibleDataWorkspacePushPullIntegration(t *testing.T) {
 			testkit.NoErr(t, os.MkdirAll(filepath.Join(sourceDir, "data"), 0o755), "create source dir")
 			testkit.NoErr(t, os.WriteFile(filepath.Join(sourceDir, "data", "sample.txt"), []byte("training-data-"+provider), 0o644), "write source file")
 			runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "track", "./data")
-			_, err = stateStore.CreateDataWorkspace(model.DataWorkspace{
-				TenantID:         tenant.ID,
-				Name:             "training-project",
-				StorageBackendID: backend.ID,
-				Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-			})
+			_, err = stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "training-project", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}})
 			testkit.NoErrf(t, err, "create workspace: %v", err)
 			runDataCLIInDir(t, sourceDir, "--base-url", httpServer.URL, "--token", secret, "data", "push", "--version", provider+"-v1")
 			targetDir := filepath.Join(t.TempDir(), "target")
@@ -367,23 +324,12 @@ func TestDataPullRefreshesExpiredPresignedURL(t *testing.T) {
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
 	testkit.NoErrf(t, err, "create backend: %v", err)
-	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
-		TenantID:         tenant.ID,
-		Name:             "refresh-project",
-		StorageBackendID: backend.ID,
-		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
-	})
+	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "refresh-project", StorageBackendID: backend.ID, Assets: []model.DataAsset{{Name: "data", Path: "./data"}}})
 	testkit.NoErrf(t, err, "create workspace: %v", err)
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
-		Manifest: model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
-			AssetName:    "data",
-			RelativePath: "sample.txt",
-			Kind:         model.DataManifestEntryKindFile,
-			Size:         int64(len(content)),
-			SHA256:       digest,
-		}}}),
+		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{AssetName: "data", RelativePath: "sample.txt", Kind: model.DataManifestEntryKindFile, Size: int64(len(content)), SHA256: digest}}}),
 	})
 	testkit.NoErrf(t, err, "create snapshot: %v", err)
 	server := api.NewServer(stateStore, auth.New(stateStore, ""), nil, api.ServerConfig{})

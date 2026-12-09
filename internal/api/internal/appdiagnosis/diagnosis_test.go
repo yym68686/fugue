@@ -33,7 +33,6 @@ func TestAppObservabilityBottleneckFromTopSpanClassifiesCommonStages(t *testing.
 		{name: "upstream response", service: "proxy", stage: "upstream_headers_received", bottleneck: "upstream_response_wait"},
 		{name: "downstream response", service: "proxy", stage: "downstream_response_start", bottleneck: "downstream_response_wait"},
 	}
-
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
 			got, actions := appObservabilityBottleneckFromTopSpan(map[string]any{"service": tt.service, "stage": tt.stage})
@@ -64,14 +63,7 @@ func TestAppObservabilityRuleDiagnosisDetectsPrePeerServiceWait(t *testing.T) {
 			"actionable_peer_fallback_count": 0,
 			"stream_count":                   0,
 		}},
-		[]map[string]any{{
-			"service":      "api",
-			"stage":        "upstream_headers_received",
-			"span_count":   11,
-			"p95_stage_ms": 2400,
-			"max_stage_ms": 4100,
-			"error_count":  0,
-		}},
+		[]map[string]any{{"service": "api", "stage": "upstream_headers_received", "span_count": 11, "p95_stage_ms": 2400, "max_stage_ms": 4100, "error_count": 0}},
 		[]map[string]any{{
 			"peer_correlated_trace_count":    10,
 			"peer_delta_trace_count":         8,
@@ -110,22 +102,8 @@ func TestAppObservabilityRuleDiagnosisKeepsSpecificSpanOverPeerDelta(t *testing.
 			"actionable_peer_fallback_count": 0,
 			"stream_count":                   0,
 		}},
-		[]map[string]any{{
-			"service":      "api",
-			"stage":        "db_pool_acquire",
-			"span_count":   11,
-			"p95_stage_ms": 2400,
-			"max_stage_ms": 4100,
-			"error_count":  0,
-		}},
-		[]map[string]any{{
-			"peer_correlated_trace_count":    10,
-			"peer_delta_trace_count":         8,
-			"peer_delta_trace_rate":          0.8,
-			"current_peer_delta_p95_ttfb_ms": 2600,
-			"peer_p95_ttfb_ms":               350,
-			"peer_delta_p95_ms":              2250,
-		}},
+		[]map[string]any{{"service": "api", "stage": "db_pool_acquire", "span_count": 11, "p95_stage_ms": 2400, "max_stage_ms": 4100, "error_count": 0}},
+		[]map[string]any{{"peer_correlated_trace_count": 10, "peer_delta_trace_count": 8, "peer_delta_trace_rate": 0.8, "current_peer_delta_p95_ttfb_ms": 2600, "peer_p95_ttfb_ms": 350, "peer_delta_p95_ms": 2250}},
 		nil,
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "db_lock_or_query_wait", "expected specific DB span to win over peer delta, got %+v", diagnosis)
@@ -206,14 +184,7 @@ func TestAppObservabilityRuleDiagnosisKeepsSparseEdgeUpstreamErrorAsEvidence(t *
 			"actionable_peer_fallback_count": 0,
 			"stream_count":                   0,
 		}},
-		[]map[string]any{{
-			"service":      "api",
-			"stage":        "response_stream_end",
-			"span_count":   10,
-			"p95_stage_ms": 7455,
-			"max_stage_ms": 15000,
-			"error_count":  0,
-		}},
+		[]map[string]any{{"service": "api", "stage": "response_stream_end", "span_count": 10, "p95_stage_ms": 7455, "max_stage_ms": 15000, "error_count": 0}},
 		nil,
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck == "non_streaming_response_collection", "expected sparse edge error not to override span diagnosis, got %+v", diagnosis)
@@ -272,14 +243,7 @@ func TestAppObservabilityRuleDiagnosisDoesNotTreatStreamingTailAsReleaseRegressi
 			"actionable_peer_fallback_count": 0,
 			"stream_count":                   20,
 		}},
-		[]map[string]any{{
-			"service":      "oaix",
-			"stage":        "response_stream_end",
-			"span_count":   20,
-			"p95_stage_ms": 129800,
-			"max_stage_ms": 129800,
-			"error_count":  0,
-		}},
+		[]map[string]any{{"service": "oaix", "stage": "response_stream_end", "span_count": 20, "p95_stage_ms": 129800, "max_stage_ms": 129800, "error_count": 0}},
 		[]map[string]any{{"event_type": "deploy_event", "severity": "info", "message": "deploy completed"}},
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck != "release_regression_candidate", "expected streaming tail not to be treated as release regression, got %+v", diagnosis)
@@ -336,14 +300,7 @@ func TestAppObservabilityRuleDiagnosisPrefersTopSpanOverLatencyOnlyReleaseRegres
 			"actionable_peer_fallback_count": 0,
 			"stream_count":                   17,
 		}},
-		[]map[string]any{{
-			"service":      "sample-api-ember",
-			"stage":        "upstream_headers_received",
-			"span_count":   17,
-			"p95_stage_ms": 28040,
-			"max_stage_ms": 28040,
-			"error_count":  0,
-		}},
+		[]map[string]any{{"service": "sample-api-ember", "stage": "upstream_headers_received", "span_count": 17, "p95_stage_ms": 28040, "max_stage_ms": 28040, "error_count": 0}},
 		[]map[string]any{{"event_type": "deploy_event", "severity": "info", "message": "deploy completed"}},
 	)
 	testkit.Requiref(t, diagnosis.Bottleneck != "release_regression_candidate", "expected top span to take precedence over latency-only release regression, got %+v", diagnosis)

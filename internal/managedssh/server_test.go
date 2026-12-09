@@ -14,6 +14,7 @@ import (
 
 	"fugue/internal/sshidentity"
 
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -157,9 +158,7 @@ func TestManagedSSHExecAndExitStatus(test *testing.T) {
 	if err := session.Setenv("LANG", "C.UTF-8"); err != nil {
 		test.Fatal(err)
 	}
-	if err := session.Setenv("LD_PRELOAD", "/bad"); err == nil {
-		test.Fatal("unapproved environment accepted")
-	}
+	testkit.WantErr(test, session.Setenv("LD_PRELOAD", "/bad"), "unapproved environment accepted")
 	err = session.Run("printf user-command")
 	var exitError *ssh.ExitError
 	if !errors.As(err, &exitError) || exitError.ExitStatus() != 7 || output.String() != "output:payload" || diagnostic.String() != "diagnostic" {
@@ -300,9 +299,7 @@ func TestManagedSSHRevocationClosesActiveExecution(test *testing.T) {
 	case <-time.After(2 * time.Second):
 		test.Fatal("revocation did not cancel execution")
 	}
-	if _, err := ssh.Dial("tcp", address, &ssh.ClientConfig{User: "app", Auth: []ssh.AuthMethod{ssh.PublicKeys(userSigner)}, HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()), Timeout: time.Second}); err == nil {
-		test.Fatal("revoked key authenticated")
-	}
+	testkit.WantErr(test, testkit.Err(ssh.Dial("tcp", address, &ssh.ClientConfig{User: "app", Auth: []ssh.AuthMethod{ssh.PublicKeys(userSigner)}, HostKeyCallback: ssh.FixedHostKey(hostSigner.PublicKey()), Timeout: time.Second})), "revoked key authenticated")
 }
 
 func TestManagedSSHInvalidUpdatePreservesServingState(test *testing.T) {
@@ -403,9 +400,7 @@ func TestManagedSSHRevocationDoesNotDependOnRuntimeAvailability(test *testing.T)
 	}
 	configuration.Generation++
 	configuration.Target.PodUID = "replacement-pod"
-	if err := server.Activate(context.Background(), configuration, hostSigner); err == nil {
-		test.Fatal("new target accepted without runtime validation")
-	}
+	testkit.WantErr(test, server.Activate(context.Background(), configuration, hostSigner), "new target accepted without runtime validation")
 }
 
 func TestManagedSSHForwardRangeRemainsBoundToTargetLoopback(test *testing.T) {

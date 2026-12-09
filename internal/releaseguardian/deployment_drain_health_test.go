@@ -41,8 +41,7 @@ func TestDeploymentHealthSeparatesDrainingPredecessorWithoutHidingFailures(t *te
 			set.Spec.Template.Spec.Containers[0].Image = "ghcr.io/example/service@" + otherDigest
 			ready := &corev1.Pod{
 				ObjectMeta: metav1.ObjectMeta{Name: "current", Namespace: "system", UID: "current-uid", Labels: map[string]string{"app": "service"}},
-				Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
-					ContainerStatuses: []corev1.ContainerStatus{{Name: "service", ImageID: image, Ready: true}}},
+				Status:     corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "service", ImageID: image, Ready: true}}},
 			}
 			draining := ready.DeepCopy()
 			draining.Name, draining.UID = "draining", "draining-uid"

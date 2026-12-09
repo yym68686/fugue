@@ -15,11 +15,7 @@ func TestLoadKeyringRejectsUnsafeFilesAndReadsRecovery(test *testing.T) {
 	if _, err := LoadKeyring(path); !errors.Is(err, ErrKeyUnavailable) {
 		test.Fatal("missing file was not rejected", err)
 	}
-	raw, err := json.Marshal(map[string]any{
-		"schema":        "fugue.ssh-identity-keyring/v1",
-		"active_key_id": "storage-v1",
-		"keys":          map[string]string{"storage-v1": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))},
-	})
+	raw, err := json.Marshal(map[string]any{"schema": "fugue.ssh-identity-keyring/v1", "active_key_id": "storage-v1", "keys": map[string]string{"storage-v1": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))}})
 	if err != nil {
 		test.Fatal(err)
 	}

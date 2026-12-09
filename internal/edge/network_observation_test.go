@@ -21,8 +21,7 @@ import (
 
 func networkTestObservation() edgeProxyObservation {
 	return edgeProxyObservation{BundleVersion: "bundle-one", Duration: time.Hour, TTFB: time.Minute,
-		Route: model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/", Streaming: true,
-			UpstreamKind: "kubernetes-service", UpstreamScope: "local-service", UpstreamURL: "http://app.tenant.svc.cluster.local:3000"}}
+		Route: model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/", Streaming: true, UpstreamKind: "kubernetes-service", UpstreamScope: "local-service", UpstreamURL: "http://app.tenant.svc.cluster.local:3000"}}
 }
 
 func TestUniversalSamplerRetainsOneFullHeartbeatProbeWindow(t *testing.T) {

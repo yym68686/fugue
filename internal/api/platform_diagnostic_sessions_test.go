@@ -79,7 +79,6 @@ func TestPlatformDiagnosticStartResolvesTrustedComponentIdentity(t *testing.T) {
 	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "api", Ready: true, ContainerID: "containerd://abcdef1234567890", ImageID: "registry.example/api@sha256:" + strings.Repeat("b", 64)}}
 	backend.pods = []kubePodInfo{pod}
 	server.diagnosticSessionBackend = backend
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
 		"target": map[string]any{"type": "platform_component", "component": "api"},
 		"kind":   "memory-profile", "duration_seconds": 300, "sample_interval_milliseconds": 500,
@@ -96,7 +95,6 @@ func TestPlatformDiagnosticStartRejectsTenantAndArbitraryTargets(t *testing.T) {
 	server.controlPlaneNamespace = "fugue-system"
 	server.controlPlaneReleaseInstance = "fugue"
 	server.diagnosticSessionBackend = &fakePlatformDiagnosticBackend{namespace: "fugue-system"}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", tenantKey, map[string]any{"target": map[string]any{"type": "platform_component", "component": "api"}})
 	mustStatus(t, recorder, http.StatusForbidden)
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"target": map[string]any{"type": "platform_component", "component": "api", "namespace": "tenant-runtime"}})

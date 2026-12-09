@@ -20,7 +20,6 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 		t.Skip("set FUGUE_TEST_DATABASE_URL to run backup artifact restore/delete interlock integration test")
 	}
 	testkit.Requiref(t, !(!strings.Contains(databaseURL, "fugue-pgtest") && !strings.Contains(databaseURL, "fugue_test")), "refusing to run backup artifact interlock test against non-test database URL %q", databaseURL)
-
 	parsedURL, err := url.Parse(databaseURL)
 	mustNoErr(t, err)
 	testSuffix := model.NewID("backup_gc_interlock")
@@ -28,11 +27,9 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	query := parsedURL.Query()
 	query.Set("application_name", applicationName)
 	parsedURL.RawQuery = query.Encode()
-
 	stateStore := New(parsedURL.String())
 	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() { _ = stateStore.db.Close() })
-
 	artifactIDs := make([]string, 0, 2)
 	t.Cleanup(func() {
 		for _, artifactID := range artifactIDs {
@@ -50,7 +47,6 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 		artifactIDs = append(artifactIDs, artifact.ID)
 		return artifact
 	}
-
 	t.Run("committed restore plan makes waiting delete conflict", func(t *testing.T) {
 		artifact := createArtifact("plan_wins")
 		planID := testSuffix + "_plan"
@@ -66,7 +62,6 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 INSERT INTO fugue_backup_restore_plans (id, artifact_id, target_type, target_json, mode, status, warnings_json, phases_json, created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 			planID, artifact.ID, artifact.Target.Type, targetJSON, model.BackupRestoreModePlanOnly, model.BackupRestoreStatusPlanned, now)), "insert restore plan under artifact lock")
-
 		deleteResult := make(chan error, 1)
 		go func() {
 			_, err := stateStore.MarkBackupArtifactDeleted(artifact.ID, "", true)
@@ -80,7 +75,6 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 		persisted := testkit.Must(stateStore.GetBackupArtifact(artifact.ID, "", true))(t)
 		testkit.Requiref(t, !(persisted.Status != model.BackupArtifactStatusActive || persisted.DeletedAt != nil), "restore-protected artifact changed: %+v", persisted)
 	})
-
 	t.Run("committed delete makes waiting restore plan conflict", func(t *testing.T) {
 		artifact := createArtifact("delete_wins")
 		tx, err := stateStore.db.BeginTx(context.Background(), nil)
@@ -91,16 +85,9 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 UPDATE fugue_backup_artifacts
 SET status = 'deleted', deleted_at = $2
 WHERE id = $1`, artifact.ID, deletedAt)), "delete artifact under row lock")
-
 		planResult := make(chan error, 1)
 		go func() {
-			_, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{
-				ID:         testSuffix + "_rejected_plan",
-				ArtifactID: artifact.ID,
-				Target:     artifact.Target,
-				Mode:       model.BackupRestoreModePlanOnly,
-				Status:     model.BackupRestoreStatusPlanned,
-			})
+			_, err := stateStore.CreateBackupRestorePlan(model.BackupRestorePlan{ID: testSuffix + "_rejected_plan", ArtifactID: artifact.ID, Target: artifact.Target, Mode: model.BackupRestoreModePlanOnly, Status: model.BackupRestoreStatusPlanned})
 			planResult <- err
 		}()
 		waitForBackupArtifactLockWait(t, stateStore, applicationName)

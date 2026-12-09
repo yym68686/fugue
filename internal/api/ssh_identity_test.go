@@ -82,10 +82,7 @@ func TestSSHIdentityPermissionsAndTenantIsolation(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	for _, check := range []struct{ method, key string }{
-		{http.MethodGet, appReadKey}, {http.MethodPost, appReadKey},
-		{http.MethodPost, sshReadKey}, {http.MethodGet, otherKey}, {http.MethodPost, otherKey},
-	} {
+	for _, check := range []struct{ method, key string }{{http.MethodGet, appReadKey}, {http.MethodPost, appReadKey}, {http.MethodPost, sshReadKey}, {http.MethodGet, otherKey}, {http.MethodPost, otherKey}} {
 		response := performJSONRequest(test, server, check.method, path, check.key, nil)
 		if response.Code != http.StatusForbidden {
 			test.Fatalf("SSH identity authorization did not reject request: %d %s", response.Code, response.Body.String())

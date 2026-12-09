@@ -9,27 +9,22 @@ import (
 
 func TestDetectDockerfilePortSignalMarksExposeAsPublic(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
-
 	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 8080 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8080/true", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalFallsBackWithoutExpose(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nCMD [\"/app\"]\n"), 0o644))
-
 	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 80 || exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 80/false", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalResolvesEnvExpose(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	dockerfile := `FROM python:3.12-slim
 ENV LOG_LEVEL="INFO" \
@@ -38,28 +33,24 @@ ENV LOG_LEVEL="INFO" \
 EXPOSE ${PORT}
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte(dockerfile), 0o644))
-
 	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 8032 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 8032/true", port, exposesPublicService)
 }
 
 func TestDetectDockerfilePortSignalResolvesArgExpose(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	dockerfile := `FROM scratch
 ARG SERVICE_PORT=9090
 EXPOSE $SERVICE_PORT/tcp
 `
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte(dockerfile), 0o644))
-
 	port, exposesPublicService := testkit.Must2(detectDockerfilePortSignal(repoDir, "Dockerfile"))(t)
 	testkit.Requiref(t, !(port != 9090 || !exposesPublicService), "unexpected dockerfile port signal: got %d/%t want 9090/true", port, exposesPublicService)
 }
 
 func TestShouldSuppressDetectedPublicServiceForDualModePythonProject(t *testing.T) {
 	t.Parallel()
-
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM python:3.11-slim\nEXPOSE 8000\n"), 0o644))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644))
@@ -71,6 +62,5 @@ if WEB_HOOK:
 else:
     app.run_polling()
 `), 0o644), "write bot.py")
-
 	testkit.Require(t, shouldSuppressDetectedPublicServiceForProject(repoDir, ".", "python"), "expected dual-mode python project to suppress auto public-service detection")
 }

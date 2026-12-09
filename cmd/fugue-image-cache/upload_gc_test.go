@@ -34,7 +34,6 @@ func testUploadOpenFiles() (map[string]bool, error) {
 
 func TestImageCacheUploadGCRemovesExpiredLegacyAndResumableFiles(t *testing.T) {
 	t.Parallel()
-
 	storeDir := t.TempDir()
 	probe := testUploadOpenFiles
 	if runtime.GOOS != "linux" {
@@ -46,17 +45,13 @@ func TestImageCacheUploadGCRemovesExpiredLegacyAndResumableFiles(t *testing.T) {
 	testkit.NoErr(t, os.WriteFile(legacy, []byte("legacy"), 0o600), "write legacy upload")
 	resumable := "upload-resumable"
 	testkit.NoErr(t, os.WriteFile(cache.blobUploadDataPath(resumable), []byte("partial"), 0o600), "write resumable data")
-	testkit.NoErr(t, cache.writeBlobUploadState(imageCacheBlobUploadState{
-		Repo: "fugue-apps/demo", UUID: resumable,
-		SizeBytes: 7, CreatedAt: time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour),
-	}), "write resumable state")
+	testkit.NoErr(t, cache.writeBlobUploadState(imageCacheBlobUploadState{Repo: "fugue-apps/demo", UUID: resumable, SizeBytes: 7, CreatedAt: time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour)}), "write resumable state")
 	old := time.Now().Add(-2 * time.Hour)
 	for _, path := range []string{legacy, cache.blobUploadDataPath(resumable), cache.blobUploadStatePath(resumable)} {
 		if err := os.Chtimes(path, old, old); err != nil {
 			t.Fatalf("age upload %s: %v", path, err)
 		}
 	}
-
 	cleanup, err := cache.cleanupStaleBlobUploads(time.Now())
 	testkit.NoErrf(t, err, "cleanup uploads: %v", err)
 	testkit.Requiref(t, !(len(cleanup.Deleted) != 3 || cleanup.DeletedBytes <= 0), "deleted uploads = %+v", cleanup)
@@ -72,7 +67,6 @@ func TestImageCacheUploadGCDoesNotRemoveOpenUpload(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("open-file protection is exercised on the Linux deployment host")
 	}
-
 	storeDir := t.TempDir()
 	cache := &imageCache{storeDir: storeDir, uploadTTL: time.Hour, uploadOpenFiles: testUploadOpenFiles}
 	path := filepath.Join(storeDir, "upload-active")

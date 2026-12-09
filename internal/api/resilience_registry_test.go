@@ -14,7 +14,6 @@ import (
 
 func TestResilienceRegistriesWireRunbooksAndReleaseReadiness(t *testing.T) {
 	t.Parallel()
-
 	runbookPaths := map[string]struct{}{}
 	for _, runbook := range resilienceRunbooks() {
 		testkit.Requiref(t, !(strings.TrimSpace(runbook.Name) == "" || strings.TrimSpace(runbook.Path) == "" || strings.TrimSpace(runbook.IncidentClass) == ""), "runbook reference must include name/path/incident class: %+v", runbook)
@@ -48,7 +47,6 @@ func TestResilienceRegistriesWireRunbooksAndReleaseReadiness(t *testing.T) {
 
 func TestPlatformStateConsumerContractsCoverDataPlaneConsumers(t *testing.T) {
 	t.Parallel()
-
 	contracts := platformStateConsumerContracts()
 	testkit.Requiref(t, len(contracts) == 6, "expected six platform-state consumer contracts, got %+v", contracts)
 	byComponent := map[string]model.PlatformConsumerContractDefinition{}
@@ -65,24 +63,11 @@ func TestPlatformStateConsumerContractsCoverDataPlaneConsumers(t *testing.T) {
 
 func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing.T) {
 	t.Parallel()
-
 	explain := model.RouteExplainResponse{
-		Hostname: "api.fugue.pro",
-		HealthyEdgeGroups: map[string]bool{
-			"edge-group-drained":    false,
-			"edge-group-route":      true,
-			"edge-group-exclusion":  true,
-			"edge-group-tls":        true,
-			"edge-group-generation": true,
-			"edge-group-active":     true,
-		},
+		Hostname:          "api.fugue.pro",
+		HealthyEdgeGroups: map[string]bool{"edge-group-drained": false, "edge-group-route": true, "edge-group-exclusion": true, "edge-group-tls": true, "edge-group-generation": true, "edge-group-active": true},
 		Routes: []model.EdgeRouteBinding{
-			{
-				Hostname:          "api.fugue.pro",
-				SelectedEdgeGroup: "edge-group-route",
-				Status:            "building",
-				RouteGeneration:   "route_gen_pending",
-			},
+			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-route", Status: "building", RouteGeneration: "route_gen_pending"},
 			{
 				Hostname:             "api.fugue.pro",
 				SelectedEdgeGroup:    "edge-group-exclusion",
@@ -92,34 +77,17 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 				ExclusionReason:      "service-specific bad edge",
 				RouteGeneration:      "route_gen_ready",
 			},
-			{
-				Hostname:          "api.fugue.pro",
-				SelectedEdgeGroup: "edge-group-tls",
-				Status:            "ready",
-				TLSPolicy:         "blocked: cert missing",
-				RouteGeneration:   "route_gen_tls",
-			},
+			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-tls", Status: "ready", TLSPolicy: "blocked: cert missing", RouteGeneration: "route_gen_tls"},
 			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-generation", Status: "ready"},
-			{
-				Hostname:          "api.fugue.pro",
-				SelectedEdgeGroup: "edge-group-active",
-				Status:            model.EdgeRouteStatusActive,
-				RouteGeneration:   "route_gen_active",
-			},
+			{Hostname: "api.fugue.pro", SelectedEdgeGroup: "edge-group-active", Status: model.EdgeRouteStatusActive, RouteGeneration: "route_gen_active"},
 		},
 		GeneratedAt: time.Now().UTC(),
 	}
-
 	eligible, gated := trafficSafetyEdgeGroups(explain)
 	testkit.Requiref(t, !(!stringSliceContains(gated, "edge-group-drained") || !stringSliceContains(gated, "edge-group-route") || !stringSliceContains(gated, "edge-group-tls")), "expected unhealthy/route/tls groups to be gated, eligible=%v gated=%v", eligible, gated)
 	testkit.Requiref(t, !(!stringSliceContains(eligible, "edge-group-active") || stringSliceContains(gated, "edge-group-active")), "active routes must remain eligible, eligible=%v gated=%v", eligible, gated)
 	reasons := trafficSafetyHardGateReasons(explain)
-	for group, want := range map[string]string{
-		"edge-group-drained":   "not healthy",
-		"edge-group-route":     "route generation is not ready",
-		"edge-group-exclusion": "service edge exclusion active",
-		"edge-group-tls":       "TLS policy blocks",
-	} {
+	for group, want := range map[string]string{"edge-group-drained": "not healthy", "edge-group-route": "route generation is not ready", "edge-group-exclusion": "service edge exclusion active", "edge-group-tls": "TLS policy blocks"} {
 		testkit.Requiref(t, strings.Contains(reasons[group], want), "expected hard gate reason for %s to contain %q, got %q", group, want, reasons[group])
 	}
 	blockers := trafficSafetyRouteBlockers(explain)
@@ -129,7 +97,6 @@ func TestTrafficSafetyHardGateReasonsCoverRouteExclusionAndNodeHealth(t *testing
 
 func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T) {
 	t.Parallel()
-
 	cases := []struct {
 		name       string
 		sample     model.EdgePerformanceSample
@@ -137,13 +104,7 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 		wantCause  string
 		wantSystem string
 	}{
-		{
-			name:       "dns",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginDNSMS: 12},
-			wantClass:  "edge.upstream_unavailable.origin_dns",
-			wantCause:  "edge_to_origin_dns",
-			wantSystem: "kubernetes_cni_dns",
-		},
+		{name: "dns", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginDNSMS: 12}, wantClass: "edge.upstream_unavailable.origin_dns", wantCause: "edge_to_origin_dns", wantSystem: "kubernetes_cni_dns"},
 		{
 			name:       "stored-dns-class",
 			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginFailureClass: "origin_dns_failed"},
@@ -151,13 +112,7 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 			wantCause:  "edge_observed_request",
 			wantSystem: "observability_metrics",
 		},
-		{
-			name:       "connect",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginConnectMS: 50},
-			wantClass:  "edge.upstream_unavailable.origin_connect",
-			wantCause:  "edge_to_origin_connect",
-			wantSystem: "kubernetes_cni_dns",
-		},
+		{name: "connect", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginConnectMS: 50}, wantClass: "edge.upstream_unavailable.origin_connect", wantCause: "edge_to_origin_connect", wantSystem: "kubernetes_cni_dns"},
 		{
 			name:       "endpoint-connect",
 			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginEndpointConnectMS: 35},
@@ -165,20 +120,8 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 			wantCause:  "edge_to_origin_endpoint_connect",
 			wantSystem: "runtime_scheduler",
 		},
-		{
-			name:       "timeout",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginResponseWaitMS: 5000},
-			wantClass:  "edge.upstream_unavailable.timeout",
-			wantCause:  "origin_response_wait",
-			wantSystem: "runtime_scheduler",
-		},
-		{
-			name:       "origin",
-			sample:     model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable},
-			wantClass:  "edge.upstream_unavailable.origin_unavailable",
-			wantCause:  "edge_observed_request",
-			wantSystem: "observability_metrics",
-		},
+		{name: "timeout", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable, OriginResponseWaitMS: 5000}, wantClass: "edge.upstream_unavailable.timeout", wantCause: "origin_response_wait", wantSystem: "runtime_scheduler"},
+		{name: "origin", sample: model.EdgePerformanceSample{StatusCode: http.StatusServiceUnavailable}, wantClass: "edge.upstream_unavailable.origin_unavailable", wantCause: "edge_observed_request", wantSystem: "observability_metrics"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -198,7 +141,6 @@ func TestRequestExplainSplitsUpstreamUnavailableAndFailureContracts(t *testing.T
 
 func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *testing.T) {
 	t.Parallel()
-
 	statelessChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
 		AppID:           "app_stateless",
 		AppName:         "stateless",
@@ -212,7 +154,6 @@ func TestRuntimeContinuityReportsTenantWorkloadRisksWithoutPlatformHardGate(t *t
 	}})
 	testkit.Requiref(t, !(len(statelessChecks) != 2 || statelessChecks[1].Pass || statelessChecks[1].Severity != model.RobustnessSeverityDegraded), "expected stateless quarantined runtime to be degraded but not a platform hard gate, got %+v", statelessChecks)
 	testkit.Requiref(t, !(statelessChecks[1].Evidence["release_gate_scope"] != "tenant_workload" || statelessChecks[1].Evidence["report_only"] != "true"), "expected stateless continuity to be tenant workload report-only evidence, got %+v", statelessChecks[1].Evidence)
-
 	statefulChecks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
 		AppID:             "app_stateful",
 		AppName:           "stateful",
@@ -243,7 +184,6 @@ func TestObservedRuntimeInvariantFailuresArePlatformHardGates(t *testing.T) {
 
 func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate(t *testing.T) {
 	t.Parallel()
-
 	checks := robustnessChecksFromRuntimeContinuity([]model.RuntimeContinuityStatus{{
 		AppID:           "app_signal",
 		AppName:         "signal-app",
@@ -264,7 +204,6 @@ func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate
 		CheckName:  "app_continuity_invariant",
 		Reason:     "admin opted this workload into control-plane release success",
 	}})
-
 	testkit.Requiref(t, !(len(checks) != 2 || checks[1].Pass || checks[1].Severity != model.RobustnessSeverityBlockPublish), "expected explicit release signal to promote failing workload to block_publish, got %+v", checks)
 	evidence := checks[1].Evidence
 	testkit.Requiref(t, !(evidence["release_signal_id"] != "sig_signal_app" || evidence["release_gate_scope"] != model.ReleaseSignalGateScopeControlPlane || evidence["report_only"] != "false"), "expected explicit control-plane release signal evidence, got %+v", evidence)
@@ -272,7 +211,6 @@ func TestExplicitReleaseSignalPromotesTenantWorkloadContinuityToControlPlaneGate
 
 func TestExplicitReleaseSignalFailsWhenConfiguredWorkloadSignalIsMissing(t *testing.T) {
 	t.Parallel()
-
 	checks := applyReleaseSignalsToRobustnessChecks(nil, []model.ReleaseSignal{{
 		ID:         "sig_missing",
 		Enabled:    true,

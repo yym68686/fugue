@@ -11,7 +11,6 @@ import (
 
 func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -25,11 +24,9 @@ func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo"}, &stdout, &stderr))
-
 	var payload struct {
 		ActiveOperations []struct {
 			ID     string `json:"id"`

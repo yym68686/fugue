@@ -39,7 +39,6 @@ FROM (VALUES
 		}
 		testkit.Requiref(t, slices.Equal(got, want[:limit]), "PostgreSQL delivery with limit %d: got %v, want %v", limit, got, want[:limit])
 	}
-
 	// Poll with another fresh inventory task as each waiting policy and prune
 	// completes. New periodic inventory must not starve either recovery class.
 	for i, expected := range want[5:8] {
@@ -54,11 +53,9 @@ VALUES ($1,'updater','report-image-cache-inventory','pending',now(),now())`, "in
 
 func TestPGListPendingNodeUpdateTasksPromotesOverdueInventory(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
-
 	query := regexp.QuoteMeta(`
 SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, payload_json, result_message, error_message, logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at
 FROM fugue_node_update_tasks
@@ -86,7 +83,6 @@ LIMIT $4
 			"error_message", "logs_json", "requested_by_type", "requested_by_id", "created_at",
 			"updated_at", "claimed_at", "completed_at",
 		}))
-
 	tasks := testkit.Must(stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1))(t)
 	testkit.Requiref(t, len(tasks) == 0, "expected no mocked tasks, got %+v", tasks)
 	mustNoErr(t, mock.ExpectationsWereMet())

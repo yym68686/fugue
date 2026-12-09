@@ -12,7 +12,6 @@ import (
 
 func TestScheduleDistributedImagePruneUsesDiskLimitDeletePayloadWhenEnabled(t *testing.T) {
 	t.Parallel()
-
 	payload := scheduleDistributedImagePruneTestPayload(t, true)
 	testkit.Requiref(t, payload["dry_run"] == "false", "dry_run = %q, want false", payload["dry_run"])
 	testkit.Requiref(t, payload["allow_delete"] == "true", "allow_delete = %q, want true", payload["allow_delete"])
@@ -23,7 +22,6 @@ func TestScheduleDistributedImagePruneUsesDiskLimitDeletePayloadWhenEnabled(t *t
 
 func TestScheduleDistributedImagePruneKeepsDryRunWhenDisabled(t *testing.T) {
 	t.Parallel()
-
 	payload := scheduleDistributedImagePruneTestPayload(t, false)
 	testkit.Requiref(t, payload["dry_run"] == "true", "dry_run = %q, want true", payload["dry_run"])
 	testkit.Requiref(t, payload["allow_delete"] == "false", "allow_delete = %q, want false", payload["allow_delete"])
@@ -31,7 +29,6 @@ func TestScheduleDistributedImagePruneKeepsDryRunWhenDisabled(t *testing.T) {
 
 func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTransition(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Retention Transition Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -66,20 +63,9 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  &now,
 	})), "upsert image replica")
-
-	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreMode:                "distributed",
-			ImageStoreMinReplicas:         1,
-			ImageStoreTargetReplicas:      1,
-			ImageStorePruneEnabled:        true,
-			ImageStorePruneMaxDeleteBytes: "10Gi",
-		},
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 1, ImageStoreTargetReplicas: 1, ImageStorePruneEnabled: true, ImageStorePruneMaxDeleteBytes: "10Gi"}}
 	plan := model.DistributedImageRetentionPlan{DropImageIDs: []string{image.ID}}
 	mustNoErr(t, svc.applyDistributedImageRetentionPlan(context.Background(), model.App{ID: image.AppID}, []model.Image{image}, plan, now))
-
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(image.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].Payload["prune_reason"] != "unpinned-excess-replica" || tasks[0].Payload["image_id"] != image.ID), "expected one targeted retention prune task, got %+v", tasks)
 	images := testkit.Must(stateStore.ListImages(model.ImageFilter{TenantID: image.TenantID, AppID: image.AppID}))(t)
@@ -90,7 +76,6 @@ func TestApplyDistributedImageRetentionPlanSchedulesSingleReplicaAfterDeletingTr
 
 func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) map[string]string {
 	t.Helper()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Distributed Image Cleanup Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
@@ -133,14 +118,8 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 		}
 	}
 	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			ImageStoreMode:                "distributed",
-			ImageStoreMinReplicas:         2,
-			ImageStoreTargetReplicas:      2,
-			ImageStorePruneEnabled:        pruneEnabled,
-			ImageStorePruneMaxDeleteBytes: "10Gi",
-		},
+		Store:  stateStore,
+		Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2, ImageStorePruneEnabled: pruneEnabled, ImageStorePruneMaxDeleteBytes: "10Gi"},
 	}
 	mustNoErr(t, svc.scheduleDistributedImagePrune(context.Background(), image))
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks(image.TenantID, false, "", model.NodeUpdateTaskStatusPending))(t)
@@ -151,7 +130,6 @@ func scheduleDistributedImagePruneTestPayload(t *testing.T, pruneEnabled bool) m
 
 func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T) {
 	t.Parallel()
-
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_deleted_app")
@@ -174,7 +152,6 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 		Digest: image.CanonicalDigest, ClusterNodeName: "worker-1",
 		Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease,
 	})), "upsert image replica")
-
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: image.AppID, TenantID: image.TenantID}))
 	got := testkit.Must(stateStore.GetImage(image.ID, image.TenantID, false))(t)
@@ -187,7 +164,6 @@ func TestCleanupDeletedAppDistributedImagesRetiresUnreferencedImage(t *testing.T
 
 func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing.T) {
 	t.Parallel()
-
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_shared_app")
@@ -205,7 +181,6 @@ func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing
 			t.Fatalf("upsert image pin for %s: %v", appID, err)
 		}
 	}
-
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.cleanupDeletedAppDistributedImages(context.Background(), model.App{ID: "app_deleted", TenantID: image.TenantID}))
 	got := testkit.Must(stateStore.GetImage(image.ID, image.TenantID, false))(t)
@@ -216,7 +191,6 @@ func TestCleanupDeletedAppDistributedImagesPreservesSharedPinnedImage(t *testing
 
 func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Deleted App Replay Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "deleted-app-replay", "")
@@ -232,7 +206,6 @@ func TestDistributedImageRetentionSweepReplaysDeletedAppCleanup(t *testing.T) {
 		t.Fatalf("claim delete operation: found=%v err=%v", found, err)
 	}
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(deleteOp.ID, "/tmp/deleted-app.yaml", "deleted")), "complete delete operation")
-
 	svc := &Service{Store: stateStore, Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
 	mustNoErr(t, svc.sweepDistributedImageRetention(context.Background()))
 	got := testkit.Must(stateStore.GetImage(image.ID, tenant.ID, false))(t)

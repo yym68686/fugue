@@ -32,13 +32,11 @@ func TestAuthorityStartupAcceptsExplicitNeutralCellIDs(t *testing.T) {
 
 func TestConfigDefaultsAreLocalAndNonAuthoritative(t *testing.T) {
 	t.Parallel()
-
 	cfg := testkit.Must(configFromEnv(func(string) string { return "" }))(t)
 	testkit.Requiref(t, !(cfg.Enabled || cfg.BindAddr != defaultBindAddr || cfg.ShutdownTimeout != defaultShutdownTimeout || cfg.AuthorityRuntimeEnabled), "unsafe defaults: %+v", cfg)
 }
 func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	t.Parallel()
-
 	root := t.TempDir()
 	values := map[string]string{
 		"FUGUE_EDGE_CONTROL_ENABLED":                          "true",
@@ -82,13 +80,7 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 	values["FUGUE_EDGE_CONTROL_RETAIN_COMPILE_INPUTS"] = "true"
 	runtime, handler := testkit.Must2(buildAuthorityProcess(cfg))(t)
 	testkit.Requiref(t, !(runtime == nil || handler == nil || len(runtime.GroupIDs) != 1 || runtime.Status == nil), "incomplete authority process: runtime=%+v handler=%v", runtime, handler)
-	for path, wantCode := range map[string]int{
-		"/v1/status":           http.StatusOK,
-		"/v1/authority/status": http.StatusOK,
-		"/readyz":              http.StatusOK,
-		"/v1/shadow/status":    http.StatusNotFound,
-		"/v1/edge/routes":      http.StatusNotFound,
-	} {
+	for path, wantCode := range map[string]int{"/v1/status": http.StatusOK, "/v1/authority/status": http.StatusOK, "/readyz": http.StatusOK, "/v1/shadow/status": http.StatusNotFound, "/v1/edge/routes": http.StatusNotFound} {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
 		testkit.Requiref(t, recorder.Code == wantCode, "GET %s status=%d body=%s", path, recorder.Code, recorder.Body.String())
@@ -139,7 +131,6 @@ func TestConfigAndProcessWireGroupAuthority(t *testing.T) {
 
 func TestConfigRejectsAmbiguousOrUnsafeAuthorityRuntime(t *testing.T) {
 	t.Parallel()
-
 	base := map[string]string{
 		"FUGUE_EDGE_CONTROL_ENABLED":                       "true",
 		"FUGUE_EDGE_CONTROL_AUTHORITY_RUNTIME_ENABLED":     "true",
@@ -184,19 +175,13 @@ func TestConfigRejectsAmbiguousOrUnsafeAuthorityRuntime(t *testing.T) {
 
 func TestConfigAcceptsExplicitProcessSettings(t *testing.T) {
 	t.Parallel()
-
-	values := map[string]string{
-		"FUGUE_EDGE_CONTROL_ENABLED":          "true",
-		"FUGUE_EDGE_CONTROL_BIND_ADDR":        "0.0.0.0:8092",
-		"FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "30s",
-	}
+	values := map[string]string{"FUGUE_EDGE_CONTROL_ENABLED": "true", "FUGUE_EDGE_CONTROL_BIND_ADDR": "0.0.0.0:8092", "FUGUE_EDGE_CONTROL_SHUTDOWN_TIMEOUT": "30s"}
 	cfg := testkit.Must(configFromEnv(func(key string) string { return values[key] }))(t)
 	testkit.Requiref(t, !(!cfg.Enabled || cfg.BindAddr != "0.0.0.0:8092" || cfg.ShutdownTimeout != 30*time.Second), "unexpected config: %+v", cfg)
 }
 
 func TestConfigRejectsAmbiguousOrUnsafeValues(t *testing.T) {
 	t.Parallel()
-
 	for name, values := range map[string]map[string]string{
 		"ambiguous bool": {"FUGUE_EDGE_CONTROL_ENABLED": "1"},
 		"missing host":   {"FUGUE_EDGE_CONTROL_BIND_ADDR": ":8092"},
@@ -212,7 +197,6 @@ func TestConfigRejectsAmbiguousOrUnsafeValues(t *testing.T) {
 
 func TestRunHonorsCancelledContextWithoutSideEffects(t *testing.T) {
 	t.Parallel()
-
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	err := run(ctx, config{BindAddr: "127.0.0.1:18092", ShutdownTimeout: time.Second}, log.New(io.Discard, "", 0))

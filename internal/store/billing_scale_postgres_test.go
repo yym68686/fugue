@@ -26,10 +26,7 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 			tenant := mustCreateTenant(t, s, "Billing fixture")
 			project := mustCreateProject(t, s, tenant.ID, "apps", "")
 			resources := model.DefaultManagedAppResources()
-			app, err := s.CreateApp(tenant.ID, project.ID, "workload", "", model.AppSpec{
-				Image: "registry.example/workload:stable", Ports: []int{8080},
-				Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Resources: &resources,
-			})
+			app, err := s.CreateApp(tenant.ID, project.ID, "workload", "", model.AppSpec{Image: "registry.example/workload:stable", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Resources: &resources})
 			mustNoErr(t, err)
 			capacity := model.BillingResourceSpecFromResourceSpec(resources)
 			if tt.start > 1 || tt.deplete {

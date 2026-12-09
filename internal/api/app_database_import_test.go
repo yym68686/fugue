@@ -20,21 +20,13 @@ import (
 
 func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
 	t.Parallel()
-
-	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	})
+	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}})
 	body, contentType := newAppDatabaseImportMultipartBody(t, model.AppDatabaseImportRequest{Label: "legacy-vps", Format: model.AppDatabaseImportFormatSQL, Clean: true}, "dump.sql", []byte("select 1;"))
-
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/"+app.ID+"/database/import", body)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response model.AppDatabaseImportResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -74,7 +66,6 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 			req.Header.Set("Content-Type", "application/octet-stream")
 			recorder := httptest.NewRecorder()
 			server.Handler().ServeHTTP(recorder, req)
-
 			mustStatus(t, recorder, http.StatusConflict)
 			testkit.Requiref(t, strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage), "conflict body = %s, want stable message %q", recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)
 			testkit.Requiref(t, !(strings.Contains(recorder.Body.String(), "sensitive-dump-marker") || strings.Contains(recorder.Body.String(), "lifecycle-secret")), "conflict leaked dump or database secret: %s", recorder.Body.String())
@@ -99,7 +90,6 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 	testkit.NoErr(t, testkit.Err(stateStore.ClaimAppDatabaseImportJob(job.ID)), "claim source database import job")
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteAppDatabaseImportJob(job.ID, model.OperationStatusFailed, "", "test failure")), "fail source database import job")
 	completeManagedPostgresLifecycleForTest(t, stateStore, app, service, model.OperationTypeDatabaseSuspend)
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/import/retry", apiKey, map[string]any{"job_id": job.ID})
 	testkit.Requiref(t, !(recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)), "retry status=%d body=%s, want stable 409", recorder.Code, recorder.Body.String())
 	jobs := testkit.Must(stateStore.ListAppDatabaseImportJobs(app.ID))(t)
@@ -109,7 +99,6 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 func TestValidateAppDatabaseImportRunnableRejectsSuspendedManagedPostgres(t *testing.T) {
 	stateStore, _, _, app, service := managedPostgresLifecycleFixture(t, 0)
 	completeManagedPostgresLifecycleForTest(t, stateStore, app, service, model.OperationTypeDatabaseSuspend)
-
 	err := stateStore.ValidateAppDatabaseImportRunnable(app.ID)
 	testkit.Requiref(t, errors.Is(err, store.ErrManagedPostgresDatabaseImportConflict), "validate database import: %v, want managed postgres import conflict", err)
 }
@@ -119,7 +108,6 @@ func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
 	testkit.NoErr(t, testkit.Err(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDatabaseSuspend, AppID: app.ID, ServiceID: service.ID})), "create suspend that wins post-preflight race")
 	upload, err := stateStore.CreateSourceUpload(app.TenantID, "race.sql", "application/sql", []byte("sensitive-race-dump"))
 	mustNoErr(t, err)
-
 	_, err = server.createAppDatabaseImportJobWithNewUpload(upload, model.AppDatabaseImportJob{
 		AppID:                app.ID,
 		TenantID:             app.TenantID,
@@ -139,25 +127,14 @@ func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
 
 func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *testing.T) {
 	t.Parallel()
-
 	for _, testCase := range []struct {
 		name        string
 		err         error
 		wantMessage string
 		wantAudit   string
 	}{
-		{
-			name:        "backup in progress blocks suspend",
-			err:         store.ErrManagedPostgresBackupInProgressConflict,
-			wantMessage: store.ManagedPostgresBackupInProgressConflictMessage,
-			wantAudit:   "rejected_backup_in_progress",
-		},
-		{
-			name:        "import in progress blocks suspend",
-			err:         store.ErrManagedPostgresImportInProgressConflict,
-			wantMessage: store.ManagedPostgresImportInProgressConflictMessage,
-			wantAudit:   "rejected_import_in_progress",
-		},
+		{name: "backup in progress blocks suspend", err: store.ErrManagedPostgresBackupInProgressConflict, wantMessage: store.ManagedPostgresBackupInProgressConflictMessage, wantAudit: "rejected_backup_in_progress"},
+		{name: "import in progress blocks suspend", err: store.ErrManagedPostgresImportInProgressConflict, wantMessage: store.ManagedPostgresImportInProgressConflictMessage, wantAudit: "rejected_import_in_progress"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
@@ -177,7 +154,6 @@ func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *
 
 func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/database-import:latest",
 		Replicas:  1,
@@ -185,21 +161,18 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 		Postgres:  &model.AppPostgresSpec{Database: "import_target", User: "importer", Password: "test-only-password"},
 	})
 	target := "/v1/apps/" + app.ID + "/database/import"
-
 	wrongMedia := httptest.NewRequest(http.MethodPost, target, strings.NewReader(`{}`))
 	wrongMedia.Header.Set("Authorization", "Bearer "+apiKey)
 	wrongMedia.Header.Set("Content-Type", "application/json")
 	wrongMediaRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(wrongMediaRecorder, wrongMedia)
 	mustStatus(t, wrongMediaRecorder, http.StatusUnsupportedMediaType)
-
 	malformedMedia := httptest.NewRequest(http.MethodPost, target, strings.NewReader("body"))
 	malformedMedia.Header.Set("Authorization", "Bearer "+apiKey)
 	malformedMedia.Header.Set("Content-Type", "multipart/form-data; boundary")
 	malformedMediaRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(malformedMediaRecorder, malformedMedia)
 	mustStatus(t, malformedMediaRecorder, http.StatusBadRequest)
-
 	completeBody, completeContentType := newAppDatabaseImportMultipartBody(t, model.AppDatabaseImportRequest{}, "dump.sql", []byte("select 1;"))
 	truncatedBytes := completeBody.Bytes()[:completeBody.Len()-8]
 	truncated := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(truncatedBytes))
@@ -208,7 +181,6 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 	truncatedRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(truncatedRecorder, truncated)
 	mustStatus(t, truncatedRecorder, http.StatusBadRequest)
-
 	cases := []struct {
 		name  string
 		build func(*multipart.Writer)
@@ -315,7 +287,6 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			},
 		},
 	}
-
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			body, contentType := newCustomAppDatabaseImportMultipartBody(t, testCase.build)
@@ -327,14 +298,12 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			mustStatus(t, recorder, http.StatusBadRequest)
 		})
 	}
-
 	jobs := testkit.Must(stateStore.ListAppDatabaseImportJobs(app.ID))(t)
 	testkit.Requiref(t, len(jobs) == 0, "invalid requests created import jobs: %+v", jobs)
 }
 
 func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
 		Image:     "ghcr.io/example/database-import-limits:latest",
 		Replicas:  1,
@@ -342,7 +311,6 @@ func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "import_limits", User: "importer", Password: "test-only-password"},
 	})
 	target := "/v1/apps/" + app.ID + "/database/import"
-
 	body, contentType := newAppDatabaseImportMultipartBody(t, model.AppDatabaseImportRequest{}, "dump.sql", []byte("select 1;"))
 	preflight := httptest.NewRequest(http.MethodPost, target, body)
 	preflight.Header.Set("Authorization", "Bearer "+apiKey)
@@ -351,7 +319,6 @@ func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 	preflightRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(preflightRecorder, preflight)
 	mustStatus(t, preflightRecorder, http.StatusRequestEntityTooLarge)
-
 	oversizedRequest := `{"label":"` + strings.Repeat("x", maxAppDatabaseImportRequestFieldBytes) + `"}`
 	requestBody, requestContentType := newCustomAppDatabaseImportMultipartBody(t, func(writer *multipart.Writer) {
 		writeAppDatabaseImportRequestPart(t, writer, oversizedRequest)
@@ -367,11 +334,9 @@ func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 
 func TestDatabaseImportDumpAndGzipHelpersEnforceHardLimits(t *testing.T) {
 	t.Parallel()
-
 	var destination bytes.Buffer
 	written, err := copyAppDatabaseImportDump(&destination, strings.NewReader("abcdef"), 5)
 	testkit.Requiref(t, !(written != 6 || appDatabaseImportErrorStatus(err) != http.StatusRequestEntityTooLarge), "bounded dump copy written=%d err=%v status=%d", written, err, appDatabaseImportErrorStatus(err))
-
 	var compressed bytes.Buffer
 	zipWriter := gzip.NewWriter(&compressed)
 	testkit.NoErr(t, testkit.Err(zipWriter.Write([]byte("0123456789"))), "write gzip fixture")
@@ -385,21 +350,13 @@ func TestDatabaseImportDumpAndGzipHelpersEnforceHardLimits(t *testing.T) {
 
 func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
 	t.Parallel()
-
-	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
-	})
-
+	stateStore, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared", Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}})
 	create := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/access", apiKey, map[string]any{"label": "legacy-vps", "expires_in_minutes": 30})
 	mustStatus(t, create, http.StatusCreated)
 	var createResponse model.AppDatabaseAccessGrantCreateResponse
 	mustDecodeJSON(t, create, &createResponse)
 	testkit.Requiref(t, !(createResponse.Secret == "" || createResponse.Grant.ID == "" || createResponse.Grant.TokenHash != ""), "unexpected create response: %+v", createResponse)
 	testkit.NoErr(t, testkit.Err(stateStore.AuthenticateAppDatabaseAccessGrant(app.ID, createResponse.Grant.ID, createResponse.Secret)), "authenticate access grant")
-
 	mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/database/access/"+createResponse.Grant.ID, apiKey, nil, http.StatusOK)
 	if _, err := stateStore.AuthenticateAppDatabaseAccessGrant(app.ID, createResponse.Grant.ID, createResponse.Secret); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected revoked grant conflict, got %v", err)
@@ -408,7 +365,6 @@ func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
 
 func newAppDatabaseImportMultipartBody(t *testing.T, req model.AppDatabaseImportRequest, dumpName string, dumpBytes []byte) (*bytes.Buffer, string) {
 	t.Helper()
-
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	requestJSON := testkit.Must(json.Marshal(req))(t)
@@ -421,7 +377,6 @@ func newAppDatabaseImportMultipartBody(t *testing.T, req model.AppDatabaseImport
 
 func newCustomAppDatabaseImportMultipartBody(t *testing.T, build func(*multipart.Writer)) (*bytes.Buffer, string) {
 	t.Helper()
-
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	build(writer)

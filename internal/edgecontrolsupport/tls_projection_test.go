@@ -30,7 +30,6 @@ func TestProjectedServerCertificateLoadsOneAtomicGenerationAndRotates(t *testing
 	if first.Leaf == nil || first.Leaf.SerialNumber.Int64() != 11 {
 		t.Fatalf("unexpected first certificate: %+v", first.Leaf)
 	}
-
 	writeTLSGeneration(t, directory, "..2026_08_04_11_05_00.2", "fugue-api-tls.fugue-system.svc", 12, now)
 	testkit.NoErr(t, os.Symlink("..2026_08_04_11_05_00.2", filepath.Join(directory, "..data-next")))
 	testkit.NoErr(t, os.Rename(filepath.Join(directory, "..data-next"), filepath.Join(directory, "..data")))
@@ -39,7 +38,6 @@ func TestProjectedServerCertificateLoadsOneAtomicGenerationAndRotates(t *testing
 	if second.Leaf == nil || second.Leaf.SerialNumber.Int64() != 12 {
 		t.Fatalf("rotation did not load the new exact generation: %+v", second.Leaf)
 	}
-
 	tlsConfig, err := source.TLSConfig()
 	testkit.NoErrf(t, err, "build TLS config: %v", err)
 	testkit.Requiref(t, !(tlsConfig.MinVersion != tls.VersionTLS13 || len(tlsConfig.NextProtos) != 1 || tlsConfig.NextProtos[0] != "http/1.1"), "TLS policy is not TLS1.3/H1-only: %+v", tlsConfig)

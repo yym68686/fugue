@@ -27,7 +27,6 @@ func TestRecoveryAuthorityHeartbeatBuildsSignedDirectory(t *testing.T) {
 	}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	authority.now = func() time.Time { return now }
-
 	body, _ := json.Marshal(HeartbeatRequest{Node: MeshNode{
 		NodeID:       "node-a",
 		Hostname:     "node-a",
@@ -41,7 +40,6 @@ func TestRecoveryAuthorityHeartbeatBuildsSignedDirectory(t *testing.T) {
 	rec := httptest.NewRecorder()
 	authority.Handler().ServeHTTP(rec, req)
 	testkit.Requiref(t, rec.Code == http.StatusOK, "heartbeat returned %d: %s", rec.Code, rec.Body.String())
-
 	var resp HeartbeatResponse
 	testkit.NoErr(t, json.Unmarshal(rec.Body.Bytes(), &resp), "decode heartbeat response")
 	testkit.NoErr(t, VerifyPeerDirectory(resp.Directory, "signing-key", "key-1", now), "verify directory")
@@ -74,7 +72,6 @@ func TestRecoveryAuthorityResetRejoinReturnsAuthKey(t *testing.T) {
 	}, nil)
 	testkit.NoErrf(t, err, "new recovery authority: %v", err)
 	authority.now = func() time.Time { return now }
-
 	req := httptest.NewRequest(http.MethodPost, "/mesh/rejoin", bytes.NewReader([]byte(`{}`)))
 	req.Header.Set("Authorization", "Bearer token")
 	rec := httptest.NewRecorder()

@@ -58,8 +58,7 @@ func TestRestoreMonitorLeaseFencesCurrentPointerNotRollbackDestination(t *testin
 			testkit.NoErr(t, err)
 			testkit.Requiref(t, current.Bundle.Prepared.LKG == parent.Bundle.Prepared.Forward, "fixture predecessor is not exact: lkg=%+v parent=%+v", current.Bundle.Prepared.LKG, parent.Bundle.Prepared.Forward)
 			if mode == "uncommitted-candidate" {
-				current, err = store.activateExistingRecord(ctx, current, parent.RecordName, parent.Bundle)
-				testkit.NoErr(t, err)
+				current = testkit.Must(store.activateExistingRecord(ctx, current, parent.RecordName, parent.Bundle))(t)
 			}
 			before := current
 			if mode == "recreated-pointer" {

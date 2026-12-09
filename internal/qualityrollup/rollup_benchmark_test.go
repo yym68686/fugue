@@ -33,7 +33,6 @@ type legacyEdgeQualityRollupAccumulator struct {
 
 func TestChunkedEdgeQualityRollupsExactlyMatchLegacyEveryField(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
 	samples := rolluptest.Samples(2048, now, 8)
 	want := buildLegacyCurrentEdgeQualityRollups(samples, now)
@@ -45,7 +44,6 @@ func TestChunkedEdgeQualityRollupsExactlyMatchLegacyEveryField(t *testing.T) {
 
 func TestPlanEdgeQualityRollupWindowsUsesOnlyNewClosedWindows(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 9, 5, 12, 3, 0, 0, time.UTC)
 	plans, _, pending, earliest, latest := planEdgeQualityRollupWindows(now, nil)
 	testkit.Requiref(t, !(len(plans) != len(edgeQualityRollupWindows) || edgeQualityRollupTargetCount(plans) != len(edgeQualityRollupWindows)), "first run should plan only the latest closed window for each duration: plans=%+v", plans)
@@ -56,7 +54,6 @@ func TestPlanEdgeQualityRollupWindowsUsesOnlyNewClosedWindows(t *testing.T) {
 	}
 	plans, _, pending, _, _ = planEdgeQualityRollupWindows(now, watermarks)
 	testkit.Requiref(t, !(len(plans) != 0 || len(pending) != 0), "unchanged closed windows must be skipped: plans=%+v pending=%+v", plans, pending)
-
 	watermarks["5m"] = now.Truncate(5 * time.Minute).Add(-15 * time.Minute)
 	plans, _, pending, _, _ = planEdgeQualityRollupWindows(now, watermarks)
 	testkit.Requiref(t, !(edgeQualityRollupTargetCount(plans) != 3 || pending["5m"] != now.Truncate(5*time.Minute)), "expected exactly three newly closed 5m windows: plans=%+v pending=%+v", plans, pending)
@@ -64,7 +61,6 @@ func TestPlanEdgeQualityRollupWindowsUsesOnlyNewClosedWindows(t *testing.T) {
 
 func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	t.Parallel()
-
 	const fixture = "rollup-watermarks"
 	stateStore := rolluptest.Store(t, fixture)
 	now := time.Date(2026, 9, 5, 12, 3, 0, 0, time.UTC)
@@ -83,7 +79,6 @@ func TestRebuildEdgeQualityRollupsPersistsAndUsesWatermarks(t *testing.T) {
 	restarted := rolluptest.Store(t, fixture)
 	secondCount, ran, err := fixtureBuilder(restarted, store.EdgeQualityRollupAPIWriter).runOwnedPass(context.Background(), now)
 	testkit.Requiref(t, !(err != nil || !ran || secondCount != 0), "unchanged closed windows must not rebuild: count=%d err=%v", secondCount, err)
-
 	nextNow := now.Add(5 * time.Minute)
 	testkit.NoErr(t, stateStore.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{
 		ID:          "second",
@@ -239,11 +234,7 @@ func buildLegacyEdgeQualityRollupsForWindow(samples []model.EdgePerformanceSampl
 	out := make([]model.EdgeQualityRollup, 0, len(accumulators))
 	for _, accumulator := range accumulators {
 		percentiles := contract.EdgeQualityPercentileSet{}
-		percentiles[contract.EdgeQualityPercentileTTFB] = contract.EdgeQualityPercentiles{
-			P50: legacyWeightedQuantile(accumulator.ttfb, 0.50),
-			P95: legacyWeightedQuantile(accumulator.ttfb, 0.95),
-			P99: legacyWeightedQuantile(accumulator.ttfb, 0.99),
-		}
+		percentiles[contract.EdgeQualityPercentileTTFB] = contract.EdgeQualityPercentiles{P50: legacyWeightedQuantile(accumulator.ttfb, 0.50), P95: legacyWeightedQuantile(accumulator.ttfb, 0.95), P99: legacyWeightedQuantile(accumulator.ttfb, 0.99)}
 		percentiles[contract.EdgeQualityPercentileUpload] = contract.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.upload, 0.10)}
 		percentiles[contract.EdgeQualityPercentileMinWindow] = contract.EdgeQualityPercentiles{P10: legacyWeightedQuantile(accumulator.minWindow, 0.10)}
 		percentiles[contract.EdgeQualityPercentileMaxReadGap] = contract.EdgeQualityPercentiles{P95: legacyWeightedQuantile(accumulator.maxReadGap, 0.95)}

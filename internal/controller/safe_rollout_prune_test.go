@@ -25,10 +25,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 			// Canonical alignment changes the stored target. The original revision
 			// still belongs to this release and can have old traffic or connections.
 			options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)}
-			names := map[string]string{
-				"deployments": runtime.RuntimeAppResourceNameWithOptions(app, options),
-				"services":    runtime.RuntimeAppServiceNameWithOptions(app, options),
-			}
+			names := map[string]string{"deployments": runtime.RuntimeAppResourceNameWithOptions(app, options), "services": runtime.RuntimeAppServiceNameWithOptions(app, options)}
 			var mu sync.Mutex
 			var deleted []string
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

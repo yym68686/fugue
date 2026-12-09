@@ -69,8 +69,7 @@ func TestLKGInputPostgresRechecksExactReleaseAndAllPreparedDependencies(t *testi
 			proof, err := s.prepareCompilerInputActivation(t.Context(), compilerInputLKGPromotionRoots(release.ID))
 			mustNoErr(t, err)
 			if change == "wrong-root" {
-				proof, err = s.prepareCompilerInputActivation(t.Context(), roots)
-				mustNoErr(t, err)
+				proof = testkit.Must(s.prepareCompilerInputActivation(t.Context(), roots))(t)
 			}
 			proof, pins := testkit.Must2(s.prepareCompilerInputActivationPins(t.Context(), proof))(t)
 			request := completePlatformVerificationRequest(release.FencingToken, true)

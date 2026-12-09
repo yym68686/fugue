@@ -21,10 +21,7 @@ func (f filePolicyGetFunc) Get(ctx context.Context, name string, opts metav1.Get
 func TestExactCSIVolumeEnrollmentFencesReplacementAndReadsWithdrawal(t *testing.T) {
 	e, _, _, _ := nodeFileVolumeFixture()
 	encoded := testkit.Must(json.Marshal(csiEnrollmentDocument{Schema: csiEnrollmentVersion, Claim: "claim", Volume: e}))(t)
-	policy := &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "control", Name: "file-volume", UID: "original", ResourceVersion: "12"},
-		Data:       map[string]string{csiEnrollmentDataKey: string(encoded)},
-	}
+	policy := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: "control", Name: "file-volume", UID: "original", ResourceVersion: "12"}, Data: map[string]string{csiEnrollmentDataKey: string(encoded)}}
 	current := policy.DeepCopy()
 	var getErr error
 	calls := 0

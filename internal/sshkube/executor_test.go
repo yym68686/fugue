@@ -41,9 +41,7 @@ func TestKubernetesExecutorRequiresExactWorkloadIdentity(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			candidate := pod.DeepCopy()
 			mutate(candidate)
-			if err := validatePodTarget(candidate, target); err == nil {
-				test.Fatal("unsafe target accepted")
-			}
+			testkit.WantErr(test, validatePodTarget(candidate, target), "unsafe target accepted")
 		})
 	}
 }

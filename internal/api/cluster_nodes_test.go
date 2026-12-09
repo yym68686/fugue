@@ -18,7 +18,6 @@ import (
 
 func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Cluster Nodes Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "cluster-node"))(t)
@@ -36,10 +35,8 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -48,52 +45,19 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 						"metadata": map[string]any{
 							"name":              "worker-1",
 							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels": map[string]string{
-								"node-role.kubernetes.io/worker": "",
-								"topology.kubernetes.io/region":  "ap-southeast-1",
-								"topology.kubernetes.io/zone":    "ap-southeast-1a",
-							},
+							"labels":            map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1", "topology.kubernetes.io/zone": "ap-southeast-1a"},
 						},
 						"status": map[string]any{
 							"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}, {"type": "ExternalIP", "address": "203.0.113.10"}},
 							"conditions": []map[string]string{
-								{
-									"type":               "Ready",
-									"status":             "True",
-									"reason":             "KubeletReady",
-									"message":            "kubelet is posting ready status",
-									"lastTransitionTime": "2026-03-25T00:01:00Z",
-								},
-								{
-									"type":               "MemoryPressure",
-									"status":             "False",
-									"reason":             "KubeletHasSufficientMemory",
-									"message":            "kubelet has sufficient memory available",
-									"lastTransitionTime": "2026-03-25T00:01:00Z",
-								},
-								{
-									"type":               "DiskPressure",
-									"status":             "False",
-									"reason":             "KubeletHasNoDiskPressure",
-									"message":            "kubelet has no disk pressure",
-									"lastTransitionTime": "2026-03-25T00:01:00Z",
-								},
-								{
-									"type":               "PIDPressure",
-									"status":             "True",
-									"reason":             "KubeletHasInsufficientPID",
-									"message":            "kubelet has insufficient PID available",
-									"lastTransitionTime": "2026-03-25T00:01:00Z",
-								},
+								{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-03-25T00:01:00Z"},
+								{"type": "MemoryPressure", "status": "False", "reason": "KubeletHasSufficientMemory", "message": "kubelet has sufficient memory available", "lastTransitionTime": "2026-03-25T00:01:00Z"},
+								{"type": "DiskPressure", "status": "False", "reason": "KubeletHasNoDiskPressure", "message": "kubelet has no disk pressure", "lastTransitionTime": "2026-03-25T00:01:00Z"},
+								{"type": "PIDPressure", "status": "True", "reason": "KubeletHasInsufficientPID", "message": "kubelet has insufficient PID available", "lastTransitionTime": "2026-03-25T00:01:00Z"},
 							},
 							"capacity":    map[string]string{"cpu": "4", "memory": "16Gi", "ephemeral-storage": "200Gi"},
 							"allocatable": map[string]string{"cpu": "3900m", "memory": "15Gi", "ephemeral-storage": "180Gi"},
-							"nodeInfo": map[string]string{
-								"kubeletVersion":          "v1.32.2",
-								"osImage":                 "Ubuntu 24.04.1 LTS",
-								"kernelVersion":           "6.8.0",
-								"containerRuntimeVersion": "containerd://2.0.0",
-							},
+							"nodeInfo":    map[string]string{"kubeletVersion": "v1.32.2", "osImage": "Ubuntu 24.04.1 LTS", "kernelVersion": "6.8.0", "containerRuntimeVersion": "containerd://2.0.0"},
 						},
 					},
 				},
@@ -102,36 +66,17 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":      "demo-7b95d6b54f-z2f4g",
-							"namespace": namespace,
-							"labels":    map[string]string{"app.kubernetes.io/name": "demo", "app.kubernetes.io/managed-by": "fugue"},
-						},
-						"spec": map[string]any{
-							"nodeName": "worker-1",
-							"containers": []map[string]any{
-								{
-									"name":      "demo",
-									"resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "32Mi"}},
-								},
-							},
-						},
-						"status": map[string]any{"phase": "Running"},
+						"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{"app.kubernetes.io/name": "demo", "app.kubernetes.io/managed-by": "fugue"}},
+						"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "demo", "resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "32Mi"}}}}},
+						"status":   map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
 							"name":      "demo-postgres-65b74ff98f-9hf6x",
 							"namespace": namespace,
-							"labels": map[string]string{
-								"app.kubernetes.io/name":       service.Spec.Postgres.ServiceName,
-								"app.kubernetes.io/managed-by": "fugue",
-								"app.kubernetes.io/component":  "postgres",
-							},
+							"labels":    map[string]string{"app.kubernetes.io/name": service.Spec.Postgres.ServiceName, "app.kubernetes.io/managed-by": "fugue", "app.kubernetes.io/component": "postgres"},
 						},
-						"spec": map[string]any{
-							"nodeName":   "worker-1",
-							"containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}},
-						},
+						"spec":   map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
 						"status": map[string]any{"phase": "Running"},
 					},
 				},
@@ -139,16 +84,8 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 		case "/api/v1/nodes/worker-1/proxy/stats/summary":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"pods": []map[string]any{
-					{
-						"podRef": map[string]string{"namespace": namespace, "name": "demo-7b95d6b54f-z2f4g"},
-						"cpu":    map[string]uint64{"usageNanoCores": 20_000_000},
-						"memory": map[string]uint64{"workingSetBytes": 96 << 20},
-					},
-					{
-						"podRef": map[string]string{"namespace": namespace, "name": "demo-postgres-65b74ff98f-9hf6x"},
-						"cpu":    map[string]uint64{"usageNanoCores": 130_000_000},
-						"memory": map[string]uint64{"workingSetBytes": 384 << 20},
-					},
+					{"podRef": map[string]string{"namespace": namespace, "name": "demo-7b95d6b54f-z2f4g"}, "cpu": map[string]uint64{"usageNanoCores": 20_000_000}, "memory": map[string]uint64{"workingSetBytes": 96 << 20}},
+					{"podRef": map[string]string{"namespace": namespace, "name": "demo-postgres-65b74ff98f-9hf6x"}, "cpu": map[string]uint64{"usageNanoCores": 130_000_000}, "memory": map[string]uint64{"workingSetBytes": 384 << 20}},
 				},
 				"node": map[string]any{
 					"nodeName": "worker-1",
@@ -162,22 +99,17 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one cluster node, got %d", len(response.ClusterNodes))
 	node := response.ClusterNodes[0]
-
 	testkit.Requiref(t, node.Name == "worker-1", "expected worker-1, got %q", node.Name)
 	testkit.Requiref(t, node.Status == "ready", "expected ready status, got %q", node.Status)
 	testkit.Requiref(t, node.Region == "ap-southeast-1", "expected region ap-southeast-1, got %q", node.Region)
@@ -185,10 +117,8 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	testkit.Requiref(t, node.PublicIP == "203.0.113.10", "expected public ip 203.0.113.10, got %q", node.PublicIP)
 	testkit.Requiref(t, node.RuntimeID == runtimeObj.ID, "expected runtime id %q, got %q", runtimeObj.ID, node.RuntimeID)
 	testkit.Requiref(t, node.TenantID == tenant.ID, "expected tenant id %q, got %q", tenant.ID, node.TenantID)
-
 	testkit.Equal(t, node.Conditions["MemoryPressure"].Status, "false", "expected MemoryPressure=false, got")
 	testkit.Equal(t, node.Conditions["PIDPressure"].Status, "true", "expected PIDPressure=true, got")
-
 	if node.CPU == nil || node.CPU.CapacityMilliCores == nil || *node.CPU.CapacityMilliCores != 4000 {
 		t.Fatalf("expected cpu capacity 4000m, got %#v", node.CPU)
 	}
@@ -206,7 +136,6 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	if node.CPU.SchedulableFreeMilliCores == nil || *node.CPU.SchedulableFreeMilliCores != 3550 {
 		t.Fatalf("expected schedulable cpu free 3550m, got %#v", node.CPU)
 	}
-
 	memoryCapacity := int64(16 * 1024 * 1024 * 1024)
 	memoryUsed := int64(8 * 1024 * 1024 * 1024)
 	memoryRequested := int64(640 * 1024 * 1024)
@@ -219,7 +148,6 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	if node.Memory.RequestedBytes == nil || *node.Memory.RequestedBytes != memoryRequested {
 		t.Fatalf("expected memory requests %d, got %#v", memoryRequested, node.Memory)
 	}
-
 	storageCapacity := int64(200 * 1024 * 1024 * 1024)
 	storageUsed := int64(50 * 1024 * 1024 * 1024)
 	storageRequested := int64(32 * 1024 * 1024)
@@ -232,14 +160,11 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	if node.EphemeralStorage.RequestedBytes == nil || *node.EphemeralStorage.RequestedBytes != storageRequested {
 		t.Fatalf("expected storage requests %d, got %#v", storageRequested, node.EphemeralStorage)
 	}
-
 	testkit.Requiref(t, len(node.Workloads) == 2, "expected two workloads, got %#v", node.Workloads)
-
 	appWorkload := node.Workloads[0]
 	testkit.Requiref(t, appWorkload.Kind == model.ClusterNodeWorkloadKindApp, "expected first workload kind app, got %#v", appWorkload)
 	testkit.Requiref(t, appWorkload.ID == app.ID, "expected app workload id %q, got %q", app.ID, appWorkload.ID)
 	testkit.Requiref(t, !(appWorkload.PodCount != 1 || len(appWorkload.Pods) != 1), "expected one app pod, got %#v", appWorkload)
-
 	serviceWorkload := node.Workloads[1]
 	testkit.Requiref(t, serviceWorkload.Kind == model.ClusterNodeWorkloadKindBackingService, "expected second workload kind backing_service, got %#v", serviceWorkload)
 	testkit.Requiref(t, serviceWorkload.ID == service.ID, "expected service workload id %q, got %q", service.ID, serviceWorkload.ID)
@@ -256,18 +181,13 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 
 func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Shared Cluster Nodes Tenant")
 	otherTenant := mustCreateTenant(t, s, "Other Shared Cluster Nodes Tenant")
-
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	otherProject := mustCreateProject(t, s, otherTenant.ID, "apps", "")
-
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	raiseManagedTestCap(t, s, tenant.ID)
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -278,15 +198,11 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
-
 	otherApp := testkit.Must(s.CreateApp(otherTenant.ID, otherProject.ID, "other-demo", "", model.AppSpec{Image: "ghcr.io/example/other-demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 	otherNamespace := runtime.NamespaceForTenant(otherTenant.ID)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -300,27 +216,17 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 						},
 						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
-					{
-						"metadata": map[string]any{"name": "shared-other-node", "creationTimestamp": "2026-03-25T00:00:01Z", "labels": map[string]string{}},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
-					{
-						"metadata": map[string]any{"name": "empty-node", "creationTimestamp": "2026-03-25T00:00:02Z", "labels": map[string]string{}},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
+					{"metadata": map[string]any{"name": "shared-other-node", "creationTimestamp": "2026-03-25T00:00:01Z", "labels": map[string]string{}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
+					{"metadata": map[string]any{"name": "empty-node", "creationTimestamp": "2026-03-25T00:00:02Z", "labels": map[string]string{}}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}},
 				},
 			})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":      "demo-7b95d6b54f-z2f4g",
-							"namespace": namespace,
-							"labels":    map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
-						},
-						"spec":   map[string]any{"nodeName": "shared-tenant-node"},
-						"status": map[string]any{"phase": "Running"},
+						"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
+						"spec":     map[string]any{"nodeName": "shared-tenant-node"},
+						"status":   map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
@@ -337,23 +243,15 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 						"status": map[string]any{"phase": "Running"},
 					},
 					{
-						"metadata": map[string]any{
-							"name":      "demo-7b95d6b54f-9x8w7",
-							"namespace": namespace,
-							"labels":    map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
-						},
-						"spec":   map[string]any{"nodeName": "empty-node"},
-						"status": map[string]any{"phase": "Running"},
+						"metadata": map[string]any{"name": "demo-7b95d6b54f-9x8w7", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
+						"spec":     map[string]any{"nodeName": "empty-node"},
+						"status":   map[string]any{"phase": "Running"},
 					},
 					{
 						"metadata": map[string]any{
 							"name":      "other-demo-7b95d6b54f-z2f4g",
 							"namespace": otherNamespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:      "other-demo",
-								runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelAppID:     otherApp.ID,
-							},
+							"labels":    map[string]string{runtime.FugueLabelName: "other-demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: otherApp.ID},
 						},
 						"spec":   map[string]any{"nodeName": "shared-other-node"},
 						"status": map[string]any{"phase": "Running"},
@@ -369,28 +267,22 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one visible shared cluster node, got %#v", response.ClusterNodes)
-
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.Region == "Japan", "expected aggregated region label %q, got %q", "Japan", node.Region)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	testkit.Requiref(t, node.TenantID == "", "expected shared node tenant id to stay empty, got %q", node.TenantID)
 	testkit.Requiref(t, len(node.Workloads) == 2, "expected two visible workloads on shared node, got %#v", node.Workloads)
-
 	testkit.Requiref(t, !(node.Workloads[0].Kind != model.ClusterNodeWorkloadKindApp || node.Workloads[0].ID != app.ID), "expected first workload to be tenant app, got %#v", node.Workloads[0])
 	testkit.Requiref(t, node.Workloads[0].RuntimeID == "runtime_managed_shared", "expected app workload runtime id runtime_managed_shared, got %q", node.Workloads[0].RuntimeID)
 	if node.Workloads[0].PodCount != 2 || len(node.Workloads[0].Pods) != 2 {
@@ -401,9 +293,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 
 func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "CNPG Cluster Nodes Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -419,10 +309,8 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %d", len(app.BackingServices))
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -433,10 +321,7 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 							"creationTimestamp": "2026-03-25T00:00:00Z",
 							"labels":            map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"},
 						},
-						"status": map[string]any{
-							"addresses":  []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
-							"conditions": []map[string]string{{"type": "Ready", "status": "True"}},
-						},
+						"status": map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})
@@ -446,24 +331,14 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
 						{
-							"metadata": map[string]any{
-								"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace,
-								"labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
-							},
-							"spec":   map[string]any{"nodeName": "worker-1"},
-							"status": map[string]any{"phase": "Running"},
+							"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
+							"spec":     map[string]any{"nodeName": "worker-1"},
+							"status":   map[string]any{"phase": "Running"},
 						},
 						{
-							"metadata": map[string]any{
-								"name":      service.Spec.Postgres.ServiceName + "-1",
-								"namespace": namespace,
-								"labels":    map[string]string{"app.kubernetes.io/managed-by": "cloudnative-pg", "cnpg.io/cluster": service.Spec.Postgres.ServiceName},
-							},
-							"spec": map[string]any{
-								"nodeName":   "worker-1",
-								"containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}},
-							},
-							"status": map[string]any{"phase": "Running"},
+							"metadata": map[string]any{"name": service.Spec.Postgres.ServiceName + "-1", "namespace": namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "cloudnative-pg", "cnpg.io/cluster": service.Spec.Postgres.ServiceName}},
+							"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
+							"status":   map[string]any{"phase": "Running"},
 						},
 					},
 				})
@@ -471,21 +346,9 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
 						{
-							"metadata": map[string]any{
-								"name":      "demo-7b95d6b54f-z2f4g",
-								"namespace": namespace,
-								"labels":    map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID},
-							},
-							"spec": map[string]any{
-								"nodeName": "worker-1",
-								"containers": []map[string]any{
-									{
-										"name":      "demo",
-										"resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "32Mi"}},
-									},
-								},
-							},
-							"status": map[string]any{"phase": "Running"},
+							"metadata": map[string]any{"name": "demo-7b95d6b54f-z2f4g", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: "demo", runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID}},
+							"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "demo", "resources": map[string]any{"requests": map[string]string{"cpu": "100m", "memory": "128Mi", "ephemeral-storage": "32Mi"}}}}},
+							"status":   map[string]any{"phase": "Running"},
 						},
 					},
 				})
@@ -493,16 +356,9 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"items": []map[string]any{
 						{
-							"metadata": map[string]any{
-								"name":      service.Spec.Postgres.ServiceName + "-1",
-								"namespace": namespace,
-								"labels":    map[string]string{"app.kubernetes.io/managed-by": "cloudnative-pg", "cnpg.io/cluster": service.Spec.Postgres.ServiceName},
-							},
-							"spec": map[string]any{
-								"nodeName":   "worker-1",
-								"containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}},
-							},
-							"status": map[string]any{"phase": "Running"},
+							"metadata": map[string]any{"name": service.Spec.Postgres.ServiceName + "-1", "namespace": namespace, "labels": map[string]string{"app.kubernetes.io/managed-by": "cloudnative-pg", "cnpg.io/cluster": service.Spec.Postgres.ServiceName}},
+							"spec":     map[string]any{"nodeName": "worker-1", "containers": []map[string]any{{"name": "postgres", "resources": map[string]any{"requests": map[string]string{"cpu": "250m", "memory": "512Mi"}}}}},
+							"status":   map[string]any{"phase": "Running"},
 						},
 					},
 				})
@@ -518,23 +374,18 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one visible node, got %#v", response.ClusterNodes)
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, len(node.Workloads) == 2, "expected app and backing service workloads, got %#v", node.Workloads)
-
 	serviceWorkload := node.Workloads[1]
 	testkit.Requiref(t, serviceWorkload.Kind == model.ClusterNodeWorkloadKindBackingService, "expected backing service workload, got %#v", serviceWorkload)
 	testkit.Requiref(t, serviceWorkload.ID == service.ID, "expected backing service id %q, got %#v", service.ID, serviceWorkload)
@@ -543,15 +394,11 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 
 func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWorkloads(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Shared Cluster Inventory Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -587,27 +434,21 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
-
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.Region == tenantSharedClusterRegion, "expected aggregated region label %q, got %q", tenantSharedClusterRegion, node.Region)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected shared node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
 	testkit.Requiref(t, len(node.Workloads) == 0, "expected no visible workloads on aggregated shared cluster node, got %#v", node.Workloads)
-
 	runtimeObj := testkit.Must(s.GetRuntime(tenantSharedRuntimeID))(t)
 	if got := runtimeObj.Labels[runtime.LocationCountryCodeLabelKey]; got != "" {
 		t.Fatalf("expected managed shared runtime to stay unconstrained, got country code %q", got)
@@ -628,29 +469,21 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 
 func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Viewer Tenant")
 	otherTenant := mustCreateTenant(t, s, "Dedicated Node Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	_, otherNodeSecret := testkit.Must2(s.CreateNodeKey(otherTenant.ID, "worker"))(t)
 	_, otherRuntime := testkit.Must2(s.BootstrapClusterNode(otherNodeSecret, "other-worker", "https://other-worker.example.com", nil, "other-worker", "machine-foreign"))(t)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              "other-worker",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: otherRuntime.ID},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
+						"metadata": map[string]any{"name": "other-worker", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: otherRuntime.ID}},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})
@@ -665,30 +498,23 @@ func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 0, "expected foreign dedicated node to stay hidden, got %#v", response.ClusterNodes)
 }
 
 func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Runtime Viewer")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{
@@ -729,14 +555,11 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 			bearerToken: "test-token",
 		}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Runtimes []model.Runtime `json:"runtimes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	foundBase := false
 	foundHongKong := false
 	foundJapan := false
@@ -758,43 +581,30 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 			foundJapan = true
 		}
 	}
-
 	testkit.Requiref(t, !(!foundBase || !foundHongKong || !foundJapan), "expected runtime list to expose base/hk/jp managed-shared targets, got %#v", response.Runtimes)
 }
 
 func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Duplicate Cluster Nodes Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "cluster-node"))(t)
 	_, staleRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "alicehk2", "https://alicehk2.example.com", nil, "alicehk2", "stale-store-fingerprint"))(t)
 	_, currentRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "fortedrape8", "https://fortedrape8.example.com", nil, "fortedrape8", "machine-123"))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              "alicehk2",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
+						"metadata": map[string]any{"name": "alicehk2", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: staleRuntime.ID}},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "False"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
 					},
 					{
-						"metadata": map[string]any{
-							"name":              "fortedrape8",
-							"creationTimestamp": "2026-03-25T00:02:00Z",
-							"labels":            map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID},
-						},
-						"status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
+						"metadata": map[string]any{"name": "fortedrape8", "creationTimestamp": "2026-03-25T00:02:00Z", "labels": map[string]string{runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned, runtime.RuntimeIDLabelKey: currentRuntime.ID}},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}, "nodeInfo": map[string]string{"machineID": "machine-123"}},
 					},
 				},
 			})
@@ -807,19 +617,15 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
-
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one deduped cluster node, got %d body=%s", len(response.ClusterNodes), recorder.Body.String())
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == "fortedrape8", "expected current node fortedrape8, got %q", node.Name)
@@ -829,58 +635,38 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 
 func TestResolveClusterNodePublicIPFallsBackToRuntimeEndpoint(t *testing.T) {
 	t.Parallel()
-
 	node := model.ClusterNode{Name: "worker-1", InternalIP: "10.0.0.10", ExternalIP: "100.64.0.10"}
 	runtimeObj := model.Runtime{Endpoint: "https://203.0.113.20"}
-
 	testkit.Equal(t, resolveClusterNodePublicIP(node, &runtimeObj), "203.0.113.20", "expected runtime endpoint public ip, got")
 }
 
 func TestKubeNodePublicIPPrefersExplicitLabel(t *testing.T) {
 	t.Parallel()
-
 	node := kubeNode{}
 	node.Metadata.Labels = map[string]string{clusterNodeLabelPublicIP: "198.51.100.12"}
 	node.Status.Addresses = []struct {
 		Type    string `json:"type"`
 		Address string `json:"address"`
 	}{{Type: "ExternalIP", Address: "100.64.0.10"}}
-
 	testkit.Equal(t, kubeNodePublicIP(node), "198.51.100.12", "expected labeled public ip, got")
 }
 
 func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Cluster Nodes Sync Skip Tenant")
 	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              "worker-1",
-							"creationTimestamp": "2026-03-25T00:00:00Z",
-							"labels":            map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1"},
-						},
+						"metadata": map[string]any{"name": "worker-1", "creationTimestamp": "2026-03-25T00:00:00Z", "labels": map[string]string{"node-role.kubernetes.io/worker": "", "topology.kubernetes.io/region": "ap-southeast-1"}},
 						"status": map[string]any{
-							"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
-							"conditions": []map[string]string{
-								{
-									"type":               "Ready",
-									"status":             "True",
-									"reason":             "KubeletReady",
-									"message":            "kubelet is posting ready status",
-									"lastTransitionTime": "2026-03-25T00:01:00Z",
-								},
-							},
+							"addresses":   []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
+							"conditions":  []map[string]string{{"type": "Ready", "status": "True", "reason": "KubeletReady", "message": "kubelet is posting ready status", "lastTransitionTime": "2026-03-25T00:01:00Z"}},
 							"capacity":    map[string]string{},
 							"allocatable": map[string]string{},
 							"nodeInfo":    map[string]string{},
@@ -897,20 +683,15 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/v1/cluster/nodes?sync_locations=false", nil)
 	req.Header.Set("Authorization", "Bearer "+apiSecret)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	serverTiming := recorder.Header().Get("Server-Timing")
 	testkit.Requiref(t, strings.Contains(serverTiming, "cluster_inventory;dur="), "expected cluster_inventory timing metric, got %q", serverTiming)
 	testkit.Requiref(t, !strings.Contains(serverTiming, "runtime_sync;dur="), "expected runtime_sync timing metric to be absent, got %q", serverTiming)
@@ -918,32 +699,24 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 
 func TestKubeNodeRegionFallbacksToGeolocatedCountry(t *testing.T) {
 	t.Parallel()
-
 	testkit.Equal(t, kubeNodeRegion(map[string]string{clusterNodeLabelCountryCode: "us"}, map[string]string{clusterNodeAnnotationCountry: "United States"}), "United States", "expected annotation-backed country name, got")
-
 	testkit.Equal(t, kubeNodeRegion(map[string]string{clusterNodeLabelCountryCode: "hk"}, map[string]string{clusterNodeAnnotationCountry: "Hong Kong SAR China"}), "Hong Kong", "expected normalized hong kong country name, got")
-
 	testkit.Equal(t, kubeNodeRegion(map[string]string{clusterNodeLabelRegion: "us-central1"}, map[string]string{clusterNodeAnnotationCountry: "United States"}), "us-central1", "expected explicit topology region to win, got")
-
 	testkit.Equal(t, kubeNodeRegion(map[string]string{clusterNodeLabelCountryCode: "de"}, nil), "DE", "expected country code fallback, got")
 }
 
 func TestBuildClusterNodeStorageStatsReconcilesStaleNodeCapacity(t *testing.T) {
 	summaryCapacity := uint64(31_461_457_920)
 	summaryUsed := uint64(11_341_619_200)
-
 	node := kubeNode{}
 	node.Status.Capacity = map[string]string{"ephemeral-storage": "10088732Ki"}
 	node.Status.Allocatable = map[string]string{"ephemeral-storage": "9814318482"}
-
 	stats := buildClusterNodeStorageStats(node, &kubeNodeSummary{Node: kubeNodeSummaryNode{FS: kubeNodeSummaryFS{CapacityBytes: &summaryCapacity, UsedBytes: &summaryUsed}}}, int64Ptr(0))
 	testkit.Require(t, stats != nil, "expected storage stats")
-
 	const wantCapacity = int64(31_461_457_920)
 	const wantAllocatable = int64(29_888_385_001)
 	const wantUsed = int64(11_341_619_200)
 	const wantPercent = 36.0
-
 	testkit.Requiref(t, !(stats.CapacityBytes == nil || *stats.CapacityBytes != wantCapacity), "expected reconciled storage capacity %d, got %#v", wantCapacity, stats)
 	testkit.Requiref(t, !(stats.AllocatableBytes == nil || *stats.AllocatableBytes != wantAllocatable), "expected reconciled storage allocatable %d, got %#v", wantAllocatable, stats)
 	testkit.Requiref(t, !(stats.UsedBytes == nil || *stats.UsedBytes != wantUsed), "expected storage used %d, got %#v", wantUsed, stats)
@@ -953,16 +726,11 @@ func TestBuildClusterNodeStorageStatsReconcilesStaleNodeCapacity(t *testing.T) {
 
 func TestBuildClusterNodeCapturesRuntimeImageFilesystemStats(t *testing.T) {
 	t.Parallel()
-
 	imageCapacity := uint64(40_000)
 	imageUsed := uint64(36_500)
 	node := kubeNode{}
 	node.Metadata.Name = "worker-imagefs-hot"
-
-	built := buildClusterNode(node, &kubeNodeSummary{
-		Node: kubeNodeSummaryNode{Runtime: kubeNodeSummaryRuntime{ImageFS: kubeNodeSummaryFS{CapacityBytes: &imageCapacity, UsedBytes: &imageUsed}}},
-	}, nil, false)
-
+	built := buildClusterNode(node, &kubeNodeSummary{Node: kubeNodeSummaryNode{Runtime: kubeNodeSummaryRuntime{ImageFS: kubeNodeSummaryFS{CapacityBytes: &imageCapacity, UsedBytes: &imageUsed}}}}, nil, false)
 	testkit.Require(t, built.ImageFilesystem != nil, "expected image filesystem stats")
 	if built.ImageFilesystem.CapacityBytes == nil || *built.ImageFilesystem.CapacityBytes != int64(imageCapacity) {
 		t.Fatalf("expected image filesystem capacity %d, got %#v", imageCapacity, built.ImageFilesystem)
@@ -977,13 +745,10 @@ func TestBuildClusterNodeCapturesRuntimeImageFilesystemStats(t *testing.T) {
 
 func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdatesCache(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	var summaryCalls atomic.Int32
 	kubeServer := newClusterNodeInventoryTestServer("fresh-node", &summaryCalls)
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
@@ -995,10 +760,8 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	})
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "stale-node"}}})
 	cacheClock.Store(time.Now().UnixNano())
-
 	snapshots := testkit.Must(server.loadClusterNodeInventory(context.Background()))(t)
 	testkit.Requiref(t, !(len(snapshots) != 1 || snapshots[0].node.Name != "stale-node"), "expected stale snapshot immediately, got %#v", snapshots)
-
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if refreshed, ok := server.clusterNodeInventoryCache.Get(); ok &&
@@ -1008,28 +771,22 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-
 	t.Fatal("expected background refresh to replace stale cluster inventory")
 }
 
 func TestStartBackgroundWarmersPreloadsClusterNodeInventory(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	kubeServer := newClusterNodeInventoryTestServer("warm-node", nil)
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	warmersDone := server.StartBackgroundWarmers(ctx)
 	defer func() { cancel(); <-warmersDone }()
-
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if snapshots, ok := server.clusterNodeInventoryCache.Get(); ok &&
@@ -1038,27 +795,21 @@ func TestStartBackgroundWarmersPreloadsClusterNodeInventory(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-
 	t.Fatal("expected background warmers to preload cluster inventory")
 }
 
 func TestFetchClusterNodeInventoryClosesIdleKubeConnections(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	kubeServer := newClusterNodeInventoryTestServer("close-idle-node", nil)
 	defer kubeServer.Close()
-
 	kubeClient := kubeServer.Client()
 	tracker := &closeTrackingTransport{base: kubeClient.Transport}
 	kubeClient.Transport = tracker
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeClient, baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	snapshots := testkit.Must(server.fetchClusterNodeInventory(context.Background()))(t)
 	testkit.Requiref(t, !(len(snapshots) != 1 || snapshots[0].node.Name != "close-idle-node"), "expected fetched node snapshot, got %#v", snapshots)
 	testkit.Require(t, tracker.closeCount.Load() != 0, "expected cluster node inventory refresh to close idle kubernetes connections")
@@ -1083,21 +834,13 @@ func (t *closeTrackingTransport) CloseIdleConnections() {
 func newClusterNodeInventoryTestServer(nodeName string, summaryCalls *atomic.Int32) *httptest.Server {
 	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
 					{
-						"metadata": map[string]any{
-							"name":              nodeName,
-							"creationTimestamp": "2026-04-14T00:00:00Z",
-							"labels":            map[string]string{"topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"},
-						},
-						"status": map[string]any{
-							"addresses":  []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}},
-							"conditions": []map[string]string{{"type": "Ready", "status": "True"}},
-						},
+						"metadata": map[string]any{"name": nodeName, "creationTimestamp": "2026-04-14T00:00:00Z", "labels": map[string]string{"topology.kubernetes.io/region": "ap-east-1", "topology.kubernetes.io/zone": "ap-east-1a"}},
+						"status":   map[string]any{"addresses": []map[string]string{{"type": "InternalIP", "address": "10.0.0.10"}}, "conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
 					},
 				},
 			})

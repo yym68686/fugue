@@ -12,7 +12,6 @@ import (
 func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyDockerfile, "expected dockerfile strategy, got %q", buildStrategy)
@@ -25,7 +24,6 @@ func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "dist"), 0o755))
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<html></html>"), 0o644))
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyStaticSite, "expected static-site strategy, got %q", buildStrategy)
@@ -36,7 +34,6 @@ func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
 func TestDetectAutoImportInputsPrefersBuildpacksForSupportedApps(t *testing.T) {
 	repoDir := t.TempDir()
 	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"name":"demo"}`), 0o644))
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyBuildpacks, "expected buildpacks strategy, got %q", buildStrategy)
@@ -51,7 +48,6 @@ import uvicorn
 
 uvicorn.run(app, port=4684)
 `), 0o644), "write main.py")
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyBuildpacks, "expected buildpacks strategy, got %q", buildStrategy)
@@ -65,7 +61,6 @@ func TestDetectAutoImportInputsFallsBackToNixpacksForUnsupportedBuildpacksProvid
 name = "demo"
 version = "0.1.0"
 `), 0o644), "write Cargo.toml")
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == model.AppBuildStrategyNixpacks, "expected nixpacks strategy, got %q", buildStrategy)
@@ -134,19 +129,9 @@ else:
 			wantPort:   8000,
 			wantPublic: false,
 		},
-		{
-			name: "go-web",
-			files: map[string]string{
-				"go.mod":  "module example.com/demo\n",
-				"main.go": "package main\nimport \"net/http\"\nfunc main(){ _ = http.ListenAndServe(\":8080\", nil) }\n",
-			},
-			wantProv:   "go",
-			wantPort:   8080,
-			wantPublic: true,
-		},
+		{name: "go-web", files: map[string]string{"go.mod": "module example.com/demo\n", "main.go": "package main\nimport \"net/http\"\nfunc main(){ _ = http.ListenAndServe(\":8080\", nil) }\n"}, wantProv: "go", wantPort: 8080, wantPublic: true},
 		{name: "generic", files: map[string]string{"README.md": "demo"}, wantProv: "generic", wantPort: 3000, wantPublic: false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			repoDir := t.TempDir()

@@ -77,7 +77,6 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	for _, secret := range []string{"release-value", "private-config-marker"} {
 		testkit.Require(t, !strings.Contains(recorder.Body.String(), secret), "runtime response exposed snapshot values")
 	}
-
 	// The complete ready inventory remains visible, but only the sorted first
 	// sixteen Pods may consume runtime evidence or referenced snapshots.
 	pods = nil

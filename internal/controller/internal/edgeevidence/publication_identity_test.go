@@ -10,7 +10,6 @@ import (
 
 func TestSafeRolloutEdgeObserverAcceptsAppliedGroupPublication(t *testing.T) {
 	t.Parallel()
-
 	now := time.Unix(1700000000, 0).UTC()
 	heartbeat := now.Add(time.Second)
 	node := model.EdgeNode{RouteBundleVersion: "route-generation.p42.r3", ServingGeneration: "route-generation", LKGGeneration: "route-generation", CaddyAppliedVersion: "route-generation.p42.r3", LastHeartbeatAt: &heartbeat}
@@ -21,15 +20,10 @@ func TestSafeRolloutEdgeObserverAcceptsAppliedGroupPublication(t *testing.T) {
 
 func TestSafeRolloutPublicationIdentityKeepsFailureGuards(t *testing.T) {
 	t.Parallel()
-
 	now := time.Unix(1700000000, 0).UTC()
 	heartbeat := now.Add(time.Second)
 	staleHeartbeat := now.Add(-time.Second)
-	base := model.EdgeNode{
-		RouteBundleVersion: "route-generation.p42.r3",
-		ServingGeneration:  "route-generation", LKGGeneration: "route-generation",
-		CaddyAppliedVersion: "route-generation.p42.r3", LastHeartbeatAt: &heartbeat,
-	}
+	base := model.EdgeNode{RouteBundleVersion: "route-generation.p42.r3", ServingGeneration: "route-generation", LKGGeneration: "route-generation", CaddyAppliedVersion: "route-generation.p42.r3", LastHeartbeatAt: &heartbeat}
 	for _, tc := range []struct {
 		name   string
 		change func(*model.EdgeNode)

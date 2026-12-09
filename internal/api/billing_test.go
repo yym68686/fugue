@@ -22,29 +22,21 @@ func deployBillingUsageTestApp(
 	spec model.AppSpec,
 ) model.App {
 	t.Helper()
-
 	app := testkit.Must(s.CreateApp(tenantID, projectID, name, "", spec))(t)
-
 	deploySpec := app.Spec
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-
 	testkit.NoErr(t, testkit.Err(s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done")), "complete deploy operation")
-
 	deployed := testkit.Must(s.GetApp(app.ID))(t)
-
 	return deployed
 }
 
 func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Billing Usage Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	managedOwnedRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
-
 	sharedApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "shared-app", model.AppSpec{
 		Image:     "ghcr.io/example/shared:latest",
 		Ports:     []int{8080},
@@ -54,24 +46,13 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 	})
 	testkit.Requiref(t, len(sharedApp.BackingServices) == 1, "expected one backing service for shared app, got %#v", sharedApp.BackingServices)
 	sharedService := sharedApp.BackingServices[0]
-
 	byoApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "byo-app", model.AppSpec{Image: "ghcr.io/example/byo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: managedOwnedRuntime.ID})
-
 	namespace := runtime.NamespaceForTenant(tenant.ID)
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
 		switch r.URL.Path {
 		case "/api/v1/nodes":
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"items": []map[string]any{
-					{
-						"metadata": map[string]any{"name": "node-a"},
-						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}},
-					},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{{"metadata": map[string]any{"name": "node-a"}, "status": map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}}}}}})
 		case "/api/v1/pods":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"items": []map[string]any{
@@ -79,11 +60,7 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 						"metadata": map[string]any{
 							"name":      "shared-app-pod",
 							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:      sharedApp.Name,
-								runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelAppID:     sharedApp.ID,
-							},
+							"labels":    map[string]string{runtime.FugueLabelName: sharedApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: sharedApp.ID},
 						},
 						"spec":   map[string]any{"nodeName": "node-a"},
 						"status": map[string]any{"phase": "Running"},
@@ -103,17 +80,9 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 						"status": map[string]any{"phase": "Running"},
 					},
 					{
-						"metadata": map[string]any{
-							"name":      "byo-app-pod",
-							"namespace": namespace,
-							"labels": map[string]string{
-								runtime.FugueLabelName:      byoApp.Name,
-								runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue,
-								runtime.FugueLabelAppID:     byoApp.ID,
-							},
-						},
-						"spec":   map[string]any{"nodeName": "node-a"},
-						"status": map[string]any{"phase": "Running"},
+						"metadata": map[string]any{"name": "byo-app-pod", "namespace": namespace, "labels": map[string]string{runtime.FugueLabelName: byoApp.Name, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: byoApp.ID}},
+						"spec":     map[string]any{"nodeName": "node-a"},
+						"status":   map[string]any{"phase": "Running"},
 					},
 				},
 			})
@@ -146,14 +115,11 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
-
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}
@@ -175,26 +141,19 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 
 func TestGetBillingAllowsSkippingCurrentUsageAggregation(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Billing No Usage Tenant")
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		t.Fatal("expected live usage aggregation to be skipped")
 		return nil, nil
 	}
-
 	req := httptest.NewRequest(http.MethodGet, "/v1/billing?include_current_usage=false", nil)
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	recorder := httptest.NewRecorder()
-
 	server.Handler().ServeHTTP(recorder, req)
-
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}

@@ -19,7 +19,6 @@ import (
 
 func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123", Name: "demo-app"}
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	var state struct {
@@ -29,7 +28,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		updateBody model.UpdateAutomationPolicyRequest
 		putCount   int
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer token" {
 			t.Errorf("unexpected auth header %q", got)
@@ -51,7 +49,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"apps": []model.App{app}})
-
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/automations":
 			raw, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -88,7 +85,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 				http.Error(w, "bad create rule", http.StatusBadRequest)
 				return
 			}
-
 			policy := automationCLITestPolicy(now, app, request)
 			state.Lock()
 			state.createBody = request
@@ -96,7 +92,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 			state.Unlock()
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(model.AutomationPolicyResponse{Policy: policy})
-
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/automations":
 			state.Lock()
 			policies := []model.AutomationPolicy(nil)
@@ -105,7 +100,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 			}
 			state.Unlock()
 			_ = json.NewEncoder(w).Encode(model.AutomationPolicyListResponse{Policies: policies, GeneratedAt: now})
-
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/automations/automation_policy_123":
 			state.Lock()
 			policy := state.policy
@@ -115,7 +109,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(model.AutomationPolicyResponse{Policy: *policy})
-
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/automations/automation_policy_123":
 			raw, err := io.ReadAll(r.Body)
 			if err != nil {
@@ -130,7 +123,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 				http.Error(w, "decode body", http.StatusBadRequest)
 				return
 			}
-
 			state.Lock()
 			defer state.Unlock()
 			state.putCount++
@@ -168,7 +160,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 			state.updateBody = request
 			state.policy = &updated
 			_ = json.NewEncoder(w).Encode(model.AutomationPolicyResponse{Policy: updated})
-
 		case r.Method == http.MethodDelete && r.URL.Path == "/v1/automations/automation_policy_123":
 			if got := r.URL.Query().Get("expected_generation"); got != "2" {
 				t.Errorf("unexpected delete generation %q", got)
@@ -184,14 +175,12 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 			removed := *state.policy
 			state.policy = nil
 			_ = json.NewEncoder(w).Encode(model.DeleteAutomationPolicyResponse{Deleted: true, Policy: removed})
-
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
 			http.Error(w, "unexpected request", http.StatusNotFound)
 		}
 	}))
 	defer server.Close()
-
 	createOutput, err := runAutomationCommand(
 		server.URL,
 		"--json",
@@ -211,18 +200,15 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	testkit.Requiref(t, !(created.Policy.ID != "automation_policy_123" ||
 		created.Policy.Generation != 1 ||
 		created.Policy.Rules[0].Safety.ActionContractID != "app.restart"), "unexpected created policy: %+v", created.Policy)
-
 	listOutput, err := runAutomationCommand(server.URL, "automation", "ls")
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(!strings.Contains(listOutput, "automation_policy_123") ||
 		!strings.Contains(listOutput, "restart_app")), "unexpected list output %q", listOutput)
-
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
 	mustNoErr(t, err)
 	for _, want := range []string{"request_metric=http_status", "request_window=3m", "request_status_codes=502,504", "action_contract=app.restart"} {
 		testkit.Requiref(t, strings.Contains(showOutput, want), "show output missing %q: %q", want, showOutput)
 	}
-
 	updateOutput, err := runAutomationCommand(
 		server.URL,
 		"--json",
@@ -238,7 +224,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	var updated model.AutomationPolicyResponse
 	mustNoErr(t, json.Unmarshal([]byte(updateOutput), &updated))
 	testkit.Requiref(t, !(updated.Policy.Generation != 2 || updated.Policy.Mode != model.GatePolicyModeDisabled), "unexpected updated policy: %+v", updated.Policy)
-
 	_, err = runAutomationCommand(
 		server.URL,
 		"automation", "update", "automation_policy_123",
@@ -249,7 +234,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	state.Lock()
 	testkit.Requiref(t, state.putCount == 2, "stale update was retried: put_count=%d", state.putCount)
 	state.Unlock()
-
 	deleteOutput := testkit.Must(runAutomationCommand(server.URL, "automation", "delete", "automation_policy_123", "--generation", "2"))(t)
 	testkit.Requiref(t, !(!strings.Contains(deleteOutput, "deleted=true") ||
 		!strings.Contains(deleteOutput, "generation=2")), "unexpected delete output %q", deleteOutput)
@@ -257,7 +241,6 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 
 func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 	t.Parallel()
-
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -269,37 +252,16 @@ func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 		http.Error(w, "unexpected", http.StatusBadRequest)
 	}))
 	defer server.Close()
-
 	cases := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{
-			name: "enforced mode",
-			args: []string{"automation", "create", "demo-app", "--name", "unsafe", "--mode", "enforced"},
-			want: "mode must be disabled or shadow",
-		},
-		{
-			name: "non-server status",
-			args: []string{"automation", "create", "demo-app", "--name", "unsafe", "--status-code", "429"},
-			want: "between 500 and 599",
-		},
-		{
-			name: "update requires positive generation",
-			args: []string{"automation", "update", "automation_policy_123", "--generation", "0", "--mode", "shadow"},
-			want: "generation must be a positive integer",
-		},
-		{
-			name: "update rejects no-op",
-			args: []string{"automation", "update", "automation_policy_123", "--generation", "1"},
-			want: "at least one automation field",
-		},
-		{
-			name: "delete requires positive generation",
-			args: []string{"automation", "delete", "automation_policy_123", "--generation", "0"},
-			want: "generation must be a positive integer",
-		},
+		{name: "enforced mode", args: []string{"automation", "create", "demo-app", "--name", "unsafe", "--mode", "enforced"}, want: "mode must be disabled or shadow"},
+		{name: "non-server status", args: []string{"automation", "create", "demo-app", "--name", "unsafe", "--status-code", "429"}, want: "between 500 and 599"},
+		{name: "update requires positive generation", args: []string{"automation", "update", "automation_policy_123", "--generation", "0", "--mode", "shadow"}, want: "generation must be a positive integer"},
+		{name: "update rejects no-op", args: []string{"automation", "update", "automation_policy_123", "--generation", "1"}, want: "at least one automation field"},
+		{name: "delete requires positive generation", args: []string{"automation", "delete", "automation_policy_123", "--generation", "0"}, want: "generation must be a positive integer"},
 	}
 	for _, test := range cases {
 		test := test
@@ -313,7 +275,6 @@ func TestAutomationCommandsRejectUnsafeOrAmbiguousMutations(t *testing.T) {
 
 func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 	t.Parallel()
-
 	policy := automationCLITestPolicy(
 		time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC),
 		model.App{ID: "app_123", TenantID: "tenant_123", ProjectID: "project_123"},
@@ -336,7 +297,6 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 
 func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	t.Parallel()
-
 	output := testkit.Must(runAutomationCommand("", "automation", "--help"))(t)
 	for _, want := range []string{
 		`fugue automation create my-app --name "API unavailable recovery"`,
@@ -344,7 +304,6 @@ func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	} {
 		testkit.Requiref(t, strings.Contains(output, want), "help output missing %q: %q", want, output)
 	}
-
 	deleteHelp := testkit.Must(runAutomationCommand("", "automation", "delete", "--help"))(t)
 	testkit.Requiref(t, strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2"), "delete help omits CAS generation: %q", deleteHelp)
 }

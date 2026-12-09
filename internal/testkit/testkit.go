@@ -52,8 +52,10 @@ func ErrIs(t testing.TB, err, target error, msg ...any) {
 	}
 }
 
-func Err[T any](_ T, err error) error          { return err }
-func Err2[A, B any](_ A, _ B, err error) error { return err }
+func Err[T any](_ T, err error) error                          { return err }
+func Err2[A, B any](_ A, _ B, err error) error                 { return err }
+func Err3[A, B, C any](_ A, _ B, _ C, err error) error         { return err }
+func Err4[A, B, C, D any](_ A, _ B, _ C, _ D, err error) error { return err }
 
 func Must[T any](v T, err error) func(testing.TB, ...any) T {
 	return func(t testing.TB, msg ...any) T {
@@ -68,6 +70,67 @@ func Must2[A, B any](a A, b B, err error) func(testing.TB, ...any) (A, B) {
 		t.Helper()
 		NoErr(t, err, msg...)
 		return a, b
+	}
+}
+
+func Must3[A, B, C any](a A, b B, c C, err error) func(testing.TB, ...any) (A, B, C) {
+	return func(t testing.TB, msg ...any) (A, B, C) {
+		t.Helper()
+		NoErr(t, err, msg...)
+		return a, b, c
+	}
+}
+
+func ErrContains(t testing.TB, err error, needle string, msg ...any) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), needle) {
+		if len(msg) == 0 {
+			t.Fatalf("expected error containing %q, got %v", needle, err)
+		}
+		t.Fatalf("%s: expected error containing %q, got %v", fmt.Sprint(msg...), needle, err)
+	}
+}
+
+func ErrIsf(t testing.TB, err, target error, format string, args ...any) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf(format, args...)
+	}
+}
+
+func CheckNoErr(t testing.TB, err error, msg ...any) {
+	t.Helper()
+	if err != nil {
+		if len(msg) == 0 {
+			t.Error(err)
+			return
+		}
+		t.Errorf("%s: %v", fmt.Sprint(msg...), err)
+	}
+}
+
+func CheckNoErrf(t testing.TB, err error, format string, args ...any) {
+	t.Helper()
+	if err != nil {
+		t.Errorf(format, args...)
+	}
+}
+
+func CheckWantErr(t testing.TB, err error, msg ...any) {
+	t.Helper()
+	if err == nil {
+		if len(msg) == 0 {
+			t.Error("expected error, got nil")
+			return
+		}
+		t.Error(msg...)
+	}
+}
+
+func CheckWantErrf(t testing.TB, err error, format string, args ...any) {
+	t.Helper()
+	if err == nil {
+		t.Errorf(format, args...)
 	}
 }
 

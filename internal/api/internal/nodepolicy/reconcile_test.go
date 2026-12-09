@@ -11,7 +11,6 @@ import (
 
 func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *testing.T) {
 	t.Parallel()
-
 	labels := map[string]string{
 		runtimepkg.DNSRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
 		runtimepkg.EdgeGroupIDLabelKey:        "edge-group-country-us",
@@ -22,7 +21,6 @@ func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *t
 	node.Labels = labels
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
 	machine := model.Machine{Labels: labels, Policy: model.MachinePolicy{AllowDNS: true}}
-
 	patch, _ := machineNodeLabelsPatch(node, machine, nil)
 	for _, key := range []string{runtimepkg.EdgeGroupIDLabelKey, runtimepkg.EdgeWorkloadLabelKey, runtimepkg.EdgeLocationStatusLabelKey} {
 		if value, ok := patch[key]; ok && value == nil {
@@ -33,17 +31,10 @@ func TestBuildMachineNodeLabelsPatchPreservesLocationMetadataForDNSOnlyNode(t *t
 
 func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
 	node.Labels = map[string]string{}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy:          model.MachinePolicy{AllowBuilds: true, AllowEdge: true, AllowDNS: true},
-	}
-
+	machine := model.Machine{ID: "machine_edge", Scope: model.MachineScopePlatformNode, ClusterNodeName: "edge-1", Policy: model.MachinePolicy{AllowBuilds: true, AllowEdge: true, AllowDNS: true}}
 	patch, changed := MachineNodePatch(node, machine, nil)
 	testkit.Require(t, changed, "expected node policy patch to change empty node")
 	metadata := patch["metadata"].(map[string]any)
@@ -67,7 +58,6 @@ func TestBuildMachineNodeMergePatchAppliesNodePolicyRolesAndHealthGate(t *testin
 
 func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
 	node.Labels = map[string]string{
 		runtimepkg.NodeKeyIDLabelKey:           "nodekey_edge",
@@ -84,13 +74,7 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 		runtimepkg.EdgeLocationStatusLabelKey:  runtimepkg.EdgeLocationStatusReady,
 	}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
-	machine := model.Machine{
-		ID:        "machine_edge",
-		NodeKeyID: "nodekey_edge",
-		Scope:     model.MachineScopeTenantRuntime,
-		Policy:    model.MachinePolicy{AllowEdge: true},
-	}
-
+	machine := model.Machine{ID: "machine_edge", NodeKeyID: "nodekey_edge", Scope: model.MachineScopeTenantRuntime, Policy: model.MachinePolicy{AllowEdge: true}}
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
 	testkit.Requiref(t, !changed, "expected unmanaged metadata labels to be preserved without drift, got patch %#v", patch)
 	for _, key := range nodeplacement.MetadataLabelKeys() {
@@ -102,7 +86,6 @@ func TestBuildMachineNodeLabelsPatchPreservesUnmanagedMetadataLabels(t *testing.
 
 func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
 	node.Labels = map[string]string{
 		runtimepkg.NodeKeyIDLabelKey:       "nodekey_edge",
@@ -121,7 +104,6 @@ func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) 
 		Labels:    map[string]string{runtimepkg.EdgeWorkloadLabelKey: runtimepkg.EdgeWorkloadDynamicValue, runtimepkg.EdgeGroupIDLabelKey: "edge-group-country-us"},
 		Policy:    model.MachinePolicy{AllowEdge: true},
 	}
-
 	patch, changed := machineNodeLabelsPatch(node, machine, nil)
 	testkit.Require(t, changed, "expected declared metadata label drift to be reconciled")
 	if got := patch[runtimepkg.EdgeWorkloadLabelKey]; got != runtimepkg.EdgeWorkloadDynamicValue {
@@ -137,27 +119,18 @@ func TestBuildMachineNodeLabelsPatchAppliesDeclaredMetadataLabels(t *testing.T) 
 
 func TestBuildRuntimeNodeLabelsPatchHonorsSavedEdgeOnlyMachinePolicy(t *testing.T) {
 	t.Parallel()
-
-	runtimeObj := model.Runtime{
-		ID:              "runtime_edge",
-		TenantID:        "tenant_edge",
-		Type:            model.RuntimeTypeManagedOwned,
-		PoolMode:        model.RuntimePoolModeDedicated,
-		ClusterNodeName: "edge-1",
-	}
+	runtimeObj := model.Runtime{ID: "runtime_edge", TenantID: "tenant_edge", Type: model.RuntimeTypeManagedOwned, PoolMode: model.RuntimePoolModeDedicated, ClusterNodeName: "edge-1"}
 	machine := model.Machine{ID: "machine_edge", RuntimeID: runtimeObj.ID, Policy: model.MachinePolicy{AllowAppRuntime: false, AllowEdge: true}}
 	current := runtimepkg.JoinNodeLabelMap(runtimeObj)
 	current[runtimepkg.EdgeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
 	current[runtimepkg.AppRuntimeRoleLabelKey] = runtimepkg.NodeRoleLabelValue
 	current[runtimepkg.NodeSchedulableLabelKey] = "true"
 	current[runtimepkg.NodeHealthLabelKey] = runtimepkg.NodeHealthReadyValue
-
 	patch, changed := runtimeNodeLabelsPatch(current, true, false, runtimeObj, &machine)
 	testkit.Require(t, changed, "expected runtime label patch to remove stale app-runtime label")
 	if got, ok := patch[runtimepkg.AppRuntimeRoleLabelKey]; !ok || got != nil {
 		t.Fatalf("expected stale app-runtime label removal, got %#v in %#v", got, patch)
 	}
-
 	delete(current, runtimepkg.AppRuntimeRoleLabelKey)
 	if _, changed := runtimeNodeLabelsPatch(current, true, false, runtimeObj, &machine); changed {
 		t.Fatalf("expected edge-only runtime labels to be reconciled without app-runtime label, got changed=true")
@@ -166,17 +139,10 @@ func TestBuildRuntimeNodeLabelsPatchHonorsSavedEdgeOnlyMachinePolicy(t *testing.
 
 func TestBuildMachineNodeMergePatchAppliesDedicatedEdgeTaintForPureEdgeNode(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
 	node.Labels = map[string]string{}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy:          model.MachinePolicy{AllowEdge: true, AllowDNS: true},
-	}
-
+	machine := model.Machine{ID: "machine_edge", Scope: model.MachineScopePlatformNode, ClusterNodeName: "edge-1", Policy: model.MachinePolicy{AllowEdge: true, AllowDNS: true}}
 	patch, changed := MachineNodePatch(node, machine, nil)
 	testkit.Require(t, changed, "expected node policy patch to change empty node")
 	spec := patch["spec"].(map[string]any)
@@ -186,18 +152,11 @@ func TestBuildMachineNodeMergePatchAppliesDedicatedEdgeTaintForPureEdgeNode(t *t
 
 func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
 	node.Labels = map[string]string{}
 	node.Taints = []Taint{{Key: runtimepkg.DedicatedTaintKey, Value: runtimepkg.DedicatedEdgeValue, Effect: "NoSchedule"}}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "False"}}
-	machine := model.Machine{
-		ID:              "machine_mixed_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy:          model.MachinePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true},
-	}
-
+	machine := model.Machine{ID: "machine_mixed_edge", Scope: model.MachineScopePlatformNode, ClusterNodeName: "edge-1", Policy: model.MachinePolicy{AllowAppRuntime: true, AllowEdge: true, AllowDNS: true}}
 	patch, changed := MachineNodePatch(node, machine, nil)
 	testkit.Require(t, changed, "expected mixed edge policy to remove stale dedicated taint")
 	spec := patch["spec"].(map[string]any)
@@ -207,22 +166,11 @@ func TestBuildMachineNodeMergePatchRemovesDedicatedTaintFromMixedEdgeNode(t *tes
 
 func TestBuildMachineNodeMergePatchBlocksDiskPressureNodes(t *testing.T) {
 	t.Parallel()
-
 	node := NodeState{}
-	node.Labels = map[string]string{
-		runtimepkg.EdgeRoleLabelKey:        runtimepkg.NodeRoleLabelValue,
-		runtimepkg.NodeSchedulableLabelKey: "true",
-		runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-	}
+	node.Labels = map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.NodeSchedulableLabelKey: "true", runtimepkg.NodeHealthLabelKey: runtimepkg.NodeHealthReadyValue}
 	node.Taints = []Taint{{Key: runtimepkg.DedicatedTaintKey, Value: runtimepkg.DedicatedEdgeValue, Effect: "NoSchedule"}}
 	node.Conditions = []Condition{{Type: ConditionReady, Status: "True"}, {Type: ConditionDiskPressure, Status: "True"}}
-	machine := model.Machine{
-		ID:              "machine_edge",
-		Scope:           model.MachineScopePlatformNode,
-		ClusterNodeName: "edge-1",
-		Policy:          model.MachinePolicy{AllowEdge: true},
-	}
-
+	machine := model.Machine{ID: "machine_edge", Scope: model.MachineScopePlatformNode, ClusterNodeName: "edge-1", Policy: model.MachinePolicy{AllowEdge: true}}
 	patch, changed := MachineNodePatch(node, machine, nil)
 	testkit.Require(t, changed, "expected disk-pressure node to receive blocked health gate")
 	metadata := patch["metadata"].(map[string]any)
@@ -266,11 +214,7 @@ func TestNodeReconciliationDoesNotDescheduleExistingDataPlaneOnKubeletFailure(t 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var node NodeState
-			node.Labels = map[string]string{
-				tc.role:                            runtimepkg.NodeRoleLabelValue,
-				runtimepkg.NodeSchedulableLabelKey: tc.schedulable,
-				runtimepkg.NodeHealthLabelKey:      runtimepkg.NodeHealthReadyValue,
-			}
+			node.Labels = map[string]string{tc.role: runtimepkg.NodeRoleLabelValue, runtimepkg.NodeSchedulableLabelKey: tc.schedulable, runtimepkg.NodeHealthLabelKey: runtimepkg.NodeHealthReadyValue}
 			node.Conditions = []Condition{{Type: ConditionReady, Status: tc.ready, Reason: tc.reason}, {Type: ConditionDiskPressure, Status: tc.disk}}
 			machine := model.Machine{ID: "test-machine", Policy: tc.policy}
 			runtimeObj := model.Runtime{ID: "test-runtime"}

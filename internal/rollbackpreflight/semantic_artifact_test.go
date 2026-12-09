@@ -15,7 +15,6 @@ func TestBuildEdgeRouteBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	bundle := semanticRouteBundleFixture()
 	first, err := BuildEdgeRouteBundleArtifact(bundle)
 	testkit.NoErrf(t, err, "build first route artifact: %v", err)
-
 	refreshed := cloneRouteBundle(t, bundle)
 	refreshed.EdgeID = "edge-b"
 	refreshed.GeneratedAt = refreshed.GeneratedAt.Add(30 * time.Minute)
@@ -36,7 +35,6 @@ func TestBuildEdgeRouteBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	refreshed.Routes[0].UpdatedAt = refreshed.Routes[0].UpdatedAt.Add(time.Hour)
 	second, err := BuildEdgeRouteBundleArtifact(refreshed)
 	testkit.NoErrf(t, err, "build refreshed route artifact: %v", err)
-
 	testkit.Requiref(t, reflect.DeepEqual(first.Content, second.Content), "refresh-only fields changed semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
 	testkit.Requiref(t, first.Generation == second.Generation, "refresh changed generation: first=%s second=%s", first.Generation, second.Generation)
 	testkit.Requiref(t, !(first.Scope.EdgeID != "edge-a" || second.Scope.EdgeID != "edge-b"), "node-specific scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
@@ -116,7 +114,6 @@ func TestBuildDNSAnswerBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	bundle := semanticDNSBundleFixture()
 	first, err := BuildDNSAnswerBundleArtifact(bundle)
 	testkit.NoErrf(t, err, "build first DNS artifact: %v", err)
-
 	refreshed := cloneDNSBundle(t, bundle)
 	refreshed.DNSNodeID = "dns-b"
 	refreshed.Zone = ".EXAMPLE.TEST."
@@ -129,7 +126,6 @@ func TestBuildDNSAnswerBundleArtifactIsStableAcrossRefreshesAndNodes(t *testing.
 	refreshed.Signatures = nil
 	second, err := BuildDNSAnswerBundleArtifact(refreshed)
 	testkit.NoErrf(t, err, "build refreshed DNS artifact: %v", err)
-
 	testkit.Requiref(t, reflect.DeepEqual(first.Content, second.Content), "refresh-only fields changed DNS semantic content:\nfirst=%#v\nsecond=%#v", first.Content, second.Content)
 	testkit.Requiref(t, !(first.Scope.NodeID != "dns-a" || second.Scope.NodeID != "dns-b" || second.Scope.Hostname != "example.test"), "DNS node and zone scope was not preserved: first=%#v second=%#v", first.Scope, second.Scope)
 	testkit.Requiref(t, !(first.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle || first.Generation != second.Generation), "unexpected DNS artifact metadata: first=%#v second=%#v", first, second)
@@ -283,11 +279,7 @@ func semanticRouteBundleFixture() model.EdgeRouteBundle {
 			PurgeMode:                   "generation",
 		}},
 	}
-	bundle.Version = generationForMaterial("routegen_", edgeRouteBundleGenerationMaterial{
-		Routes:        []edgeRouteVersionMaterial{edgeRouteVersionMaterialFromBinding(route)},
-		TLSAllowlist:  bundle.TLSAllowlist,
-		CachePolicies: bundle.CachePolicies,
-	})
+	bundle.Version = generationForMaterial("routegen_", edgeRouteBundleGenerationMaterial{Routes: []edgeRouteVersionMaterial{edgeRouteVersionMaterialFromBinding(route)}, TLSAllowlist: bundle.TLSAllowlist, CachePolicies: bundle.CachePolicies})
 	bundle.Generation = bundle.Version
 	return bundle
 }
@@ -361,15 +353,7 @@ func semanticDNSBundleFixture() model.EdgeDNSBundle {
 			Reason:              "regional quality",
 			SelectedEdgeGroupID: "edge-group-a",
 			CooldownUntil:       now.Add(time.Minute),
-			Candidates: []model.EdgeDNSAnswerCandidate{{
-				IP:          "192.0.2.11",
-				EdgeID:      "edge-b",
-				EdgeGroupID: "edge-group-b",
-				Weight:      10,
-				Healthy:     true,
-				RouteReady:  true,
-				TLSReady:    true,
-			}},
+			Candidates:          []model.EdgeDNSAnswerCandidate{{IP: "192.0.2.11", EdgeID: "edge-b", EdgeGroupID: "edge-group-b", Weight: 10, Healthy: true, RouteReady: true, TLSReady: true}},
 		}},
 	}
 	record.RecordGeneration = generationForMaterial("dnsgen_", edgeDNSRecordVersionMaterialFromRecord(record))

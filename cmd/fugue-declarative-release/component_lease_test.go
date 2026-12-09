@@ -39,10 +39,7 @@ func TestComponentLeaseLoadsDefaultKubeconfigAndFailsClosed(t *testing.T) {
 }
 
 func TestComponentLeaseNamesRemainComponentScoped(t *testing.T) {
-	want := map[string]string{
-		"api": "fugue-production-api", "controller": "fugue-production-controller",
-		"edge-control-de": "fugue-production-edge-control-de", "telemetry": "fugue-production-telemetry",
-	}
+	want := map[string]string{"api": "fugue-production-api", "controller": "fugue-production-controller", "edge-control-de": "fugue-production-edge-control-de", "telemetry": "fugue-production-telemetry"}
 	seen := map[string]bool{}
 	for component, leaseName := range want {
 		release := declarativerelease.PlanRelease{ComponentID: component, Concurrency: leaseName, Workload: declarativerelease.Workload{Namespace: "fugue-system"}}
@@ -84,7 +81,6 @@ func TestComponentLeaseCASRejectsActiveForeignHolderAndReclaimsExpiredLease(t *t
 	if _, err := coordinator.acquire(context.Background(), release, strings.Repeat("b", 40)); err == nil || !strings.Contains(err.Error(), "held by another release") {
 		t.Fatalf("active foreign holder was not rejected: %v", err)
 	}
-
 	expired := testLeaseObject(release, "github:other/repo:1:1:"+strings.Repeat("a", 40)+":controller", now.Add(-20*time.Minute))
 	client = kubernetesfake.NewSimpleClientset(expired)
 	coordinator.client = client.CoordinationV1()
@@ -119,9 +115,7 @@ func TestComponentLeaseRejectsHeldLeaseWithoutRenewTime(t *testing.T) {
 	release := testLeaseRelease()
 	held := testLeaseObject(release, "github:other/repo:1:1:"+strings.Repeat("a", 40)+":controller", time.Now().UTC())
 	held.Spec.RenewTime = nil
-	if _, _, _, err := parseComponentLease(held); err == nil {
-		t.Fatal("held lease without renewTime was accepted")
-	}
+	testkit.WantErr(t, testkit.Err3(parseComponentLease(held)), "held lease without renewTime was accepted")
 }
 
 func TestComponentLeaseIdentityIsStrict(t *testing.T) {
@@ -157,10 +151,7 @@ func TestComponentLeaseReclaimsOnlyAnAbsentGuardianPodWithExactCAS(t *testing.T)
 	newUID := "af1fa623-7e9d-413e-bac7-80dd7b145ca0"
 	oldHolder := "guardian:" + oldUID + ":" + strings.Repeat("a", 16) + ":edge-control-de"
 	lease := testLeaseObject(release, oldHolder, now.Add(-time.Minute))
-	requester := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
-		Name: "guardian-new", Namespace: release.Workload.Namespace, UID: types.UID(newUID),
-		Labels: map[string]string{"app.kubernetes.io/component": "release-guardian"},
-	}}
+	requester := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "guardian-new", Namespace: release.Workload.Namespace, UID: types.UID(newUID), Labels: map[string]string{"app.kubernetes.io/component": "release-guardian"}}}
 	oldPod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "guardian-old", Namespace: release.Workload.Namespace, UID: types.UID(oldUID)}}
 	client := kubernetesfake.NewSimpleClientset(lease, requester, oldPod)
 	coordinator := &componentLeaseCoordinator{client: client.CoordinationV1(), pods: client.CoreV1(), now: func() time.Time { return now }}

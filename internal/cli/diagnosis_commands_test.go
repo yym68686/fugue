@@ -11,7 +11,6 @@ import (
 
 func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -51,28 +50,17 @@ func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "diagnose", "demo"}, &stdout, &stderr))
-
 	out := stdout.String()
-	for _, want := range []string{
-		"category=evicted-disk-pressure-volume-affinity",
-		"implicated_node=gcp1",
-		"implicated_pod=demo-7c9d89d4c6-evicted",
-		"evidence=node gcp1 condition DiskPressure=True",
-		"volume node affinity",
-		"events",
-		"Evicted",
-	} {
+	for _, want := range []string{"category=evicted-disk-pressure-volume-affinity", "implicated_node=gcp1", "implicated_pod=demo-7c9d89d4c6-evicted", "evidence=node gcp1 condition DiskPressure=True", "volume node affinity", "events", "Evicted"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected app diagnose output to contain %q, got %q", want, out)
 	}
 }
 
 func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
@@ -96,12 +84,10 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "request", "demo", "/admin/requests"}, &stdout, &stderr)
 	testkit.Require(t, err != nil, "expected app request to fail")
-
 	text := err.Error()
 	for _, want := range []string{
 		"connection refused",
@@ -115,7 +101,6 @@ func TestRunAppRequestWrapsErrorWithDiagnosis(t *testing.T) {
 
 func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/v1/cluster/nodes/gcp1/diagnosis"), "unexpected request %s %s", r.Method, r.URL.Path)
 		testkit.Checkf(t, r.URL.Query().Get("scope") == "all", "inspect sent wrong diagnosis scope: %q", r.URL.RawQuery)
@@ -180,15 +165,9 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		}}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"admin", "cluster", "node", "inspect", "gcp1",
-	}, &stdout, &stderr))
-
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", "inspect", "gcp1"}, &stdout, &stderr))
 	out := stdout.String()
 	for _, want := range []string{
 		"node=gcp1",
@@ -230,7 +209,6 @@ func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
 
 func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodGet || r.URL.Path != "/api/fugue/admin/pages/users/enrich"), "unexpected request %s %s", r.Method, r.URL.Path)
 		_, _ = w.Write([]byte(`{
@@ -267,20 +245,11 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 		}`))
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--web-base-url", server.URL, "--token", "token", "admin", "users", "resolve", "user@example.com"}, &stdout, &stderr))
-
 	out := stdout.String()
-	for _, want := range []string{
-		"email=user@example.com",
-		"tenant_id=tenant_123",
-		"tenant_name=Workspace Alpha",
-		"default_project=workspace-default",
-		"first_app_id=app_123",
-		"workspace_admin_key=admin key available",
-	} {
+	for _, want := range []string{"email=user@example.com", "tenant_id=tenant_123", "tenant_name=Workspace Alpha", "default_project=workspace-default", "first_app_id=app_123", "workspace_admin_key=admin key available"} {
 		testkit.Requiref(t, strings.Contains(out, want), "expected admin users resolve output to contain %q, got %q", want, out)
 	}
 }

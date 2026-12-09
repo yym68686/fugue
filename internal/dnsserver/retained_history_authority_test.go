@@ -70,8 +70,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	for _, delta := range []time.Duration{-12 * time.Second, -6 * time.Second, -time.Second} {
 		checked = now.Add(delta)
 		service.servingDNSProbes.digest = ""
-		payload, facts, err = service.observeDNSRouteSources(context.Background(), client, identity, candidate, payload, nil, probe)
-		mustNoErr(t, err)
+		payload, facts = testkit.Must2(service.observeDNSRouteSources(context.Background(), client, identity, candidate, payload, nil, probe))(t)
 	}
 	for _, f := range facts {
 		testkit.Require(t, dnsAvailabilityRecovered(recovery, f, time.Minute, now), "baseline history not recovered")
@@ -183,8 +182,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		testkit.Require(t, !(afterFailure == nil || afterFailure.answer(query, "", refreshAt.Add(time.Second)).Rcode != dns.RcodeServerFailure), "delayed retained success crossed an intervening negative observation")
 		return
 	} else {
-		refreshed, err = service.refreshedDNSServingFacts(context.Background(), old, activeProbe, "control_plane_unavailable", nil, nil)
-		mustNoErr(t, err)
+		refreshed = testkit.Must(service.refreshedDNSServingFacts(context.Background(), old, activeProbe, "control_plane_unavailable", nil, nil))(t)
 	}
 	if scenario == "negative" || scenario == "foreign-proof" || scenario == "restart" {
 		if a := refreshed.answer(query, "", time.Now()); a.Rcode != dns.RcodeServerFailure {

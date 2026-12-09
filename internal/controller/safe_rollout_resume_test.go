@@ -35,8 +35,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
 			defer upstream.Close()
 			s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
-			state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			mustNoErr(t, err)
+			state := testkit.Must(s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)
 			if phase == "receipt_missing" { // Simulate crash before the best-effort creation receipt.
 				// A fresh operation has no receipt, but its deterministic release is durable.
 				other := op
@@ -49,8 +48,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 				r := state.Candidate
 				r.Status = model.AppReleaseStatusReady
 				r.UpstreamURL = upstream.URL
-				r, err = st.UpdateAppRelease(r)
-				mustNoErr(t, err)
+				r = testkit.Must(st.UpdateAppRelease(r))(t)
 				state.Candidate = r
 				principal := model.Principal{TenantID: candidate.TenantID, ActorType: model.ActorTypeSystem}
 				testkit.NoErr(t, testkit.Err(s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 50)))
@@ -58,8 +56,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 					r.Role = model.AppReleaseRoleStable
 					r.Status = model.AppReleaseStatusServing
 					r.PromotedAt = &r.CreatedAt
-					_, err = st.UpdateAppRelease(r)
-					mustNoErr(t, err)
+					testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(r)))
 				}
 				if phase == "promoted" || phase == "canonical" {
 					testkit.NoErr(t, testkit.Err(s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 100)))
@@ -67,17 +64,14 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 				if phase == "canonical" {
 					r, _ = st.GetAppRelease(candidate.TenantID, true, r.ID)
 					r = s.safeRolloutApplyCanonicalStableFields(context.Background(), candidate, r, "aligned")
-					_, err = st.UpdateAppRelease(r)
-					mustNoErr(t, err)
+					testkit.NoErr(t, testkit.Err(st.UpdateAppRelease(r)))
 				}
 			}
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			releases, _ := st.ListAppReleases(model.AppReleaseFilter{AppID: candidate.ID, PlatformAdmin: true})
 			// New Service instance models a new controller process with no state.
 			restarted := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
-			restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{
-				model.AppReleaseRoleStable: {"request_count": 100, "http_5xx_rate": 0.0}, model.AppReleaseRoleCandidate: {"request_count": 100, "http_5xx_rate": 0.0},
-			}}
+			restarted.releaseGateMetricsQuerier = releaseMetricsByIDQuerier{metrics: map[string]map[string]any{model.AppReleaseRoleStable: {"request_count": 100, "http_5xx_rate": 0.0}, model.AppReleaseRoleCandidate: {"request_count": 100, "http_5xx_rate": 0.0}}}
 			observer := &resumeEdgeObserver{}
 			restarted.safeRolloutEdgeBundleObserver = observer
 			resumed := testkit.Must(restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate))(t)

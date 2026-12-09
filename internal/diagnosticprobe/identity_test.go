@@ -40,10 +40,7 @@ func TestExecutableIdentityReadsActualGoELFWithoutExecutingIt(t *testing.T) {
 	process := filepath.Join(procRoot, "42")
 	testkit.NoErr(t, os.MkdirAll(process, 0700))
 	testkit.NoErr(t, os.Symlink(output, filepath.Join(process, "exe")))
-	for name, value := range map[string]string{
-		"stat":   "42 (fixture) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20",
-		"cgroup": "0::/service", "maps": "", "schedstat": "1 2 3",
-	} {
+	for name, value := range map[string]string{"stat": "42 (fixture) S 1 2 3 4 5 6 7 8 9 10 111 222 13 14 15 16 7 18 9000 20", "cgroup": "0::/service", "maps": "", "schedstat": "1 2 3"} {
 		testkit.NoErr(t, os.WriteFile(filepath.Join(process, name), []byte(value), 0600))
 	}
 	value, err := processIdentities(context.Background(), livediagnostics.ProbeRequest{Target: livediagnostics.Target{ProcessName: "fixture"}}, procRoot, "example.org/missing")

@@ -31,10 +31,7 @@ func TestExternalWithheldRouteTLSUsesExactWorkerAssignment(t *testing.T) {
 	}
 	nodes := []model.EdgeNode{{ID: held.EdgeID, EdgeGroupID: held.EdgeGroupID, PublicIPv4: held.Address}}
 	topology := platformcontrol.ExpectedConsumerTopology{HostedRouteTLSOnly: nodes, WorkerEnrollments: map[string]string{held.EdgeID: enrollment}}
-	for _, spec := range []struct{ kind, child, hash string }{
-		{model.PlatformArtifactKindEdgeRouteBundle, p.Base.RouteArtifactID, p.Base.RouteArtifactDigest},
-		{model.PlatformArtifactKindCaddyRouteConfig, p.Base.TLSArtifactID, p.Base.TLSArtifactDigest},
-	} {
+	for _, spec := range []struct{ kind, child, hash string }{{model.PlatformArtifactKindEdgeRouteBundle, p.Base.RouteArtifactID, p.Base.RouteArtifactDigest}, {model.PlatformArtifactKindCaddyRouteConfig, p.Base.TLSArtifactID, p.Base.TLSArtifactDigest}} {
 		t.Run(spec.kind, func(t *testing.T) {
 			set := build(spec.kind, topology)
 			who := platformcontrol.PlatformComponentIdentityClaims{Component: model.PlatformConsumerComponentEdgeWorker, NodeID: held.EdgeID, ScopeKey: "global", ArtifactKinds: []string{spec.kind}, WorkerEnrollmentID: enrollment}

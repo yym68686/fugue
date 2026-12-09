@@ -48,7 +48,6 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 		_, _ = io.WriteString(w, "new pod")
 	}))
 	defer next.Close()
-
 	service := NewService(config.EdgeConfig{}, log.New(io.Discard, "", 0))
 	defer service.closeEdgeProxyTransports()
 	var cutover atomic.Bool
@@ -61,11 +60,7 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 		}
 		return (&net.Dialer{}).DialContext(ctx, network, endpoint.String())
 	}
-	route := model.EdgeRouteBinding{
-		AppID: "app", UpstreamURL: "http://backend.default.svc.cluster.local",
-		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
-		DeploymentGeneration: "unchanged",
-	}
+	route := model.EdgeRouteBinding{AppID: "app", UpstreamURL: "http://backend.default.svc.cluster.local", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, DeploymentGeneration: "unchanged"}
 	service.reconcileEdgeProxyTransports(model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{route}})
 	request := func(method, path string, body io.Reader) (*http.Response, *edgeProxyObservation) {
 		t.Helper()
@@ -83,7 +78,6 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 		testkit.Requiref(t, !(err != nil || string(got) != want), "response body=%q err=%v; want %q", got, err, want)
 		testkit.Require(t, !observed.originTraceSnapshot().OriginConnectionReused, "app request reused a Service connection")
 	}
-
 	stream, _ := request(http.MethodGet, "/stream", nil)
 	defer stream.Body.Close()
 	reader := bufio.NewReader(stream.Body)
@@ -105,10 +99,7 @@ func TestAppServiceOriginTransportScope(t *testing.T) {
 	t.Parallel()
 	service := NewService(config.EdgeConfig{}, log.New(io.Discard, "", 0))
 	defer service.closeEdgeProxyTransports()
-	route := model.EdgeRouteBinding{
-		AppID: "app", UpstreamURL: "http://backend.default.svc.cluster.local",
-		UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService,
-	}
+	route := model.EdgeRouteBinding{AppID: "app", UpstreamURL: "http://backend.default.svc.cluster.local", UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService}
 	local := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)
 	route.UpstreamScope = model.EdgeRouteUpstreamScopeCluster // Also covers a release-owned Service.
 	cluster := service.edgeProxyBaseForObservation(&edgeProxyObservation{Route: route}).(*http.Transport)

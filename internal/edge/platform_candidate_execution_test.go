@@ -42,10 +42,7 @@ func TestCandidateHandlerHasNoServingProofOrOriginPath(t *testing.T) {
 	for _, tc := range []struct {
 		method, path, nonce string
 		status              int
-	}{
-		{"HEAD", "/api", "fresh-nonce", 204}, {"HEAD", "/offline", "fresh-nonce", 503},
-		{"GET", "/api", "fresh-nonce", 403}, {"HEAD", "/api", "wrong", 403},
-	} {
+	}{{"HEAD", "/api", "fresh-nonce", 204}, {"HEAD", "/offline", "fresh-nonce", 503}, {"GET", "/api", "fresh-nonce", 403}, {"HEAD", "/api", "wrong", 403}} {
 		req := httptest.NewRequest(tc.method, "http://app.example.test"+tc.path, nil)
 		req.Header.Set(candidateExecutionHeader, tc.nonce)
 		w := httptest.NewRecorder()

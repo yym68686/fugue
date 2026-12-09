@@ -36,12 +36,8 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	var jsonOut, jsonErr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL, "--token", "token", "--json",
-		"app", "resources", "apply", "demo", "--wait=false",
-	}, &jsonOut, &jsonErr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "resources", "apply", "demo", "--wait=false"}, &jsonOut, &jsonErr); err != nil {
 		t.Fatalf("JSON app resources apply: %v stderr=%s", err, jsonErr.String())
 	}
 	testkit.Requiref(t, !(strings.Contains(jsonOut.String(), "operation-password-456")), "app resources JSON leaked operation secret: %s", jsonOut.String())
@@ -63,12 +59,8 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 		len(next.PendingDatabases) != 1 || next.PendingDatabases[0].ServiceID != "svc_pg" ||
 		!strings.Contains(next.Command, "fugue app resources apply app_123") ||
 		!strings.Contains(next.Command, "--window-hours 168") || !strings.HasSuffix(next.Command, "--wait=false")), "unexpected database next step: %+v", next)
-
 	var textOut, textErr bytes.Buffer
-	if err := runWithStreams([]string{
-		"--base-url", server.URL, "--token", "token",
-		"app", "resources", "apply", "demo", "--wait=false",
-	}, &textOut, &textErr); err != nil {
+	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "resources", "apply", "demo", "--wait=false"}, &textOut, &textErr); err != nil {
 		t.Fatalf("text app resources apply: %v stderr=%s", err, textErr.String())
 	}
 	testkit.Requiref(t, !(!strings.Contains(textOut.String(), "database_resize_next_step=fugue app resources apply app_123") ||

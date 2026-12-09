@@ -69,10 +69,7 @@ func TestHostPressureIsSeparateFromBusyEtcdAndUsesExactRoute(t *testing.T) {
 	for _, request := range []struct {
 		verb, path string
 		want       int
-	}{
-		{"GET", "/metrics", 503}, {"GET", "/host-metrics", 200}, {"PUT", "/host-metrics", 405},
-		{"GET", "/host-metrics?resource=../other", 404}, {"GET", "/%68ost-metrics", 404},
-	} {
+	}{{"GET", "/metrics", 503}, {"GET", "/host-metrics", 200}, {"PUT", "/host-metrics", 405}, {"GET", "/host-metrics?resource=../other", 404}, {"GET", "/%68ost-metrics", 404}} {
 		w := httptest.NewRecorder()
 		relay.ServeHTTP(w, httptest.NewRequest(request.verb, request.path, nil))
 		testkit.Requiref(t, !(w.Code != request.want || (w.Code == 200 && (!strings.Contains(w.Body.String(), "fugue_host_pressure_stall_ratio") || w.Header().Get("Cache-Control") != "no-store"))), "%s %s got HTTP %d, want %d", request.verb, request.path, w.Code, request.want)

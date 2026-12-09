@@ -9,27 +9,15 @@ import (
 
 func TestAppPostgresRuntimeIDFallsBackToBackingServiceProjection(t *testing.T) {
 	t.Parallel()
-
-	app := model.App{
-		ID:   "app-a",
-		Spec: model.AppSpec{},
-		BackingServices: []model.BackingService{{
-			Type: "postgres", OwnerAppID: "app-a", Provisioner: "managed",
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}},
-		}},
-	}
+	app := model.App{ID: "app-a", Spec: model.AppSpec{}, BackingServices: []model.BackingService{{Type: "postgres", OwnerAppID: "app-a", Provisioner: "managed", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}}}}}
 	testkit.Equal(t, appPostgresRuntimeID(app), "runtime-db", "appPostgresRuntimeID()")
 }
 
 func TestAppPostgresRuntimeIDPrefersDesiredSpec(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
-		Spec: model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-spec"}},
-		BackingServices: []model.BackingService{{
-			Type: "postgres", OwnerAppID: "app-a", Provisioner: "managed",
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}},
-		}},
+		Spec:            model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-spec"}},
+		BackingServices: []model.BackingService{{Type: "postgres", OwnerAppID: "app-a", Provisioner: "managed", Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: "runtime-db"}}}},
 	}
 	testkit.Equal(t, appPostgresRuntimeID(app), "runtime-spec", "appPostgresRuntimeID()")
 }

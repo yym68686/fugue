@@ -16,11 +16,9 @@ import (
 
 func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName := testkit.Must2(runtimeLogTarget(app, "app"))(t)
-
 	fake := newFakeAppLogsClient()
 	currentPod := fakePod("demo-8c9f6d74f7-abc12", "Running", time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC), containerName)
 	currentPod.Metadata.Namespace = namespace
@@ -44,7 +42,6 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 		State:        kubeRuntimeState{Running: &struct{}{}},
 	}}
 	fake.setPods(selector, []kubePodInfo{currentPod})
-
 	oldReplicas := int32(0)
 	newReplicas := int32(1)
 	fake.setReplicaSets(selector, []appsv1.ReplicaSet{
@@ -56,10 +53,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 				Annotations:       map[string]string{"deployment.kubernetes.io/revision": "12"},
 				OwnerReferences:   []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}},
 			},
-			Spec: appsv1.ReplicaSetSpec{
-				Replicas: &oldReplicas,
-				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}}}},
-			},
+			Spec:   appsv1.ReplicaSetSpec{Replicas: &oldReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v1"}}}}},
 			Status: appsv1.ReplicaSetStatus{Replicas: 0, ReadyReplicas: 0, AvailableReplicas: 0},
 		},
 		{
@@ -70,19 +64,14 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 				Annotations:       map[string]string{"deployment.kubernetes.io/revision": "13"},
 				OwnerReferences:   []metav1.OwnerReference{{Kind: "Deployment", Name: runtime.RuntimeResourceName(app.Name)}},
 			},
-			Spec: appsv1.ReplicaSetSpec{
-				Replicas: &newReplicas,
-				Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}}}},
-			},
+			Spec:   appsv1.ReplicaSetSpec{Replicas: &newReplicas, Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: containerName, Image: "ghcr.io/example/demo:v2"}}}}},
 			Status: appsv1.ReplicaSetStatus{Replicas: 1, ReadyReplicas: 1, AvailableReplicas: 1},
 		},
 	})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
 		return fake, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-pods", apiKey, nil, http.StatusOK)
-
 	var response model.AppRuntimePodInventory
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, !(response.Component != "app" || response.Namespace != namespace || response.Container != runtime.RuntimeResourceName(app.Name)), "unexpected runtime pod inventory header %+v", response)
@@ -101,17 +90,9 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 
 func TestRuntimePodContainerPrefersSpecImageOverStatusDigest(t *testing.T) {
 	t.Parallel()
-
 	pod := fakePod("demo-8c9f6d74f7-abc12", "Running", time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC), "demo")
 	pod.Spec.Containers[0].Image = "registry.pull.example/fugue-apps/demo@sha256:expected"
-	pod.Status.ContainerStatuses = []kubeContainerStatus{{
-		Name:    "demo",
-		Image:   "sha256:runtime-id",
-		ImageID: "docker-pullable://registry.pull.example/fugue-apps/demo@sha256:expected",
-		Ready:   true,
-		State:   kubeRuntimeState{Running: &struct{}{}},
-	}}
-
+	pod.Status.ContainerStatuses = []kubeContainerStatus{{Name: "demo", Image: "sha256:runtime-id", ImageID: "docker-pullable://registry.pull.example/fugue-apps/demo@sha256:expected", Ready: true, State: kubeRuntimeState{Running: &struct{}{}}}}
 	containers := logPodContainers(pod)
 	testkit.Requiref(t, len(containers) == 1, "expected one container, got %+v", containers)
 	testkit.Requiref(t, containers[0].Image == "registry.pull.example/fugue-apps/demo@sha256:expected", "expected spec image for rollout comparison, got %q", containers[0].Image)

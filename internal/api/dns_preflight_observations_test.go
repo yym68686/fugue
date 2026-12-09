@@ -33,13 +33,7 @@ func TestDNSPreflightReceiptsJoinExactReadsAndStayBounded(t *testing.T) {
 	}
 	response := model.DNSDelegationPreflightResponse{
 		GeneratedAt: time.Now().UTC(), Zone: "private-zone", ProbeName: "private-probe",
-		Checks: []model.DNSDelegationPreflightCheck{
-			{Name: "healthy_dns_nodes", Message: "private-error"},
-			{Name: "route_dns_invariant"},
-			{Name: "healthy_dns_nodes"},
-			{Name: "private-check"},
-			{Name: "dns_inventory", Pass: true},
-		},
+		Checks: []model.DNSDelegationPreflightCheck{{Name: "healthy_dns_nodes", Message: "private-error"}, {Name: "route_dns_invariant"}, {Name: "healthy_dns_nodes"}, {Name: "private-check"}, {Name: "dns_inventory", Pass: true}},
 		Nodes: []model.DNSDelegationNodeCheck{
 			{PhysicalNodeID: "private-dns-a", ServingObservation: &model.DNSNodeServingObservation{State: "unknown"}, ProbePass: true},
 			{PhysicalNodeID: "private-dns-b", ServingObservation: &model.DNSNodeServingObservation{State: "ready"}, Pass: true, ProbePass: true},

@@ -15,13 +15,7 @@ func TestMetricLabelPolicy(t *testing.T) {
 }
 
 func TestSanitizeSummaryFieldsDropsSecretsAndCapsOutput(t *testing.T) {
-	fields := map[string]string{
-		"type":          "interactive",
-		"target":        "search",
-		"Authorization": "Bearer secret",
-		"cookie":        "session=secret",
-		"empty":         "",
-	}
+	fields := map[string]string{"type": "interactive", "target": "search", "Authorization": "Bearer secret", "cookie": "session=secret", "empty": ""}
 	clean, warnings := SanitizeSummaryFields(fields, SummaryPolicy{MaxFields: 2, MaxKeyBytes: 16, MaxValueBytes: 32})
 	testkit.Requiref(t, len(clean) == 2, "expected two safe fields, got %+v", clean)
 	if _, ok := clean["Authorization"]; ok {

@@ -13,21 +13,18 @@ import (
 
 func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, apiKey, firstApp := setupSearchTestServer(t)
 	for _, name := range []string{"alpha", "bravo", "charlie", "delta", "echo"} {
 		if _, err := stateStore.CreateApp(firstApp.TenantID, firstApp.ProjectID, name, "", model.AppSpec{Image: "ghcr.io/example/" + name + ":latest", Ports: []int{8080}, Replicas: 1}); err != nil {
 			t.Fatalf("create %s: %v", name, err)
 		}
 	}
-
 	legacy := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false", apiKey, nil, http.StatusOK)
 	var legacyPayload map[string]json.RawMessage
 	mustNoErr(t, json.Unmarshal(legacy.Body.Bytes(), &legacyPayload))
 	if _, present := legacyPayload["page_info"]; present {
 		t.Fatal("legacy unpaginated response unexpectedly includes page_info")
 	}
-
 	type response struct {
 		Apps []model.App     `json:"apps"`
 		Page appListPageInfo `json:"page_info"`
@@ -79,13 +76,11 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		previousIDs = append(previousIDs, app.ID)
 	}
 	testkit.Requiref(t, slices.Equal(previousIDs, firstPageIDs), "previous page changed: got %v want %v", previousIDs, firstPageIDs)
-
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&q=changed&cursor="+url.QueryEscape(cursor), apiKey, nil, http.StatusBadRequest)
 }
 
 func TestListAppsPaginationRejectsOutOfRangeLimit(t *testing.T) {
 	t.Parallel()
-
 	_, server, apiKey, _ := setupSearchTestServer(t)
 	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?limit=201", apiKey, nil, http.StatusBadRequest)
 }

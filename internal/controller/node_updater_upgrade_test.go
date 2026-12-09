@@ -10,7 +10,6 @@ import (
 
 func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Node Updater Upgrade Tenant")
 	_, nodeSecret := testkit.Must2(stateStore.CreateNodeKey(tenant.ID, "default"))(t)
@@ -34,7 +33,6 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 
 func TestControllerNodeUpdaterNeedsUpgrade(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name    string
 		current string

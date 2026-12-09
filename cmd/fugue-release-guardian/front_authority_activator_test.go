@@ -155,14 +155,7 @@ func TestRollbackReplayBundleAcceptsOnlyMonotonicSignedPublication(t *testing.T)
 	for _, observed := range []string{committed, "edgegroupbundle_old.p41139.r176", "edgegroupbundle_new.p41672.r175", "edgegroupbundle_standby.p41672.r0"} {
 		testkit.Requiref(t, authorityBundleAtOrAfter(observed, committed), "valid rollback replay bundle %q was rejected", observed)
 	}
-	for _, observed := range []string{
-		"edgegroupbundle_new.p41138.r176",
-		"edgegroupbundle_new.p41672.r174",
-		"edgegroupbundle_old.p41137.r176",
-		"edgegroupbundle_standby.p41138.r0",
-		"edgegroupbundle_standby.p41137.r0",
-		"edgegroupbundle_new",
-	} {
+	for _, observed := range []string{"edgegroupbundle_new.p41138.r176", "edgegroupbundle_new.p41672.r174", "edgegroupbundle_old.p41137.r176", "edgegroupbundle_standby.p41138.r0", "edgegroupbundle_standby.p41137.r0", "edgegroupbundle_new"} {
 		testkit.Requiref(t, !authorityBundleAtOrAfter(observed, committed), "invalid rollback replay bundle %q was accepted", observed)
 	}
 }
@@ -213,7 +206,6 @@ func TestCompensatedCurrentRuntimeAcceptsOnlyExactRollbackChain(t *testing.T) {
 	activator := &frontAuthorityActivator{executor: activationFixtureExecutor{raw: raw}, config: frontAuthorityConfig{GroupID: group, Namespace: "fugue-system"}}
 	testkit.Require(t, activator.compensatedCurrentRuntimeMatches(context.Background(), workers, cohort, fronts, releaseguardian.AuthoritySlotA,
 		source, digest, 29, bundle), "production compensation chain 29 -> 79 was rejected")
-
 	for name, mutate := range map[string]func(*edgegroupfront.ActivationState){
 		"odd generation": func(value *edgegroupfront.ActivationState) { value.Generation = 78; value.RollbackOfGeneration = 77 },
 		"broken link":    func(value *edgegroupfront.ActivationState) { value.RollbackOfGeneration = 77 },

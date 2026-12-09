@@ -93,11 +93,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	for _, tc := range []struct {
 		token, query string
 		code         int
-	}{
-		{tenant, "?expected_consumer_set_id=" + set.ID, 401}, {admin, "?expected_consumer_set_id=" + set.ID, 401},
-		{token, "", 400}, {token, "?expected_consumer_set_id=one&expected_consumer_set_id=two", 400},
-		{token, "?expected_consumer_set_id=" + set.ID, 404},
-	} {
+	}{{tenant, "?expected_consumer_set_id=" + set.ID, 401}, {admin, "?expected_consumer_set_id=" + set.ID, 401}, {token, "", 400}, {token, "?expected_consumer_set_id=one&expected_consumer_set_id=two", 400}, {token, "?expected_consumer_set_id=" + set.ID, 404}} {
 		resp := performJSONRequest(t, server, http.MethodGet, path+tc.query, tc.token, nil)
 		if resp.Code != tc.code {
 			t.Fatalf("scoped pull: got %d, want %d: %s", resp.Code, tc.code, resp.Body.String())
@@ -107,10 +103,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	for _, tc := range []struct {
 		credential string
 		want       int
-	}{
-		{admin, 401}, {tenant, 401}, {token, 404},
-		{issue(model.PlatformConsumerComponentDNSServer, "assignment-node", "global", model.PlatformArtifactKindDNSAnswerBundle), 403},
-	} {
+	}{{admin, 401}, {tenant, 401}, {token, 404}, {issue(model.PlatformConsumerComponentDNSServer, "assignment-node", "global", model.PlatformArtifactKindDNSAnswerBundle), 403}} {
 		resp := performJSONRequest(t, server, http.MethodPost, path+"?expected_consumer_set_id="+set.ID, tc.credential, receipt)
 		if resp.Code != tc.want {
 			t.Fatalf("scoped report: got %d, want %d: %s", resp.Code, tc.want, resp.Body.String())
@@ -147,7 +140,6 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	pull(token, "unknown-artifact", set.ID, http.StatusNotFound)
 	pull(issue(model.PlatformConsumerComponentEdgeWorker, "other-node", "global", assignment.ArtifactKind), assignment.ArtifactID, set.ID, http.StatusNotFound)
 	pull(issue(model.PlatformConsumerComponentEdgeWorker, "assignment-node", "other-scope", assignment.ArtifactKind), assignment.ArtifactID, set.ID, http.StatusNotFound)
-
 	consumers, err := state.ListPlatformConsumers(compiled.RouteArtifact.ArtifactKind, "global")
 	testkit.Requiref(t, !(err != nil || len(consumers) != 0), "assignment must not write runtime facts: %+v %v", consumers, err)
 	get(tenant, http.StatusUnauthorized)

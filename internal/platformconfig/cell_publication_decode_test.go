@@ -21,10 +21,7 @@ func TestDNSPublicationDecodePreservesFailureStageAndCause(t *testing.T) {
 	for _, test := range []struct {
 		name, want string
 		content    map[string]any
-	}{
-		{"policy", "DNS artifact policy cannot be decoded", map[string]any{"policy": false}},
-		{"references", "DNS Cell references cannot be decoded", map[string]any{"policy": map[string]any{}, "cell_route_publications": false}},
-	} {
+	}{{"policy", "DNS artifact policy cannot be decoded", map[string]any{"policy": false}}, {"references", "DNS Cell references cannot be decoded", map[string]any{"policy": map[string]any{}, "cell_route_publications": false}}} {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := DecodeCellRoutePublications(model.PlatformArtifact{Content: test.content})
 			var cause *json.UnmarshalTypeError

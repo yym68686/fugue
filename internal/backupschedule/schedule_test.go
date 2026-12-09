@@ -8,7 +8,6 @@ import (
 
 func TestNext(t *testing.T) {
 	t.Parallel()
-
 	after := time.Date(2026, 6, 13, 10, 17, 30, 0, time.FixedZone("test", 8*60*60))
 	tests := []struct {
 		name     string
@@ -32,7 +31,6 @@ func TestNext(t *testing.T) {
 
 func TestNextAdvancesExactBoundary(t *testing.T) {
 	t.Parallel()
-
 	after := time.Date(2026, 6, 13, 12, 0, 0, 0, time.UTC)
 	got, err := Next("0 */6 * * *", after)
 	testkit.NoErrf(t, err, "next schedule: %v", err)
@@ -42,18 +40,7 @@ func TestNextAdvancesExactBoundary(t *testing.T) {
 
 func TestInvalidSchedulesAreRejected(t *testing.T) {
 	t.Parallel()
-
-	for _, schedule := range []string{
-		"",
-		"bad schedule",
-		"0 0 0 * * *",
-		"60 * * * *",
-		"*/0 * * * *",
-		"1/9223372036854775807 * * * *",
-		"0 0 31 2 *",
-		"@daily",
-		"CRON_TZ=Asia/Shanghai 0 * * * *",
-	} {
+	for _, schedule := range []string{"", "bad schedule", "0 0 0 * * *", "60 * * * *", "*/0 * * * *", "1/9223372036854775807 * * * *", "0 0 31 2 *", "@daily", "CRON_TZ=Asia/Shanghai 0 * * * *"} {
 		if got, err := Next(schedule, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)); err == nil || !got.IsZero() {
 			t.Fatalf("expected %q to be rejected, got %s err=%v", schedule, got, err)
 		}

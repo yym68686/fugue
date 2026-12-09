@@ -26,9 +26,7 @@ func (fn retryRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error
 
 func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 	t.Parallel()
-
 	client := testkit.Must(newClientWithOptions("https://api.example.com", "token", clientOptions{RequireToken: true, ReadRetryCount: 2, ReadRetryDelay: time.Millisecond, RequestTimeout: 5 * time.Second}))(t)
-
 	attempts := 0
 	client.httpClient = &http.Client{
 		Transport: retryRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -44,7 +42,6 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 		}),
 		Timeout: 5 * time.Second,
 	}
-
 	app := testkit.Must(client.GetApp("app_123"))(t)
 	testkit.Requiref(t, attempts == 2, "expected one retry, got %d attempts", attempts)
 	testkit.Requiref(t, !(app.ID != "app_123" || app.Name != "demo"), "unexpected app %+v", app)
@@ -52,14 +49,12 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 
 func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	t.Parallel()
-
 	client := testkit.Must(newClientWithOptions("https://api.example.com", "token", clientOptions{RequireToken: true, RequestTimeout: time.Nanosecond}))(t)
 	if client.httpClient == nil || client.httpClient.Timeout != time.Nanosecond {
 		t.Fatalf("expected API client timeout to remain configured, got %#v", client.httpClient)
 	}
 	testkit.Require(t, client.dataObjectHTTPClient != nil, "expected dedicated data object client")
 	testkit.Requiref(t, client.dataObjectHTTPClient.Timeout == 0, "data object client must not use a whole-request timeout, got %s", client.dataObjectHTTPClient.Timeout)
-
 	apiAttempts := 0
 	objectAttempts := 0
 	client.httpClient = &http.Client{
@@ -75,7 +70,6 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
 		}),
 	}
-
 	req := testkit.Must(http.NewRequest(http.MethodPut, "https://r2.example.com/bucket/object", strings.NewReader("body")))(t)
 	mustNoErr(t, client.doDataObjectRequest(req))
 	testkit.Requiref(t, apiAttempts == 0, "expected API client to be skipped, got %d attempts", apiAttempts)
@@ -84,7 +78,6 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 
 func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(50 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
@@ -93,9 +86,7 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	client := testkit.Must(newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: 10 * time.Millisecond}))(t)
-
 	if _, err := client.InspectUploadTemplate(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
 		t.Fatalf("inspect upload: %v", err)
 	}
@@ -107,7 +98,6 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 
 func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 	t.Parallel()
-
 	for _, tt := range []struct {
 		name           string
 		requestTimeout time.Duration
@@ -140,7 +130,6 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-
 			client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true, RequestTimeout: tt.requestTimeout, SourceUploadChunkTimeout: tt.chunkTimeout})
 			mustNoErr(t, err)
 			_, err = client.resumeUploadSession(session, archive)

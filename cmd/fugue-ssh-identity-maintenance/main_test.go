@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fugue/internal/testkit"
 	"io"
 	"testing"
 )
@@ -9,9 +10,7 @@ import (
 func TestMaintenanceRequiresExplicitSafeArguments(test *testing.T) {
 	test.Setenv("FUGUE_DATABASE_URL", "")
 	for _, args := range [][]string{nil, {"delete"}, {"apply"}, {"snapshot", "--keyring-file", "keyring", "--backup-file", "backup"}, {"apply", "--keyring-file", "keyring", "--backup-file", "backup", "--plan-file", "plan"}, {"plan", "--unknown", "value"}} {
-		if err := run(context.Background(), args, io.Discard); err == nil {
-			test.Fatal("maintenance accepted missing authority or an implicit operation", args)
-		}
+		testkit.WantErr(test, run(context.Background(), args, io.Discard), "maintenance accepted missing authority or an implicit operation", args)
 	}
 }
 
@@ -27,12 +26,8 @@ func TestServiceRoutePreservesTLSAuthority(test *testing.T) {
 	if err != nil || len(addresses) != 1 || addresses[0] != "10.43.0.8" {
 		test.Fatal("explicit Service route was not used", addresses, err)
 	}
-	if _, err := configuration.LookupFunc(context.Background(), "foreign"); err == nil {
-		test.Fatal("Service route resolved a foreign host")
-	}
+	testkit.WantErr(test, testkit.Err(configuration.LookupFunc(context.Background(), "foreign")), "Service route resolved a foreign host")
 	for _, address := range []string{"0.0.0.0", "224.0.0.1", "8.8.8.8", "service"} {
-		if _, err := databaseConfiguration("postgres://database/fixture", address); err == nil {
-			test.Fatal("invalid Service address accepted", address)
-		}
+		testkit.WantErr(test, testkit.Err(databaseConfiguration("postgres://database/fixture", address)), "invalid Service address accepted", address)
 	}
 }

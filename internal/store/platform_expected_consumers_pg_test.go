@@ -35,12 +35,10 @@ func TestPostgresExpectedConsumerSetDeadlinesSurviveRoundTrip(t *testing.T) {
 // in platform_input_consumer_admission_test.go.
 func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 	t.Parallel()
-
 	db, mock := testkit.Must2(sqlmock.New())(t)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	set := testkit.Must(normalizePlatformExpectedConsumerSetForStore(expectedConsumerSetFixture(t, 1)))(t)
-
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(`(?s)INSERT INTO fugue_platform_expected_consumer_sets .*RETURNING`).
@@ -53,13 +51,11 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 	created := testkit.Must(pgInsertPlatformExpectedConsumerSet(ctx, tx, set))(t)
 	mustNoErr(t, tx.Commit())
 	testkit.Requiref(t, !(created.ID != set.ID || len(created.Consumers) != 1), "unexpected created expected consumer set: %+v", created)
-
 	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE id = \$1`).
 		WithArgs(set.ID).
 		WillReturnRows(expectedConsumerSetRows(t, set))
 	got := testkit.Must(s.GetPlatformExpectedConsumerSet(set.ID))(t)
 	testkit.Requiref(t, !(got.TopologyRevision != set.TopologyRevision || got.Consumers[0].ConsumerID != set.Consumers[0].ConsumerID), "unexpected postgres expected consumer set: %+v", got)
-
 	mock.ExpectQuery(`(?s)FROM fugue_platform_expected_consumer_sets\s+WHERE TRUE.*release_set_id = \$1.*artifact_kind = \$2.*scope_key = \$3.*LIMIT \$4`).
 		WithArgs(set.ReleaseSetID, set.ArtifactKind, set.ScopeKey, 10).
 		WillReturnRows(expectedConsumerSetRows(t, set))

@@ -179,11 +179,7 @@ func TestClusterNodeJournalScriptDistinguishesEmptyAndUnavailable(t *testing.T) 
 	for _, tc := range []struct {
 		name, body string
 		wantError  bool
-	}{
-		{"no matches", "exit 1", false},
-		{"journal read failure", "echo 'journal unreadable' >&2; exit 1", true},
-		{"missing journalctl", "exit 127", true},
-	} {
+	}{{"no matches", "exit 1", false}, {"journal read failure", "echo 'journal unreadable' >&2; exit 1", true}, {"missing journalctl", "exit 127", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			output, err := runNodeDiagnosisScriptFixture(t, clusterNodeDiagnosisJournalScript, map[string]string{"chroot": "#!/bin/sh\nexec /bin/sh -c \"$4\"\n", "journalctl": "#!/bin/sh\n" + tc.body + "\n"})
 			testkit.Requiref(t, (err != nil) == tc.wantError, "got err=%v, output=%q", err, output)

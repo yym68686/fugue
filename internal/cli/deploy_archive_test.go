@@ -14,7 +14,6 @@ import (
 
 func TestCreateSourceArchiveHonorsDockerignoreAndDefaultSkips(t *testing.T) {
 	t.Parallel()
-
 	root := t.TempDir()
 	mustWriteArchiveTestFile(t, root, ".dockerignore", strings.TrimSpace(`
 # local-only files
@@ -32,11 +31,9 @@ tests
 	mustWriteArchiveTestFile(t, root, ".codex-test-venv/pyvenv.cfg", "home = /tmp/python\n")
 	mustWriteArchiveTestFile(t, root, ".pytest_cache/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n")
 	mustWriteArchiveTestFile(t, root, "demo.egg-info/PKG-INFO", "Metadata-Version: 2.4\n")
-
 	archiveBytes, archiveName := testkit.Must2(createSourceArchive(root, "demo"))(t)
 	testkit.Requiref(t, archiveName == "demo.tgz", "expected archive name demo.tgz, got %q", archiveName)
 	entries := listArchiveTestEntries(t, archiveBytes)
-
 	for _, want := range []string{"Dockerfile", ".dockerignore", "app.py", "important.pyc"} {
 		testkit.Requiref(t, entries[want], "expected archive to contain %q, got entries %#v", want, entries)
 	}
@@ -61,7 +58,6 @@ tests
 
 func TestValidateSourceArchiveSizeExplainsUploadLimit(t *testing.T) {
 	t.Parallel()
-
 	err := validateSourceArchiveSize("demo.tgz", 129, 128)
 	testkit.Require(t, err != nil, "expected archive size error")
 	message := err.Error()
@@ -85,7 +81,6 @@ func listArchiveTestEntries(t *testing.T, archiveBytes []byte) map[string]bool {
 	defer func() {
 		_ = gzipReader.Close()
 	}()
-
 	entries := map[string]bool{}
 	tarReader := tar.NewReader(gzipReader)
 	for {

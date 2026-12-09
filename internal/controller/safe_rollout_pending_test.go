@@ -172,11 +172,7 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			if unhealthy {
 				// The active preflight remains healthy. Only the post-confirmation
 				// canary observation fails, and must still roll traffic back.
-				restarted.releaseGateMetricsQuerier = &sequencedReleaseGateMetricsQuerier{metrics: []map[string]any{
-					{"request_count": 20, "error_5xx_rate": 0.0},
-					{"request_count": 20, "error_5xx_rate": 0.5},
-					{"request_count": 200, "error_5xx_rate": 0.0},
-				}}
+				restarted.releaseGateMetricsQuerier = &sequencedReleaseGateMetricsQuerier{metrics: []map[string]any{{"request_count": 20, "error_5xx_rate": 0.0}, {"request_count": 20, "error_5xx_rate": 0.5}, {"request_count": 200, "error_5xx_rate": 0.0}}}
 			}
 			err = restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed)
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)

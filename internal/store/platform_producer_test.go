@@ -35,16 +35,12 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				t.Skip("real PostgreSQL queue")
 			}
 			s := New(dsn)
-
 			s = platformStatePostgresFixture(t)
 			testkit.Require(t, historyPhase(t, s) == "capability", "producer business guard fixture must exercise the capability phase")
-
 			configureTestPlatformArtifactSigning(s)
-
 			if _, err := s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=false WHERE scope_key IN ('global','platform-config-producer')`); err != nil {
 				t.Fatal(err)
 			}
-
 			since := time.Now().UTC()
 			principal := model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor, Scopes: map[string]struct{}{"platform.admin": {}}}
 			var static, dnsInput model.PlatformArtifact
@@ -189,11 +185,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				if scope == platformproducer.Scope {
 					key = platformsafety.ReleaseLaneKey(model.PlatformArtifactKindPolicySnapshot, scope, "shadow")
 				}
-
 				if _, err := s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key); err != nil {
 					t.Fatal(err)
 				}
-
 			}
 			switch scenario {
 			case "dns invalidated":
@@ -201,21 +195,17 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 					t.Fatal(err)
 				}
 			case "dns tampered":
-
 				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, dnsInput.ID); err != nil {
 					t.Fatal(err)
 				}
-
 			case "static revoked validation":
 				if _, err := s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "invalidated", Pass: false, Severity: model.RobustnessSeverityBlockPublish}}); err != nil {
 					t.Fatal(err)
 				}
 			case "static tampered":
-
 				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, static.ID); err != nil {
 					t.Fatal(err)
 				}
-
 			case "paused":
 				makePolicy("paused")
 			case "superseded":
@@ -229,11 +219,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 					t.Fatal(err)
 				}
 			case "tampered member":
-
 				if _, err := s.db.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json || '{"tampered":true}'::jsonb WHERE id=$1`, ids[1]); err != nil {
 					t.Fatal(err)
 				}
-
 			case "wrong actor":
 				principal.ActorID = "another-producer"
 			}
@@ -340,19 +328,10 @@ func testProducerPublicationSessionReplacement(t *testing.T, s *Store, parent mo
 		if err := s.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil || !ended {
 			t.Fatalf("terminate old lock session: terminated=%t err=%v", ended, err)
 		}
-		if _, err := publish(old); err == nil {
-			t.Fatal("lost session published through the pool")
-		}
-		if _, err := s.ValidatePlatformArtifactContext(old, parent.ID, []model.PlatformArtifactValidationResult{{Name: "stale", Pass: false}}); err == nil {
-			t.Fatal("lost session could change validation through the pool")
-		}
-		draft := model.PlatformArtifact{
-			ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"},
-			Generation: model.NewID("stale-producer"), Content: map[string]any{"test": true},
-		}
-		if _, _, err := s.EnsurePlatformArtifactContext(old, draft); err == nil {
-			t.Fatal("lost session could sign a draft through the pool")
-		}
+		testkit.WantErr(t, testkit.Err(publish(old)), "lost session published through the pool")
+		testkit.WantErr(t, testkit.Err(s.ValidatePlatformArtifactContext(old, parent.ID, []model.PlatformArtifactValidationResult{{Name: "stale", Pass: false}})), "lost session could change validation through the pool")
+		draft := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: model.NewID("stale-producer"), Content: map[string]any{"test": true}}
+		testkit.WantErr(t, testkit.Err2(s.EnsurePlatformArtifactContext(old, draft)), "lost session could sign a draft through the pool")
 		testkit.Require(t, check() != nil, "scheduler would continue using its dead session")
 		_, active, found, err := s.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, "shadow")
 		testkit.Requiref(t, !(err != nil || !found || active.ID != baseline.ID), "old round changed the active publication: found=%t active=%s err=%v", found, active.ID, err)

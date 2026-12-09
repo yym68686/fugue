@@ -13,10 +13,7 @@ import (
 func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	state := model.EdgeActivationState{
-		Generation: 4, Phase: model.EdgeActivationPhaseEnforced, RouteAuthority: model.EdgeRouteAuthorityActiveEpoch,
-		PlanDigest: "test-plan", ReleaseID: "test-release",
-	}
+	state := model.EdgeActivationState{Generation: 4, Phase: model.EdgeActivationPhaseEnforced, RouteAuthority: model.EdgeRouteAuthorityActiveEpoch, PlanDigest: "test-plan", ReleaseID: "test-release"}
 	epoch := model.EdgeActiveEpoch{EdgeGroupID: "edge-group", Slot: model.EdgeSlotA, ReleaseEpoch: "active", MinHealthyInstances: 1}
 	instance := model.EdgeNodeInstance{
 		EdgeGroupID: epoch.EdgeGroupID, Slot: epoch.Slot, ReleaseEpoch: epoch.ReleaseEpoch,
@@ -43,7 +40,6 @@ func TestRemediationRequiresHealthyActiveEpochAndInactiveTarget(t *testing.T) {
 	if _, err := NextRemediation(state, advance, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, now); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("stale active evidence must not let remediation expand, got %v", err)
 	}
-
 	commit := advance
 	commit.ExpectedActionSequence = 1
 	commit.ToPhase = model.EdgeRemediationPhaseCommitted

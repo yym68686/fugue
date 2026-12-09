@@ -15,13 +15,11 @@ import (
 
 func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {
 	t.Parallel()
-
 	app := edgeRouteObservationTestApp("deploying", "op_deploy")
 	route := edgeRouteObservationTestRoute()
 	before := route
 	beforeGeneration := trafficepoch.EdgeRouteGeneration(route)
 	provenance := edgeRouteObservationTestProvenance()
-
 	routes := finalizeEdgeRouteDecisions([]model.EdgeRouteBinding{route}, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
 	testkit.Requiref(t, !(len(routes) != 1 || !strings.HasPrefix(routes[0].DecisionID, "decision_")), "expected decision id, got %+v", routes)
 	decisionID := routes[0].DecisionID
@@ -37,34 +35,28 @@ func TestFinalizeEdgeRouteDecisionIsBehaviorNeutralAndStable(t *testing.T) {
 
 func TestEdgeRouteDecisionProvenanceDistinguishesIncidentClasses(t *testing.T) {
 	t.Parallel()
-
 	route := edgeRouteObservationTestRoute()
 	base := edgeRouteObservationTestProvenance()
-
 	staleApp := edgeRouteObservationTestApp("deployed", "op_completed")
 	stale := base
 	stale.cacheExpired = true
 	stale.observationFresh = false
-
 	crossResourceApp := edgeRouteObservationTestApp("deploying", "op_running")
 	crossResource := base
 	crossResource.evidence.ManagedImageDigest = edgeObservationDigest("registry/new")
 	crossResource.evidence.DeploymentImageDigest = edgeObservationDigest("registry/old")
 	crossResource.evidence.InvariantViolations = []string{"current_image_mismatch", "image_missing"}
-
 	imageNegativeApp := edgeRouteObservationTestApp("deploying", "op_running")
 	imageNegative := base
 	imageNegative.evidence.ImageLocationStatus = model.ImageLocationStatusMissing
 	imageNegative.evidence.ImageLocationSource = "image_location_store"
 	imageNegative.evidence.ImageLocationObservedAt = time.Date(2026, 7, 31, 11, 29, 25, 0, time.UTC)
 	imageNegative.evidence.InvariantViolations = []string{"image_missing"}
-
 	driftApp := edgeRouteObservationTestApp("deployed", "op_completed")
 	drift := base
 	drift.evidence.ManagedImageDigest = edgeObservationDigest("registry/new")
 	drift.evidence.DeploymentImageDigest = edgeObservationDigest("registry/old")
 	drift.evidence.InvariantViolations = []string{"current_image_mismatch", "image_missing"}
-
 	cases := []struct {
 		name       string
 		app        model.App
@@ -84,7 +76,6 @@ func TestEdgeRouteDecisionProvenanceDistinguishesIncidentClasses(t *testing.T) {
 			testkit.Requiref(t, !(material.DurablePhase != "deployed" || material.ManagedImageDigest == material.DeploymentImageDigest || material.DurableOperationDigest == ""), "post-completion drift provenance missing: %+v", material)
 		}},
 	}
-
 	decisionIDs := map[string]string{}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -101,7 +92,6 @@ func TestEdgeRouteDecisionProvenanceDistinguishesIncidentClasses(t *testing.T) {
 
 func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) {
 	t.Parallel()
-
 	app := edgeRouteObservationTestApp("deploying", "op_sensitive_value")
 	provenance := edgeRouteObservationTestProvenance()
 	provenance.evidence.AppObservationKey = "registry.example/private/image:secret"
@@ -113,7 +103,6 @@ func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) 
 	var output bytes.Buffer
 	server := &Server{log: log.New(&output, "", 0)}
 	server.logEdgeRouteDecisionChanges(bundle, map[string]model.App{app.ID: app}, map[string]managedAppObservationProvenance{app.ID: provenance})
-
 	logLine := output.String()
 	for _, want := range []string{
 		`"event_type":"edge_route_decision"`,
@@ -139,7 +128,6 @@ func TestEdgeRouteDecisionEventBindsRefreshSequenceWithoutRawRefs(t *testing.T) 
 
 func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
 	t.Parallel()
-
 	app := edgeRouteObservationTestApp("deploying", "op_running")
 	provenance := edgeRouteObservationTestProvenance()
 	provenance.evidence.InvariantViolations = []string{"current_image_mismatch", "image_missing"}
@@ -161,7 +149,6 @@ func TestEdgeRouteInvariantDecisionBypassesChangeLogDedup(t *testing.T) {
 
 func TestEdgeRouteActiveDecisionStillUsesChangeLogDedup(t *testing.T) {
 	t.Parallel()
-
 	app := edgeRouteObservationTestApp("deployed", "op_complete")
 	provenance := edgeRouteObservationTestProvenance()
 	route := edgeRouteObservationTestRoute()

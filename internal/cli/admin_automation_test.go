@@ -15,7 +15,6 @@ import (
 
 func TestAdminAutomationCommands(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	policy := model.AutomationPolicy{
 		ID:        "system.test_action",
@@ -30,19 +29,12 @@ func TestAdminAutomationCommands(t *testing.T) {
 			ID:      "default",
 			Trigger: model.AutomationTrigger{Type: model.AutomationTriggerInvariant, Source: "test.invariant", InvariantID: "test.invariant"},
 			Action:  model.AutomationAction{Type: "test_action", Parameters: map[string]string{"mode": "observe"}},
-			Safety: model.AutomationSafetyPolicy{
-				ActionContractID:  "test_action",
-				GatePolicyID:      "test.gate",
-				TTL:               "5m",
-				RecoveryCondition: "probe passes",
-				RollbackAction:    "restore",
-			},
+			Safety:  model.AutomationSafetyPolicy{ActionContractID: "test_action", GatePolicyID: "test.gate", TTL: "5m", RecoveryCondition: "probe passes", RollbackAction: "restore"},
 		}},
 		Generation: 1,
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Equal(t, r.Header.Get("Authorization"), "Bearer token", "unexpected auth header")
 		w.Header().Set("Content-Type", "application/json")
@@ -56,15 +48,11 @@ func TestAdminAutomationCommands(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-
 	cases := []struct {
 		name string
 		args []string
 		want string
-	}{
-		{name: "list", args: []string{"admin", "automation", "ls"}, want: "system.test_action"},
-		{name: "show", args: []string{"admin", "automation", "show", policy.ID}, want: "action_type=test_action"},
-	}
+	}{{name: "list", args: []string{"admin", "automation", "ls"}, want: "system.test_action"}, {name: "show", args: []string{"admin", "automation", "show", policy.ID}, want: "action_type=test_action"}}
 	for _, test := range cases {
 		test := test
 		t.Run(test.name, func(t *testing.T) {
@@ -77,7 +65,6 @@ func TestAdminAutomationCommands(t *testing.T) {
 			}
 		})
 	}
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	if err := runWithStreams(append([]string{"--base-url", server.URL, "--token", "token", "--json"}, "admin", "automation", "ls"), &stdout, &stderr); err != nil {

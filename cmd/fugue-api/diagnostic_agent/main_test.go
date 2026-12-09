@@ -261,7 +261,6 @@ func TestHexAddressValidation(t *testing.T) {
 
 func TestHostProcessMatchesTargetUsesAllowlistedCommandLineFallback(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name       string
 		target     string

@@ -11,7 +11,6 @@ import (
 
 func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-store")
 	image := testkit.Must(s.UpsertImage(model.Image{
@@ -50,19 +49,10 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	testkit.Requiref(t, stale == 1, "expected one stale replica, got %d", stale)
 	replicas := testkit.Must(s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: image.TenantID, Status: model.ImageReplicaStatusStale}))(t)
 	testkit.Requiref(t, !(len(replicas) != 1 || replicas[0].ID != first.ID), "expected first replica stale, got %+v", replicas)
-
-	pin := testkit.Must(s.UpsertImagePin(model.ImagePin{
-		ImageID:     image.ID,
-		TenantID:    image.TenantID,
-		AppID:       image.AppID,
-		OperationID: "op_1",
-		Reason:      model.ImagePinReasonCurrentDeploy,
-		MinReplicas: 2,
-	}))(t)
+	pin := testkit.Must(s.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: image.TenantID, AppID: image.AppID, OperationID: "op_1", Reason: model.ImagePinReasonCurrentDeploy, MinReplicas: 2}))(t)
 	mustNoErr(t, s.DeleteImagePin(pin.ID, image.TenantID, false))
 	pins := testkit.Must(s.ListImagePins(model.ImagePinFilter{ImageID: image.ID, TenantID: image.TenantID}))(t)
 	testkit.Requiref(t, len(pins) == 0, "expected pin deleted, got %+v", pins)
-
 	task := testkit.Must(s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ImageID:               image.ID,
 		TenantID:              image.TenantID,

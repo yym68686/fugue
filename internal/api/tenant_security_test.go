@@ -28,9 +28,7 @@ func TestTenantSecurityBoundaries(t *testing.T) {
 		t.Fatalf("held credential returned %d", res.Code)
 	}
 	testkit.WantErr(t, testkit.Err(state.AuthenticateNodeKey(nodeSecret)), "held node key accepted")
-	if _, _, _, err := state.BootstrapNode(nodeSecret, "worker", "", nil, "", ""); err == nil {
-		t.Fatal("held tenant node registration accepted")
-	}
+	testkit.WantErr(t, testkit.Err3(state.BootstrapNode(nodeSecret, "worker", "", nil, "", "")), "held tenant node registration accepted")
 	mustNoErr(t, state.SetTenantAccessHold(context.Background(), app.TenantID, false))
 	if res := performJSONRequest(t, server, "GET", "/v1/apps/"+app.ID, key, nil); res.Code != http.StatusOK {
 		t.Fatalf("released workspace returned %d", res.Code)

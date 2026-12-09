@@ -14,11 +14,7 @@ func TestResourceSizingReleaseSourceOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		want []string
-	}{
-		{"internal/resourcesizing/recommendation.go", []string{"api"}},
-		{"internal/resourcesizing/periodic.go", []string{"api"}},
-		{"internal/store/resource_sizing.go", []string{"api", "controller", "ssh-control"}},
-	} {
+	}{{"internal/resourcesizing/recommendation.go", []string{"api"}}, {"internal/resourcesizing/periodic.go", []string{"api"}}, {"internal/store/resource_sizing.go", []string{"api", "controller", "ssh-control"}}} {
 		var got []string
 		for _, component := range registry.Components {
 			for _, root := range component.SourceRoots {

@@ -22,10 +22,7 @@ func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
 	source, target := newBackend("migration-source"), newBackend("migration-target")
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: source.ID})
 	mustNoErr(t, err)
-	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
-		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
-		Source: source.ID, Target: target.ID,
-	})
+	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID})
 	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	path := "/v1/data/transfers/" + transfer.ID
@@ -57,7 +54,6 @@ func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 	}))(t)
 	workspace := testkit.Must(stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID}))(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-
 	mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", readOnlyKey, map[string]any{"mode": "read-write"}, http.StatusForbidden)
 	created := mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", grantKey, map[string]any{"mode": "read-write"}, http.StatusCreated)
 	body := created.Body.String()

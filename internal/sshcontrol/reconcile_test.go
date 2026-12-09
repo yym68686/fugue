@@ -19,6 +19,7 @@ import (
 	"fugue/internal/sshidentity"
 	"fugue/internal/store"
 
+	"fugue/internal/testkit"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -176,9 +177,7 @@ func TestReconcileStagesCandidateAndRevokesDespiteFailedTarget(test *testing.T) 
 		test.Fatal(err)
 	}
 	runtime.resolveError = errors.New("target discovery unavailable")
-	if err := reconciler.Reconcile(ctx, tenant.ID, app.ID); err == nil {
-		test.Fatal("target failure not surfaced")
-	}
+	testkit.WantErr(test, reconciler.Reconcile(ctx, tenant.ID, app.ID), "target failure not surfaced")
 	state, err = stateStore.GetManagedSSHControl(tenant.ID, app.ID)
 	if err != nil || state.Active.ID != activeID || len(state.Active.Artifact.Configuration.Keys) != 0 || state.Active.Artifact.Configuration.Identity != identity {
 		test.Fatal("discovery failure prevented revocation or replaced identity", err)
@@ -190,9 +189,7 @@ func TestReconcileStagesCandidateAndRevokesDespiteFailedTarget(test *testing.T) 
 	runtime.resolveError = nil
 	runtime.target.PodUID, runtime.target.ContainerID, runtime.target.PodName = "replacement-pod", "replacement-container", "workspace-new"
 	runtime.observeError = errors.New("candidate handshake failed")
-	if err := reconciler.Reconcile(ctx, tenant.ID, app.ID); err == nil {
-		test.Fatal("failed candidate reported success")
-	}
+	testkit.WantErr(test, reconciler.Reconcile(ctx, tenant.ID, app.ID), "failed candidate reported success")
 	state, err = stateStore.GetManagedSSHControl(tenant.ID, app.ID)
 	if err != nil || state.Active.ID != activeID || state.Candidate == nil || state.Candidate.Verified(now) {
 		test.Fatal("failed candidate displaced active slot", err)

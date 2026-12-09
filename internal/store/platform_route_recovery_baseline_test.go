@@ -139,13 +139,11 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		return a
 	}
 	hold := platformproducer.OfflineEdge{EdgeID: "fixture-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
-		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/",
-			ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
+		Recovery: &platformproducer.OfflineEdgeRecoveryPolicy{Hostname: "recovery.example.test", Path: "/", ProbeIntervalSeconds: 300, ProbeTimeoutSeconds: 5, SuccessThreshold: 3, FailureThreshold: 1, FreshnessSeconds: 1800}}
 	static := create("fixture-static", model.PlatformArtifactKindPlatformIntent, "global", "static-v1", platformconfig.PlatformIntent{
 		SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "static-v1",
 		DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: hold.EdgeGroupID, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}},
-		Routes: []platformconfig.RouteIntent{{Hostname: hold.Recovery.Hostname, Kind: model.EdgeRouteKindPlatform,
-			UpstreamURL: "http://127.0.0.1:8080", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}},
+		Routes:       []platformconfig.RouteIntent{{Hostname: hold.Recovery.Hostname, Kind: model.EdgeRouteKindPlatform, UpstreamURL: "http://127.0.0.1:8080", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}},
 	})
 	probe := &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}
 	dns := create("fixture-dns", model.PlatformArtifactKindPolicySnapshot, "global", "dns-v1", platformproducer.ProjectionPolicyInput{
@@ -153,10 +151,9 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		DNSPlacementMode: platformconfig.DNSPlacementConsumerReadiness, OfflineEdges: []platformproducer.OfflineEdge{hold},
 		DNSQueryPolicy: &platformconfig.DNSQueryPolicy{RankingMode: "disabled", PreferenceMode: "runtime_locality", MinimumTTLSeconds: 60, MaximumTTLSeconds: 120},
 		DNSReadiness:   probe, TLSReadiness: probe,
-		Authorities: []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"},
-			TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}},
-		Clients: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
-		Cohorts: []platformconfig.TrafficRolloutCohort{{ID: "fixture", EdgeGroupIDs: []string{hold.EdgeGroupID}}},
+		Authorities: []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}},
+		Clients:     []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
+		Cohorts:     []platformconfig.TrafficRolloutCohort{{ID: "fixture", EdgeGroupIDs: []string{hold.EdgeGroupID}}},
 	})
 	gate := create("fixture-gate", model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, "producer-v1", platformproducer.Policy{
 		SchemaVersion: platformproducer.Schema, Mode: "shadow", Generation: "producer-v1",
@@ -170,9 +167,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 		gate.ID, gate.Generation, lane)
 	exec(`INSERT INTO fugue_platform_release_lanes(lane_key,artifact_kind,scope_key,release_channel,fencing_token,version,active_release_id,updated_at)
 		VALUES ($1,'policy_snapshot','platform-config-producer','shadow',9,7,'fixture-active',now())`, lane)
-
-	want := offlinerecovery.ReleaseBinding{ReleaseID: "fixture-active", ReleaseVersion: 7, ReleaseFence: 9,
-		PolicyID: gate.ID, PolicyDigest: gate.ContentHash, StaticIntentDigest: static.ContentHash, DNSPolicyDigest: dns.ContentHash}
+	want := offlinerecovery.ReleaseBinding{ReleaseID: "fixture-active", ReleaseVersion: 7, ReleaseFence: 9, PolicyID: gate.ID, PolicyDigest: gate.ContentHash, StaticIntentDigest: static.ContentHash, DNSPolicyDigest: dns.ContentHash}
 	storageKey := observationCheckpointKey(platformproducer.OfflineRecoveryKey(hold))
 	oldAttempt := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	oldPayload := `{"last_attempt":"` + oldAttempt.Format(time.RFC3339Nano) + `"}`
@@ -288,11 +283,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	testkit.WantErr(t, testkit.Err(guardianPreview()), "Guardian accepted a malformed checkpoint")
 	testkit.WantErr(t, testkit.Err(PreviewAPIRouteRecovery(ctx, db, keys, false)), "API accepted a malformed checkpoint")
 	exec(`UPDATE fugue_meta SET value=$2 WHERE key=$1`, storageKey, oldPayload)
-	for _, stale := range []offlinerecovery.ReleaseBinding{
-		{ReleaseID: "wrong-release", ReleaseVersion: 7, ReleaseFence: 9},
-		{ReleaseID: want.ReleaseID, ReleaseVersion: 6, ReleaseFence: 9},
-		{ReleaseID: want.ReleaseID, ReleaseVersion: 7, ReleaseFence: 8},
-	} {
+	for _, stale := range []offlinerecovery.ReleaseBinding{{ReleaseID: "wrong-release", ReleaseVersion: 7, ReleaseFence: 9}, {ReleaseID: want.ReleaseID, ReleaseVersion: 6, ReleaseFence: 9}, {ReleaseID: want.ReleaseID, ReleaseVersion: 7, ReleaseFence: 8}} {
 		if signed, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, stale.ReleaseID, stale.ReleaseVersion, stale.ReleaseFence); err == nil || signed.Body != nil || signed.Signature != nil {
 			t.Fatalf("signer accepted a different release: %+v, %v", stale, err)
 		}

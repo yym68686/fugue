@@ -40,8 +40,7 @@ func TestPlatformMutationObservationStagesAndOriginalErrors(t *testing.T) {
 }
 
 func TestPlatformMutationPublicationWitnessRequiresNewSuccessfulCommit(t *testing.T) {
-	release := model.PlatformArtifactRelease{ID: "private-release", ArtifactID: "private-parent",
-		ArtifactKind: model.PlatformArtifactKindReleaseSet, ReleaseChannel: model.PlatformArtifactReleaseChannelGray, FencingToken: 11}
+	release := model.PlatformArtifactRelease{ID: "private-release", ArtifactID: "private-parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ReleaseChannel: model.PlatformArtifactReleaseChannelGray, FencingToken: 11}
 	for _, scenario := range []struct {
 		name          string
 		channel       string
@@ -126,9 +125,7 @@ func TestPlatformMutationObservationFailureRetentionAndResponseBudget(t *testing
 	add := func(failed bool) {
 		ctx, trace := startPlatformMutationTrace(context.Background(), "platform-release")
 		for i := 0; i < platformMutationQueryLimit; i++ {
-			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0),
-				Connection: ^uint64(0), ConnectionFirstObserved: trace.started,
-				Fingerprint: strings.Repeat("f", 32), Caller: strings.Repeat("c", 180), Started: trace.started}, nil)
+			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0), Connection: ^uint64(0), ConnectionFirstObserved: trace.started, Fingerprint: strings.Repeat("f", 32), Caller: strings.Repeat("c", 180), Started: trace.started}, nil)
 		}
 		for i := 0; i < platformMutationLockQueryLimit; i++ {
 			observePlatformMutationQuery(ctx, runtimeobservation.DatabaseQueryFact{BackendPID: ^uint32(0),

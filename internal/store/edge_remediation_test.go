@@ -25,7 +25,6 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: active.EdgeGroupID, Slot: active.Slot, ReleaseEpoch: active.ReleaseEpoch, FenceSequence: 7, MinHealthyInstances: 1}}
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseFenced, expected, epochs, "")
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation")
-
 	inactive := healthyEdgeTestInstance("edge-us", active.EdgeGroupID, model.EdgeSlotA, "inactive-pod", "release-old")
 	inactive.Node.Healthy = false
 	inactive.Node.Status = model.EdgeHealthUnhealthy
@@ -61,7 +60,6 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	verified.Nonce = state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(verified)
 	testkit.Requiref(t, !(err != nil || state.Remediation.Phase != model.EdgeRemediationPhaseVerified), "verified remediation did not release the action fence: %+v err=%v", state.Remediation, err)
-
 	active.Node.Healthy = false
 	active.Node.Status = model.EdgeHealthUnhealthy
 	testkit.NoErr(t, testkit.Err(s.UpdateEdgeInstanceHeartbeat(active)))

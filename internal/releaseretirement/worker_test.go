@@ -20,13 +20,7 @@ func TestWorkerResumesSweepAndChecksTenant(t *testing.T) {
 	retireFailure := errors.New("temporary retirement failure")
 	inputs := SweepInputs{
 		ListTargets: func(context.Context) ([]contract.Target, error) {
-			return []contract.Target{
-				{AppID: "delta", TenantID: "tenant"},
-				{AppID: "charlie", TenantID: "tenant"},
-				{AppID: "bravo", TenantID: "tenant"},
-				{AppID: "alpha", TenantID: "tenant"},
-				{AppID: "echo", TenantID: "tenant"},
-			}, nil
+			return []contract.Target{{AppID: "delta", TenantID: "tenant"}, {AppID: "charlie", TenantID: "tenant"}, {AppID: "bravo", TenantID: "tenant"}, {AppID: "alpha", TenantID: "tenant"}, {AppID: "echo", TenantID: "tenant"}}, nil
 		},
 		GetApp: func(id string) (model.App, bool, error) {
 			reads = append(reads, id)

@@ -66,10 +66,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	for filename, contract := range map[string]struct {
 		strategy    string
 		unavailable int64
-	}{
-		"../../deploy/releases/image-cache/lkg.json":       {strategy: "OnDelete"},
-		"../../deploy/releases/image-cache/daemonset.json": {strategy: "RollingUpdate", unavailable: 2},
-	} {
+	}{"../../deploy/releases/image-cache/lkg.json": {strategy: "OnDelete"}, "../../deploy/releases/image-cache/daemonset.json": {strategy: "RollingUpdate", unavailable: 2}} {
 		raw, err := os.ReadFile(filename)
 		mustNoErr(t, err)
 		resourceSet, err := DecodeResourceSet(bytes.NewReader(raw))
@@ -198,11 +195,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 		spec, _ := objectField(item, "spec")
 		template, _ := objectField(spec, "template")
 		podSpec, _ := objectField(template, "spec")
-		wantSecrets := map[string]string{
-			"route-reader":       "fugue-edge-worker-reader-" + authority,
-			"bundle-verifier":    "fugue-edge-control-signing-" + authority,
-			"inventory-identity": "fugue-edge-control-inventory-writer-" + authority,
-		}
+		wantSecrets := map[string]string{"route-reader": "fugue-edge-worker-reader-" + authority, "bundle-verifier": "fugue-edge-control-signing-" + authority, "inventory-identity": "fugue-edge-control-inventory-writer-" + authority}
 		volumes, _ := podSpec["volumes"].([]any)
 		for _, raw := range volumes {
 			volume, _ := raw.(map[string]any)
@@ -217,10 +210,7 @@ func assertParkedWorker(t *testing.T, parked Component, authority string) {
 		}
 		testkit.Checkf(t, len(wantSecrets) == 0, "missing parked Worker authority credentials: %v", wantSecrets)
 		authorityURL := "https://edge-control-" + authority + ".fugue-system.svc:8443/v1/edge/"
-		wantSources := map[string]string{
-			"FUGUE_EDGE_ROUTE_BUNDLE_URL":           authorityURL + "routes",
-			"FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL": authorityURL + "candidate-routes",
-		}
+		wantSources := map[string]string{"FUGUE_EDGE_ROUTE_BUNDLE_URL": authorityURL + "routes", "FUGUE_EDGE_CANDIDATE_ROUTE_BUNDLE_URL": authorityURL + "candidate-routes"}
 		containers, _ := podSpec["containers"].([]any)
 		for _, raw := range containers {
 			container, _ := raw.(map[string]any)

@@ -31,8 +31,7 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 				const appID = "app_cpu_observation"
 				now := time.Now().UTC()
 				template := int64(100)
-				stored := model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared",
-					Resources: &model.ResourceSpec{CPUMilliCores: 75, MemoryMebibytes: 128}, CPURequestTemplateMilliCores: &template}
+				stored := model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared", Resources: &model.ResourceSpec{CPUMilliCores: 75, MemoryMebibytes: 128}, CPURequestTemplateMilliCores: &template}
 				encoded, err := json.Marshal(stored)
 				mustNoErr(t, err)
 				mock.ExpectBegin()

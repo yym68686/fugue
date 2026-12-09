@@ -126,8 +126,7 @@ func BenchmarkSourceCompiler(b *testing.B) {
 				var err error
 				if name == "lane-change" {
 					snapshot.Scopes[0].Lanes[0].Version++
-					snapshot.SelectionDigest, err = dnsroutesource.SelectionDigest(snapshot)
-					testkit.NoErr(b, err)
+					snapshot.SelectionDigest = testkit.Must(dnsroutesource.SelectionDigest(snapshot))(b)
 				}
 				if name != "uncached" {
 					_, err = compiler.Build(dns, snapshot, celldns.Keys(), now)

@@ -14,10 +14,7 @@ func TestOOMRightSizingReleaseSourceOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		want []string
-	}{
-		{"internal/oomrightsizing/sweep.go", []string{"api"}},
-		{"internal/store/oom_right_sizing.go", []string{"api", "controller", "ssh-control"}},
-	} {
+	}{{"internal/oomrightsizing/sweep.go", []string{"api"}}, {"internal/store/oom_right_sizing.go", []string{"api", "controller", "ssh-control"}}} {
 		var got []string
 		for _, component := range registry.Components {
 			for _, root := range component.SourceRoots {

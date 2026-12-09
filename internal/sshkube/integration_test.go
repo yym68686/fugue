@@ -20,6 +20,7 @@ import (
 	"fugue/internal/sshdeployment"
 	"fugue/internal/sshidentity"
 
+	"fugue/internal/testkit"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	authenticationv1 "k8s.io/api/authentication/v1"
@@ -126,12 +127,8 @@ func TestManagedSSHIsolatedKubernetes(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if _, err := scopedClient.CoreV1().Pods(namespace.Name).Get(ctx, "another-workspace", metav1.GetOptions{}); err == nil {
-		test.Fatal("scoped account can access another pod")
-	}
-	if _, err := scopedClient.CoreV1().Secrets(namespace.Name).List(ctx, metav1.ListOptions{}); err == nil {
-		test.Fatal("SSH execution account can list secrets")
-	}
+	testkit.WantErr(test, testkit.Err(scopedClient.CoreV1().Pods(namespace.Name).Get(ctx, "another-workspace", metav1.GetOptions{})), "scoped account can access another pod")
+	testkit.WantErr(test, testkit.Err(scopedClient.CoreV1().Secrets(namespace.Name).List(ctx, metav1.ListOptions{})), "SSH execution account can list secrets")
 	helper, err := os.ReadFile(helperPath)
 	if err != nil {
 		test.Fatal(err)

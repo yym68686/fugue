@@ -47,11 +47,7 @@ func TestPinPublishedDirectoryRequiresExactKernelMountAndRoot(t *testing.T) {
 	t.Cleanup(func() { pinned.Close() })
 	got, err := observeMountedDirectory(int(pinned.Fd()))
 	testkit.Requiref(t, !(err != nil || got != c), "wrong mount pinned: %v", err)
-	for _, want := range []csiRootIdentity{
-		p.root,
-		{device: c.root.device, inode: c.root.inode + 1},
-		{device: mountDevice{c.root.device.major, c.root.device.minor + 1}, inode: c.root.inode},
-	} {
+	for _, want := range []csiRootIdentity{p.root, {device: c.root.device, inode: c.root.inode + 1}, {device: mountDevice{c.root.device.major, c.root.device.minor + 1}, inode: c.root.inode}} {
 		other, err := pinPublishedDirectory(t.Context(), parent, "shm", want)
 		if other != nil || err != ErrUnauthorized {
 			if other != nil {

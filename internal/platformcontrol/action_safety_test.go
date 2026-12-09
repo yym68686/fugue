@@ -10,7 +10,6 @@ import (
 
 func TestActionSafetyEvaluatorShadowNeverMutatesProduction(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeShadow)
 	request := passingActionRequest(now)
@@ -20,7 +19,6 @@ func TestActionSafetyEvaluatorShadowNeverMutatesProduction(t *testing.T) {
 
 func TestActionSafetyEvaluatorEnforcedAllowsBoundedAction(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	decision := evaluator.Evaluate(passingActionRequest(now))
@@ -32,7 +30,6 @@ func TestActionSafetyEvaluatorEnforcedAllowsBoundedAction(t *testing.T) {
 
 func TestActionSafetyEvaluatorRejectsUnknownEvidenceAndBlastRadius(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	request := passingActionRequest(now)
@@ -46,7 +43,6 @@ func TestActionSafetyEvaluatorRejectsUnknownEvidenceAndBlastRadius(t *testing.T)
 
 func TestActionSafetyEvaluatorRejectsGlobalKillSwitchAndCanaryEscape(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeCanary)
 	evaluator.LookupEnv = func(name string) string {
@@ -65,9 +61,7 @@ func TestActionSafetyEvaluatorRejectsGlobalKillSwitchAndCanaryEscape(t *testing.
 
 func TestActionSafetyEvaluatorSeparatesEnableAndKillSwitchSemantics(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
-
 	disabled := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	disabled.LookupEnv = func(name string) string {
 		switch name {
@@ -82,7 +76,6 @@ func TestActionSafetyEvaluatorSeparatesEnableAndKillSwitchSemantics(t *testing.T
 	disabledDecision := disabled.Evaluate(passingActionRequest(now))
 	assertActionViolation(t, disabledDecision, "enable_switch.action")
 	testkit.Requiref(t, !disabledDecision.ProductionMutationAllowed, "disabled enable switch must block production mutation: %+v", disabledDecision)
-
 	killed := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	killed.LookupEnv = func(name string) string {
 		switch name {
@@ -103,7 +96,6 @@ func TestActionSafetyEvaluatorSeparatesEnableAndKillSwitchSemantics(t *testing.T
 
 func TestActionSafetyEvaluatorRequiresAuditWALIdempotencyAndFencing(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	request := passingActionRequest(now)
@@ -119,7 +111,6 @@ func TestActionSafetyEvaluatorRequiresAuditWALIdempotencyAndFencing(t *testing.T
 
 func TestActionSafetyEvaluatorRequiresRollbackTargetAndHumanApproval(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	evaluator.Contracts[0].RequiresRollbackTarget = true
@@ -134,15 +125,12 @@ func TestActionSafetyEvaluatorRequiresRollbackTargetAndHumanApproval(t *testing.
 
 func TestActionSafetyEvaluatorRejectsUnknownContractAndExcessiveTTL(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 10, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
-
 	unknown := passingActionRequest(now)
 	unknown.ContractID = "missing"
 	unknownDecision := evaluator.Evaluate(unknown)
 	assertActionViolation(t, unknownDecision, "contract.not_found")
-
 	excessiveTTL := passingActionRequest(now)
 	excessiveTTL.TTL = "30m"
 	ttlDecision := evaluator.Evaluate(excessiveTTL)
@@ -151,7 +139,6 @@ func TestActionSafetyEvaluatorRejectsUnknownContractAndExcessiveTTL(t *testing.T
 
 func TestActionSafetyEvaluatorEnforcesAppBlastRadius(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 7, 28, 6, 0, 0, 0, time.UTC)
 	evaluator := actionEvaluatorFixture(now, model.GatePolicyModeEnforced)
 	evaluator.Contracts[0].Scope = model.GatePolicyScopeApp
@@ -162,7 +149,6 @@ func TestActionSafetyEvaluatorEnforcesAppBlastRadius(t *testing.T) {
 	request.Scope = model.GatePolicyScopeApp
 	request.CurrentCounts = map[string]int{"app-a": 1, "app-b": 1}
 	request.CandidateCounts = map[string]int{"app-a": 0, "app-b": 0}
-
 	decision := evaluator.Evaluate(request)
 	testkit.Requiref(t, !(decision.Pass || decision.Allowed || decision.ProductionMutationAllowed), "two-app action must exceed the one-app contract: %+v", decision)
 	assertActionViolation(t, decision, "blast_radius.max_apps")
@@ -222,13 +208,7 @@ func passingActionRequest(now time.Time) model.ActionSafetyRequest {
 		TriggerInvariant: "test.invariant",
 		Scope:            model.GatePolicyScopeHostname,
 		Subject:          "api.example.test",
-		Evidence: []model.ActionSafetyEvidence{{
-			ID:            "test.invariant",
-			State:         model.InvariantEvidenceStatePass,
-			Source:        "probe-a",
-			FailureDomain: "provider-a",
-			ObservedAt:    now.Add(-10 * time.Second),
-		}},
+		Evidence:         []model.ActionSafetyEvidence{{ID: "test.invariant", State: model.InvariantEvidenceStatePass, Source: "probe-a", FailureDomain: "provider-a", ObservedAt: now.Add(-10 * time.Second)}},
 		FailureDomains:   []string{"provider-a", "provider-b"},
 		SampleCount:      3,
 		SoakStartedAt:    &soakStartedAt,

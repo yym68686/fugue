@@ -19,7 +19,6 @@ func TestSettleDrainedRequiresMatchingReleaseAndTrafficFacts(t *testing.T) {
 		!retired.RetiredAt.Equal(now.Truncate(time.Microsecond)) || current.Previous.Status != model.AppReleaseStatusDraining {
 		t.Fatalf("invalid settlement: %+v, accepted=%v", retired, ok)
 	}
-
 	stale := current
 	stale.Previous.UpdatedAt = now
 	if _, ok := SettleDrained(current, stale, now); ok {

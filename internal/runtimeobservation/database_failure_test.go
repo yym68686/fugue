@@ -70,12 +70,7 @@ func TestDatabaseFailuresAreNonblockingAndTyped(t *testing.T) {
 		err   error
 		class string
 		state string
-	}{
-		{syntheticSQLFailure("private-untrusted-state"), "database", "other"},
-		{context.DeadlineExceeded, "deadline", ""},
-		{context.Canceled, "canceled", ""},
-		{errors.New("55P03 private message"), "unclassified", ""},
-	} {
+	}{{syntheticSQLFailure("private-untrusted-state"), "database", "other"}, {context.DeadlineExceeded, "deadline", ""}, {context.Canceled, "canceled", ""}, {errors.New("55P03 private message"), "unclassified", ""}} {
 		r := &DatabaseRecorder{}
 		r.FinishQuery(r.StartQuery(context.Background(), 1, 1, time.Now(), "SELECT 1", nil), test.err)
 		rows := databaseFailures(t, r)["receipts"].([]DatabaseFailureFact)

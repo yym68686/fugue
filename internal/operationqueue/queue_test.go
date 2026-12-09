@@ -15,8 +15,7 @@ import (
 func TestGitHubTopologyActivationRequiresInstalledAndReadyExactCommit(t *testing.T) {
 	now := time.Now()
 	source := func(service, commit string) *model.AppSource {
-		return &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture",
-			RepoBranch: "main", CommitSHA: commit, ComposeService: service}
+		return &model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: commit, ComposeService: service}
 	}
 	web := model.App{ID: "web", TenantID: "tenant", ProjectID: "project", Source: source("web", "old")}
 	api := model.App{ID: "api", TenantID: "tenant", ProjectID: "project", Source: source("api", "old"),
@@ -128,14 +127,7 @@ func pending(id, app, kind string) model.Operation {
 }
 
 func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
-	r := &testRepository{
-		ops: []model.Operation{
-			pending("import", "first", model.OperationTypeImport),
-			pending("gone", "second", model.OperationTypeDeploy),
-			pending("ready", "third", model.OperationTypeDeploy),
-		},
-		snapshotLost: "gone",
-	}
+	r := &testRepository{ops: []model.Operation{pending("import", "first", model.OperationTypeImport), pending("gone", "second", model.OperationTypeDeploy), pending("ready", "third", model.OperationTypeDeploy)}, snapshotLost: "gone"}
 	var q Queue
 	var events []Event
 	claimed, found, err := q.Claim(r, ForegroundActivate, nil, func(e Event) { events = append(events, e) })
@@ -158,15 +150,8 @@ func TestClaimRefreshesAfterConcurrentTransitionAndIsolatesLanes(t *testing.T) {
 
 func TestClaimCombinesDependencyAndDeletionRulesWithQueueWrites(t *testing.T) {
 	r := &testRepository{
-		ops: []model.Operation{
-			pending("obsolete", "removed", model.OperationTypeDeploy),
-			pending("blocked", "compose", model.OperationTypeDeploy),
-			pending("delete", "removed", model.OperationTypeDelete),
-		},
-		apps: []model.App{
-			{ID: "compose", ProjectID: "same", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"db"}}},
-			{ID: "database", ProjectID: "other", Source: &model.AppSource{ComposeService: "db"}},
-		},
+		ops:  []model.Operation{pending("obsolete", "removed", model.OperationTypeDeploy), pending("blocked", "compose", model.OperationTypeDeploy), pending("delete", "removed", model.OperationTypeDelete)},
+		apps: []model.App{{ID: "compose", ProjectID: "same", Source: &model.AppSource{ComposeService: "web", ComposeDependsOn: []string{"db"}}}, {ID: "database", ProjectID: "other", Source: &model.AppSource{ComposeService: "db"}}},
 	}
 	var q Queue
 	var kinds []EventKind

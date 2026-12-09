@@ -42,8 +42,7 @@ func TestOfflineWorkerTargetIsBoundToCurrentProofAndSignedReplay(t *testing.T) {
 	code := capacityEvidence(at).Code
 	code.NodeUID, code.ServiceUID = target.NodeUID, target.ServiceUID
 	code.WorkerSourceSHA, code.WorkerImageDigest = target.WorkerSourceSHA, target.WorkerImage
-	o := OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: digest, LastAttempt: at, LastSuccess: at,
-		ProofValidUntil: at.Add(time.Hour), Successes: h.Recovery.SuccessThreshold, Admitted: true, LastResult: "route_code_verified", RouteCode: &code}
+	o := OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: digest, LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Hour), Successes: h.Recovery.SuccessThreshold, Admitted: true, LastResult: "route_code_verified", RouteCode: &code}
 	testkit.Require(t, !o.Ready(h, at), "a running image alone is not a receipt for the selected release")
 	code.WorkerReleaseDigest = target.ReleaseDigest
 	testkit.Require(t, o.Ready(h, at), "fresh evidence for the exact Worker target did not admit it")
@@ -57,7 +56,6 @@ func TestOfflineWorkerTargetIsBoundToCurrentProofAndSignedReplay(t *testing.T) {
 	h.Recovery.WorkerTarget = &newTarget
 	testkit.Require(t, !o.Ready(h, at), "new signed target reused an older checkpoint")
 	testkit.WantErr(t, testkit.Err(PublicationOfflineHolds(parent, []OfflineEdge{h})), "signed evidence was accepted with a different declaration")
-
 	h, o, at = singleRecoveryFixture(t)
 	h.Recovery.WorkerTarget = &target
 	o.DeclarationDigest = OfflineRecoveryDigest(h)
@@ -138,10 +136,7 @@ func TestOfflineRecoveryDateDoesNotGateProbeBasedReadmission(t *testing.T) {
 				recoveryAt string
 				attempts   int
 				admitted   bool
-			}{
-				{name: "healthy before informational date", recoveryAt: "2030-01-10", attempts: 3, admitted: true},
-				{name: "past date without enough successful probes", recoveryAt: "2030-01-01", attempts: 2, admitted: false},
-			} {
+			}{{name: "healthy before informational date", recoveryAt: "2030-01-10", attempts: 3, admitted: true}, {name: "past date without enough successful probes", recoveryAt: "2030-01-01", attempts: 2, admitted: false}} {
 				t.Run(scenario.name, func(t *testing.T) {
 					hold := recoveryHold()
 					hold.ExpectedRecoveryDate = scenario.recoveryAt

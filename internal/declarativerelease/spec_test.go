@@ -81,7 +81,6 @@ func TestRegistryArtifactTargetsAreStrictAndContainPrimary(t *testing.T) {
 		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"},
 	}
 	mustNoErr(t, registry.Validate())
-
 	registry.Components[0].ArtifactTargets[0], registry.Components[0].ArtifactTargets[1] = registry.Components[0].ArtifactTargets[1], registry.Components[0].ArtifactTargets[0]
 	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
 		t.Fatalf("unordered artifact targets were accepted: %v", err)
@@ -181,13 +180,7 @@ func TestBuildPlanAllowsSharedArtifactIntentAtom(t *testing.T) {
 	registry.Components[0].SourceRoots = append(registry.Components[0].SourceRoots, "internal/zz-api-only")
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/zz-telemetry-only")
 	registry.Components[1].Artifact = registry.Components[0].Artifact
-	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{
-		"internal/shared-runtime/runtime.go",
-		"internal/zz-api-only/runtime.go",
-		"internal/zz-telemetry-only/runtime.go",
-		"deploy/releases/api/intent.json",
-		"deploy/releases/telemetry/intent.json",
-	}))(t)
+	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/shared-runtime/runtime.go", "internal/zz-api-only/runtime.go", "internal/zz-telemetry-only/runtime.go", "deploy/releases/api/intent.json", "deploy/releases/telemetry/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry"), "unexpected shared artifact release plan: %+v", plan.Releases)
 }
 
@@ -196,10 +189,8 @@ func TestBuildPlanSerializesGroupsThatShareOneArtifact(t *testing.T) {
 	registry.Components[0].SourceRoots = append(registry.Components[0].SourceRoots, "internal/shared-runtime")
 	registry.Components[1].SourceRoots = append(registry.Components[1].SourceRoots, "internal/shared-runtime")
 	registry.Components[1].Artifact = registry.Components[0].Artifact
-
 	plan := testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"internal/shared-runtime/runtime.go", "deploy/releases/api/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api"), "shared artifact was not serialized to API: %+v", plan.Releases)
-
 	plan = testkit.Must(BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/telemetry/intent.json"}))(t)
 	testkit.Requiref(t, !(len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "telemetry" || len(plan.Releases[0].ChangedPaths) != 0), "intent-only successor was not isolated: %+v", plan.Releases)
 }
@@ -321,7 +312,6 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed preflight predecessor correction was not bound exactly: %+v", got)
 	}
-
 	wrongFailed := previous
 	wrongFailed.Generation = 1
 	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
@@ -349,7 +339,6 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("live Guardian LKG repair was not bound exactly: %+v", got)
 	}
-
 	wrongFailed := previous
 	wrongFailed.Generation = 1
 	testkit.WantErr(t, testkit.Err(BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
@@ -376,7 +365,6 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.SupersedesFailedConfigSHA != liveSHA || got.RetrySameLKG {
 		t.Fatalf("chained live workload repair was not bound exactly: %+v", got)
 	}
-
 	for name, mutate := range map[string]func(*Intent, *Intent){
 		"unreviewed prior repair": func(_ *Intent, prior *Intent) { prior.SupersedesFailedConfigSHA = "" },
 		"different live workload": func(next *Intent, _ *Intent) { next.SupersedesFailedConfigSHA = previousRepairSHA },
@@ -406,10 +394,7 @@ func TestBindIntentsAllowsAbsentLKGRetry(t *testing.T) {
 }
 
 func TestPublicRouteHealthProbeIsExactAndDataDriven(t *testing.T) {
-	valid := HealthProbe{
-		Type: "public-route-http", Name: "edge-group-metro-test", Address: "192.0.2.10:443",
-		Host: "platform.example.test", Path: "/healthz", Expected: "ok",
-	}
+	valid := HealthProbe{Type: "public-route-http", Name: "edge-group-metro-test", Address: "192.0.2.10:443", Host: "platform.example.test", Path: "/healthz", Expected: "ok"}
 	mustNoErr(t, valid.validate())
 	for name, mutate := range map[string]func(*HealthProbe){
 		"non-ip":       func(probe *HealthProbe) { probe.Address = "edge.example.test:443" },
@@ -429,11 +414,7 @@ func TestPublicRouteHealthProbeIsExactAndDataDriven(t *testing.T) {
 }
 
 func TestWorkloadOriginatedServiceProbeRequiresExactSource(t *testing.T) {
-	valid := HealthProbe{
-		Type: "service-http-via-workload", Name: "edge-control-de", Port: "http",
-		Path: "/v1/authority/groups/edge-pool-a/readyz", Expected: "\"ready\":true",
-		SourceWorkload: "fugue-fugue-api", SourceContainer: "api",
-	}
+	valid := HealthProbe{Type: "service-http-via-workload", Name: "edge-control-de", Port: "http", Path: "/v1/authority/groups/edge-pool-a/readyz", Expected: "\"ready\":true", SourceWorkload: "fugue-fugue-api", SourceContainer: "api"}
 	mustNoErr(t, valid.validate())
 	for name, mutate := range map[string]func(*HealthProbe){
 		"missing-workload":  func(probe *HealthProbe) { probe.SourceWorkload = "" },

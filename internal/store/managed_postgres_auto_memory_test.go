@@ -40,10 +40,7 @@ func autoMemoryBackoffFixture() (time.Time, []model.Operation, []string, map[str
 	ops[0].RequestedByType, ops[1].RequestedByType, ops[11].RequestedByType = "user", "user", "user"
 	ops[8].TenantID, ops[9].AppID, ops[10].Type = "tenant-b", "app-b", model.OperationTypeDeploy
 	ops[12].RequestedByID = ManagedPostgresAutoMemoryRequestActorPrefix + "-different/intent"
-	want := map[string]ManagedPostgresAutoMemoryBackoff{
-		"old-pending": {Blocked: true}, "old-running": {Blocked: true},
-		"recent": {Blocked: true, Downscale: true}, "cooldown": {Downscale: true},
-	}
+	want := map[string]ManagedPostgresAutoMemoryBackoff{"old-pending": {Blocked: true}, "old-running": {Blocked: true}, "recent": {Blocked: true, Downscale: true}, "cooldown": {Downscale: true}}
 	var ids []string
 	for _, entry := range ops[:len(ops)-1] {
 		ids = append(ids, entry.ServiceID)

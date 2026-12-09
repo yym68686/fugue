@@ -30,8 +30,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	j, err := j.Seal()
 	mustNoErr(t, err)
 	d := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
-	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest,
-		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: d("2"), TransportDigest: d("3"), Scope: NodeWorkerScopeLocal}
+	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest, SourceCommit: strings.Repeat("1", 40), DeclarationDigest: d("2"), TransportDigest: d("3"), Scope: NodeWorkerScopeLocal}
 	legacy, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
 	mustNoErr(t, err)
 	key := []byte(strings.Repeat("k", 32))
@@ -93,8 +92,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	fresh := NodeWorkerConnection{FrontUID: j.Recipient.PodUID, ID: "fresh-public", Slot: "a", Target: "192.0.2.7:18443", StartedAt: on.UpdatedAt.Add(time.Second)}
 	probe := fresh
 	probe.ID = "fresh-independent"
-	witness := NodeWorkerWitness{Schema: NodeWorkerWitnessSchema, JournalDigest: j.Digest, Held: held,
-		Fresh: fresh, ProbeFresh: &probe, ObservedAt: on.UpdatedAt.Add(2 * time.Second)}
+	witness := NodeWorkerWitness{Schema: NodeWorkerWitnessSchema, JournalDigest: j.Digest, Held: held, Fresh: fresh, ProbeFresh: &probe, ObservedAt: on.UpdatedAt.Add(2 * time.Second)}
 	base.Witness = &witness
 	sealed := signFor(base, fence)
 	mustNoErr(t, sealed.ValidateCutover(fence, loaded, on, witness.ObservedAt))

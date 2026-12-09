@@ -23,10 +23,7 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 	current := model.AppSpec{
 		Resources:   &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
 		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
-		Postgres: &model.AppPostgresSpec{
-			Resources:        &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512},
-			RuntimeResources: &model.ResourceSpec{CPUMilliCores: 120, MemoryMebibytes: 640},
-		},
+		Postgres:    &model.AppPostgresSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, RuntimeResources: &model.ResourceSpec{CPUMilliCores: 120, MemoryMebibytes: 640}},
 	}
 	proposed := model.AppSpec{Image: "example/app:next", Replicas: 2, Postgres: &model.AppPostgresSpec{Database: "app"}}
 	testkit.Require(t, acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec"), "omitting Fugue's resource fields must be allowed")
@@ -47,22 +44,13 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 	w := httptest.NewRecorder()
 	testkit.Requiref(t, !(acceptTenantResourceSpec(w, &spec, current, "spec") || w.Code != http.StatusForbidden), "tenant override accepted: %+v", spec)
 	assertResourceConflictDetails(t, w,
-		[]string{
-			"spec.resources.cpu_limit_millicores",
-			"spec.right_sizing.mode",
-			"spec.workload_class",
-			"spec.postgres.resources.memory_mebibytes",
-			"spec.postgres.runtime_resources.cpu_millicores",
-		},
+		[]string{"spec.resources.cpu_limit_millicores", "spec.right_sizing.mode", "spec.workload_class", "spec.postgres.resources.memory_mebibytes", "spec.postgres.runtime_resources.cpu_millicores"},
 		[]string{"spec.resources", "spec.right_sizing", "spec.workload_class", "spec.postgres.resources", "spec.postgres.runtime_resources"},
 	)
 }
 
 func TestServiceResourceAuthorityAtAPI(t *testing.T) {
-	stateStore, server, tenantKey, app := setupAppConfigTestServer(t, model.AppSpec{
-		Image: "example/app:current", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
-		Resources: &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 128},
-	})
+	stateStore, server, tenantKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "example/app:current", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 50, MemoryMebibytes: 128}})
 	base := "/v1/apps/" + app.ID
 	override := model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 192}
 	postgresOverride := map[string]any{"postgres": map[string]any{"resources": override}}
@@ -99,7 +87,6 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 	if got := payload.Operation.DesiredSpec; got == nil || got.Image != spec.Image || !resourceSpecsEqual(got.Resources, app.Spec.Resources) {
 		t.Fatalf("ordinary deployment did not preserve the allocation: %+v", got)
 	}
-
 	spec.Resources = &override
 	response = mustJSONRequest(t, server, http.MethodPost, base+"/deploy", resourceAdministratorTestKey(t, stateStore), map[string]any{"spec": spec}, http.StatusAccepted)
 	mustDecodeJSON(t, response, &payload)

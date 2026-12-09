@@ -12,7 +12,6 @@ import (
 
 func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
-
 	_, server, tenantKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	for _, path := range []string{"/v1/admin/automations", "/v1/admin/automations/system.dns.answer_filter"} {
 		mustJSONRequest(t, server, http.MethodGet, path, tenantKey, nil, http.StatusForbidden)
@@ -21,7 +20,6 @@ func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {
 
 func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations", platformAdminKey, nil, http.StatusOK)
 	var response model.AutomationPolicyListResponse
@@ -44,7 +42,6 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 			policy.Rules[0].Trigger.Source == "" ||
 			policy.Rules[0].Action.Type == ""), "incomplete managed automation rule: %+v", policy.Rules[0])
 	}
-
 	policyID := "system." + platformcontrol.ActionContractDNSAnswerFilter
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/"+policyID, platformAdminKey, nil, http.StatusOK)
 	var policyResponse model.AutomationPolicyResponse
@@ -52,13 +49,11 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	testkit.Requiref(t, !(policyResponse.Policy.ID != policyID ||
 		policyResponse.Policy.Mode == "" ||
 		policyResponse.Policy.Rules[0].Action.Type != "dns_answer_filter"), "unexpected automation policy response: %+v", policyResponse.Policy)
-
 	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/system.missing", platformAdminKey, nil, http.StatusNotFound)
 }
 
 func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, automationCreateRequest(fixture.app))
 	mustStatus(t, create, http.StatusCreated)
@@ -92,7 +87,6 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		!rule.Safety.RequiresWAL ||
 		!rule.Safety.RequiresIdempotencyKey ||
 		!rule.Safety.RequiresFencingToken), "server did not derive the registered action safety contract: %+v", rule.Safety)
-
 	for _, key := range []string{fixture.readKey, fixture.writeKey} {
 		list := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil, http.StatusOK)
 		var response model.AutomationPolicyListResponse
@@ -100,13 +94,11 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		testkit.Requiref(t, !(len(response.Policies) != 1 || response.Policies[0].ID != created.ID), "unexpected tenant automation list: %+v", response.Policies)
 	}
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusOK)
-
 	adminUsers := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations?owner_type=user", fixture.platformAdminKey, nil, http.StatusOK)
 	var adminUserResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, adminUsers, &adminUserResponse)
 	testkit.Requiref(t, !(len(adminUserResponse.Policies) != 1 || adminUserResponse.Policies[0].ID != created.ID), "admin inventory did not include persisted user policy: %+v", adminUserResponse.Policies)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations/"+created.ID, fixture.platformAdminKey, nil, http.StatusOK)
-
 	updateRequest := automationUpdateRequest(created.Generation)
 	update := performJSONRequest(t, fixture.server, http.MethodPut, "/v1/automations/"+created.ID, fixture.writeKey, updateRequest)
 	mustStatus(t, update, http.StatusOK)
@@ -114,7 +106,6 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	mustDecodeJSON(t, update, &updatedResponse)
 	updated := updatedResponse.Policy
 	testkit.Requiref(t, !(updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow || updated.Name != "API recovery shadow"), "unexpected updated automation policy: %+v", updated)
-
 	staleUpdate := performJSONRequest(t, fixture.server, http.MethodPut, "/v1/automations/"+created.ID, fixture.writeKey, updateRequest)
 	mustStatus(t, staleUpdate, http.StatusConflict)
 	staleDelete := performJSONRequest(t, fixture.server, http.MethodDelete, "/v1/automations/"+created.ID+"?expected_generation=1", fixture.writeKey, nil)
@@ -125,7 +116,6 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	mustDecodeJSON(t, remove, &removed)
 	testkit.Requiref(t, !(!removed.Deleted || removed.Policy.ID != created.ID || removed.Policy.Generation != 2), "unexpected delete response: %+v", removed)
 	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusNotFound)
-
 	events := testkit.Must(fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100))(t)
 	actions := map[string]bool{}
 	for _, event := range events {
@@ -143,14 +133,12 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 
 func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T) {
 	t.Parallel()
-
 	fixture := setupAutomationAPITestServer(t)
 	validRequest := automationCreateRequest(fixture.app)
 	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, validRequest, http.StatusCreated)
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
 	policyID := createdResponse.Policy.ID
-
 	for _, test := range []struct {
 		name   string
 		method string
@@ -169,60 +157,45 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 			testkit.Requiref(t, recorder.Code == test.status, "expected status %d, got %d body=%s", test.status, recorder.Code, recorder.Body.String())
 		})
 	}
-
 	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	testkit.Requiref(t, len(otherListResponse.Policies) == 0, "cross-tenant automation list leaked policies: %+v", otherListResponse.Policies)
-
 	forgedSafety := map[string]any{
 		"name":  "forged safety",
 		"kind":  model.AutomationPolicyKindAppRecovery,
 		"scope": map[string]any{"type": model.AutomationScopeApp, "id": fixture.app.ID},
 		"mode":  model.GatePolicyModeDisabled,
-		"rules": []any{map[string]any{
-			"id":      "restart",
-			"trigger": automationRuleInput(1).Trigger,
-			"action":  automationRuleInput(1).Action,
-			"safety":  map[string]any{"requires_audit": false},
-		}},
+		"rules": []any{map[string]any{"id": "restart", "trigger": automationRuleInput(1).Trigger, "action": automationRuleInput(1).Action, "safety": map[string]any{"requires_audit": false}}},
 	}
 	assertAutomationCreateStatus(t, fixture, forgedSafety, http.StatusBadRequest)
-
 	enforced := automationCreateRequest(fixture.app)
 	enforced.Name = "enforced"
 	enforced.Mode = model.GatePolicyModeEnforced
 	assertAutomationCreateStatus(t, fixture, enforced, http.StatusBadRequest)
-
 	crossTenantApp := automationCreateRequest(fixture.otherApp)
 	crossTenantApp.Name = "cross tenant"
 	assertAutomationCreateStatus(t, fixture, crossTenantApp, http.StatusNotFound)
-
 	unknownAction := automationCreateRequest(fixture.app)
 	unknownAction.Name = "unknown action"
 	unknownAction.Rules[0].Action.Type = "shell"
 	assertAutomationCreateStatus(t, fixture, unknownAction, http.StatusBadRequest)
-
 	clientError := automationCreateRequest(fixture.app)
 	clientError.Name = "client errors"
 	clientError.Rules[0].Trigger.RequestMetric.StatusCodes = []int{404}
 	assertAutomationCreateStatus(t, fixture, clientError, http.StatusBadRequest)
-
 	missingSelector := automationCreateRequest(fixture.app)
 	missingSelector.Name = "missing selector"
 	missingSelector.Rules[0].Trigger.RequestMetric = nil
 	assertAutomationCreateStatus(t, fixture, missingSelector, http.StatusBadRequest)
-
 	shortWindow := automationCreateRequest(fixture.app)
 	shortWindow.Name = "short window"
 	shortWindow.Rules[0].Trigger.RequestMetric.Window = "999ms"
 	assertAutomationCreateStatus(t, fixture, shortWindow, http.StatusBadRequest)
-
 	errorClass := automationCreateRequest(fixture.app)
 	errorClass.Name = "mixed selector"
 	errorClass.Rules[0].Trigger.RequestMetric.ErrorClasses = []string{"timeout"}
 	assertAutomationCreateStatus(t, fixture, errorClass, http.StatusBadRequest)
-
 	tooManyStatusCodes := automationCreateRequest(fixture.app)
 	tooManyStatusCodes.Name = "too many status codes"
 	tooManyStatusCodes.Rules[0].Trigger.RequestMetric.StatusCodes = make([]int, 101)
@@ -230,17 +203,14 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 		tooManyStatusCodes.Rules[0].Trigger.RequestMetric.StatusCodes[index] = 500 + index%100
 	}
 	assertAutomationCreateStatus(t, fixture, tooManyStatusCodes, http.StatusBadRequest)
-
 	negativeSamples := automationCreateRequest(fixture.app)
 	negativeSamples.Name = "negative samples"
 	negativeSamples.Rules[0].Trigger.MinimumSamples = -1
 	assertAutomationCreateStatus(t, fixture, negativeSamples, http.StatusBadRequest)
-
 	targetOverride := automationCreateRequest(fixture.app)
 	targetOverride.Name = "target override"
 	targetOverride.Rules[0].Action.Parameters["app_id"] = fixture.otherApp.ID
 	assertAutomationCreateStatus(t, fixture, targetOverride, http.StatusBadRequest)
-
 	duplicateNormalizedParameter := automationCreateRequest(fixture.app)
 	duplicateNormalizedParameter.Name = "duplicate parameter"
 	duplicateNormalizedParameter.Rules[0].Action.Parameters[" reason"] = "second value"
@@ -265,7 +235,6 @@ type automationAPIFixture struct {
 
 func setupAutomationAPITestServer(t *testing.T) automationAPIFixture {
 	t.Helper()
-
 	stateStore, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	_, readKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-reader", []string{automationReadScope})
 	_, writeKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-writer", []string{automationWriteScope})

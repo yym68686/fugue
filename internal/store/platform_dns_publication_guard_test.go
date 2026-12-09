@@ -51,8 +51,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		raw, _ := json.Marshal(base)
 		var req model.PlatformArtifactReleaseRequest
 		mustNoErr(t, json.Unmarshal(raw, &req))
-		req.IdempotencyKey, err = dnsPublicationKey(a, req)
-		mustNoErr(t, err)
+		req.IdempotencyKey = testkit.Must(dnsPublicationKey(a, req))(t)
 		return req
 	}
 	preserve := func() {
@@ -95,13 +94,10 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 			if scenario == "generation-alias" {
 				id = a.Generation
 			}
-			if _, _, _, _, err := s.ReleasePlatformArtifact(id, req, testPlatformPrincipal()); err == nil {
-				t.Fatal("invalid DNS precondition wrote a publication")
-			}
+			testkit.WantErr(t, testkit.Err4(s.ReleasePlatformArtifact(id, req, testPlatformPrincipal())), "invalid DNS precondition wrote a publication")
 			preserve()
 		})
 	}
-
 	for _, channel := range []string{"gray", "full"} {
 		req := request(next)
 		req.ReleaseChannel = channel

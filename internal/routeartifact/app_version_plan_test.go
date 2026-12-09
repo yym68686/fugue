@@ -73,10 +73,8 @@ func appVersionPlanFixture(t *testing.T) (AppVersionBase, AppVersionPlan, bundle
 		t.Helper()
 		a.ID, a.Status, a.GenerationSequence = id, model.PlatformArtifactStatusValidated, 1
 		a.ScopeKey = a.Scope.Key
-		a.ContentHash, err = pc.Digest(a.Content)
-		testkit.NoErr(t, err)
-		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		testkit.NoErr(t, err)
+		a.ContentHash = testkit.Must(pc.Digest(a.Content))(t)
+		a = testkit.Must(platformsafety.SignPlatformArtifact(a, keys))(t)
 		return a
 	}
 	parent := sign(pc.BuildReleaseSetArtifact(old.ReleaseSet, []string{"route", "dns", "tls"}, now), "parent")

@@ -21,7 +21,6 @@ func TestRolloutComparisonsPreserveFileSnapshots(t *testing.T) {
 			app.Spec.Files = []model.AppFile{{Path: "/etc/service.conf", Content: "mode=stable\n", Mode: 0o644}}
 			before := *cloneControllerAppSpec(&app.Spec)
 			key := runtime.ManagedAppReleaseKey(app, runtime.SchedulingConstraints{})
-
 			comparison := tc.compare(app.Spec)
 			testkit.Require(t, comparison.Files[0].Content == "", "file contents must be excluded from the comparison")
 			testkit.Require(t, reflect.DeepEqual(app.Spec, before), "comparison mutated its input snapshot")

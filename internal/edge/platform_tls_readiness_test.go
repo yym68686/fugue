@@ -89,9 +89,7 @@ func TestTLSReadinessTransportVerifiesCertificateAndProxyHeader(t *testing.T) {
 		})
 	}
 	for _, address := range []string{"example.test:443", "192.0.2.1:443", "127.0.0.1:0", "127.0.0.1:65536"} {
-		if _, err := localTLSProbeAddress(address); err == nil {
-			t.Fatal("nonlocal or invalid target accepted", address)
-		}
+		testkit.WantErr(t, testkit.Err(localTLSProbeAddress(address)), "nonlocal or invalid target accepted", address)
 	}
 	if address, err := localTLSProbeAddress("0.0.0.0:8443"); err != nil || address != "127.0.0.1:8443" {
 		t.Fatal(address, err)

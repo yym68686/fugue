@@ -125,16 +125,12 @@ func TestPostgresShadowCursorRestrictedAndFenced(t *testing.T) {
 	if read, err := worker.ReadAutomationShadowCursor(ctx); err != nil || string(read) != string(first) {
 		t.Fatalf("cursor did not retain the newly committed state: %s, %v", read, err)
 	}
-
 	runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	f := &runnerFixture{policy: model.AutomationPolicy{
 		ID: "policy", TenantID: "tenant", Scope: model.AutomationScope{Type: "app", ID: "app"},
 		Mode: model.GatePolicyModeShadow, Generation: 1,
-		Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{
-			Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes",
-			RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"},
-		}}},
+		Rules: []model.AutomationRule{{ID: "rule", Trigger: model.AutomationTrigger{Type: model.AutomationTriggerRequestMetric, Source: "app_request_outcomes", RequestMetric: &model.AutomationRequestMetricSelector{Metric: "http_status", Window: "15m"}}}},
 	}}
 	ran := false
 	Runner{

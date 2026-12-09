@@ -148,9 +148,7 @@ func TestCodeReleaseRestagingIsBoundedAndRejectsChangedAuthority(t *testing.T) {
 					r.candidateWaitErrors = append(r.candidateWaitErrors, errEdgeCandidateConfigurationAdvanced)
 				}
 			}
-			if _, _, _, err := stageAndCommitEdgeGroupAuthority(context.Background(), r, release, transition, target, plan); err == nil {
-				t.Fatal("unproven release continued")
-			}
+			testkit.WantErr(t, testkit.Err3(stageAndCommitEdgeGroupAuthority(context.Background(), r, release, transition, target, plan)), "unproven release continued")
 			stages := 0
 			for _, call := range r.calls {
 				if call == "stage:b" {

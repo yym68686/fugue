@@ -102,10 +102,7 @@ func comparePlatformRouteSnapshots(source, artifact model.EdgeRouteIntentSnapsho
 	for _, field := range []struct {
 		name        string
 		left, right any
-	}{
-		{"tls_allowlist", append([]model.EdgeTLSAllowlistEntry{}, source.TLSAllowlist...), append([]model.EdgeTLSAllowlistEntry{}, artifact.TLSAllowlist...)},
-		{"cache_policies", leftCache, rightCache},
-	} {
+	}{{"tls_allowlist", append([]model.EdgeTLSAllowlistEntry{}, source.TLSAllowlist...), append([]model.EdgeTLSAllowlistEntry{}, artifact.TLSAllowlist...)}, {"cache_policies", leftCache, rightCache}} {
 		a, err := json.Marshal(field.left)
 		if err != nil {
 			return result, err

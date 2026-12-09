@@ -12,7 +12,6 @@ import (
 
 func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 12, 7, 1, 2, 3, 4, time.UTC)
 	verifiedAt := now.Add(time.Second)
 	overrideAt := now.Add(2 * time.Second)
@@ -93,16 +92,13 @@ func TestEqualConsumerArtifactLookupMatchesReflectDeepEqual(t *testing.T) {
 			},
 		}
 	}
-
 	a, b := base(), base()
 	testkit.Require(t, equalConsumerArtifactLookup(a, b), "identical lookups reported unequal")
-
 	// Ensure every struct field is covered so schema additions do not drift silently.
 	testkit.Equal(t, reflect.TypeOf(consumerArtifactLookup{}).NumField(), 3, "consumerArtifactLookup field count changed")
 	testkit.Equal(t, reflect.TypeOf(model.PlatformConsumerAssignment{}).NumField(), 17, "PlatformConsumerAssignment field count changed")
 	testkit.Equal(t, reflect.TypeOf(model.PlatformArtifactRelease{}).NumField(), 30, "PlatformArtifactRelease field count changed")
 	testkit.Equal(t, reflect.TypeOf(model.PlatformArtifact{}).NumField(), 18, "PlatformArtifact field count changed")
-
 	mutations := map[string]func(*consumerArtifactLookup){
 		"assignment-hash": func(v *consumerArtifactLookup) { v.Assignment.ContentHash = "sha256:diff" },
 		"assignment-caps": func(v *consumerArtifactLookup) { v.Assignment.CompatibilityCapabilities[0] = "cap-x" },

@@ -21,8 +21,7 @@ func TestReboundOriginGuardPostgresProtectsServingAndRollback(t *testing.T) {
 		t.Helper()
 		testkit.NoErr(t, testkit.Err(s.db.ExecContext(ctx, q, args...)))
 	}
-	release := model.AppRelease{ID: "release", TenantID: tenant.ID, AppID: app.ID,
-		RevisionWorkload: &model.AppReleaseWorkload{Namespace: "tenant-ns", DeploymentName: "revision", ServiceName: "revision"}}
+	release := model.AppRelease{ID: "release", TenantID: tenant.ID, AppID: app.ID, RevisionWorkload: &model.AppReleaseWorkload{Namespace: "tenant-ns", DeploymentName: "revision", ServiceName: "revision"}}
 	exec(`INSERT INTO fugue_app_releases (id,tenant_id,app_id,role,status,created_at,updated_at,service_name,deployment_name,revision_workload_json)
 VALUES ($1,$2,$3,'stable','serving',$4,$4,'revision','revision','{"service_name":"revision","deployment_name":"revision","namespace":"tenant-ns"}')`, release.ID, release.TenantID, release.AppID, now)
 	targetURL := func(name string) string { return "http://" + name + ".tenant-ns.svc.cluster.local:8080" }
@@ -42,8 +41,7 @@ VALUES ($1,$2,$3,$1,'validated',$1,$4,$5,$5)`, a.ID, a.ArtifactKind, a.ScopeKey,
 	}
 	makeParent := func(id string, child model.PlatformArtifact) model.PlatformArtifact {
 		persist(child)
-		a := model.PlatformArtifact{ID: id, ScopeKey: child.ScopeKey, ArtifactKind: model.PlatformArtifactKindReleaseSet,
-			Content: map[string]any{"artifact_ids": []any{child.ID}}}
+		a := model.PlatformArtifact{ID: id, ScopeKey: child.ScopeKey, ArtifactKind: model.PlatformArtifactKindReleaseSet, Content: map[string]any{"artifact_ids": []any{child.ID}}}
 		persist(a)
 		return a
 	}
@@ -84,7 +82,6 @@ VALUES ($1,'release_set',$2,$3,$4,$5)`, lane, root.ScopeKey, channel, id, at)
 	routes := unweighted.Content["routes"].([]platformconfig.CompiledRoute)
 	routes[0].UpstreamURL, routes[0].Upstreams = targetURL("revision"), nil
 	checkAdmission(unweighted, unweighted, true)
-
 	active(cell, "full", now)
 	active(oldParent, "gray", now)
 	checkRetire("global gray")

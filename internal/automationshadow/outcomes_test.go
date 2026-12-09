@@ -20,12 +20,7 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 		exception string
 		suffix    string
 		redirect  bool
-	}{
-		{name: "complete"},
-		{name: "exception header", exception: "396"},
-		{name: "exception after valid row", suffix: "Code: 396. DB::Exception: result limit exceeded\n"},
-		{name: "redirect", redirect: true},
-	} {
+	}{{name: "complete"}, {name: "exception header", exception: "396"}, {name: "exception after valid row", suffix: "Code: 396. DB::Exception: result limit exceeded\n"}, {name: "redirect", redirect: true}} {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/" {
@@ -67,7 +62,6 @@ func TestClickHouseOutcomesRequiresCompleteEvidence(t *testing.T) {
 
 func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) {
 	t.Parallel()
-
 	startedAt := time.Date(2026, 7, 29, 3, 0, 0, 0, time.UTC)
 	endedAt := startedAt.Add(2 * time.Minute)
 	query := testkit.Must(buildAutomationRequestOutcomesQuery("app_'quoted", []int{504, 503, 503}, startedAt, endedAt))(t)
@@ -82,7 +76,6 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 	} {
 		testkit.Requiref(t, strings.Contains(query, expected), "query missing %q:\n%s", expected, query)
 	}
-
 	outcomes, layer := testkit.Must2(automationRequestOutcomesFromClickHouseRows([]map[string]any{
 		{"observation_layer": "edge", "status_code": float64(503), "failure_domain": "edge-a", "request_count": float64(9)},
 		{"observation_layer": "app", "status_code": "504", "failure_domain": "runtime-a", "request_count": "3"},
@@ -90,7 +83,6 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 	}))(t)
 	want := []model.AutomationRequestOutcomeAggregate{{StatusCode: 503, Count: 2}, {StatusCode: 504, Count: 3, FailureDomain: "app:runtime-a"}}
 	testkit.Requiref(t, !(layer != "app" || !reflect.DeepEqual(outcomes, want)), "layer selection=%q outcomes=%+v, want app %+v", layer, outcomes, want)
-
 	tooMany := make([]map[string]any, 0, maxAutomationShadowOutcomeAggregates+1)
 	for index := 0; index <= maxAutomationShadowOutcomeAggregates; index++ {
 		tooMany = append(tooMany, map[string]any{"observation_layer": "app", "status_code": 503, "failure_domain": fmt.Sprintf("runtime-%03d", index), "request_count": 1})
@@ -100,7 +92,6 @@ func TestAutomationRequestOutcomeQueryAndLayerSelectionAreBounded(t *testing.T) 
 
 func TestStrictAutomationIntegerRejectsFloatInt64Overflow(t *testing.T) {
 	t.Parallel()
-
 	testkit.WantErr(t, testkit.Err(strictAutomationInteger(float64(9223372036854775808.0))), "float64 int64 overflow was accepted")
 	if got, err := strictAutomationInteger(float64(9)); err != nil || got != 9 {
 		t.Fatalf("small integral float rejected: got=%d err=%v", got, err)

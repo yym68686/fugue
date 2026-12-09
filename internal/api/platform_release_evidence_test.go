@@ -24,7 +24,6 @@ func TestEvaluatePlatformReleaseEvidenceFailsClosedAndIgnoresConnectedApplicatio
 	metrics := platformReleaseEvidenceMetrics{RequestCount: 10, Application5xxCount: 3, Classes: []string{model.PlatformErrorClassOriginConnectedApp5xx}}
 	passed := evaluatePlatformReleaseEvidence(now, release, activation, instances, epochs, metrics, nil)
 	testkit.Requiref(t, !(passed.Status != "passed" || passed.EvidenceDigest == "" || !strings.HasPrefix(passed.BundleVersion, "edgebundles_") || passed.Groups[0].BundleVersion != "bundle-1"), "connected application 5xx incorrectly blocked platform evidence: %+v", passed)
-
 	hard := metrics
 	hard.HardFailureCount = 1
 	hard.Classes = []string{model.PlatformErrorClassOriginConnect}
@@ -44,7 +43,6 @@ func TestEvaluatePlatformReleaseEvidenceRequiresExactBundleAndFreshCohort(t *tes
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: "group-us", Slot: model.EdgeSlotB, ReleaseEpoch: release, FenceSequence: 3, MinHealthyInstances: 1}}
 	base := model.EdgeNodeInstance{EdgeID: "edge-us", EdgeGroupID: "group-us", Slot: model.EdgeSlotB, InstanceUID: "pod-b", ReleaseEpoch: release, EffectiveHealthy: true, ConsecutiveHealthy: 2, LastHeartbeatAt: now, Node: model.EdgeNode{Healthy: true, Status: model.EdgeHealthHealthy, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "bundle-current", CaddyAppliedVersion: "bundle-current"}}
 	metrics := platformReleaseEvidenceMetrics{RequestCount: 1}
-
 	staleBundle := base
 	staleBundle.Node.CaddyAppliedVersion = "bundle-old"
 	if got := evaluatePlatformReleaseEvidence(now, release, activation, []model.EdgeNodeInstance{staleBundle}, epochs, metrics, nil); got.Status != "failed" {

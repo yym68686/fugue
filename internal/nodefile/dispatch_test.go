@@ -64,7 +64,6 @@ func TestDispatchNeverReplaysMutationAfterLostResponse(t *testing.T) {
 		executions.Add(1)
 		return []byte("untrusted partial response"), io.ErrUnexpectedEOF
 	})
-
 	var wg sync.WaitGroup
 	var unknown, duplicate atomic.Int32
 	for range 20 {

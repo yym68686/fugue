@@ -17,13 +17,9 @@ const (
 
 func TestBuildResourceUsageSamplesUsesBusiestRunningMainContainerReplica(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_a", TenantID: "tenant_a", ProjectID: "project_a", Name: "demo", Spec: model.AppSpec{Replicas: 2}}
 	snapshots := []clusterNodeSnapshot{
-		{
-			pods:    []clusterNodePod{rightSizingTestPod("demo-a", "Running", app.ID, "demo")},
-			summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("demo-a", 100, 256, 80, 240, 1)}},
-		},
+		{pods: []clusterNodePod{rightSizingTestPod("demo-a", "Running", app.ID, "demo")}, summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("demo-a", 100, 256, 80, 240, 1)}}},
 		{
 			pods: []clusterNodePod{
 				rightSizingTestPod("demo-b", "Running", app.ID, "demo"),
@@ -31,17 +27,11 @@ func TestBuildResourceUsageSamplesUsesBusiestRunningMainContainerReplica(t *test
 				rightSizingTestPod("demo-rollout", "Running", app.ID, "demo"),
 				rightSizingTestPod("demo-pending", "Pending", app.ID, "demo"),
 			},
-			summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{
-				rightSizingTestPodUsage("demo-b", 220, 384, 180, 320, 2),
-				rightSizingTestPodUsage("demo-rollout", 220, 384, 180, 320, 2),
-				rightSizingTestPodUsage("demo-pending", 900, 768, 850, 700, 4),
-			}},
+			summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("demo-b", 220, 384, 180, 320, 2), rightSizingTestPodUsage("demo-rollout", 220, 384, 180, 320, 2), rightSizingTestPodUsage("demo-pending", 900, 768, 850, 700, 4)}},
 		},
 	}
-
 	overlay := buildCurrentResourceUsageOverlay(snapshots, []model.App{app}, nil)
 	assertResourceUsage(t, currentResourceUsagePointer(overlay.apps[app.ID]), 1440, 1792*1024*1024, 9*1024*1024)
-
 	samples := buildResourceUsageSamples(time.Unix(100, 0).UTC(), []model.App{app}, nil, overlay)
 	testkit.Requiref(t, len(samples) == 1, "expected one app sample, got %#v", samples)
 	sample := samples[0]
@@ -59,21 +49,10 @@ func TestBuildResourceUsageSamplesUsesBusiestRunningMainContainerReplica(t *test
 
 func TestBuildResourceUsageSamplesUsesPerReplicaBackingServiceUsage(t *testing.T) {
 	t.Parallel()
-
-	service := model.BackingService{
-		ID:        "service_a",
-		TenantID:  "tenant_a",
-		ProjectID: "project_a",
-		Name:      "database",
-		Type:      model.BackingServiceTypePostgres,
-	}
+	service := model.BackingService{ID: "service_a", TenantID: "tenant_a", ProjectID: "project_a", Name: "database", Type: model.BackingServiceTypePostgres}
 	first := rightSizingTestServicePod("postgres-a", service.ID, "postgres")
 	second := rightSizingTestServicePod("postgres-b", service.ID, "postgres")
-	snapshots := []clusterNodeSnapshot{{
-		pods:    []clusterNodePod{first, second},
-		summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("postgres-a", 250, 512, 250, 512, 1), rightSizingTestPodUsage("postgres-b", 300, 640, 300, 640, 1)}},
-	}}
-
+	snapshots := []clusterNodeSnapshot{{pods: []clusterNodePod{first, second}, summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{rightSizingTestPodUsage("postgres-a", 250, 512, 250, 512, 1), rightSizingTestPodUsage("postgres-b", 300, 640, 300, 640, 1)}}}}
 	overlay := buildCurrentResourceUsageOverlay(snapshots, nil, []model.BackingService{service})
 	samples := buildResourceUsageSamples(time.Unix(100, 0).UTC(), nil, []model.BackingService{service}, overlay)
 	testkit.Requiref(t, len(samples) == 1, "expected one backing-service sample, got %#v", samples)
@@ -88,13 +67,11 @@ func TestBuildResourceUsageSamplesUsesPerReplicaBackingServiceUsage(t *testing.T
 
 func TestBuildResourceUsageSamplesSkipsPodsWithoutMainContainerMetrics(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_a", TenantID: "tenant_a", Name: "demo"}
 	pod := rightSizingTestPod("demo-a", "Running", app.ID, "demo")
 	missingMain := rightSizingTestPodUsage("demo-a", 100, 256, 80, 240, 1)
 	missingMain.Containers = missingMain.Containers[:1]
 	overlay := buildCurrentResourceUsageOverlay([]clusterNodeSnapshot{{pods: []clusterNodePod{pod}, summary: &kubeNodeSummary{Pods: []kubeNodeSummaryPod{missingMain}}}}, []model.App{app}, nil)
-
 	if got := buildResourceUsageSamples(time.Unix(100, 0).UTC(), []model.App{app}, nil, overlay); len(got) != 0 {
 		t.Fatalf("expected missing main-container metrics to fail closed, got %#v", got)
 	}

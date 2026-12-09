@@ -17,11 +17,9 @@ func TestPostgresBackupListQueriesUseCursorTupleAndStableOrder(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta(query)).
 			WithArgs(model.BackupRunStatusFailed, cursor.CreatedAt, cursor.ID, 2).
 			WillReturnRows(backupScheduleRunRows())
-
 		testkit.NoErr(t, testkit.Err(stateStore.ListBackupRuns(BackupRunFilter{Status: model.BackupRunStatusFailed, PlatformAdmin: true, Cursor: &cursor, Limit: 2})), "list postgres runs")
 		mustNoErr(t, mock.ExpectationsWereMet())
 	})
-
 	t.Run("artifacts", func(t *testing.T) {
 		stateStore, mock := newBackupSchedulePGTestStore(t)
 		cursor := BackupListCursor{CreatedAt: time.Date(2026, 7, 31, 4, 5, 6, 7000, time.UTC), ID: "backup_artifact_cursor"}
@@ -29,7 +27,6 @@ func TestPostgresBackupListQueriesUseCursorTupleAndStableOrder(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta(query)).
 			WithArgs(cursor.CreatedAt, cursor.ID, 3).
 			WillReturnRows(backupScheduleArtifactRows())
-
 		testkit.NoErr(t, testkit.Err(stateStore.ListBackupArtifacts(BackupArtifactFilter{ActiveOnly: true, PlatformAdmin: true, Cursor: &cursor, Limit: 3})), "list postgres artifacts")
 		mustNoErr(t, mock.ExpectationsWereMet())
 	})

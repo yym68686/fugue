@@ -118,8 +118,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		}
 		if os.Getenv("FUGUE_INPUT_PROFILE_FRESH") == "1" {
 			snapshot.IntentGeneration = fmt.Sprintf("offline-profile-%d", time.Now().UnixNano())
-			raw, err = platformconfig.EncodeRuntimeSnapshot(snapshot)
-			mustNoErr(t, err)
+			raw = testkit.Must(platformconfig.EncodeRuntimeSnapshot(snapshot))(t)
 			digest = sharedHash(sha256.Sum256(raw))
 		}
 		start := time.Now()

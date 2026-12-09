@@ -18,7 +18,6 @@ import (
 
 func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, r.URL.Path == "/v1/dns/delegation/preflight", "unexpected path %s", r.URL.Path)
 		testkit.Equal(t, r.URL.Query().Get("min_healthy_nodes"), "2", "unexpected min_healthy_nodes")
@@ -34,7 +33,6 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "dns", "delegation", "plan"}, &stdout, &stderr))
@@ -46,9 +44,7 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 
 func TestDNSDelegationPlanSafetyRejectsNonDelegationRecords(t *testing.T) {
 	t.Parallel()
-
 	plan := model.DNSDelegationPlan{PlannedARecords: []model.DNSDelegationRecord{{Name: "*.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300}}}
-
 	testkit.Require(t, validateDNSDelegationPlanSafety("dns.fugue.pro", plan) != nil, "expected wildcard delegation plan to be rejected")
 }
 
@@ -60,14 +56,7 @@ func writeJSONResponse(t *testing.T, w http.ResponseWriter, value any) {
 
 func TestDNSDelegationPreflightForApplyRequiresPassingHealthyNodes(t *testing.T) {
 	t.Parallel()
-
-	response := model.DNSDelegationPreflightResponse{
-		Pass:             true,
-		MinHealthyNodes:  2,
-		HealthyNodeCount: 1,
-		Nodes:            []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-us-1", Pass: true, NodeReady: true}},
-	}
-
+	response := model.DNSDelegationPreflightResponse{Pass: true, MinHealthyNodes: 2, HealthyNodeCount: 1, Nodes: []model.DNSDelegationNodeCheck{{DNSNodeID: "dns-us-1", Pass: true, NodeReady: true}}}
 	testkit.Require(t, validateDNSDelegationPreflightForApply(response) != nil, "expected preflight with one healthy node to be rejected")
 }
 
@@ -76,23 +65,18 @@ func TestResolveCloudflareTokenFromEnvFile(t *testing.T) {
 	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	envPath := t.TempDir() + "/cloudflare.env"
 	mustNoErr(t, os.WriteFile(envPath, []byte("CLOUDFLARE_DNS_API_TOKEN='test-token'\n"), 0o600))
-
 	token := testkit.Must(resolveCloudflareToken(dnsDelegationCommandOptions{CloudflareEnvFile: envPath}))(t)
 	testkit.Requiref(t, token == "test-token", "unexpected token %q", token)
 }
 
 func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 	t.Parallel()
-
 	fake := newFakeCloudflareDNS()
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
-
 	client := &cloudflareDNSClient{baseURL: server.URL + "/client/v4", token: "test-token", http: server.Client()}
-
 	plan := sampleDNSDelegationPlan()
 	fake.addRecord(cloudflareDNSRecord{ID: "stale-a", Type: "A", Name: "ns1.dns.fugue.pro", Content: "198.51.100.99", TTL: 300})
-
 	actions := testkit.Must(client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
 	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "ns1.dns.fugue.pro", "A", "198.51.100.99", "deleted-extra"), "expected apply to delete stale glue record, got %#v", actions)
 	for _, want := range []cloudflareDNSRecord{
@@ -106,7 +90,6 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 		}
 	}
 	testkit.Require(t, !fake.hasRecord("ns1.dns.fugue.pro", "A", "198.51.100.99"), "stale glue record was not removed")
-
 	actions = testkit.Must(client.rollbackDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
 	testkit.Requiref(t, hasDNSDelegationAction(actions, "delete", "dns.fugue.pro", "NS", "ns1.dns.fugue.pro", "deleted"), "expected rollback to delete delegated NS records, got %#v", actions)
 	if got := fake.recordCount(); got != 0 {
@@ -116,21 +99,14 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 
 func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 	t.Parallel()
-
 	fake := newFakeCloudflareDNS()
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
-
 	client := &cloudflareDNSClient{baseURL: server.URL + "/client/v4", token: "test-token", http: server.Client()}
-
 	plan := sampleDNSDelegationPlan()
-	plan.PlannedNSRecords = []model.DNSDelegationRecord{
-		{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro"}, TTL: 300},
-		{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns2.dns.fugue.pro"}, TTL: 300},
-	}
+	plan.PlannedNSRecords = []model.DNSDelegationRecord{{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro"}, TTL: 300}, {Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns2.dns.fugue.pro"}, TTL: 300}}
 	fake.addRecord(cloudflareDNSRecord{ID: "existing-ns1", Type: "NS", Name: "dns.fugue.pro", Content: "ns1.dns.fugue.pro", TTL: 300})
 	fake.addRecord(cloudflareDNSRecord{ID: "existing-ns2", Type: "NS", Name: "dns.fugue.pro", Content: "ns2.dns.fugue.pro", TTL: 300})
-
 	actions := testkit.Must(client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan))(t)
 	if !fake.hasRecord("dns.fugue.pro", "NS", "ns1.dns.fugue.pro") || !fake.hasRecord("dns.fugue.pro", "NS", "ns2.dns.fugue.pro") {
 		t.Fatalf("expected both NS records to remain, got %#v", fake.snapshot())
@@ -142,10 +118,7 @@ func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 
 func sampleDNSDelegationPlan() model.DNSDelegationPlan {
 	return model.DNSDelegationPlan{
-		PlannedARecords: []model.DNSDelegationRecord{
-			{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300},
-			{Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300},
-		},
+		PlannedARecords:  []model.DNSDelegationRecord{{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300}, {Name: "ns2.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.20"}, TTL: 300}},
 		PlannedNSRecords: []model.DNSDelegationRecord{{Name: "dns.fugue.pro", Type: "NS", Values: []string{"ns1.dns.fugue.pro", "ns2.dns.fugue.pro"}, TTL: 300}},
 		RollbackDeleteRecords: []model.DNSDelegationRecord{
 			{Name: "ns1.dns.fugue.pro", Type: "A", Values: []string{"203.0.113.10"}, TTL: 300},
@@ -193,7 +166,6 @@ func (f *fakeCloudflareDNS) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (f *fakeCloudflareDNS) handleRecords(w http.ResponseWriter, r *http.Request, suffix string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-
 	switch {
 	case r.Method == http.MethodGet && suffix == "":
 		f.writeOK(w, f.filteredRecords(r.URL.Query()))

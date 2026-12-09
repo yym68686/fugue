@@ -10,11 +10,7 @@ func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
 	spec := AppSpec{Image: "example.invalid/app:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "managed",
 		PersistentStorage: &AppPersistentStorageSpec{
 			Mode: AppPersistentStorageModeMovableRWO, StorageClassName: AppStorageClassFugueLocalRWO, ClaimName: "stable-claim", StorageSize: "4Gi",
-			Mounts: []AppPersistentStorageMount{
-				{Kind: "file", Path: "/config", SeedContent: "fixed"},
-				{Kind: "directory", Path: "/data", Mode: 0o750},
-				{Kind: "file", Path: "/other", Secret: true, Mode: 0o440, SeedContent: "secret"},
-			},
+			Mounts: []AppPersistentStorageMount{{Kind: "file", Path: "/config", SeedContent: "fixed"}, {Kind: "directory", Path: "/data", Mode: 0o750}, {Kind: "file", Path: "/other", Secret: true, Mode: 0o440, SeedContent: "secret"}},
 		},
 	}
 	want := spec.DeepCopy()
@@ -43,9 +39,7 @@ func TestStorageUnmountOnlyRemovesExactMount(t *testing.T) {
 
 func TestStorageUnmountProbeConfinesRequest(t *testing.T) {
 	for _, u := range []string{"http://elsewhere/probe", "//elsewhere/probe", "/%2fel%s", "/%2fother", "/a/../b", "/a//b", "/test?q=secret", "/test#fragment", "/test\r\nFoo: bar"} {
-		if err := (AppStorageUnmountProbe{Path: u, ExpectedBodyContains: "ok"}).Validate(); err == nil {
-			t.Errorf("unsafe probe path accepted: %q", u)
-		}
+		testkit.CheckWantErrf(t, (AppStorageUnmountProbe{Path: u, ExpectedBodyContains: "ok"}).Validate(), "unsafe probe path accepted: %q", u)
 	}
 	testkit.NoErr(t, (AppStorageUnmountProbe{Path: "/business", Method: "POST", Body: `{"test":true}`, BearerEnv: "PROBE_TOKEN", ExpectedBodyContains: "ok"}).Validate())
 }

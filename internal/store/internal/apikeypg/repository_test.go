@@ -13,7 +13,6 @@ import (
 
 func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	t.Parallel()
-
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
 	testkit.NoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -28,9 +27,7 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	testkit.Requiref(t, key.Status == model.APIKeyStatusActive, "expected active status on create, got %q", key.Status)
 	metadata, err := s.GetAPIKey(key.ID)
 	testkit.Requiref(t, !(err != nil || metadata.ID != key.ID || metadata.Hash != ""), "key metadata leaked secret material or could not be read: %v", err)
-
 	testkit.NoErr(t, testkit.Err(s.AuthenticateAPIKey(secret)), "authenticate api key before disable")
-
 	disabled, err := s.DisableAPIKey(key.ID)
 	testkit.NoErrf(t, err, "disable api key: %v", err)
 	testkit.Requiref(t, disabled.Status == model.APIKeyStatusDisabled, "expected disabled status, got %q", disabled.Status)
@@ -38,7 +35,6 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 	if _, err := s.AuthenticateAPIKey(secret); !errors.Is(err, contract.ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for disabled key auth, got %v", err)
 	}
-
 	enabled, err := s.EnableAPIKey(key.ID)
 	testkit.NoErrf(t, err, "enable api key: %v", err)
 	testkit.Requiref(t, enabled.Status == model.APIKeyStatusActive, "expected active status after enable, got %q", enabled.Status)
@@ -46,7 +42,6 @@ func TestDisableEnableAndDeleteAPIKey(t *testing.T) {
 		t.Fatalf("expected disabled_at to be cleared, got %v", enabled.DisabledAt)
 	}
 	testkit.NoErr(t, testkit.Err(s.AuthenticateAPIKey(secret)), "authenticate api key after enable")
-
 	deleted, err := s.DeleteAPIKey(key.ID)
 	testkit.NoErrf(t, err, "delete api key: %v", err)
 	testkit.Requiref(t, deleted.ID == key.ID, "expected deleted key id %q, got %q", key.ID, deleted.ID)

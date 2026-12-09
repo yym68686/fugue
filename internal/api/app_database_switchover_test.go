@@ -14,7 +14,6 @@ import (
 
 func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Switchover Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -22,11 +21,9 @@ func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo"}}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/switchover", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -41,7 +38,6 @@ func TestSwitchoverAppDatabaseAllowsOwnedManagedPostgres(t *testing.T) {
 
 func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Localize Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -52,19 +48,11 @@ func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testin
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: appRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                "demo",
-			RuntimeID:               databaseRuntime.ID,
-			FailoverTargetRuntimeID: appRuntime.ID,
-			Instances:               2,
-			SynchronousReplicas:     1,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"target_node_name": "instance-us-1"})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -85,7 +73,6 @@ func TestLocalizeAppDatabaseCreatesSingleInstanceOperationOnAppRuntime(t *testin
 
 func TestDeployAppDefaultsManagedPostgresStorageWhenEnablingDatabase(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Enable Storage Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
@@ -93,14 +80,8 @@ func TestDeployAppDefaultsManagedPostgresStorageWhenEnablingDatabase(t *testing.
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{
-		"spec": map[string]any{
-			"image":      "ghcr.io/example/demo:latest",
-			"replicas":   1,
-			"runtime_id": "runtime_managed_shared",
-			"postgres":   map[string]any{"database": "demo", "user": "demo", "password": "secret"},
-		},
+		"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -116,7 +97,6 @@ func TestDeployAppDefaultsManagedPostgresStorageWhenEnablingDatabase(t *testing.
 
 func TestDeployAppPreservesExistingManagedPostgresStorageClass(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Preserve Storage Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
@@ -129,14 +109,8 @@ func TestDeployAppPreservesExistingManagedPostgresStorageClass(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", StorageClassName: "legacy-local"},
 	}))(t)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{
-		"spec": map[string]any{
-			"image":      "ghcr.io/example/demo:latest",
-			"replicas":   1,
-			"runtime_id": "runtime_managed_shared",
-			"postgres":   map[string]any{"database": "demo", "user": "demo", "password": "secret"},
-		},
+		"spec": map[string]any{"image": "ghcr.io/example/demo:latest", "replicas": 1, "runtime_id": "runtime_managed_shared", "postgres": map[string]any{"database": "demo", "user": "demo", "password": "secret"}},
 	})
 	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
@@ -152,7 +126,6 @@ func TestDeployAppPreservesExistingManagedPostgresStorageClass(t *testing.T) {
 
 func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Localize Target Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -164,19 +137,11 @@ func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: appRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:                "demo",
-			RuntimeID:               databaseRuntime.ID,
-			FailoverTargetRuntimeID: appRuntime.ID,
-			Instances:               2,
-			SynchronousReplicas:     1,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseRuntime.ID, FailoverTargetRuntimeID: appRuntime.ID, Instances: 2, SynchronousReplicas: 1},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -198,7 +163,6 @@ func TestLocalizeAppDatabaseCanTargetRuntimeBeforeAppMove(t *testing.T) {
 
 func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Storage Localize Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -208,19 +172,11 @@ func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: appRuntime.ID,
 		Replicas:  1,
-		Postgres: &model.AppPostgresSpec{
-			Database:         "demo",
-			RuntimeID:        appRuntime.ID,
-			StorageSize:      "1Gi",
-			StorageClassName: "fugue-local-rwo",
-			Instances:        1,
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", RuntimeID: appRuntime.ID, StorageSize: "1Gi", StorageClassName: "fugue-local-rwo", Instances: 1},
 	}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/localize", apiKey, map[string]any{"storage_size": "5Gi", "storage_class_name": "fugue-postgres-rwo"})
 	mustStatus(t, recorder, http.StatusAccepted)
-
 	var response struct {
 		Operation struct {
 			ID string `json:"id"`
@@ -240,7 +196,6 @@ func TestLocalizeAppDatabaseAcceptsStorageMigrationTarget(t *testing.T) {
 
 func TestSwitchoverAppDatabaseRejectsAppWithoutManagedPostgres(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Switchover Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -248,7 +203,6 @@ func TestSwitchoverAppDatabaseRejectsAppWithoutManagedPostgres(t *testing.T) {
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-2", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/switchover", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)
@@ -257,14 +211,12 @@ func TestSwitchoverAppDatabaseRejectsAppWithoutManagedPostgres(t *testing.T) {
 
 func TestSwitchoverAppDatabaseRejectsSameTargetRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Switchover Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-owned-1", model.RuntimeTypeManagedOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo"}}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/switchover", apiKey, map[string]any{"target_runtime_id": sourceRuntime.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)
@@ -273,7 +225,6 @@ func TestSwitchoverAppDatabaseRejectsSameTargetRuntime(t *testing.T) {
 
 func TestSwitchoverAppDatabaseRejectsExternalRuntimeTarget(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Switchover Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -281,7 +232,6 @@ func TestSwitchoverAppDatabaseRejectsExternalRuntimeTarget(t *testing.T) {
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-external-1", model.RuntimeTypeExternalOwned, "", nil))(t)
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", RuntimeID: sourceRuntime.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo"}}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/switchover", apiKey, map[string]any{"target_runtime_id": targetRuntime.ID})
 	mustStatus(t, recorder, http.StatusBadRequest)

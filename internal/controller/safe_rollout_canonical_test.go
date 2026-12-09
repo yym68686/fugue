@@ -44,16 +44,14 @@ func TestManagedAppLiveGuardResumesVerifiedCanonicalHandoffAfterPromotion(t *tes
 				t.Fatal(err)
 			}
 			if scenario != "missing_source" {
-				if _, err := st.CreateAppRelease(model.AppRelease{ID: "previous-canonical", AppID: source.ID, TenantID: source.TenantID,
-					Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: cloneControllerAppSpec(&source.Spec)}); err != nil {
+				if _, err := st.CreateAppRelease(model.AppRelease{ID: "previous-canonical", AppID: source.ID, TenantID: source.TenantID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, SpecSnapshot: cloneControllerAppSpec(&source.Spec)}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			live, _ := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(source), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)
 			live.Metadata.UID = "canonical-uid"
-			marker := safeCanonicalHandoff{ReleaseID: promoted.ID, DeploymentUID: live.Metadata.UID,
-				ReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey], Image: source.Spec.Image}
+			marker := safeCanonicalHandoff{ReleaseID: promoted.ID, DeploymentUID: live.Metadata.UID, ReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey], Image: source.Spec.Image}
 			if strings.HasPrefix(scenario, "stopping") {
 				zero := 0
 				live.Spec.Replicas = &zero
@@ -226,10 +224,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 				legacy["app.kubernetes.io/name"] = "prior-name"
 				cLabels["app.kubernetes.io/name"] = "prior-name"
 				objectMapField(canonicalService, "spec")["selector"] = legacy
-				objectMapField(desiredService, "spec")["selector"] = map[string]string{
-					runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID,
-					runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelAppWorkload: name,
-				}
+				objectMapField(desiredService, "spec")["selector"] = map[string]string{runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue, runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelAppWorkload: name}
 				if scenario == "legacy_source_selector_mismatch" {
 					legacy["app.kubernetes.io/name"] = "unrelated-name"
 				}
@@ -541,8 +536,7 @@ func TestSafeCanonicalHandoffStartsBoundedStopAfterTrafficProof(t *testing.T) {
 						if waitForBusy {
 							active = 1
 						}
-						_ = json.NewEncoder(w).Encode(drainprotocol.Snapshot{APIVersion: drainprotocol.Version, Nonce: r.URL.Query().Get("nonce"), Pod: pod,
-							Namespace: runtime.NamespaceForTenant(app.TenantID), AppPorts: []int{8080}, ActiveConnections: &active})
+						_ = json.NewEncoder(w).Encode(drainprotocol.Snapshot{APIVersion: drainprotocol.Version, Nonce: r.URL.Query().Get("nonce"), Pod: pod, Namespace: runtime.NamespaceForTenant(app.TenantID), AppPorts: []int{8080}, ActiveConnections: &active})
 					}
 					if waitForBusy && sourceProbes == len(sourcePods) {
 						w.(http.Flusher).Flush()
@@ -733,8 +727,7 @@ func TestCanonicalSourceSurvivesSuccessivePromotions(t *testing.T) {
 			live, _ := s.expectedManagedAppDeployment(s.Renderer.PrepareApp(original), runtime.SchedulingConstraints{})
 			managedAppLiveGuardMarkReady(&live, 1)
 			live.Metadata.UID = "original-uid"
-			handoff := safeCanonicalHandoff{ReleaseID: previous.ID, DeploymentUID: live.Metadata.UID,
-				ReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey], Image: original.Spec.Image}
+			handoff := safeCanonicalHandoff{ReleaseID: previous.ID, DeploymentUID: live.Metadata.UID, ReleaseKey: live.Metadata.Annotations[runtime.FugueAnnotationReleaseKey], Image: original.Spec.Image}
 			if scenario == "logical_source_differs" || scenario == "logical_source_wrong_snapshot" || archiveSource {
 				handoff.SourceReleaseID = previous.ID
 				if scenario == "retired_logical_source" {

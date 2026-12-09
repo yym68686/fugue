@@ -44,12 +44,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 		Generation:  1,
 		GeneratedAt: now,
 		Overrides:   []model.TrafficOverride{override},
-		SigningKey: model.TrafficOverrideSigningKeyStatus{
-			Schema:           model.TrafficOverrideSigningSchemaV1,
-			Generation:       1,
-			CurrentKeyID:     "test-key-1",
-			CurrentPublicKey: base64.RawStdEncoding.EncodeToString(publicKey),
-		},
+		SigningKey:  model.TrafficOverrideSigningKeyStatus{Schema: model.TrafficOverrideSigningSchemaV1, Generation: 1, CurrentKeyID: "test-key-1", CurrentPublicKey: base64.RawStdEncoding.EncodeToString(publicKey)},
 	}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != trafficOverrideFeedPath {
@@ -59,7 +54,6 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 		_ = json.NewEncoder(w).Encode(feed)
 	}))
 	defer server.Close()
-
 	service := NewService(config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-token", Zone: "example.com"}, nil)
 	service.override = trafficOverrideSettings{enabled: true, interval: 5 * time.Second, path: filepath.Join(t.TempDir(), "overlay.json")}
 	mustNoErr(t, service.syncTrafficOverrides(context.Background()))

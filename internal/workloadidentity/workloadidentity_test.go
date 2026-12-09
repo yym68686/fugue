@@ -5,14 +5,7 @@ import "fugue/internal/testkit"
 
 func TestIssueAndParseRoundTrip(t *testing.T) {
 	t.Parallel()
-
-	token, err := Issue("signing-secret", Claims{
-		TenantID:   "tenant_demo",
-		ProjectID:  "project_demo",
-		AppID:      "app_demo",
-		Mode:       ModeChildManager,
-		Generation: "generation_demo",
-	})
+	token, err := Issue("signing-secret", Claims{TenantID: "tenant_demo", ProjectID: "project_demo", AppID: "app_demo", Mode: ModeChildManager, Generation: "generation_demo"})
 	testkit.NoErrf(t, err, "issue token: %v", err)
 	claims, err := Parse("signing-secret", token)
 	testkit.NoErrf(t, err, "parse token: %v", err)
@@ -24,7 +17,6 @@ func TestIssueAndParseRoundTrip(t *testing.T) {
 
 func TestParseRejectsWrongSigningKey(t *testing.T) {
 	t.Parallel()
-
 	token, err := Issue("signing-secret", Claims{TenantID: "tenant_demo", ProjectID: "project_demo", AppID: "app_demo", Mode: ModeSelf, Generation: "generation_demo"})
 	testkit.NoErrf(t, err, "issue token: %v", err)
 	testkit.WantErr(t, testkit.Err(Parse("other-secret", token)), "expected parse with wrong signing key to fail")
@@ -32,14 +24,12 @@ func TestParseRejectsWrongSigningKey(t *testing.T) {
 
 func TestIssueForSameGenerationIsDeterministic(t *testing.T) {
 	t.Parallel()
-
 	claims := Claims{TenantID: "tenant_demo", ProjectID: "project_demo", AppID: "app_demo", Mode: ModeSelf, Generation: "generation_demo"}
 	first, err := Issue("signing-secret", claims)
 	testkit.NoErrf(t, err, "issue first token: %v", err)
 	second, err := Issue("signing-secret", claims)
 	testkit.NoErrf(t, err, "issue second token: %v", err)
 	testkit.Require(t, first == second, "expected stable token for the same generation")
-
 	parsed, err := Parse("signing-secret", first)
 	testkit.NoErrf(t, err, "parse deterministic token: %v", err)
 	testkit.Require(t, parsed.Generation == claims.Generation, "unexpected credential generation")

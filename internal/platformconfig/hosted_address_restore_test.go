@@ -14,12 +14,7 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	historical, _ := externalFourRouteEditWithThirdEndpoint(t, true)
 	source, edit := externalFourRouteEdit(t)
 	host := edit.Intent.Routes[0].Hostname
-	plan := HostedDeclarationRestorePlan{
-		History: historicalRestoreReference(historical.Publication),
-		Target:  edit.Intent.DNS[0].Hostname,
-		Family:  "A",
-		Held:    HostedAddressHold{"edge-c", "edge-group-b", "93.184.216.36"},
-	}
+	plan := HostedDeclarationRestorePlan{History: historicalRestoreReference(historical.Publication), Target: edit.Intent.DNS[0].Hostname, Family: "A", Held: HostedAddressHold{"edge-c", "edge-group-b", "93.184.216.36"}}
 	source.Publication.FencingToken++
 	source.Publication.ReleaseID, source.Publication.ReleaseSetID = "selected-full", "selected-parent"
 	source.PriorHolds, source.EffectiveHolds = []HostedAddressHold{plan.Held}, []HostedAddressHold{plan.Held}

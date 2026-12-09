@@ -232,7 +232,6 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 	observe(first, true, first)
 	observe(second, true, second)
 	observe(third, true, third)
-
 	store.mu.Lock()
 	before := slices.Clone(store.values["authenticated-semantic-history"].successes)
 	store.mu.Unlock()
@@ -252,7 +251,6 @@ func TestAvailabilityDelayedSuccessUsesOnlyItsChronologicalHistoryPrefix(t *test
 	after := slices.Clone(store.values["authenticated-semantic-history"].successes)
 	store.mu.Unlock()
 	testkit.Require(t, reflect.DeepEqual(after, before), "delayed result modified newer shared history", before, after)
-
 	observe(third.Add(10*time.Second), false, third.Add(10*time.Second))
 	afterFailure := observe(second, true, third.Add(15*time.Second))
 	testkit.Require(t, !(len(afterFailure.ProbeHistory) != 0 || dnsAvailabilityRecovered(availability, afterFailure, time.Minute, third.Add(15*time.Second))), "delayed success crossed an intervening failure", afterFailure.ProbeHistory)

@@ -184,12 +184,8 @@ func TestUnifiedSourcesAreOrderIndependentAndCannotResetPredecessor(t *testing.T
 	testkit.Require(t, !(err != nil || !reflect.DeepEqual(first, reverse) || len(first.NetworkSamples) != len(input.NetworkSamples)), "DNS source order affects quality input", err)
 	decision := testkit.Must(EvaluateBusinessExploration(input))(t)
 	second.Previous = &decision.State
-	if _, err := MergeUnifiedBusinessInputs([]BusinessExplorationInput{input, second}); err == nil {
-		t.Fatal("mixed initialized/predecessor sources reset shared state")
-	}
-	if _, err := MergeUnifiedBusinessInputs([]BusinessExplorationInput{input}); err == nil {
-		t.Fatal("partial DNS source group accepted")
-	}
+	testkit.WantErr(t, testkit.Err(MergeUnifiedBusinessInputs([]BusinessExplorationInput{input, second})), "mixed initialized/predecessor sources reset shared state")
+	testkit.WantErr(t, testkit.Err(MergeUnifiedBusinessInputs([]BusinessExplorationInput{input})), "partial DNS source group accepted")
 }
 
 func TestUnifiedMigrationConvergesWithoutInitialTrafficJump(t *testing.T) {

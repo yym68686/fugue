@@ -253,10 +253,7 @@ func TestServingDownloadsRecheckSelectedLaneNotRetainedAssignment(t *testing.T) 
 					}
 					_ = json.NewEncoder(w).Encode(model.PlatformConsumerAssignmentResponse{Assignments: rows})
 				case "/v1/platform-state/consumers/artifacts/parent":
-					_ = json.NewEncoder(w).Encode(map[string]any{
-						"assignment": full,
-						"artifact":   model.PlatformArtifact{ID: gray.ReleaseSetID, ScopeKey: gray.ScopeKey, ArtifactKind: model.PlatformArtifactKindReleaseSet},
-					})
+					_ = json.NewEncoder(w).Encode(map[string]any{"assignment": full, "artifact": model.PlatformArtifact{ID: gray.ReleaseSetID, ScopeKey: gray.ScopeKey, ArtifactKind: model.PlatformArtifactKindReleaseSet}})
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
@@ -319,11 +316,7 @@ func TestHeartbeatConflictsKeepStandbyAndAssignmentRacesDistinct(t *testing.T) {
 			code   string
 			status int
 			want   error
-		}{
-			{"dns_backend_not_selected", 409, ErrDNSBackendNotSelected},
-			{"platform_assignment_changed", 409, ErrAssignmentChanged},
-			{"conflict", 409, nil}, {"dns_backend_not_selected", 403, nil},
-		} {
+		}{{"dns_backend_not_selected", 409, ErrDNSBackendNotSelected}, {"platform_assignment_changed", 409, ErrAssignmentChanged}, {"conflict", 409, nil}, {"dns_backend_not_selected", 403, nil}} {
 			t.Run(fmt.Sprintf("%s/%s/%d", endpoint, tc.code, tc.status), func(t *testing.T) {
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(tc.status)

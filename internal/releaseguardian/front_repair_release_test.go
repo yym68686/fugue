@@ -8,8 +8,7 @@ import (
 )
 
 func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T) {
-	target := TargetConfig{Key: Key{Component: "edge-worker-fixture", Group: "fixture"}, Namespace: "fixture-system",
-		MonitorComponent: "edge-worker-fixture", DependencyService: "fixture-control"}
+	target := TargetConfig{Key: Key{Component: "edge-worker-fixture", Group: "fixture"}, Namespace: "fixture-system", MonitorComponent: "edge-worker-fixture", DependencyService: "fixture-control"}
 	current := CurrentAuthority{GroupID: "edge-group-fixture", CurrentRecordDigest: otherDigest, CurrentWorkerSourceSHA: testSHA, CurrentWorkerImageDigest: testDigest}
 	release := declarativerelease.PlanRelease{
 		ComponentID: target.Key.Component, Concurrency: "fugue-production-" + target.Key.Component,
@@ -19,8 +18,7 @@ func TestStableFrontRepairWorkerProofBindsGroupPlanAndCommittedCode(t *testing.T
 		Delivery:   &declarativerelease.Delivery{Writer: "guardian", Group: target.Key.Group, DependencyService: target.DependencyService},
 	}
 	plan := declarativerelease.Plan{Releases: []declarativerelease.PlanRelease{release}, PlanDigest: testDigest}
-	artifact := declarativerelease.ArtifactReceipt{Component: release.ComponentID, OCIRevision: testSHA, TopDigest: testDigest,
-		ImmutableRef: release.Artifact.Repository + "@" + testDigest, ReceiptDigest: otherDigest}
+	artifact := declarativerelease.ArtifactReceipt{Component: release.ComponentID, OCIRevision: testSHA, TopDigest: testDigest, ImmutableRef: release.Artifact.Repository + "@" + testDigest, ReceiptDigest: otherDigest}
 	prepared := declarativerelease.ExecutionPlan{Component: release.ComponentID, Forward: declarativerelease.TargetIdentity{OCIRevision: testSHA, ImageRef: artifact.ImmutableRef}}
 	monitor := declarativerelease.MonitorRecord{Component: release.ComponentID, RecordDigest: testDigest}
 	proof, err := bindFrontRepairWorkerRelease(target, current, plan, artifact, prepared, monitor)

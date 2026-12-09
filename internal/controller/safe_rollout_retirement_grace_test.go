@@ -31,8 +31,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 			mustNoErr(t, err)
 			current, err := s.Store.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
 			mustNoErr(t, err)
-			op, err := s.Store.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy,
-				DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
+			op, err := s.Store.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
 			mustNoErr(t, err)
 			op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
 			testkit.Require(t, !(err != nil || !claimed), "claim", err)
@@ -66,10 +65,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
-			s.retireHistoricalRevisionsDuringHandoff(ctx, op, &safeRolloutState{
-				Enabled: true, Resumed: true, AlreadyPromoted: true, ServingVerified: true,
-				CandidateApp: app, Candidate: current, StableRelease: rollback,
-			})
+			s.retireHistoricalRevisionsDuringHandoff(ctx, op, &safeRolloutState{Enabled: true, Resumed: true, AlreadyPromoted: true, ServingVerified: true, CandidateApp: app, Candidate: current, StableRelease: rollback})
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
 			mustNoErr(t, err)
 			if scenario == "unrelated" {

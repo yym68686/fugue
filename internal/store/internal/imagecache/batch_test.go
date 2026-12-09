@@ -17,10 +17,7 @@ func TestImageCacheInventoryBatchPostgresPreservesSnapshotSemantics(t *testing.T
 	node := model.ImageCacheNodeInventory{NodeID: id, ClusterNodeName: id, ObservedAt: now}
 	manifests := make([]model.ImageCacheManifest, 1201)
 	for i := range manifests {
-		manifests[i] = model.ImageCacheManifest{
-			ID: fmt.Sprintf("%s_%d", id, i), Repo: "apps/sample", Target: fmt.Sprintf("v%d", i), Digest: fmt.Sprintf("sha256:%064x", i+1),
-			Present: true, ManifestSizeBytes: 10, TotalBlobBytes: 20, LastSeenAt: now,
-		}
+		manifests[i] = model.ImageCacheManifest{ID: fmt.Sprintf("%s_%d", id, i), Repo: "apps/sample", Target: fmt.Sprintf("v%d", i), Digest: fmt.Sprintf("sha256:%064x", i+1), Present: true, ManifestSizeBytes: 10, TotalBlobBytes: 20, LastSeenAt: now}
 	}
 	started := time.Now()
 	testkit.NoErr(t, testkit.Err(s.UpsertImageCacheInventory(node, manifests)))

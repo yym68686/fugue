@@ -16,7 +16,6 @@ import (
 
 func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Right Sizing Samples")
 	now := time.Now().UTC()
@@ -28,14 +27,8 @@ func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 		{TenantID: tenant.ID, TargetKind: rightSizingSampleTargetKindAppV1, TargetID: "app_a", ObservedAt: now.Add(-2 * time.Minute), CPUMilliCores: &perReplicaCPUOne},
 		{TenantID: tenant.ID, TargetKind: rightSizingSampleTargetKindAppV1, TargetID: "app_a", ObservedAt: now.Add(-time.Minute), CPUMilliCores: &perReplicaCPUTwo},
 	}, time.Time{}), "record samples")
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recommendation := testkit.Must(server.appResourceRecommendation(model.App{
-		ID:       "app_a",
-		TenantID: tenant.ID,
-		Name:     "demo",
-		Spec:     model.AppSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}},
-	}, 24, 2))(t)
+	recommendation := testkit.Must(server.appResourceRecommendation(model.App{ID: "app_a", TenantID: tenant.ID, Name: "demo", Spec: model.AppSpec{Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}, 24, 2))(t)
 	if recommendation.App.SampleCount != 2 || !recommendation.App.Ready || recommendation.App.Recommended == nil {
 		t.Fatalf("expected two ready per-replica samples, got %+v", recommendation.App)
 	}
@@ -44,34 +37,28 @@ func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 
 func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Right Size Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512},
 		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected one backing service, got %+v", app.BackingServices)
 	postgresService := app.BackingServices[0]
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	samples = append(samples, rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindBackingService, postgresService.ID, []rightSizingUsageValue{{cpuMilli: 30, memoryMiB: 100}, {cpuMilli: 40, memoryMiB: 120}, {cpuMilli: 60, memoryMiB: 150}})...)
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recommendation, op, alreadyCurrent, err := server.applyAppRightSizingRecommendation(context.Background(), app, 24, 3, model.ActorTypeAPIKey, "test-key")
-	mustNoErr(t, err)
+	recommendation, op, alreadyCurrent := testkit.Must3(server.applyAppRightSizingRecommendation(context.Background(), app, 24, 3, model.ActorTypeAPIKey, "test-key"))(t)
 	testkit.Require(t, !alreadyCurrent, "expected recommendation to queue a deploy")
 	testkit.Requiref(t, !(op == nil || op.DesiredSpec == nil), "expected deploy operation with desired spec, got %+v", op)
 	testkit.Requiref(t, !(!recommendation.App.Ready || len(recommendation.BackingServices) != 1 || !recommendation.BackingServices[0].Ready), "expected ready app and postgres recommendations, got %+v", recommendation)
-
 	if got := op.DesiredSpec.Resources; got == nil || got.CPUMilliCores != 30 || got.MemoryMebibytes != 128 || got.MemoryLimitMebibytes != 256 {
 		t.Fatalf("unexpected app desired resources: %+v", got)
 	}
@@ -85,36 +72,26 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 
 func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Down Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024},
-		Postgres: &model.AppPostgresSpec{
-			Database:  "demo",
-			User:      "demo",
-			Password:  "secret",
-			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}},
+	}))(t)
 	postgresService := app.BackingServices[0]
 	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	samples = append(samples, rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindBackingService, postgresService.ID, []rightSizingUsageValue{{cpuMilli: 500, memoryMiB: 768}, {cpuMilli: 600, memoryMiB: 800}, {cpuMilli: 700, memoryMiB: 832}})...)
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recommendation, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	recommendation, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected auto right-sizing to queue safe downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.RequestedByID; got != rightSizingAutoDownscaleRequestedByID {
 		t.Fatalf("expected downscale requester %q, got %q", rightSizingAutoDownscaleRequestedByID, got)
@@ -130,38 +107,32 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 
 func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Active Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 375, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}
-	activeOp, outcome, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{
+	activeOp, outcome := testkit.Must2(stateStore.CreateAutoscalingDeployOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeDeploy,
 		RequestedByType: model.ActorTypeSystem,
 		RequestedByID:   model.OperationRequestedByRightSizingDownscale,
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
-	})
-	mustNoErr(t, err)
+	}))(t)
 	testkit.Requiref(t, outcome.Decision == store.AutoscalingDeployDecisionQueued, "expected active operation queued, outcome=%+v", outcome)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	_, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(!alreadyCurrent || op != nil), "expected active deploy benign skip, already_current=%v op=%+v", alreadyCurrent, op)
 	operations := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, !(len(operations) != 1 || operations[0].ID != activeOp.ID), "expected only active operation %s, got %+v", activeOp.ID, operations)
@@ -169,38 +140,27 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 
 func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Noop Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	source := model.AppSource{
-		Type:             model.AppSourceTypeDockerImage,
-		ImageRef:         "ghcr.io/example/demo:latest",
-		ResolvedImageRef: "ghcr.io/example/demo:latest",
-	}
-	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/demo:latest", ResolvedImageRef: "ghcr.io/example/demo:latest"}
+	app := testkit.Must(stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024},
-	}, source)
-	mustNoErr(t, err)
+	}, source))(t)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 30, memoryMiB: 80}, {cpuMilli: 50, memoryMiB: 100}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
-	_, first, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	_, first, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || first == nil), "expected first recommendation to queue operation, already_current=%v op=%+v", alreadyCurrent, first)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(first.ID, "/tmp/demo.yaml", "autoscaling applied")), "complete first autoscaling operation")
-
-	_, duplicate, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	_, duplicate, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(!alreadyCurrent || duplicate != nil), "expected already-current benign skip, already_current=%v op=%+v", alreadyCurrent, duplicate)
 	operations := testkit.Must(stateStore.ListOperationsByApp(tenant.ID, false, app.ID))(t)
 	testkit.Requiref(t, len(operations) == 1, "expected no duplicate operation after already-current skip, got %+v", operations)
@@ -208,32 +168,25 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 
 func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size OOM Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, MemoryLimitMebibytes: 4096},
-	})
-	mustNoErr(t, err)
+	}))(t)
 	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
-	oomOp, err := stateStore.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", app.Spec, nil)
-	mustNoErr(t, err)
+	oomOp := testkit.Must(stateStore.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", app.Spec, nil))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(oomOp.ID, "", "oom right-sizing complete")), "complete oom operation")
-
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 80, memoryMiB: 256}, {cpuMilli: 90, memoryMiB: 320}, {cpuMilli: 100, memoryMiB: 384}})
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	_, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil), "expected recent OOM to preserve memory while queuing CPU request downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.DesiredSpec.Resources; got.CPUMilliCores != 90 || got.MemoryMebibytes != 2048 || got.MemoryLimitMebibytes != 4096 {
 		t.Fatalf("expected CPU-only request downscale with OOM memory preserved, got %+v", got)
@@ -244,34 +197,24 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 
 func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Up Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-
-	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
-		Postgres: &model.AppPostgresSpec{
-			Database:  "demo",
-			User:      "demo",
-			Password:  "secret",
-			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
-		},
-	})
-	mustNoErr(t, err)
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}},
+	}))(t)
 	postgresService := app.BackingServices[0]
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 160, memoryMiB: 300}, {cpuMilli: 180, memoryMiB: 320}, {cpuMilli: 200, memoryMiB: 400}})
 	samples = append(samples, rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindBackingService, postgresService.ID, []rightSizingUsageValue{{cpuMilli: 500, memoryMiB: 768}, {cpuMilli: 600, memoryMiB: 800}, {cpuMilli: 700, memoryMiB: 832}})...)
 	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
-
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	mustNoErr(t, err)
+	_, op, alreadyCurrent := testkit.Must3(server.applyAutoAppRightSizingRecommendation(app, 24, 3))(t)
 	testkit.Requiref(t, !(alreadyCurrent || op == nil || op.DesiredSpec == nil), "expected material app increase to queue deploy, already_current=%v op=%+v", alreadyCurrent, op)
 	if got := op.RequestedByID; got != rightSizingAutoApplyRequestedByID {
 		t.Fatalf("expected auto right-sizing requester %q, got %q", rightSizingAutoApplyRequestedByID, got)
@@ -332,11 +275,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientActualCPUHeadroom(t *testing.
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(800), int64(512*1024*1024)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{
-			Status: "ready",
-			CPU:    &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU},
-			Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory},
-		},
+		node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}},
 	}})
 	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256}}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
@@ -372,11 +311,7 @@ func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 	}
 	allocatableCPU, usedCPU, freeMemory := int64(1000), int64(100), int64(128*1024*1024)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
-		node: model.ClusterNode{
-			Status: "ready",
-			CPU:    &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU},
-			Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory},
-		},
+		node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &allocatableCPU, UsedMilliCores: &usedCPU}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &freeMemory}},
 	}})
 	desired := model.AppSpec{Ports: []int{8080}, Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 256}}
 	reason, err := server.autoRightSizingAdmission(model.App{}, desired, &model.ResourceSpec{CPUMilliCores: 200})
@@ -408,7 +343,6 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 
 func TestAutoRightSizingQueuesMemoryOnlyDownscaleBelowCreationDefault(t *testing.T) {
 	t.Parallel()
-
 	for _, test := range []struct {
 		name                                   string
 		current, usage, wantRequest, wantLimit int64
@@ -451,14 +385,7 @@ func rightSizingUsageSamples(tenantID, targetKind, targetID string, values []rig
 	for index, value := range values {
 		cpu := value.cpuMilli
 		memory := value.memoryMiB * 1024 * 1024
-		out = append(out, model.ResourceUsageSample{
-			TenantID:      tenantID,
-			TargetKind:    rightSizingSampleTargetKind(targetKind),
-			TargetID:      targetID,
-			ObservedAt:    now.Add(time.Duration(index) * time.Minute),
-			CPUMilliCores: &cpu,
-			MemoryBytes:   &memory,
-		})
+		out = append(out, model.ResourceUsageSample{TenantID: tenantID, TargetKind: rightSizingSampleTargetKind(targetKind), TargetID: targetID, ObservedAt: now.Add(time.Duration(index) * time.Minute), CPUMilliCores: &cpu, MemoryBytes: &memory})
 	}
 	return out
 }

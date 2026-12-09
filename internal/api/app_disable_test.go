@@ -16,7 +16,6 @@ import (
 func TestDisableAppQueuesScaleWhenDurableZeroHasPhysicalReplica(t *testing.T) {
 	server, apiKey, app := setupDisableAppTestServer(t)
 	cacheDisableAppObservation(t, server, app, 1, 1, time.Now().UTC(), "cluster-test")
-
 	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/disable", apiKey, nil, http.StatusAccepted)
 	var response struct {
 		Operation       model.Operation `json:"operation"`
@@ -38,37 +37,14 @@ func TestDisableAppReturnsAlreadyDisabledOnlyForFreshConfirmedZero(t *testing.T)
 		clusterID    string
 		wantAccepted bool
 	}{
-		{
-			name:         "fresh zero",
-			physical:     0,
-			physicalWant: 0,
-			observedAt:   time.Now().UTC(),
-			clusterID:    "cluster-test",
-			wantAccepted: false,
-		},
-		{
-			name:         "stale zero",
-			physical:     0,
-			physicalWant: 0,
-			observedAt:   time.Now().UTC().Add(-2 * time.Minute),
-			clusterID:    "cluster-test",
-			wantAccepted: true,
-		},
-		{
-			name:         "missing cluster identity",
-			physical:     0,
-			physicalWant: 0,
-			observedAt:   time.Now().UTC(),
-			clusterID:    "",
-			wantAccepted: true,
-		},
+		{name: "fresh zero", physical: 0, physicalWant: 0, observedAt: time.Now().UTC(), clusterID: "cluster-test", wantAccepted: false},
+		{name: "stale zero", physical: 0, physicalWant: 0, observedAt: time.Now().UTC().Add(-2 * time.Minute), clusterID: "cluster-test", wantAccepted: true},
+		{name: "missing cluster identity", physical: 0, physicalWant: 0, observedAt: time.Now().UTC(), clusterID: "", wantAccepted: true},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			server, apiKey, app := setupDisableAppTestServer(t)
 			cacheDisableAppObservation(t, server, app, test.physical, test.physicalWant, test.observedAt, test.clusterID)
-
 			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/disable", apiKey, nil)
 			if test.wantAccepted {
 				mustStatus(t, recorder, http.StatusAccepted)
@@ -86,7 +62,6 @@ func TestDisableAppReturnsAlreadyDisabledOnlyForFreshConfirmedZero(t *testing.T)
 
 func setupDisableAppTestServer(t *testing.T) (*Server, string, model.App) {
 	t.Helper()
-
 	stateStore := storeForDisableAppTest(t)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	tenant := mustCreateTenant(t, stateStore, "Disable Test Tenant")
@@ -94,14 +69,7 @@ func setupDisableAppTestServer(t *testing.T) (*Server, string, model.App) {
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	app := testkit.Must(stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}))(t)
 	zero := 0
-	op := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:        app.TenantID,
-		Type:            model.OperationTypeScale,
-		RequestedByType: model.ActorTypeAPIKey,
-		RequestedByID:   "disable-test",
-		AppID:           app.ID,
-		DesiredReplicas: &zero,
-	}))(t)
+	op := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeAPIKey, RequestedByID: "disable-test", AppID: app.ID, DesiredReplicas: &zero}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperation(op.ID, "", "disabled for test")), "complete setup scale operation")
 	app = testkit.Must(stateStore.GetApp(app.ID))(t)
 	_, apiKey := mustCreateAPIKey(t, stateStore, app.TenantID, "disabler", []string{"app.scale"})

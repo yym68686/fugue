@@ -38,7 +38,6 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	if _, err := s.PutEdgeRoutePolicyCAS(unsafeClear, created.ExclusionGeneration, created.ExclusionFence); !errors.Is(err, ErrConflict) {
 		t.Fatalf("clear without enforced active/TLS evidence = %v, want conflict", err)
 	}
-
 	var wins atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 32; i++ {
@@ -58,7 +57,6 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	if wins.Load() != 1 {
 		t.Fatalf("CAS wins = %d, want 1", wins.Load())
 	}
-
 	reopened := newStoreTestDatabase(t, path)
 	stored := testkit.Must(reopened.GetEdgeRoutePolicy(created.Hostname))(t)
 	testkit.Requiref(t, !(stored.ExclusionGeneration != 2 || stored.ExclusionFence == created.ExclusionFence || stored.ExclusionReason != "concurrent update"), "reopened CAS record mismatch: %+v", stored)
@@ -137,7 +135,6 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustNoErr(t, tx.Commit())
-
 	reopened := newStoreTestDatabase(t, path)
 	stored := testkit.Must(reopened.GetEdgeRoutePolicy(legacy.Hostname))(t)
 	testkit.Requiref(t, !(stored.ExclusionLifecycle != model.EdgeExclusionLifecycleLegacyHold || stored.ExclusionGeneration != 1 || stored.ExclusionFence == "" || stored.ExclusionCreatedAt == nil), "legacy exclusion did not migrate fail-closed: %+v", stored)

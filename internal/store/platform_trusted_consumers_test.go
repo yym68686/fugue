@@ -43,7 +43,7 @@ func trustedHeartbeatEnvelope(
 	now time.Time,
 ) platformcontrol.PlatformConsumerHeartbeatEnvelope {
 	t.Helper()
-	heartbeat, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
+	heartbeat := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
 		ArtifactKind:       set.ArtifactKind,
 		FencingToken:       8,
 		ProtocolVersion:    model.PlatformConsumerProtocolVersionV1,
@@ -56,9 +56,7 @@ func trustedHeartbeatEnvelope(
 		LKGGeneration:      "generation-41",
 		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
-	})
-	mustNoErr(t, err)
-	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	mustNoErr(t, err)
+	}))(t)
+	heartbeat.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat))(t)
 	return heartbeat
 }

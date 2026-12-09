@@ -121,7 +121,6 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 	f.lkg.ContentHash, f.lkg.ArtifactProvenance = parent.ContentHash, parent.Provenance
 	f.lkg, err = platformsafety.SignPlatformLKGSnapshot(f.lkg, celldns.Keys())
 	mustNoErr(t, err)
-
 	content, _ := json.Marshal(parent.Content)
 	metadata, _ := json.Marshal(parent.Metadata)
 	provenance, _ := json.Marshal(parent.Provenance)
@@ -129,7 +128,6 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 	if err == nil {
 		_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, f.lkg)
 	}
-
 	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
 	testkit.Require(t, !(err != nil || stored == nil), "persisted checkpoint", err)

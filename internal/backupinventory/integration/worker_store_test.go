@@ -109,7 +109,6 @@ print(activation_sql(provision, uid))
 	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='mismatched' WHERE id=$1`, backend.ID)))
 	testkit.WantErr(t, testkit.Err(worker.BackendForInventory(backend.ID)), "worker accepted a mismatched credential reference")
 	testkit.NoErr(t, testkit.Err(admin.Exec(`UPDATE fugue_backup_backends SET credential_secret_id='' WHERE id=$1`, backend.ID)))
-
 	namespace := sha256.Sum256([]byte("archive"))
 	replace := func(inventoryscan.Pages, []byte) (inventoryscan.Pages, error) {
 		return inventoryscan.Pages{Metadata: []byte(`{"cursor":"second"}`)}, nil

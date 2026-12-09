@@ -54,9 +54,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt.Snapshot.NetworkSamples[0].ID = "tampered-network-record"
-	if _, err := edgequality.Replay(receipt); err == nil {
-		t.Fatal("network evidence was not covered by the receipt digest")
-	}
+	testkit.WantErr(t, testkit.Err(edgequality.Replay(receipt)), "network evidence was not covered by the receipt digest")
 	var after int64
 	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&after))
 	testkit.Require(t, before == after, "shadow read mutated serving state")
@@ -205,9 +203,7 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 		modified := snapshot
 		modified.Observations = append([]edgequality.Observation(nil), snapshot.Observations...)
 		edit(&modified)
-		if _, err := edgequality.Capture(modified); err == nil {
-			t.Fatal("capacity derivation trusted without original raw witness")
-		}
+		testkit.WantErr(t, testkit.Err(edgequality.Capture(modified)), "capacity derivation trusted without original raw witness")
 	}
 }
 
@@ -231,33 +227,22 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 	const fixture = "quality-batch-snapshot"
 	state := newStoreTestDatabase(t, fixture)
 	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
-	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID: "edge-a", EdgeGroupID: "shared", Healthy: true,
-		CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady,
-	}); err != nil {
+	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-a", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady}); err != nil {
 		t.Fatal(err)
 	}
-
 	batchNoAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), false)
 	snapNoAdm, _ := batchNoAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	testkit.Requiref(t, !(snapNoAdm == nil || len(snapNoAdm.nodes) != 1 || snapNoAdm.hasAdmission), "unexpected non-continuity batch snapshot: %+v", snapNoAdm)
-
 	batchWithAdm := server.withPhysicalQualityBatchSnapshot(context.Background(), true)
 	snapWithAdm, _ := batchWithAdm.Value(physicalQualityBatchSnapshotKey{}).(*physicalQualityBatchSnapshot)
 	testkit.Requiref(t, !(snapWithAdm == nil || len(snapWithAdm.nodes) != 1 || !snapWithAdm.hasAdmission), "unexpected continuity batch snapshot: %+v", snapWithAdm)
-
 	// Add a second active edge AFTER capturing the batch snapshots.
-	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
-		ID: "edge-b", EdgeGroupID: "shared", Healthy: true,
-		CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady,
-	}); err != nil {
+	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "shared", Healthy: true, CaddyRouteCount: 5, RouteBundleVersion: "bundle-1", TLSStatus: model.EdgeTLSStatusReady}); err != nil {
 		t.Fatal(err)
 	}
-
 	// Capture using batch context reuses the captured snapshot (only edge-a).
 	batchReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
 	testkit.Requiref(t, !(len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a"), "expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
-
 	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
 	liveReceipt := testkit.Must(server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil))(t)
 	testkit.Requiref(t, len(liveReceipt.Snapshot.Candidates) == 2, "expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
@@ -283,7 +268,6 @@ func TestPhysicalQualityBatchSnapshotReusesRoutePolicyAndHostSamples(t *testing.
 		testkit.Requiref(t, !(err != nil || got.Hostname != ""), "readRoutePolicy not-found iter %d: got=%+v err=%v", i, got, err)
 	}
 	testkit.Requiref(t, notFoundCalls == 1, "expected 1 not-found route policy fetch, got %d", notFoundCalls)
-
 	sampleCalls := 0
 	key := batchHostSamplesKey{hostname: "demo.example.invalid", windowSeconds: 300, delivery: true}
 	for i := 0; i < 3; i++ {

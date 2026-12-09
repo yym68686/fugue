@@ -16,14 +16,14 @@ import (
 	"fugue/internal/sshdeployment"
 	"fugue/internal/sshnode"
 
+	"fugue/internal/testkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
-	target := managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox",
-		PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"}
+	target := managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox", PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"}
 	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving",
 		Release:  managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"},
 		Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{Target: target, ValidUntil: now.Add(5 * time.Minute)}},
@@ -83,9 +83,7 @@ func TestNodeCredentialsRemainScopedThroughRotation(test *testing.T) {
 		test.Fatal("historical leaf does not expire", err)
 	}
 	slot.ID = "ssh-" + strings.Repeat("b", 32)
-	if _, _, err := nodeTLSResources(slot, rotation, next); err == nil {
-		test.Fatal("new slot cannot adopt another slot's authority")
-	}
+	testkit.WantErr(test, testkit.Err2(nodeTLSResources(slot, rotation, next)), "new slot cannot adopt another slot's authority")
 	fresh, _, err := nodeTLSResources(slot, rotation, nil)
 	if err != nil || fingerprint(fresh["gateway.crt"], fresh["gateway.key"]) == previousPin {
 		test.Fatal("successor slot reused gateway key", err)
@@ -97,8 +95,7 @@ func TestPublishLocalNodeAuthorizationKeepsExactBinding(test *testing.T) {
 	slot := managedssh.ServingSlot{ID: "ssh-" + strings.Repeat("a", 32), Namespace: "serving",
 		Release: managedssh.RuntimeRelease{NodeIdentity: "node.fixture.invalid"},
 		Artifact: managedssh.Artifact{Configuration: managedssh.Configuration{
-			Target: managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox",
-				PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"},
+			Target:     managedssh.Target{TenantID: "tenant-a", AppID: "app-a", Namespace: "tenant-ns", PodName: "sandbox", PodUID: "pod-uid", Container: "workspace", ContainerID: "containerd://" + strings.Repeat("a", 64), User: "root", WorkingDirectory: "/workspace"},
 			ValidUntil: now.Add(managedssh.GrantLifetime),
 		}},
 	}

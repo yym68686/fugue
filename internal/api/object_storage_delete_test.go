@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -176,15 +175,11 @@ func TestObjectStoreDeletePreviewConfirmationIsolationAndResume(t *testing.T) {
 	mustNoErr(t, f.srv.store.Init())
 	f.failBucket = true
 	f.request(t, "DELETE", "", f.key, req, 502)
-	if _, err := f.db.GetObjectStore(f.v.ID); err != nil {
-		t.Fatal("provider delete failure removed metadata")
-	}
+	testkit.NoErr(t, testkit.Err(f.db.GetObjectStore(f.v.ID)), "provider delete failure removed metadata")
 	f.failBucket = false
 	mustDecodeJSON(t, f.request(t, "DELETE", "", f.key, req, 200), &out)
 	testkit.Require(t, !(!out.Deleted || f.exists), "did not finish")
-	if _, err := f.db.GetObjectStore(f.v.ID); !errors.Is(err, store.ErrNotFound) {
-		t.Fatal("metadata retained after completed deletion")
-	}
+	testkit.ErrIs(t, testkit.Err(f.db.GetObjectStore(f.v.ID)), store.ErrNotFound, "metadata retained after completed deletion")
 	creds, err := f.db.ListObjectStorageCredentials(f.v.ID)
 	testkit.Require(t, !(err != nil || len(creds) != 0), "credential metadata retained")
 }

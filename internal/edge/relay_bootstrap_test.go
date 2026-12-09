@@ -60,8 +60,7 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 	testkit.Require(t, e.current(now) == nil, "listener came up with relay authority before a signed policy")
 	publish := func(generation uint64, mode string, ep relayroute.Endpoint) {
 		t.Helper()
-		payload := testkit.Must(json.Marshal(relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1,
-			NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), Endpoints: []relayroute.Endpoint{ep}}))(t)
+		payload := testkit.Must(json.Marshal(relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1, NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), Endpoints: []relayroute.Endpoint{ep}}))(t)
 		raw := testkit.Must(json.Marshal(relayroute.SignedPolicy{Payload: payload, Signature: ed25519.Sign(key, payload)}))(t)
 		write("policy.json", raw)
 	}
@@ -77,7 +76,6 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 	if p := e.current(now); p == nil || p.Mode != "shadow" {
 		t.Fatal("listener did not accept the matching policy without restart")
 	}
-
 	t.Setenv("FUGUE_EDGE_ORIGIN_RELAY_LISTEN_ADDR", "0.0.0.0:8443")
 	testkit.WantErr(t, testkit.Err2(s.initOriginRelayWithListen(func(string, string) (net.Listener, error) {
 		t.Fatal("wildcard made it to the listener")

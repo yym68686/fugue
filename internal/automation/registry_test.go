@@ -13,11 +13,9 @@ import (
 func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 	contracts := platformcontrol.AutomaticActionContracts()
 	gates := gatePoliciesForContracts(contracts)
-
 	policies, err := BuildManagedPolicies(contracts, gates)
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	testkit.Requiref(t, len(policies) == len(contracts), "expected %d policies, got %d", len(contracts), len(policies))
-
 	byContract := make(map[string]model.AutomationPolicy, len(policies))
 	for index, policy := range policies {
 		if index > 0 && policies[index-1].ID >= policy.ID {
@@ -31,7 +29,6 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 		testkit.Requiref(t, !(rule.Safety.ActionContractID == "" || rule.Safety.GatePolicyID == ""), "compiled policy %q lost safety references", policy.ID)
 		byContract[rule.Safety.ActionContractID] = policy
 	}
-
 	for _, contract := range contracts {
 		policy, ok := byContract[contract.ID]
 		testkit.Requiref(t, ok, "missing policy for action contract %q", contract.ID)
@@ -43,7 +40,6 @@ func TestBuildManagedPoliciesProjectsEveryCompiledActionContract(t *testing.T) {
 
 func TestBuildManagedPoliciesUsesIntroductionAsInitialUpdateTime(t *testing.T) {
 	gate := managedGateFixture()
-
 	policies, err := BuildManagedPolicies([]model.AutomaticActionContract{managedContractFixture()}, []model.GatePolicy{gate})
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	testkit.Requiref(t, len(policies) == 1, "expected one policy, got %d", len(policies))
@@ -56,12 +52,10 @@ func TestBuildManagedPoliciesReturnsDetachedCollections(t *testing.T) {
 	contract.RequiredEvidence = []string{"safe"}
 	contract.Metadata = map[string]string{"executor": "domain"}
 	gate := managedGateFixture()
-
 	policies, err := BuildManagedPolicies([]model.AutomaticActionContract{contract}, []model.GatePolicy{gate})
 	testkit.NoErrf(t, err, "build managed policies: %v", err)
 	contract.RequiredEvidence[0] = "mutated"
 	contract.Metadata["executor"] = "mutated"
-
 	rule := policies[0].Rules[0]
 	testkit.Requiref(t, rule.Trigger.RequiredEvidence[0] == "safe", "required evidence aliases caller input: %+v", rule.Trigger.RequiredEvidence)
 	testkit.Requiref(t, rule.Action.Parameters["executor"] == "domain", "action parameters alias caller input: %+v", rule.Action.Parameters)
@@ -74,19 +68,9 @@ func TestBuildManagedPoliciesFailsClosedForInvalidRegistry(t *testing.T) {
 		gates     []model.GatePolicy
 		want      string
 	}{
-		{
-			name:      "duplicate contract",
-			contracts: []model.AutomaticActionContract{managedContractFixture(), managedContractFixture()},
-			gates:     []model.GatePolicy{managedGateFixture()},
-			want:      "duplicate action contract",
-		},
+		{name: "duplicate contract", contracts: []model.AutomaticActionContract{managedContractFixture(), managedContractFixture()}, gates: []model.GatePolicy{managedGateFixture()}, want: "duplicate action contract"},
 		{name: "missing gate", contracts: []model.AutomaticActionContract{managedContractFixture()}, want: "unknown gate policy"},
-		{
-			name:      "duplicate gate",
-			contracts: []model.AutomaticActionContract{managedContractFixture()},
-			gates:     []model.GatePolicy{managedGateFixture(), managedGateFixture()},
-			want:      "duplicate gate policy",
-		},
+		{name: "duplicate gate", contracts: []model.AutomaticActionContract{managedContractFixture()}, gates: []model.GatePolicy{managedGateFixture(), managedGateFixture()}, want: "duplicate gate policy"},
 		{
 			name:      "invalid mode",
 			contracts: []model.AutomaticActionContract{managedContractFixture()},
@@ -148,7 +132,6 @@ func TestBuildManagedPoliciesFailsClosedForInvalidRegistry(t *testing.T) {
 			want:  "no rollback action",
 		},
 	}
-
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			_, err := BuildManagedPolicies(test.contracts, test.gates)
@@ -165,13 +148,7 @@ func gatePoliciesForContracts(contracts []model.AutomaticActionContract) []model
 			continue
 		}
 		seen[contract.GatePolicyID] = true
-		gates = append(gates, model.GatePolicy{
-			ID:           contract.GatePolicyID,
-			Description:  contract.ID,
-			Mode:         model.GatePolicyModeShadow,
-			Scope:        contract.Scope,
-			IntroducedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
-		})
+		gates = append(gates, model.GatePolicy{ID: contract.GatePolicyID, Description: contract.ID, Mode: model.GatePolicyModeShadow, Scope: contract.Scope, IntroducedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)})
 	}
 	return gates
 }
@@ -197,11 +174,5 @@ func managedContractFixture() model.AutomaticActionContract {
 }
 
 func managedGateFixture() model.GatePolicy {
-	return model.GatePolicy{
-		ID:           "test.restart_gate",
-		Description:  "test restart gate",
-		Mode:         model.GatePolicyModeShadow,
-		Scope:        model.GatePolicyScopeNode,
-		IntroducedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC),
-	}
+	return model.GatePolicy{ID: "test.restart_gate", Description: "test restart gate", Mode: model.GatePolicyModeShadow, Scope: model.GatePolicyScopeNode, IntroducedAt: time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)}
 }

@@ -29,10 +29,7 @@ func TestAutomaticHostedPathChangeRequiresTheRollbackDNSCheck(t *testing.T) {
 		name          string
 		before, after model.PlatformArtifact
 		fail, checked bool
-	}{
-		{"forward blocked", single, shared, true, true}, {"revert blocked", shared, single, true, true},
-		{"forward verified", single, shared, false, true}, {"no path change during DNS recovery", single, single, true, false},
-	} {
+	}{{"forward blocked", single, shared, true, true}, {"revert blocked", shared, single, true, true}, {"forward verified", single, shared, false, true}, {"no path change during DNS recovery", single, single, true, false}} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			err := guardProducedHostedDNSPaths(context.Background(), model.PlatformArtifact{}, model.PlatformArtifact{}, tc.before, tc.after, func(context.Context) error {
@@ -56,20 +53,13 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 	}
 	history := ref
 	history.ReleaseSetID, history.ReleaseID, history.FencingToken = "history-parent", "history-release", 19
-	plan := platformconfig.HostedDeclarationRestorePlan{
-		History: history, Target: "shared.example.test", Family: "A",
-		Held: platformconfig.HostedAddressHold{EdgeID: "held", EdgeGroupID: "edge-group-test", Address: "93.184.216.36"},
-	}
+	plan := platformconfig.HostedDeclarationRestorePlan{History: history, Target: "shared.example.test", Family: "A", Held: platformconfig.HostedAddressHold{EdgeID: "held", EdgeGroupID: "edge-group-test", Address: "93.184.216.36"}}
 	encode := func(v any) string {
 		t.Helper()
 		b := testkit.Must(json.Marshal(v))(t)
 		return string(b)
 	}
-	metadata := map[string]string{
-		platformconfig.HostedDeclarationRestoreMetadata:        encode(plan),
-		platformconfig.HostedAddressSourceMetadata:             encode(ref),
-		platformconfig.HostedAddressReservationsDigestMetadata: digest,
-	}
+	metadata := map[string]string{platformconfig.HostedDeclarationRestoreMetadata: encode(plan), platformconfig.HostedAddressSourceMetadata: encode(ref), platformconfig.HostedAddressReservationsDigestMetadata: digest}
 	full := model.PlatformArtifact{ID: ref.ReleaseSetID, ContentHash: ref.ReleaseSetDigest, ScopeKey: "global", ArtifactKind: model.PlatformArtifactKindReleaseSet}
 	next := model.PlatformArtifact{ScopeKey: "global", ArtifactKind: model.PlatformArtifactKindReleaseSet, Metadata: metadata}
 	build := func(values []string, managedPaths ...string) map[string]any {
@@ -90,7 +80,6 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 	declared := append([]string{plan.Held.Address}, eligible...)
 	before := model.PlatformArtifact{ID: ref.DNSArtifactID, ContentHash: ref.DNSArtifactDigest, ScopeKey: "global", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Content: build(eligible, "/")}
 	after := model.PlatformArtifact{ScopeKey: "global", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Content: build(declared, "/"), Metadata: metadata}
-
 	for _, name := range []string{"exact restore", "ordinary path release", "missing parent claim", "mismatched claim", "different full", "different DNS child", "also changes paths"} {
 		t.Run(name, func(t *testing.T) {
 			full, next, before, after := full, next, before, after
@@ -167,10 +156,7 @@ func TestHostedDNSProbePathGuardIgnoresUnrelatedPublicationChanges(t *testing.T)
 		for _, path := range paths {
 			plan.Probes = append(plan.Probes, platformconfig.DNSReadinessProbe{Hostname: name, Path: path, RouteDigest: digest})
 		}
-		return model.PlatformArtifact{Content: map[string]any{
-			"records":        []platformconfig.DNSIntent{{Hostname: name, AppID: owner, TenantID: tenant, Type: "A", RecordKind: kind}},
-			"readiness_plan": plan,
-		}}
+		return model.PlatformArtifact{Content: map[string]any{"records": []platformconfig.DNSIntent{{Hostname: name, AppID: owner, TenantID: tenant, Type: "A", RecordKind: kind}}, "readiness_plan": plan}}
 	}
 	single := dnsArtifact(host, "api", "tenant", "hosted", "old", "/")
 	shared := dnsArtifact(host, "api", "tenant", "hosted", "new", "/", "/api")
@@ -212,19 +198,11 @@ func TestHostedDNSPathChangeCannotAlsoChangeAddressAuthority(t *testing.T) {
 			record.Targets = append(record.Targets, target)
 		}
 		plan.Records = []platformconfig.DNSReadinessRecord{record}
-		return model.PlatformArtifact{Content: map[string]any{
-			"records":        []platformconfig.DNSIntent{{Hostname: hostname, AppID: "api", TenantID: "tenant", RecordKind: "hosted", Type: "A", TTL: ttl, Values: addresses}},
-			"readiness_plan": plan,
-		}}
+		return model.PlatformArtifact{Content: map[string]any{"records": []platformconfig.DNSIntent{{Hostname: hostname, AppID: "api", TenantID: "tenant", RecordKind: "hosted", Type: "A", TTL: ttl, Values: addresses}}, "readiness_plan": plan}}
 	}
 	oldAddrs := []string{"192.0.2.1", "192.0.2.2"}
 	before := build(false, oldAddrs, 60, 1)
-	for _, after := range []model.PlatformArtifact{
-		build(true, oldAddrs[:1], 60, 1),
-		build(true, append(append([]string(nil), oldAddrs...), "192.0.2.3"), 60, 1),
-		build(true, oldAddrs, 90, 1),
-		build(true, oldAddrs, 60, 2),
-	} {
+	for _, after := range []model.PlatformArtifact{build(true, oldAddrs[:1], 60, 1), build(true, append(append([]string(nil), oldAddrs...), "192.0.2.3"), 60, 1), build(true, oldAddrs, 90, 1), build(true, oldAddrs, 60, 2)} {
 		if changed, err := hostedDNSProbePathsChanged(before, after); changed || !errors.Is(err, errHostedDNSPathTopology) {
 			t.Fatalf("combined path and address authority changes were admitted: changed=%t err=%v", changed, err)
 		}

@@ -154,10 +154,7 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	candidate = bindCandidatePromotionWitness(candidate)
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	setAuthorityObjectCAS(t, client, candidateAuthorityName(group), "candidate-a", "10")
-	current := CurrentAuthority{
-		APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 4,
-	}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 4}
 	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, current, "", "")))
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-a", "20")
 	otherGroup := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-b", CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, AuthorityEpoch: 3}
@@ -225,9 +222,7 @@ func TestAuthorityControllerDoesNotRevertSharedDependencyFailure(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	store, _ := NewAuthorityStore(client, "fugue-system")
 	group := "edge-pool-health-b"
-	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
-		CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: testDigest,
-		PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 5}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotB, PreviousRecordDigest: testDigest, PreviousWorkerSlot: AuthoritySlotA, AuthorityEpoch: 5}
 	_, _, _ = store.SwitchCurrent(ctx, current, "", "")
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-health-b", "91")
 	controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
@@ -319,7 +314,6 @@ func TestAuthorityControllerDoesNotReplayRevertedVerifiedCandidate(t *testing.T)
 		receipt.ReceiptDigest != "" || beginCount != 0 {
 		t.Fatalf("reverted verified candidate was replayed: receipt=%+v changed=%v begins=%d err=%v", receipt, changed, beginCount, err)
 	}
-
 	journal := testkit.Must((AuthorityTransitionJournal{GroupID: fixture.group, Phase: AuthorityTransitionPrepared,
 		CurrentUID: "current-failure", CurrentRV: "80", Before: reverted, Candidate: verified,
 		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
@@ -346,10 +340,7 @@ func TestAuthorityControllerWaitsForBoundCandidateCanary(t *testing.T) {
 	candidate = bindCandidatePromotionWitness(candidate)
 	testkit.NoErr(t, testkit.Err2(store.PutCandidate(ctx, candidate, "", "")))
 	setAuthorityObjectCAS(t, client, candidateAuthorityName(group), "candidate-c", "50")
-	current := CurrentAuthority{
-		APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 2,
-	}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group, CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 2}
 	testkit.NoErr(t, testkit.Err2(store.SwitchCurrent(ctx, current, "", "")))
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-c", "60")
 	staleAt := time.Unix(3_900, 0).UTC()
@@ -556,10 +547,8 @@ func TestAuthorityControllerDropsResumedPreparedJournalAfterTypedPrewriteCASWith
 
 func TestAuthorityControllerRetiresOnlyProvenCompensatedActivatedJournal(t *testing.T) {
 	deleted := 0
-	controller := &AuthorityController{store: testAuthorityDecisionStore{deleteCount: &deleted},
-		activators: map[string]FrontAuthorityActivator{"edge-pool-a": testFrontActivator{settled: true}}, now: time.Now}
-	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a",
-		CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 7}
+	controller := &AuthorityController{store: testAuthorityDecisionStore{deleteCount: &deleted}, activators: map[string]FrontAuthorityActivator{"edge-pool-a": testFrontActivator{settled: true}}, now: time.Now}
+	current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: "edge-pool-a", CurrentRecordDigest: testDigest, CurrentWorkerSlot: AuthoritySlotA, AuthorityEpoch: 7}
 	candidate := bindCandidatePromotionWitness(CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: current.GroupID,
 		RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest,
 		State: CandidateAuthorityLoaded, Generation: 1})

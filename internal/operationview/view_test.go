@@ -56,11 +56,7 @@ func TestProjectAuthorizationIsBoundToBothOperationAndApp(t *testing.T) {
 			"confused":  {ID: "confused", TenantID: "tenant", AppID: "foreign"},
 			"unrelated": {ID: "unrelated", TenantID: "tenant", AppID: "unrelated"},
 		},
-		apps: map[string]model.App{
-			"visible":   {ID: "visible", TenantID: "tenant", ProjectID: "project"},
-			"foreign":   {ID: "foreign", TenantID: "foreign", ProjectID: "project"},
-			"unrelated": {ID: "unrelated", TenantID: "tenant", ProjectID: "other"},
-		},
+		apps: map[string]model.App{"visible": {ID: "visible", TenantID: "tenant", ProjectID: "project"}, "foreign": {ID: "foreign", TenantID: "foreign", ProjectID: "project"}, "unrelated": {ID: "unrelated", TenantID: "tenant", ProjectID: "other"}},
 	}
 	if op, err := LoadAuthorized(reads, principal, " visible "); err != nil || op.ID != "visible" {
 		t.Fatalf("op=%v err=%v", op, err)
@@ -102,8 +98,7 @@ func TestProjectionNeverLinksADifferentTenantOrApp(t *testing.T) {
 func TestTimingProjectionNeverChangesOriginalAttempt(t *testing.T) {
 	created := time.Unix(100, 0)
 	first, retry, completed := created.Add(time.Second), created.Add(2*time.Second), created.Add(3*time.Second)
-	original := model.Operation{ID: "deploy", Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged,
-		CreatedAt: created, StartedAt: &retry, CompletedAt: &completed}
+	original := model.Operation{ID: "deploy", Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, CreatedAt: created, StartedAt: &retry, CompletedAt: &completed}
 	reads := &representativeReads{starts: map[string]time.Time{"deploy": first}}
 	page := []model.Operation{original, {ID: "nondeploy", Type: model.OperationTypeDelete}}
 	if err := ProjectFirstDeployStarts(t.Context(), reads, page); err != nil || !page[0].StartedAt.Equal(first) {

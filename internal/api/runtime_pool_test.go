@@ -17,26 +17,21 @@ import (
 
 func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	owner := mustCreateTenant(t, s, "Shared Pool Owner")
 	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "owner-runtime-writer", []string{"runtime.write"})
 	_, adminKey := mustCreateAPIKey(t, s, owner.ID, "platform-admin", []string{"platform.admin"})
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", ""))(t)
-
 	var mu sync.Mutex
 	nodeLabels := map[string]string{runtime.RuntimeIDLabelKey: runtimeObj.ID, runtime.TenantIDLabelKey: owner.ID, runtime.NodeModeLabelKey: model.RuntimeTypeManagedOwned}
 	nodeTaints := []kubeNodeTaint{{Key: runtime.TenantTaintKey, Value: owner.ID, Effect: "NoSchedule"}}
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{
 			client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				mu.Lock()
 				defer mu.Unlock()
-
 				switch {
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/nodes/"+runtimeObj.ClusterNodeName:
 					return jsonHTTPResponse(http.StatusOK, map[string]any{
@@ -75,13 +70,10 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 			bearerToken: "test-token",
 		}, nil
 	}
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", ownerKey, map[string]any{"pool_mode": model.RuntimePoolModeInternalShared})
 	mustStatus(t, recorder, http.StatusForbidden)
-
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", adminKey, map[string]any{"pool_mode": model.RuntimePoolModeInternalShared})
 	mustStatus(t, recorder, http.StatusOK)
-
 	var response struct {
 		Runtime        model.Runtime `json:"runtime"`
 		NodeReconciled bool          `json:"node_reconciled"`
@@ -89,7 +81,6 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, response.Runtime.PoolMode == model.RuntimePoolModeInternalShared, "expected runtime pool mode %q, got %q", model.RuntimePoolModeInternalShared, response.Runtime.PoolMode)
 	testkit.Require(t, response.NodeReconciled, "expected node reconciliation to report true")
-
 	mu.Lock()
 	defer mu.Unlock()
 	if got := nodeLabels[runtime.SharedPoolLabelKey]; got != runtime.SharedPoolLabelValue {
@@ -103,9 +94,7 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 
 func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	owner := mustCreateTenant(t, s, "Pool Contributor")
 	viewer := mustCreateTenant(t, s, "Pool Viewer")
 	project := mustCreateProject(t, s, viewer.ID, "apps", "")
@@ -113,9 +102,7 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
 	_, ownerRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", ""))(t)
 	testkit.NoErr(t, testkit.Err(s.SetRuntimePoolMode(ownerRuntime.ID, model.RuntimePoolModeInternalShared)), "set runtime pool mode")
-
 	app := testkit.Must(s.CreateApp(viewer.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: tenantSharedRuntimeID}))(t)
-
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{
@@ -147,13 +134,9 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 					return jsonHTTPResponse(http.StatusOK, map[string]any{
 						"items": []map[string]any{
 							{
-								"metadata": map[string]any{
-									"name":      "demo-6d9f9b9d7c-2plqm",
-									"namespace": runtime.NamespaceForTenant(viewer.ID),
-									"labels":    map[string]string{"app.kubernetes.io/name": app.Name, "app.kubernetes.io/managed-by": "fugue"},
-								},
-								"spec":   map[string]any{"nodeName": ownerRuntime.ClusterNodeName},
-								"status": map[string]any{"phase": "Running"},
+								"metadata": map[string]any{"name": "demo-6d9f9b9d7c-2plqm", "namespace": runtime.NamespaceForTenant(viewer.ID), "labels": map[string]string{"app.kubernetes.io/name": app.Name, "app.kubernetes.io/managed-by": "fugue"}},
+								"spec":     map[string]any{"nodeName": ownerRuntime.ClusterNodeName},
+								"status":   map[string]any{"phase": "Running"},
 							},
 						},
 					}), nil
@@ -167,15 +150,12 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 			bearerToken: "test-token",
 		}, nil
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", viewerKey, nil, http.StatusOK)
-
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	testkit.Requiref(t, len(response.ClusterNodes) == 1, "expected one aggregated shared cluster node, got %#v", response.ClusterNodes)
-
 	node := response.ClusterNodes[0]
 	testkit.Requiref(t, node.Name == tenantSharedClusterNodeName, "expected aggregated shared node %q, got %q", tenantSharedClusterNodeName, node.Name)
 	testkit.Requiref(t, node.RuntimeID == tenantSharedRuntimeID, "expected aggregated node runtime id %q, got %q", tenantSharedRuntimeID, node.RuntimeID)
@@ -190,9 +170,5 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func jsonHTTPResponse(status int, body any) *http.Response {
 	raw, _ := json.Marshal(body)
-	return &http.Response{
-		StatusCode: status,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(bytes.NewReader(raw)),
-	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(raw))}
 }

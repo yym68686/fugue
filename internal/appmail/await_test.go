@@ -31,10 +31,7 @@ func TestAwaitReconciliationDoesNotReportSupersededProgress(t *testing.T) {
 			}
 			get := func(context.Context, model.AppMailBinding) (json.RawMessage, error) {
 				observed = true
-				raw, err := json.Marshal(map[string]any{
-					"appId": binding.AppID, "tenantId": binding.TenantID, "projectId": binding.ProjectID,
-					"hostname": binding.Hostname, "state": binding.State, "generation": tc.observedGen,
-				})
+				raw, err := json.Marshal(map[string]any{"appId": binding.AppID, "tenantId": binding.TenantID, "projectId": binding.ProjectID, "hostname": binding.Hostname, "state": binding.State, "generation": tc.observedGen})
 				return json.RawMessage(raw), err
 			}
 			out, err := AwaitReconciliation(t.Context(), binding, status, get)

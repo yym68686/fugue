@@ -13,8 +13,7 @@ func TestHostPlanPreservesDomainOwnerAndUnrelatedRoutes(t *testing.T) {
 	const host = "app.example.test"
 	base := contract.ProjectHostRouteInputs{
 		Project: model.Project{ID: "project-a", TenantID: "tenant-a"},
-		Domain: model.AppDomain{Hostname: host, TenantID: "tenant-a", AppID: "owner", Status: model.AppDomainStatusVerified,
-			DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady},
+		Domain:  model.AppDomain{Hostname: host, TenantID: "tenant-a", AppID: "owner", Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady},
 		Apps: []model.App{
 			{ID: "owner", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}},
 			{ID: "api", TenantID: "tenant-a", ProjectID: "project-a", Spec: model.AppSpec{Ports: []int{8080}, Replicas: 1}},

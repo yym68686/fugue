@@ -27,11 +27,7 @@ func TestReporterPersistsOnlyPreparedSnapshotAndPropagatesFailure(t *testing.T) 
 
 func TestPrepareReportSuppliesIdentityAndRecomputesEligibility(t *testing.T) {
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("test", 3600))
-	source := model.LocalPVInventory{
-		NodeID: " reported-node ", ImagePath: "/storage/volume.img",
-		LoopDevice: "/dev/loop-test", LVCount: 1, SafeToDecommission: true,
-		ReportedByNodeUpdaterID: "untrusted",
-	}
+	source := model.LocalPVInventory{NodeID: " reported-node ", ImagePath: "/storage/volume.img", LoopDevice: "/dev/loop-test", LVCount: 1, SafeToDecommission: true, ReportedByNodeUpdaterID: "untrusted"}
 	updater := model.NodeUpdater{ID: "authenticated", MachineID: "machine", ClusterNodeName: " node ", RuntimeID: " runtime "}
 	result := prepareReport(source, updater, nil, func() time.Time { return now }, func(*model.LocalPVInventory) {
 		t.Fatal("legacy report with a known zero must not require a Kubernetes observation")
@@ -48,12 +44,7 @@ func TestPrepareReportChecksUnknownBindingsThroughReadAdapter(t *testing.T) {
 		known  *bool
 		count  int
 		reason string
-	}{
-		{name: "explicitly unknown", known: &unknown},
-		{name: "negative sentinel", count: -1},
-		{name: "legacy kubectl failure", reason: "kubectl_pv_unavailable"},
-		{name: "legacy count unknown", reason: "bound_pv_count_unknown"},
-	} {
+	}{{name: "explicitly unknown", known: &unknown}, {name: "negative sentinel", count: -1}, {name: "legacy kubectl failure", reason: "kubectl_pv_unavailable"}, {name: "legacy count unknown", reason: "bound_pv_count_unknown"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 			in := model.LocalPVInventory{BoundPVCount: tc.count, UnsafeReasons: []string{tc.reason}, ObservedAt: at}

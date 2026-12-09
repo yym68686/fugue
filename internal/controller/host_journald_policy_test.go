@@ -12,7 +12,6 @@ import (
 
 func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	for _, node := range []string{"worker-a", "worker-b"} {
 		if _, _, err := stateStore.EnrollNodeUpdater(
@@ -29,22 +28,12 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 			t.Fatalf("enroll updater %s: %v", node, err)
 		}
 	}
-
-	svc := &Service{
-		Store: stateStore,
-		Config: config.ControllerConfig{
-			HostJournaldPolicyEnabled:           true,
-			HostJournaldMaxRetentionSec:         "30day",
-			HostJournaldSystemMaxUse:            "1G",
-			HostJournaldPolicyReconcileInterval: 24 * time.Hour,
-		},
-	}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{HostJournaldPolicyEnabled: true, HostJournaldMaxRetentionSec: "30day", HostJournaldSystemMaxUse: "1G", HostJournaldPolicyReconcileInterval: 24 * time.Hour}}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks := testkit.Must(stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending))(t)
 	testkit.Requiref(t, !(len(tasks) != 1 || tasks[0].ClusterNodeName != "worker-a"), "expected one sequential task for worker-a, got %+v", tasks)
 	testkit.Requiref(t, !(tasks[0].Payload["dry_run"] != "false" || tasks[0].Payload["allow_delete"] != "true" || tasks[0].Payload["allow_restart"] != "true" || tasks[0].Payload["max_retention_sec"] != "30day" || tasks[0].Payload["system_max_use"] != "1G"), "unexpected task payload: %+v", tasks[0].Payload)
-
 	testkit.NoErr(t, testkit.Err(stateStore.ClaimNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID)), "claim first task")
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteNodeUpdateTask(tasks[0].ID, tasks[0].NodeUpdaterID, model.NodeUpdateTaskStatusCompleted, "journald policy applied", "")), "complete first task")
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
@@ -54,7 +43,6 @@ func TestScheduleHostJournaldPolicyIsSequentialAndIdempotent(t *testing.T) {
 
 func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	testkit.NoErr(t, testkit.Err2(stateStore.EnrollNodeUpdater(
 		nodeSecret,
@@ -77,7 +65,6 @@ func TestScheduleHostJournaldPolicySkipsUnsupportedAndInvalidConfig(t *testing.T
 
 func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) {
 	t.Parallel()
-
 	stateStore, nodeSecret := newImageCacheControllerTestStore(t)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
@@ -91,12 +78,7 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReconcileHostJournaldPolicy},
 	)
 	mustNoErr(t, err)
-	svc := &Service{Store: stateStore, Config: config.ControllerConfig{
-		HostJournaldPolicyEnabled:           true,
-		HostJournaldMaxRetentionSec:         "30day",
-		HostJournaldSystemMaxUse:            "1G",
-		HostJournaldPolicyReconcileInterval: 24 * time.Hour,
-	}}
+	svc := &Service{Store: stateStore, Config: config.ControllerConfig{HostJournaldPolicyEnabled: true, HostJournaldMaxRetentionSec: "30day", HostJournaldSystemMaxUse: "1G", HostJournaldPolicyReconcileInterval: 24 * time.Hour}}
 	mustNoErr(t, svc.scheduleHostJournaldPolicyReconciliation(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
 	testkit.Requiref(t, !(err != nil || len(tasks) != 1), "unexpected pending tasks: %v %+v", err, tasks)
@@ -109,7 +91,6 @@ func TestScheduleHostJournaldPolicyRetriesFailedNodeAfterCooldown(t *testing.T) 
 
 func TestControllerHostJournaldPolicyPayloadIsStable(t *testing.T) {
 	t.Parallel()
-
 	first := testkit.Must(controllerHostJournaldPolicyPayload("30day", "1G"))(t)
 	second := testkit.Must(controllerHostJournaldPolicyPayload("30day", "1G"))(t)
 	testkit.Requiref(t, !(first["policy_hash"] == "" || first["policy_hash"] != second["policy_hash"]), "policy hash is not stable: %v %v", first, second)

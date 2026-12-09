@@ -11,8 +11,7 @@ func TestExternalPathChangesFindsOneAliasWithoutChangingSharedTargetOrPeer(t *te
 	const target = "target.example.test"
 	before := PlatformIntent{Scope: GlobalScopeKey}
 	after := PlatformIntent{Scope: GlobalScopeKey}
-	shared := DNSIntent{Hostname: target, Type: "FUGUE_ROUTE", RecordKind: model.EdgeDNSRecordKindCustomDomainTarget,
-		TTL: 60, AppID: "app", TenantID: "tenant", Route: &DNSRouteIntent{Hostnames: []string{"a.example.test", "b.example.test"}}}
+	shared := DNSIntent{Hostname: target, Type: "FUGUE_ROUTE", RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, TTL: 60, AppID: "app", TenantID: "tenant", Route: &DNSRouteIntent{Hostnames: []string{"a.example.test", "b.example.test"}}}
 	before.DNS, after.DNS = []DNSIntent{shared}, []DNSIntent{shared}
 	for _, h := range []string{"a.example.test", "b.example.test"} {
 		root := RouteIntent{Hostname: h, PathPrefix: "/", AppID: "app", TenantID: "tenant"}
@@ -28,7 +27,6 @@ func TestExternalPathChangesFindsOneAliasWithoutChangingSharedTargetOrPeer(t *te
 		changes["a.example.test"].target.TenantID != "tenant" || changes["a.example.test"].target.AppID != "app" ||
 		len(changes["a.example.test"].target.Members) != 2 ||
 		changes["a.example.test"].before["/"] != "app" || len(changes["a.example.test"].after) != 4 || changes["b.example.test"].target.Hostname != ""), "unexpected independent change set: %+v", changes)
-
 	after.TLS[0].DomainRef = "changed-owner"
 	if got := ExternalChangedHosts(before, after); len(got) != 0 {
 		t.Fatalf("certificate change was misclassified as path-only: %v", got)

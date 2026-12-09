@@ -11,7 +11,6 @@ import (
 
 func TestPlatformControlRegistryRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
-
 	_, server, tenantKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	for _, test := range []struct {
 		method string
@@ -29,26 +28,21 @@ func TestPlatformControlRegistryRequiresPlatformAdmin(t *testing.T) {
 
 func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-
 	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants", platformAdminKey, nil, http.StatusOK)
 	var invariantList model.InvariantDefinitionListResponse
 	mustDecodeJSON(t, list, &invariantList)
 	testkit.Requiref(t, !(len(invariantList.Invariants) < 30 || invariantList.GeneratedAt.IsZero()), "unexpected invariant registry response: %+v", invariantList)
-
 	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/release.no_new_block_publish", platformAdminKey, nil, http.StatusOK)
 	var invariantResponse model.InvariantDefinitionResponse
 	mustDecodeJSON(t, show, &invariantResponse)
 	testkit.Requiref(t, !(invariantResponse.Invariant.ID != "release.no_new_block_publish" ||
 		invariantResponse.Invariant.GatePolicyID == "" ||
 		invariantResponse.Invariant.RunbookRef == ""), "invariant binding is incomplete: %+v", invariantResponse.Invariant)
-
 	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/action-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.AutomaticActionContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
 	testkit.Requiref(t, !(len(contractList.Contracts) < 10 || contractList.GeneratedAt.IsZero()), "unexpected action contract response: %+v", contractList)
-
 	inventory := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/inventory", platformAdminKey, nil, http.StatusOK)
 	var inventoryResponse model.PlatformControlInventoryResponse
 	mustDecodeJSON(t, inventory, &inventoryResponse)
@@ -66,7 +60,6 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 
 func TestActionSafetyEndpointIsEvaluationOnlyAndFailsClosed(t *testing.T) {
 	t.Parallel()
-
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	now := time.Now().UTC()
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/action-safety/evaluate", platformAdminKey, model.ActionSafetyRequest{
@@ -75,13 +68,7 @@ func TestActionSafetyEndpointIsEvaluationOnlyAndFailsClosed(t *testing.T) {
 		TriggerInvariant: "dns.answer_route_ready",
 		Scope:            model.GatePolicyScopeHostname,
 		Subject:          "api.example.test",
-		Evidence: []model.ActionSafetyEvidence{{
-			ID:            "dns.answer_route_ready",
-			State:         model.InvariantEvidenceStatePass,
-			Source:        "synthetic-a",
-			FailureDomain: "provider-a",
-			ObservedAt:    now,
-		}},
+		Evidence:         []model.ActionSafetyEvidence{{ID: "dns.answer_route_ready", State: model.InvariantEvidenceStatePass, Source: "synthetic-a", FailureDomain: "provider-a", ObservedAt: now}},
 		CurrentCounts:    map[string]int{"api.example.test": 2},
 		CandidateCounts:  map[string]int{"api.example.test": 1},
 		FailureDomains:   []string{"provider-a", "provider-b"},

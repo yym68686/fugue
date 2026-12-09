@@ -17,7 +17,6 @@ import (
 
 func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.T) {
 	t.Parallel()
-
 	var got model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		testkit.Requiref(t, !(r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts/artifact-1/release"), "unexpected request %s %s", r.Method, r.URL.Path)
@@ -36,7 +35,6 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 		})
 	}))
 	defer server.Close()
-
 	before := time.Now().UTC()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -65,7 +63,6 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 
 func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 	t.Parallel()
-
 	var got model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
@@ -82,67 +79,33 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 		})
 	}))
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"-o", "json",
-		"admin", "artifact", "release", "artifact-1",
-		"--channel", "shadow",
-		"--soft-override",
-		"--reason", "legacy compatibility",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "-o", "json", "admin", "artifact", "release", "artifact-1", "--channel", "shadow", "--soft-override", "--reason", "legacy compatibility"}, &stdout, &stderr))
 	testkit.Requiref(t, !(!got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil), "legacy force publish was not normalized to canonical soft override: %+v", got)
 }
 
 func TestAdminArtifactReleaseRejectsInvalidBreakGlassLocally(t *testing.T) {
 	t.Parallel()
-
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
 		http.Error(w, "request should not be sent", http.StatusInternalServerError)
 	}))
 	defer server.Close()
-
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
 		{name: "missing-confirmations", args: []string{"--kernel-break-glass"}, want: "--confirm-kernel-bypass and --confirm-target are required"},
-		{
-			name: "ttl-too-long",
-			args: []string{
-				"--kernel-break-glass",
-				"--break-glass-ttl", "16m",
-				"--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation,
-				"--confirm-target", "artifact-1",
-			},
-			want: "--break-glass-ttl must be positive",
-		},
-		{
-			name: "wrong-safety-confirmation",
-			args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", "BYPASS", "--confirm-target", "artifact-1"},
-			want: "--confirm-kernel-bypass must exactly equal",
-		},
-		{
-			name: "wrong-target-confirmation",
-			args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation, "--confirm-target", "artifact-2"},
-			want: "--confirm-target must exactly match",
-		},
+		{name: "ttl-too-long", args: []string{"--kernel-break-glass", "--break-glass-ttl", "16m", "--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation, "--confirm-target", "artifact-1"}, want: "--break-glass-ttl must be positive"},
+		{name: "wrong-safety-confirmation", args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", "BYPASS", "--confirm-target", "artifact-1"}, want: "--confirm-kernel-bypass must exactly equal"},
+		{name: "wrong-target-confirmation", args: []string{"--kernel-break-glass", "--confirm-kernel-bypass", platformsafety.KernelBreakGlassConfirmation, "--confirm-target", "artifact-2"}, want: "--confirm-target must exactly match"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			args := []string{
-				"--base-url", server.URL,
-				"--token", "token",
-				"admin", "artifact", "release", "artifact-1",
-				"--channel", "full",
-				"--reason", "test invalid local authorization",
-			}
+			args := []string{"--base-url", server.URL, "--token", "token", "admin", "artifact", "release", "artifact-1", "--channel", "full", "--reason", "test invalid local authorization"}
 			args = append(args, test.args...)
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer

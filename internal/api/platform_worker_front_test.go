@@ -229,7 +229,6 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 	independent.WorkerFrontServiceUID = uid
 	report(true, independent, http.StatusServiceUnavailable, 0, false)
 	report(false, who, http.StatusOK, 2, true)
-
 	// Simulate the atomic receipt/fence commit by the active API. Both
 	// transactions' ordering is tested with real PostgreSQL in store.
 	db := testkit.Must(sql.Open("pgx", dsn))(t)

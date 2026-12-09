@@ -132,10 +132,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		t.Fatal("actual successor mismatch not retained", rejectedFields)
 	}
 	observed := captureSelectionPublication(next.ReleaseArtifact.ID, next.ReleaseArtifact.ContentHash, nextRelease.ID, nextRelease.ReleaseChannel, nextRelease.FencingToken)
-	want := capturePublicationPair{
-		Expected: captureSelectionPublication(compiled.ReleaseArtifact.ID, compiled.ReleaseArtifact.ContentHash, release.ID, release.ReleaseChannel, release.FencingToken),
-		Observed: &observed,
-	}
+	want := capturePublicationPair{Expected: captureSelectionPublication(compiled.ReleaseArtifact.ID, compiled.ReleaseArtifact.ContentHash, release.ID, release.ReleaseChannel, release.FencingToken), Observed: &observed}
 	testkit.Require(t, reflect.DeepEqual(rejection, &want), "actual compared bindings not retained", rejection, want)
 	items, err = server.resolvePlatformConsumerAssignmentsWithReader(claims, readArtifact)
 	testkit.Require(t, !(err != nil || len(items) != 2), "next assignments unavailable", items, err)

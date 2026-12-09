@@ -14,10 +14,8 @@ import (
 
 func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}
 	selector := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de"}
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -25,19 +23,13 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []map[string]any{
 				{
 					"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app) + "-abc"},
-					"spec": map[string]any{
-						"nodeName":   "node-a",
-						"containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "128Mi"}}}},
-					},
-					"status": map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
+					"spec":     map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "128Mi"}}}}},
+					"status":   map[string]any{"phase": "Running", "conditions": []map[string]any{{"type": "Ready", "status": "True"}}},
 				},
 				{
 					"metadata": map[string]any{"name": "other-app-abc"},
-					"spec": map[string]any{
-						"nodeName":   "node-a",
-						"containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "900Mi"}}}},
-					},
-					"status": map[string]any{"phase": "Running"},
+					"spec":     map[string]any{"nodeName": "node-a", "containers": []map[string]any{{"resources": map[string]any{"requests": map[string]any{"cpu": "100m", "memory": "900Mi"}}}}},
+					"status":   map[string]any{"phase": "Running"},
 				},
 			}})
 		case "/api/v1/nodes":
@@ -45,17 +37,13 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 		case "/api/v1/nodes/node-a":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": "node-a", "labels": selector},
-				"status": map[string]any{
-					"allocatable": map[string]any{"cpu": "1", "memory": "1Gi"},
-					"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-				},
+				"status":   map[string]any{"allocatable": map[string]any{"cpu": "1", "memory": "1Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
 			})
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 	svc := &Service{newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 	nodeName, found := testkit.Must2(svc.selectManagedSharedAppNode(context.Background(), app, selector))(t)
@@ -64,7 +52,6 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 
 func TestManagedSharedAppPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 	t.Parallel()
-
 	candidate := managedSharedNodeCandidate{allocatableCPUMilli: 1000, requestedCPUMilli: 5000, allocatableMemoryBytes: 4 * 1024 * 1024 * 1024}
 	request := managedSharedNodeRequests{cpuMilli: 500, memoryBytes: 512 * 1024 * 1024}
 	testkit.Require(t, managedSharedNodeCandidateFitsPolicy(candidate, request, appPlacementPolicy{cpuOvercommitRatio: 1, memoryRequestRatio: 0.9}), "expected CPU request pressure not to eliminate an otherwise safe placement candidate")
@@ -72,21 +59,10 @@ func TestManagedSharedAppPlacementUsesCPUOnlyAsRankingWeight(t *testing.T) {
 
 func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, stateStore, "demo-tenant")
 	rt, _ := testkit.Must2(stateStore.CreateRuntime(tenant.ID, "shared-de", model.RuntimeTypeManagedShared, "de", nil))(t)
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: tenant.ID,
-		Name:     "demo",
-		Spec: model.AppSpec{
-			RuntimeID: rt.ID,
-			Replicas:  1,
-			Image:     "registry.example/demo:v1",
-			Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128},
-		},
-	}
+	app := model.App{ID: "app_demo", TenantID: tenant.ID, Name: "demo", Spec: model.AppSpec{RuntimeID: rt.ID, Replicas: 1, Image: "registry.example/demo:v1", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}
 	renderer := runtimepkg.Renderer{}
 	base := runtimepkg.SchedulingForRuntime(rt)
 	pinnedSelector := map[string]string{}
@@ -97,7 +73,6 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 	prepared := renderer.PrepareApp(app)
 	releaseKey := renderer.ManagedAppReleaseKey(prepared, runtimepkg.SchedulingConstraints{NodeSelector: pinnedSelector, Tolerations: base.Tolerations})
 	deploymentPath := "/apis/apps/v1/namespaces/" + runtimepkg.NamespaceForTenant(app.TenantID) + "/deployments/" + runtimepkg.RuntimeAppResourceName(app)
-
 	runCase := func(t *testing.T, ctx context.Context, nodeUnschedulable bool, deploymentFound bool, wantPodsCalls int, wantNode string) {
 		t.Helper()
 		podsCalls := 0
@@ -113,14 +88,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 					"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: releaseKey}},
 					"spec": map[string]any{
 						"replicas": 1,
-						"template": map[string]any{
-							"spec": map[string]any{
-								"nodeName":     "",
-								"nodeSelector": pinnedSelector,
-								"tolerations":  base.Tolerations,
-								"containers":   []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}},
-							},
-						},
+						"template": map[string]any{"spec": map[string]any{"nodeName": "", "nodeSelector": pinnedSelector, "tolerations": base.Tolerations, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}},
 					},
 					"status": map[string]any{"replicas": 1, "readyReplicas": 1, "availableReplicas": 1, "updatedReplicas": 1},
 				})
@@ -128,10 +96,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"metadata": map[string]any{"name": "node-a", "labels": pinnedSelector},
 					"spec":     map[string]any{"unschedulable": nodeUnschedulable},
-					"status": map[string]any{
-						"allocatable": map[string]any{"cpu": "2", "memory": "4Gi"},
-						"conditions":  []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}},
-					},
+					"status":   map[string]any{"allocatable": map[string]any{"cpu": "2", "memory": "4Gi"}, "conditions": []map[string]any{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "False"}}},
 				})
 			case "/api/v1/pods":
 				podsCalls++
@@ -143,14 +108,12 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 			}
 		}))
 		defer server.Close()
-
 		client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 		svc := &Service{Store: stateStore, Renderer: renderer, newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 		got := testkit.Must(svc.managedSchedulingConstraintsForApp(ctx, app))(t)
 		testkit.Requiref(t, podsCalls == wantPodsCalls, "expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
 		testkit.Requiref(t, got.NodeSelector[kubeHostnameLabelKey] == wantNode, "expected pinned node %q, got %q", wantNode, got.NodeSelector[kubeHostnameLabelKey])
 	}
-
 	t.Run("audit fast-path hit skips pods list", func(t *testing.T) {
 		runCase(t, context.Background(), false, true, 0, "node-a")
 	})
@@ -172,31 +135,17 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 
 func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 	t.Parallel()
-
 	testkit.Require(t, !schedulingOperationContextActive(context.Background()), "background context must not be treated as active operation context")
 	testkit.Require(t, schedulingOperationContextActive(context.WithValue(context.Background(), schedulingOperationKey{}, "op_123")), "schedulingOperationKey must mark operation context active")
 	testkit.Require(t, schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceOperation, "op_456")), "managedAppApplySourceOperation with op ID must mark operation context active")
 	testkit.Require(t, !schedulingOperationContextActive(withManagedAppApplySource(context.Background(), managedAppApplySourceBackgroundReconcile, "")), "background reconcile apply source must not mark operation context active")
-
-	app := model.App{
-		ID:       "app_demo",
-		TenantID: "tenant_demo",
-		Name:     "demo",
-		Spec:     model.AppSpec{Replicas: 1, Image: "registry.example/demo:v1", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}},
-	}
+	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Name: "demo", Spec: model.AppSpec{Replicas: 1, Image: "registry.example/demo:v1", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}}}
 	renderer := runtimepkg.Renderer{}
-	base := runtimepkg.SchedulingConstraints{
-		NodeSelector: map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de"},
-	}
-	pinnedSelector := map[string]string{
-		runtimepkg.SharedPoolLabelKey:          runtimepkg.SharedPoolLabelValue,
-		runtimepkg.LocationCountryCodeLabelKey: "de",
-		kubeHostnameLabelKey:                   "node-a",
-	}
+	base := runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de"}}
+	pinnedSelector := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.LocationCountryCodeLabelKey: "de", kubeHostnameLabelKey: "node-a"}
 	prepared := renderer.PrepareApp(app)
 	releaseKey := renderer.ManagedAppReleaseKey(prepared, runtimepkg.SchedulingConstraints{NodeSelector: pinnedSelector})
 	deploymentPath := "/apis/apps/v1/namespaces/" + runtimepkg.NamespaceForTenant(app.TenantID) + "/deployments/" + runtimepkg.RuntimeAppResourceName(app)
-
 	tests := []struct {
 		name              string
 		deploymentFound   bool
@@ -213,7 +162,6 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 		{name: "unschedulable node misses fast path", deploymentFound: true, readyReplicas: 1, releaseKey: releaseKey, nodeReady: "True", nodeUnschedulable: true, wantOK: false},
 		{name: "not-ready node misses fast path", deploymentFound: true, readyReplicas: 1, releaseKey: releaseKey, nodeReady: "False", wantOK: false},
 	}
-
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			podsCalls := 0
@@ -226,17 +174,9 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 						return
 					}
 					_ = json.NewEncoder(w).Encode(map[string]any{
-						"metadata": map[string]any{
-							"name":        runtimepkg.RuntimeAppResourceName(app),
-							"annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: tc.releaseKey},
-						},
-						"spec": map[string]any{
-							"replicas": 1,
-							"template": map[string]any{
-								"spec": map[string]any{"nodeSelector": pinnedSelector, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}},
-							},
-						},
-						"status": map[string]any{"replicas": 1, "readyReplicas": tc.readyReplicas, "availableReplicas": tc.readyReplicas, "updatedReplicas": 1},
+						"metadata": map[string]any{"name": runtimepkg.RuntimeAppResourceName(app), "annotations": map[string]any{runtimepkg.FugueAnnotationReleaseKey: tc.releaseKey}},
+						"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"nodeSelector": pinnedSelector, "containers": []map[string]any{{"name": "app", "image": "registry.example/demo:v1"}}}}},
+						"status":   map[string]any{"replicas": 1, "readyReplicas": tc.readyReplicas, "availableReplicas": tc.readyReplicas, "updatedReplicas": 1},
 					})
 				case "/api/v1/nodes/node-a":
 					_ = json.NewEncoder(w).Encode(map[string]any{
@@ -252,7 +192,6 @@ func TestPreserveStatelessManagedSharedPlacementForAudit(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 			svc := &Service{Renderer: renderer, newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 			got, ok := svc.preserveStatelessManagedSharedPlacementForAudit(context.Background(), app, base)

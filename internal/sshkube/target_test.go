@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/managedssh"
 	"fugue/internal/model"
+	"fugue/internal/testkit"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,9 +65,7 @@ func TestResolveTargetUsesServingPodAndExplicitContainer(test *testing.T) {
 		test.Run(name, func(test *testing.T) {
 			candidateService, candidatePod, candidateSlice := service.DeepCopy(), pod.DeepCopy(), slice.DeepCopy()
 			mutate(candidateService, candidatePod, candidateSlice)
-			if _, err := resolve(test, candidateService, candidatePod, candidateSlice); err == nil {
-				test.Fatal("unverified execution target selected")
-			}
+			testkit.WantErr(test, testkit.Err(resolve(test, candidateService, candidatePod, candidateSlice)), "unverified execution target selected")
 		})
 	}
 }

@@ -15,8 +15,7 @@ import (
 )
 
 func TestEdgePerformanceScannerReusePreservesValuesAndNulls(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	testkit.NoErr(t, err)
+	db, mock := testkit.Must2(sqlmock.New())(t)
 	defer db.Close()
 	columns := make([]string, 64)
 	values := make([]driver.Value, 64)

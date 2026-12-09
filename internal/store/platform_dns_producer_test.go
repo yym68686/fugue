@@ -81,21 +81,17 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			parent.Metadata[platformproducer.SourceDigestMetadata] = "sha256:" + strings.Repeat("a", 64)
 			parent = save(parent)
 			if scenario == "source frozen" || scenario == "wrong source fence" {
-
 				query := `UPDATE fugue_platform_release_lanes SET frozen=true WHERE scope_key=$1`
 				if scenario == "wrong source fence" {
 					query = `UPDATE fugue_platform_release_lanes SET fencing_token=fencing_token+1 WHERE scope_key=$1`
 				}
 				testkit.NoErr(t, testkit.Err(s.db.Exec(query, platformproducer.Scope)))
-
 			}
 			actor := model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: platformproducer.Actor, Scopes: map[string]struct{}{"platform.admin": {}}}
 			if scenario == "wrong actor" {
 				actor.ActorID = "foreign"
 			}
-
 			_, r, _, _, err := s.ReleaseProducedPlatformArtifact(parent.ID, authority.ID, "", actor)
-
 			var observation *platformProducerGuardObservation
 			for _, receipt := range platformMutationObservations.snapshot()["receipts"].([]platformMutationReceipt) {
 				if receipt.Operation.Name == "platform-release" && receipt.ProducerGuard != nil {
@@ -114,7 +110,6 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			for _, phase := range phases {
 				testkit.Require(t, seen[phase], "actual PostgreSQL guard omitted a reached phase", phase, observation)
 			}
-
 			if scenario != "complete" && scenario != "retry" {
 				testkit.Require(t, errors.Is(err, ErrConflict), "unsafe DNS publication accepted", err)
 				if _, _, found, _ := s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, p.TargetScope, "shadow"); found {

@@ -13,9 +13,7 @@ import (
 
 func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -24,12 +22,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 				"items": []map[string]any{
 					{
 						"metadata": map[string]any{"name": "gcp1"},
-						"status": map[string]any{
-							"conditions": []map[string]string{
-								{"type": "Ready", "status": "True"},
-								{"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"},
-							},
-						},
+						"status":   map[string]any{"conditions": []map[string]string{{"type": "Ready", "status": "True"}, {"type": "DiskPressure", "status": "True", "reason": "KubeletHasDiskPressure", "message": "node has disk pressure"}}},
 					},
 				},
 			})
@@ -41,10 +34,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 					{
 						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-abc12"},
 						"spec":     map[string]any{"nodeName": "gcp1"},
-						"status": map[string]any{
-							"phase":             "Running",
-							"containerStatuses": []map[string]any{{"name": "node-janitor", "ready": true, "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}},
-						},
+						"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "ready": true, "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}},
 					},
 				},
 			})
@@ -75,7 +65,6 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{ControlPlaneNamespace: "fugue-system"})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
 		return &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}, nil
@@ -88,9 +77,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 			[]byte("7000000000\t/var/lib/containerd\n"),
 		},
 	}
-
 	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis", "bootstrap-secret", nil, http.StatusOK)
-
 	var response struct {
 		Diagnosis clusterNodeDiagnosis `json:"diagnosis"`
 	}
@@ -106,7 +93,6 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	testkit.Require(t, response.Diagnosis.ControlPlaneIncident != nil, "expected control-plane incident summary")
 	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.PrimaryFailureSignal == "leader_election_lost_after_apiserver_or_etcd_timeouts", "expected incident failure signal, got %+v", response.Diagnosis.ControlPlaneIncident)
 	testkit.Requiref(t, response.Diagnosis.ControlPlaneIncident.EvidenceCounts["etcd_slow_or_timeout"] == 3, "expected incident evidence counts, got %+v", response.Diagnosis.ControlPlaneIncident.EvidenceCounts)
-
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2026-04-16T00:00:00Z metrics-server scrape failed\n")}}
 	server.filesystemExecRunner = runner
 	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil, http.StatusOK)
@@ -121,7 +107,6 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 
 func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 	t.Parallel()
-
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -131,18 +116,12 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 					{
 						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-pending"},
 						"spec":     map[string]any{"nodeName": "gcp1"},
-						"status": map[string]any{
-							"phase":             "Pending",
-							"containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}},
-						},
+						"status":   map[string]any{"phase": "Pending", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"waiting": map[string]any{"reason": "ContainerCreating"}}}}},
 					},
 					{
 						"metadata": map[string]any{"namespace": "fugue-system", "name": "fugue-fugue-node-janitor-other"},
 						"spec":     map[string]any{"nodeName": "gcp2"},
-						"status": map[string]any{
-							"phase":             "Running",
-							"containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}},
-						},
+						"status":   map[string]any{"phase": "Running", "containerStatuses": []map[string]any{{"name": "node-janitor", "state": map[string]any{"running": map[string]any{"startedAt": "2026-04-16T00:00:00Z"}}}}},
 					},
 				},
 			})
@@ -151,10 +130,8 @@ func TestFindNodeJanitorPodIgnoresPendingPods(t *testing.T) {
 		}
 	}))
 	defer kubeServer.Close()
-
 	server := &Server{controlPlaneNamespace: "fugue-system"}
 	client := &clusterNodeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test-token"}
-
 	namespace, podName, err := server.findNodeJanitorPod(t.Context(), client, "gcp1")
 	testkit.Requiref(t, err != nil, "expected pending janitor pod to be rejected, got namespace=%q pod=%q", namespace, podName)
 	testkit.Requiref(t, !(!strings.Contains(err.Error(), "is not ready") || !strings.Contains(err.Error(), "ContainerCreating")), "expected readiness error to explain pending pod, got %v", err)

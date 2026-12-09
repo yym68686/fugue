@@ -36,7 +36,6 @@ func TestInspectManagedPostgresResizeCapabilityProvesDiscoveryAndAuthorization(t
 		}
 	}))
 	t.Cleanup(server.Close)
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "controller-system"}
 	capability := testkit.Must(client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a"))(t)
 	testkit.Requiref(t, !(!capability.Available() || capability.Namespace != "tenant-a" || capability.Reason != "available"), "unexpected resize capability: %+v", capability)
@@ -71,7 +70,6 @@ func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(
 				_, _ = w.Write([]byte(tt.resource))
 			}))
 			t.Cleanup(server.Close)
-
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 			capability := testkit.Must(client.inspectManagedPostgresResizeCapability(context.Background(), ""))(t)
 			testkit.Requiref(t, !(capability.Available() || capability.Reason != tt.wantReason || capability.ResizeSubresourceDiscovered != tt.wantFound), "unexpected unavailable capability: %+v", capability)
@@ -87,7 +85,6 @@ func TestInspectManagedPostgresResizeCapabilityReportsAuthorizationDenial(t *tes
 		review.Status = &kubeSubjectAccessReviewStatus{Allowed: &allowed, Denied: &denied, Reason: "RBAC denied"}
 	})
 	t.Cleanup(server.Close)
-
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 	capability := testkit.Must(client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a"))(t)
 	testkit.Requiref(t, !(capability.Available() || capability.PatchAuthorized || capability.Reason != "resize_patch_authorization_denied" || capability.Message != "RBAC denied"), "unexpected denied capability: %+v", capability)

@@ -37,18 +37,12 @@ func TestMultipartPlacementCommitment(t *testing.T) {
 		t.Fatalf("equivalent routing and credential rotation changed the commitment: %v", err)
 	}
 	for _, alias := range []string{"", ".", "../fixture", "/blobs/fixture", "blobs/../fixture", "blobs//fixture", "blobs/fixture/"} {
-		if _, err := MultipartPlacementCommitment(backend, alias); err == nil {
-			t.Errorf("accepted unsafe or noncanonical key %q", alias)
-		}
+		testkit.CheckWantErrf(t, testkit.Err(MultipartPlacementCommitment(backend, alias)), "accepted unsafe or noncanonical key %q", alias)
 	}
 	for _, endpoint := range []string{"/", "https://key:secret@storage.example.test", "https://storage.example.test?token=secret", "https://storage.example.test#secret"} {
 		backend.Endpoint = endpoint
-		if _, err := MultipartPlacementCommitment(backend, key); err == nil {
-			t.Error("accepted an endpoint with non-routing fields")
-		}
+		testkit.CheckWantErr(t, testkit.Err(MultipartPlacementCommitment(backend, key)), "accepted an endpoint with non-routing fields")
 	}
 	backend.Endpoint, backend.Prefix = "https://storage.example.test", "../workspace"
-	if _, err := MultipartPlacementCommitment(backend, key); err == nil {
-		t.Error("accepted a prefix outside the bucket root")
-	}
+	testkit.CheckWantErr(t, testkit.Err(MultipartPlacementCommitment(backend, key)), "accepted a prefix outside the bucket root")
 }

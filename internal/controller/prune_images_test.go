@@ -15,60 +15,27 @@ import (
 
 func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testing.T) {
 	t.Parallel()
-
 	stateStore := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, stateStore, "Prune Images Tenant")
 	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
-
 	const (
 		pushBase = "registry.push.example"
 		pullBase = "registry.pull.example"
 	)
-
-	oldSource := model.AppSource{
-		Type:             model.AppSourceTypeGitHubPublic,
-		RepoURL:          "https://github.com/example/demo",
-		ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old",
-	}
-	oldSpec := model.AppSpec{
-		Image:            pullBase + "/fugue-apps/example-demo:git-old",
-		ImageMirrorLimit: 1,
-		Ports:            []int{80},
-		Replicas:         1,
-		RuntimeID:        "runtime_managed_shared",
-	}
+	oldSource := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", ResolvedImageRef: pushBase + "/fugue-apps/example-demo:git-old"}
+	oldSpec := model.AppSpec{Image: pullBase + "/fugue-apps/example-demo:git-old", ImageMirrorLimit: 1, Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app := testkit.Must(stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", oldSpec, oldSource, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80}))(t)
-
-	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &oldSpec,
-		DesiredSource: &oldSource,
-	}))(t)
+	oldDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &oldSpec, DesiredSource: &oldSource}))(t)
 	testkit.NoErr(t, testkit.Err(stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource)), "complete old deploy operation")
-
 	currentSource := oldSource
 	currentSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-current"
 	currentSpec := oldSpec
 	currentSpec.Image = pullBase + "/fugue-apps/example-demo:git-current"
-	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &currentSpec,
-		DesiredSource: &currentSource,
-	}))(t)
+	currentDeployOp := testkit.Must(stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &currentSpec, DesiredSource: &currentSource}))(t)
 	claimed, found := testkit.Must2(stateStore.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected current deploy operation to be claimable")
 	testkit.Requiref(t, claimed.ID == currentDeployOp.ID, "expected claimed deploy operation %s, got %s", currentDeployOp.ID, claimed.ID)
-
-	existingRefs := map[string]bool{
-		pushBase + "/fugue-apps/example-demo:git-old":     true,
-		pushBase + "/fugue-apps/example-demo:git-current": true,
-		pullBase + "/fugue-apps/example-demo:git-current": true,
-	}
+	existingRefs := map[string]bool{pushBase + "/fugue-apps/example-demo:git-old": true, pushBase + "/fugue-apps/example-demo:git-current": true, pullBase + "/fugue-apps/example-demo:git-current": true}
 	deletedRefs := make(chan string, 4)
 	svc := &Service{
 		Store:            stateStore,
@@ -84,9 +51,7 @@ func TestExecuteManagedDeployOperationBlocksWhenLiveImageScanIncomplete(t *testi
 			return appimages.DeleteResult{ImageRef: imageRef, Deleted: true}, nil
 		},
 	}
-
 	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
-
 	select {
 	case ref := <-deletedRefs:
 		t.Fatalf("deleted %q despite incomplete live reference scan", ref)

@@ -49,9 +49,7 @@ func TestGrayReleaseCannotEscapeBoundedCanaryScope(t *testing.T) {
 	mustNoErr(t, s.Init())
 	artifact := createValidatedPlatformArtifact(t, s, model.PlatformArtifactKindEdgeRouteBundle, "gray-scope-test", testPlatformRouteBundle("candidate"))
 	for _, canaryRef := range []string{"", "*", "global", "edge=*", "edge=a,b"} {
-		if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelGray, CanaryRuleRef: canaryRef}, testPlatformPrincipal()); err == nil {
-			t.Fatalf("unbounded canary scope %q was accepted", canaryRef)
-		}
+		testkit.WantErrf(t, testkit.Err4(s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelGray, CanaryRuleRef: canaryRef}, testPlatformPrincipal())), "unbounded canary scope %q was accepted", canaryRef)
 	}
 	if _, release, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelGray, CanaryRuleRef: "edge=test"}, testPlatformPrincipal()); err != nil {
 		t.Fatalf("bounded canary scope was rejected: %v", err)
@@ -70,13 +68,8 @@ func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 		Generation:   "audit-signing-failure",
 		Content:      map[string]any{"min_healthy_edges": 1},
 	}))(t)
-
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("", "", "platform-artifact-test-signing-key", "platform-artifact-test", nil))
-	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
-		SoftOverride:   true,
-		Reason:         "audit signing must remain transactional",
-	}, testPlatformSoftOverridePrincipal()); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
+	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, SoftOverride: true, Reason: "audit signing must remain transactional"}, testPlatformSoftOverridePrincipal()); !errors.Is(err, platformsafety.ErrPlatformSigningKeyUnavailable) {
 		t.Fatalf("expected audit signing failure to abort release, got %v", err)
 	}
 	if _, _, found, err := s.GetActivePlatformArtifact(artifact.ArtifactKind, artifact.ScopeKey, model.PlatformArtifactReleaseChannelShadow); err != nil {
@@ -102,13 +95,9 @@ func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
 		t.Fatalf("store accepted soft override without authorization: %v", err)
 	}
 	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
-		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
-		KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{
-			ExpiresAt:          time.Now().UTC().Add(5 * time.Minute),
-			Confirmation:       platformsafety.KernelBreakGlassConfirmation,
-			TargetConfirmation: artifact.ID,
-		},
-		Reason: "missing explicit kernel permission",
+		ReleaseChannel:   model.PlatformArtifactReleaseChannelFull,
+		KernelBreakGlass: &model.PlatformKernelBreakGlassRequest{ExpiresAt: time.Now().UTC().Add(5 * time.Minute), Confirmation: platformsafety.KernelBreakGlassConfirmation, TargetConfirmation: artifact.ID},
+		Reason:           "missing explicit kernel permission",
 	}, testPlatformSoftOverridePrincipal()); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("store accepted kernel break-glass without explicit authorization: %v", err)
 	}
@@ -116,12 +105,7 @@ func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
 
 func TestOrdinaryAuditAppendCannotInjectPlatformSafetyChain(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.AppendAuditEvent(model.AuditEvent{
-		Action:        "forged",
-		TargetType:    "platform_artifact_release",
-		ChainID:       platformsafety.PlatformSafetyAuditChainID,
-		ChainSequence: 1,
-	}); !errors.Is(err, ErrInvalidInput) {
+	if err := s.AppendAuditEvent(model.AuditEvent{Action: "forged", TargetType: "platform_artifact_release", ChainID: platformsafety.PlatformSafetyAuditChainID, ChainSequence: 1}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("ordinary audit append accepted reserved chain fields: %v", err)
 	}
 	events := testkit.Must(s.ListAuditEvents("", true, 0))(t)
@@ -133,11 +117,7 @@ func testPlatformSoftOverridePrincipal() model.Principal {
 }
 
 func testPlatformKernelBreakGlassPrincipal() model.Principal {
-	return model.Principal{
-		ActorType: model.ActorTypeAPIKey,
-		ActorID:   "kernel-break-glass-test",
-		Scopes:    map[string]struct{}{"platform.admin": {}, "artifact.kernel_break_glass": {}},
-	}
+	return model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "kernel-break-glass-test", Scopes: map[string]struct{}{"platform.admin": {}, "artifact.kernel_break_glass": {}}}
 }
 
 func stringSliceContains(values []string, target string) bool {

@@ -34,7 +34,6 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotB, activationSourceCommit)
 	keyringFile, activeKey := writeInventoryProducerKeyringFixture(t, groupID)
 	identityKeyring := platformcontrol.DerivePlatformComponentIdentityKeyring(activeKey, "inventory-platform-current", "", "", nil)
-
 	var requests atomic.Int32
 	client := &http.Client{Transport: inventoryRoundTripFunc(func(request *http.Request) (*http.Response, error) {
 		requests.Add(1)
@@ -76,7 +75,6 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 			return nil, nil
 		}
 	})}
-
 	edgeConfig := config.EdgeConfig{
 		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, EdgeInstanceUID: "pod-uid-us-b", EdgeReleaseEpoch: workerSourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b",
 		HTTPTimeout: time.Second,
@@ -104,7 +102,6 @@ func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.
 	service := NewService(config.EdgeConfig{EdgeID: "edge-node-de-1", EdgeGroupID: "edge-group-country-de", EdgeSlot: model.EdgeSlotA}, log.New(io.Discard, "", 0))
 	service.recordInventoryHeartbeatSuccess(42, now)
 	service.recordSyncSuccess(testBundle("route-generation-after-heartbeat"), `"etag"`, now.Add(time.Second), false)
-
 	status := service.Status()
 	testkit.Requiref(t, !(!status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 42 || status.InventoryHeartbeatAt == nil ||
 		!status.InventoryHeartbeatAt.Equal(now) || status.InventoryHeartbeatError != ""), "route sync dropped verified inventory heartbeat evidence: %+v", status)
@@ -112,7 +109,6 @@ func TestInventoryProducerStatusSurvivesRouteSyncSnapshotReplacement(t *testing.
 
 func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
 	t.Parallel()
-
 	base := Status{
 		Status:       "unhealthy",
 		Healthy:      false,
@@ -121,7 +117,6 @@ func TestInventoryProducerBreaksOnlyGroupBundleBootstrapDeadlock(t *testing.T) {
 	}
 	nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(base, config.EdgeConfig{CaddyEnabled: true})
 	testkit.Requiref(t, !(nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || servingHealthy || !bootstrapEligible), "group bundle bootstrap health = %q, node=%t serving=%t bootstrap=%t", nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible)
-
 	tests := []struct {
 		name   string
 		status Status
@@ -160,7 +155,6 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 	sourceCommit := strings.Repeat("f", 40)
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	keyringFile, _ := writeInventoryProducerKeyringFixture(t, groupID)
-
 	service := NewServiceWithEdgeSources(config.EdgeConfig{
 		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-us-bootstrap", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-b", EdgePoolID: "edge-pool-public-b",
 		HTTPTimeout: time.Second, CaddyEnabled: true,
@@ -204,13 +198,9 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	sourceCommit := strings.Repeat("c", 40)
 	activeKey := "inventory-platform-identity-key-0123456789abcdef"
 	activeKeyID := "inventory-platform-current"
-
 	keyringDir := t.TempDir()
 	mustNoErr(t, os.Chmod(keyringDir, 0o700))
-	keyringRaw, err := json.Marshal(map[string]any{
-		"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
-		"active_key_id": activeKeyID, "active_key": activeKey,
-	})
+	keyringRaw, err := json.Marshal(map[string]any{"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID, "active_key_id": activeKeyID, "active_key": activeKey})
 	mustNoErr(t, err)
 	mustNoErr(t, os.WriteFile(filepath.Join(keyringDir, groupID+".json"), keyringRaw, 0o600))
 	stateDir := t.TempDir()
@@ -224,7 +214,6 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	mustNoErr(t, err)
 	statusHandler, err := edgecontrol.NewAuthorityStatusHandler(store, []string{groupID}, edgecontrol.NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
 	mustNoErr(t, err)
-
 	keyringFile := filepath.Join(t.TempDir(), "keyring.json")
 	mustNoErr(t, os.WriteFile(keyringFile, keyringRaw, 0o600))
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
@@ -277,7 +266,6 @@ func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClos
 	})}
 	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	testkit.Require(t, !service.Status().InventoryProducerActive, "inactive slot claimed inventory producer authority")
-
 	edgeConfig.EdgeSlot = model.EdgeSlotA
 	active := NewServiceWithEdgeSources(edgeConfig, RouteBundleSourceConfig{}, producer, log.New(io.Discard, "", 0))
 	active.InventoryProducerHTTPClient = service.InventoryProducerHTTPClient
@@ -377,7 +365,6 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 	service.snapshot.Healthy = true
 	service.snapshot.Status = "healthy"
 	service.mu.Unlock()
-
 	err := service.InventoryHeartbeatOnce(context.Background())
 	if failure == "persistent_conflict" || failure == "unknown_conflict" || failure == "wrong_schema" || failure == "missing_schema" {
 		want := int32(inventoryProducerRequestAttempts)
@@ -415,7 +402,6 @@ func TestInventoryProducerDoesNotRetryHTTPFailure(t *testing.T) {
 		attempts.Add(1)
 		return inventoryJSONResponse(http.StatusServiceUnavailable, map[string]string{"error": "store_unavailable"}), nil
 	})}
-
 	err := service.InventoryHeartbeatOnce(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "returned status 503") || attempts.Load() != 1 {
 		t.Fatalf("HTTP failure retry behavior is invalid: err=%v attempts=%d", err, attempts.Load())
@@ -463,11 +449,7 @@ func inventoryJSONResponse(status int, value any) *http.Response {
 	if err != nil {
 		panic(err)
 	}
-	return &http.Response{
-		StatusCode: status,
-		Header:     http.Header{"Content-Type": []string{"application/json"}},
-		Body:       io.NopCloser(bytes.NewReader(append(raw, '\n'))),
-	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": []string{"application/json"}}, Body: io.NopCloser(bytes.NewReader(append(raw, '\n')))}
 }
 
 func writeInventoryActivationFixture(t *testing.T, now time.Time, groupID, slot, sourceCommit string) string {
@@ -489,10 +471,7 @@ func writeInventoryActivationFixtureWithBundle(t *testing.T, now time.Time, grou
 func writeInventoryProducerKeyringFixture(t *testing.T, groupID string) (string, string) {
 	t.Helper()
 	activeKey := "inventory-platform-identity-key-0123456789abcdef"
-	raw := testkit.Must(json.Marshal(map[string]any{
-		"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
-		"active_key_id": "inventory-platform-current", "active_key": activeKey,
-	}))(t)
+	raw := testkit.Must(json.Marshal(map[string]any{"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID, "active_key_id": "inventory-platform-current", "active_key": activeKey}))(t)
 	path := filepath.Join(t.TempDir(), "keyring.json")
 	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	return path, activeKey

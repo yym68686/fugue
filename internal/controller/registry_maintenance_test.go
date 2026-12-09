@@ -8,7 +8,6 @@ import (
 
 func TestMarkRegistryGCNeededUsesConfiguredRecorder(t *testing.T) {
 	t.Parallel()
-
 	var got string
 	service := &Service{
 		requestRegistryGC: func(_ context.Context, reason string) error {
@@ -22,26 +21,17 @@ func TestMarkRegistryGCNeededUsesConfiguredRecorder(t *testing.T) {
 
 func TestLiveManagedImageRefsFromWorkloadProtectsContainerAndEnvDigests(t *testing.T) {
 	t.Parallel()
-
 	service := &Service{registryPushBase: "registry.push.example", registryPullBase: "registry.pull.example"}
 	workload := map[string]any{
 		"spec": map[string]any{
 			"template": map[string]any{
 				"spec": map[string]any{
-					"initContainers": []any{
-						map[string]any{"image": "registry.pull.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
-					},
-					"containers": []any{
-						map[string]any{
-							"image": "registry.pull.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-							"env":   []any{map[string]any{"value": "registry.pull.example/fugue-apps/sidecar:current"}},
-						},
-					},
+					"initContainers": []any{map[string]any{"image": "registry.pull.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+					"containers":     []any{map[string]any{"image": "registry.pull.example/fugue-apps/demo@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "env": []any{map[string]any{"value": "registry.pull.example/fugue-apps/sidecar:current"}}}},
 				},
 			},
 		},
 	}
-
 	refs := service.liveManagedImageRefsFromWorkload(workload)
 	for _, want := range []string{
 		"registry.push.example/fugue-apps/bootstrap@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -56,7 +46,6 @@ func TestLiveManagedImageRefsFromWorkloadProtectsContainerAndEnvDigests(t *testi
 
 func TestManagedImageDigestInUseMatchesTagCandidateToWorkloadDigest(t *testing.T) {
 	t.Parallel()
-
 	const digest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	service := &Service{
 		resolveManagedImageDigestRef: func(context.Context, string) (string, error) {

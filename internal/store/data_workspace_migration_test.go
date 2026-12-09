@@ -21,14 +21,10 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	source, target := newBackend("migration-source"), newBackend("migration-target")
 	workspace, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "migration workspace", StorageBackendID: source.ID})
 	mustNoErr(t, err)
-	if _, err := s.StartDataBackendMigration(model.DataTransfer{
-		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
-		Source: target.ID, Target: source.ID,
-	}); !errors.Is(err, ErrConflict) {
+	if _, err := s.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning, Source: target.ID, Target: source.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("migration accepted a stale source: %v", err)
 	}
-	transfer, err := s.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate,
-		Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID})
+	transfer, err := s.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID})
 	mustNoErr(t, err)
 	snapshot, err := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "added-during-copy"})
 	mustNoErr(t, err)

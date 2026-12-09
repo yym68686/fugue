@@ -68,10 +68,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	for _, tc := range []struct {
 		query  string
 		status int
-	}{
-		{"", 400}, {"?edge_group_id=edge-group-test-a", 503}, {"?edge_group_id=INVALID", 400}, {"?edge_group_id=edge-group-test-a&edge_group_id=edge-group-test-b", 400},
-		{"?edge_group_id=edge-group-test-b", 503},
-	} {
+	}{{"", 400}, {"?edge_group_id=edge-group-test-a", 503}, {"?edge_group_id=INVALID", 400}, {"?edge_group_id=edge-group-test-a&edge_group_id=edge-group-test-b", 400}, {"?edge_group_id=edge-group-test-b", 503}} {
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents"+tc.query, token, nil)
 		if r.Code != tc.status {
 			t.Fatal(tc.query, r.Code, r.Body.String())
@@ -83,8 +80,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		topology := platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: group}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test"}}}
 		for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			revision++
-			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology})
-			mustNoErr(t, err)
+			set := testkit.Must(platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology}))(t)
 			testkit.NoErr(t, testkit.Err(state.CreatePlatformExpectedConsumerSet(set)))
 			if !report {
 				continue
@@ -93,13 +89,10 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 				now := time.Now().UTC()
 				keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-source-identity"}}
 				claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: member.Component, NodeID: member.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
-				token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-				mustNoErr(t, err)
-				claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-				mustNoErr(t, err)
+				token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute))(t)
+				claims = testkit.Must(platformcontrol.ParsePlatformComponentIdentity(keys, token, now))(t)
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: revision, IssuedAt: now, Nonce: fmt.Sprintf("%032d", revision), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}
-				h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				mustNoErr(t, err)
+				h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
 				testkit.NoErr(t, testkit.Err(state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})))
 			}
 		}

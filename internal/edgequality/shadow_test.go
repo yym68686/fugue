@@ -84,11 +84,9 @@ func TestPhysicalQualityReceiptSurvivesEmbeddedJSONReordering(t *testing.T) {
 }
 
 func TestPhysicalQualityLegacyDigestRemainsReplayable(t *testing.T) {
-	receipt, err := Capture(fixture())
-	testkit.NoErr(t, err)
+	receipt := testkit.Must(Capture(fixture()))(t)
 	receipt.DigestFormat = ""
-	receipt.Digest, err = receiptDigest(receipt)
-	testkit.NoErr(t, err)
+	receipt.Digest = testkit.Must(receiptDigest(receipt))(t)
 	testkit.NoErr(t, testkit.Err(Replay(receipt)), "original receipt stopped replaying")
 	receipt.DigestFormat = "future-unknown"
 	testkit.WantErr(t, testkit.Err(Replay(receipt)), "unknown digest algorithm accepted")

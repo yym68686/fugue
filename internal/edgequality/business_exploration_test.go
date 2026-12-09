@@ -95,9 +95,7 @@ func TestBusinessObserveHasFixedBudgetAndDeterministicReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoded.Decision.State.BasisPoints["edge-b"]++
-	if _, err := ReplayBusinessExploration(decoded); err == nil {
-		t.Fatal("accepted mutated allocation")
-	}
+	testkit.WantErr(t, testkit.Err(ReplayBusinessExploration(decoded)), "accepted mutated allocation")
 	input.Previous = priorBusinessState(t, input)
 	decision, err := EvaluateBusinessExploration(input)
 	testkit.Require(t, !(err != nil || decision.State.BasisPoints["edge-b"] != 100), "observe promoted candidate", decision, err)
@@ -238,14 +236,10 @@ func TestBusinessRejectsMutatedIntentAndDuplicateSamples(t *testing.T) {
 	input := businessInputFixture()
 	input.Previous = priorBusinessState(t, input)
 	input.Policy.Mode = "adaptive"
-	if _, err := EvaluateBusinessExploration(input); err == nil {
-		t.Fatal("accepted changed policy with old predecessor")
-	}
+	testkit.WantErr(t, testkit.Err(EvaluateBusinessExploration(input)), "accepted changed policy with old predecessor")
 	input = businessInputFixture()
 	input.NetworkSamples = append(input.NetworkSamples, input.NetworkSamples[0])
-	if _, err := EvaluateBusinessExploration(input); err == nil {
-		t.Fatal("accepted duplicated raw sample")
-	}
+	testkit.WantErr(t, testkit.Err(EvaluateBusinessExploration(input)), "accepted duplicated raw sample")
 }
 
 func TestBusinessEvaluationDoesNotMutateInputs(t *testing.T) {

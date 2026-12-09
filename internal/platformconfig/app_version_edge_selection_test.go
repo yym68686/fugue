@@ -27,10 +27,8 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 	old := TrafficPolicyConstraint{ID: "policy", TenantID: app.TenantID, AppID: app.AppID, Mode: model.AppTrafficModeSingle, StableReleaseID: "stable", StableWeight: 100}
 	r.Policy.TrafficConstraints = []TrafficPolicyConstraint{old}
 	r.RuntimeSnapshot.Releases = []ReleaseObservation{
-		{ID: "stable", TenantID: app.TenantID, AppID: app.AppID, RuntimeID: app.RuntimeID, Status: model.EdgeRouteStatusActive,
-			UpstreamURL: "http://stable:8080", DeploymentGeneration: "image-a", ObservedAt: *r.RuntimeSnapshot.CapturedAt},
-		{ID: "candidate", TenantID: app.TenantID, AppID: app.AppID, RuntimeID: app.RuntimeID, Status: model.EdgeRouteStatusActive,
-			UpstreamURL: "http://candidate:8080", DeploymentGeneration: "image-b", ObservedAt: *r.RuntimeSnapshot.CapturedAt},
+		{ID: "stable", TenantID: app.TenantID, AppID: app.AppID, RuntimeID: app.RuntimeID, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://stable:8080", DeploymentGeneration: "image-a", ObservedAt: *r.RuntimeSnapshot.CapturedAt},
+		{ID: "candidate", TenantID: app.TenantID, AppID: app.AppID, RuntimeID: app.RuntimeID, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080", DeploymentGeneration: "image-b", ObservedAt: *r.RuntimeSnapshot.CapturedAt},
 	}
 	compile := func() (model.PlatformArtifact, []CompiledRoute, PolicySnapshot) {
 		t.Helper()

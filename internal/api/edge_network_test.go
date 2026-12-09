@@ -42,8 +42,7 @@ func TestNetworkIngestPreservesConfiguredProbeOutcomes(t *testing.T) {
 	sample, _ := networkWitnessFixture(now)
 	failed := true
 	sample.Source, sample.ServiceConnectFailed, sample.ServiceRTTMS = "service_endpoint_tcp_probe_v1", &failed, nil
-	request := edgeHeartbeatRequest{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, RouteBundleVersion: sample.BundleVersion,
-		NetworkSamples: []model.EdgeNetworkSample{sample}}
+	request := edgeHeartbeatRequest{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, RouteBundleVersion: sample.BundleVersion, NetworkSamples: []model.EdgeNetworkSample{sample}}
 	active := true
 	got := sanitizeEdgeNetworkSamples(request, &active, now)
 	testkit.Require(t, !(len(got) != 1 || got[0].ServiceConnectFailed == nil || !*got[0].ServiceConnectFailed || got[0].ServiceRTTMS != nil), "failed probe disappeared or became zero RTT", got)

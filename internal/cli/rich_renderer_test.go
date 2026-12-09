@@ -12,7 +12,6 @@ import (
 func TestRichTextAppStatusOptIn(t *testing.T) {
 	server := newRichAppStatusServer(t)
 	defer server.Close()
-
 	out := runRichCommand(t, server.URL, "app", "status", "demo")
 	assertRichOutput(t, out, "┌ App demo", "status [deployed]", "route", "op_running")
 }
@@ -20,16 +19,9 @@ func TestRichTextAppStatusOptIn(t *testing.T) {
 func TestRichTextRequiresExperimentFlag(t *testing.T) {
 	server := newRichAppStatusServer(t)
 	defer server.Close()
-
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	testkit.NoErr(t, runWithStreams([]string{
-		"--base-url", server.URL,
-		"--token", "token",
-		"--interactive", "always",
-		"--color", "never",
-		"app", "status", "demo",
-	}, &stdout, &stderr))
+	testkit.NoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--interactive", "always", "--color", "never", "app", "status", "demo"}, &stdout, &stderr))
 	out := stdout.String()
 	testkit.Requiref(t, !strings.Contains(out, "┌ App demo"), "expected rich output to stay disabled without experiment flag, got %q", out)
 	testkit.Requiref(t, strings.Contains(out, "app=demo"), "expected legacy text fallback, got %q", out)
@@ -38,7 +30,6 @@ func TestRichTextRequiresExperimentFlag(t *testing.T) {
 func TestRichTextAppOverviewOptIn(t *testing.T) {
 	server := newAppOverviewSecretFixtureServer(t)
 	defer server.Close()
-
 	out := runRichCommand(t, server.URL, "app", "overview", "demo")
 	assertRichOutput(t, out, "┌ App demo", "┌ Diagnosis", "category=", "next")
 }
@@ -46,7 +37,6 @@ func TestRichTextAppOverviewOptIn(t *testing.T) {
 func TestRichTextAppDiagnoseOptIn(t *testing.T) {
 	server := newRichAppDiagnoseServer(t)
 	defer server.Close()
-
 	out := runRichCommand(t, server.URL, "app", "diagnose", "demo")
 	assertRichOutput(t, out, "┌ Diagnosis volume-affinity-conflict", "summary=pod cannot schedule", "evidence=node affinity conflict")
 }
@@ -54,7 +44,6 @@ func TestRichTextAppDiagnoseOptIn(t *testing.T) {
 func TestRichTextOperationExplainOptIn(t *testing.T) {
 	server := newRichOperationExplainServer(t)
 	defer server.Close()
-
 	out := runRichCommand(t, server.URL, "operation", "explain", "op_123")
 	assertRichOutput(t, out, "┌ Operation op_123", "diagnosis", "category=builder-no-eligible-nodes")
 }
@@ -62,14 +51,12 @@ func TestRichTextOperationExplainOptIn(t *testing.T) {
 func TestRichTextProjectOverviewOptIn(t *testing.T) {
 	server := newRichProjectOverviewServer(t)
 	defer server.Close()
-
 	out := runRichCommand(t, server.URL, "project", "overview", "demo")
 	assertRichOutput(t, out, "┌ Project demo", "apps=1 services=1 operations=1", "APP", "web")
 }
 
 func runRichCommand(t *testing.T, baseURL string, args ...string) string {
 	t.Helper()
-
 	t.Setenv("FUGUE_CLI_RICH_TEXT", "1")
 	t.Setenv("COLUMNS", "96")
 	var stdout bytes.Buffer
@@ -81,7 +68,6 @@ func runRichCommand(t *testing.T, baseURL string, args ...string) string {
 
 func assertRichOutput(t *testing.T, out string, wants ...string) {
 	t.Helper()
-
 	testkit.Requiref(t, !strings.Contains(out, "\x1b"), "expected --color never rich output to contain no ANSI, got %q", out)
 	for _, want := range wants {
 		testkit.Requiref(t, strings.Contains(out, want), "expected rich output to contain %q, got %q", want, out)

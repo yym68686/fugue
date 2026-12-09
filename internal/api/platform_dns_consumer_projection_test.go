@@ -44,10 +44,7 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 
 func TestDNSConsumerMigrationRejectsConflictingOwnershipAtomically(t *testing.T) {
 	now := time.Now().UTC()
-	base := []model.DNSNode{
-		{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"},
-		{ID: "dns-a-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "second.test", PublicIPv4: "8.8.8.8"},
-	}
+	base := []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"}, {ID: "dns-a-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "second.test", PublicIPv4: "8.8.8.8"}}
 	for name, mutate := range map[string]func([]model.DNSNode){
 		"alias group":     func(n []model.DNSNode) { n[1].EdgeGroupID = "group-b" },
 		"alias address":   func(n []model.DNSNode) { n[1].PublicIPv4 = "9.9.9.9" },

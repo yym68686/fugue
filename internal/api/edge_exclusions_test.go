@@ -48,7 +48,6 @@ func TestEdgeExclusionOwnerAuthorityCannotBeSelfReported(t *testing.T) {
 	testkit.Require(t, !edgeExclusionPrincipalCanMutate(other, edgeExclusionPrincipalDigest(other), owner), "ordinary platform admin overrode another exclusion owner")
 	other.Scopes["edge.exclusion.override"] = struct{}{}
 	testkit.Require(t, edgeExclusionPrincipalCanMutate(other, edgeExclusionPrincipalDigest(other), owner), "explicit central override was not recognized")
-
 }
 
 func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *testing.T) {
@@ -67,7 +66,6 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	testkit.Requiref(t, len(active) == 2, "active fixture instances = %+v", active)
 	activateExactEpochForAPITest(t, storeState, active...)
 	enforceExactEpochForExclusionTest(t, storeState, active...)
-
 	unknownOwner := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
 		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1"},
 		"exclusion_reason": "tls failure", "exclusion_owner_digest": "caller-controlled",
@@ -75,7 +73,6 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	if unknownOwner.Code != 400 {
 		t.Fatalf("caller owner field accepted: %d %s", unknownOwner.Code, unknownOwner.Body.String())
 	}
-
 	createdRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
 		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-de-1", "edge-us-1"},
 		"exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1,
@@ -119,7 +116,6 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 			testkit.NoErr(t, testkit.Err(storeState.UpdateEdgeInstanceHeartbeat(instance)))
 		}
 	}
-
 	partialRecorder := performJSONRequest(t, server, "PUT", "/v1/edge/route-policies/"+app.Route.Hostname, platformAdminKey, map[string]any{
 		"route_policy": model.EdgeRoutePolicyEnabled, "excluded_edge_ids": []string{"edge-us-1"},
 		"exclusion_reason": "tls failure", "min_healthy_edge_nodes": 1,
@@ -142,7 +138,6 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	if stale.Code != 409 {
 		t.Fatalf("stale replay = %d %s", stale.Code, stale.Body.String())
 	}
-
 	expired := partial.Policy
 	past := time.Now().UTC().Add(-time.Hour)
 	expired.ExclusionExpiresAt = &past

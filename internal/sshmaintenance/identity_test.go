@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"fugue/internal/sshidentity"
+	"fugue/internal/testkit"
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
@@ -53,9 +54,7 @@ func TestRewrapPlanBindsProtectedBackupAndNeverExposesCiphertext(test *testing.T
 		test.Fatal(err)
 	}
 	changed.Digest = Digest(changed.Identities)
-	if _, err := BuildPlan(changed, backup, keyring, digest); err == nil {
-		test.Fatal("stale backup authorized changed identity inventory")
-	}
+	testkit.WantErr(test, testkit.Err(BuildPlan(changed, backup, keyring, digest)), "stale backup authorized changed identity inventory")
 	noop, err := BuildPlan(changed, changed, keyring, digest)
 	if err != nil || noop.Entries[0].Rewrap {
 		test.Fatal("already rewrapped identity needs no ciphertext churn", err)
@@ -79,9 +78,7 @@ func TestMaintenanceFilesRejectOverwriteAndInsecureInput(test *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		test.Fatal(err)
 	}
-	if _, err := ReadPrivate(path, 1024); err == nil {
-		test.Fatal("publicly readable encrypted backup admitted")
-	}
+	testkit.WantErr(test, testkit.Err(ReadPrivate(path, 1024)), "publicly readable encrypted backup admitted")
 	var value struct {
 		Value string `json:"value"`
 	}

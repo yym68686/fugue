@@ -92,8 +92,7 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 			}
 			payload := map[string]string{"neutral": "initial"}
 			now := time.Now().UTC()
-			task := model.NodeUpdateTask{ID: "new-task", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState,
-				Payload: payload, Status: "pending", CreatedAt: now, UpdatedAt: now}
+			task := model.NodeUpdateTask{ID: "new-task", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState, Payload: payload, Status: "pending", CreatedAt: now, UpdatedAt: now}
 			proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
 			mustNoErr(t, err)
 			switch change {
@@ -173,8 +172,7 @@ func TestTaskCreatePostgresColdQueueThenPrepareThenClaim(t *testing.T) {
 
 func TestTaskCreatePostgresProspectiveProofCannotActivate(t *testing.T) {
 	s := taskCreateFixture(t)
-	task := model.NodeUpdateTask{ID: "prospective", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeDiagnoseNode,
-		Status: "pending", Payload: map[string]string{"artifact_id": "activation-root"}}
+	task := model.NodeUpdateTask{ID: "prospective", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeDiagnoseNode, Status: "pending", Payload: map[string]string{"artifact_id": "activation-root"}}
 	proof := testkit.Must(s.prepareNodeTaskCreateAdmission(t.Context(), task))(t)
 	_, pins := testkit.Must2(s.prepareCompilerInputActivationPins(t.Context(), proof))(t)
 	called := false
@@ -201,8 +199,7 @@ func TestTaskCreatePostgresConcurrentPreparedCreatesDeduplicate(t *testing.T) {
 	for i, id := range []string{"concurrent-first", "concurrent-second"} {
 		now := time.Now().UTC()
 		var err error
-		proofs[i], err = s.prepareNodeTaskCreateAdmission(t.Context(), model.NodeUpdateTask{ID: id, NodeUpdaterID: "create-updater",
-			Type: model.NodeUpdateTaskTypeRefreshDesiredState, Status: "pending", CreatedAt: now, UpdatedAt: now})
+		proofs[i], err = s.prepareNodeTaskCreateAdmission(t.Context(), model.NodeUpdateTask{ID: id, NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState, Status: "pending", CreatedAt: now, UpdatedAt: now})
 		mustNoErr(t, err)
 	}
 	type outcome struct {
@@ -228,8 +225,7 @@ func TestTaskCreatePostgresConcurrentPreparedCreatesDeduplicate(t *testing.T) {
 
 func TestTaskCreatePostgresSelectorAndRevocationHoldThroughCommit(t *testing.T) {
 	s := taskCreateFixture(t)
-	task := model.NodeUpdateTask{ID: "locked-create", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState,
-		Status: "pending", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	task := model.NodeUpdateTask{ID: "locked-create", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState, Status: "pending", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
 	mustNoErr(t, err)
 	err = s.withPreparedCompilerInputTaskCreation(t.Context(), proof, func(ctx context.Context, tx *sql.Tx) error {

@@ -115,15 +115,12 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	testkit.Require(t, !(len(sets) != 3 || !reflect.DeepEqual(sets, again)), "same-release preparation was not idempotent")
 	report := func(set model.PlatformExpectedConsumerSet, r model.PlatformArtifactRelease, sequence int64) {
 		t.Helper()
-		child, err := server.consumerAssignmentChild(compiled.ReleaseArtifact, set.ArtifactKind)
-		mustNoErr(t, err)
+		child := testkit.Must(server.consumerAssignmentChild(compiled.ReleaseArtifact, set.ArtifactKind))(t)
 		for _, expected := range set.Consumers {
 			at := time.Now().UTC()
 			claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", Component: expected.Component, NodeID: expected.NodeID, ScopeKey: set.ScopeKey, ArtifactKinds: []string{set.ArtifactKind}, IssuedAtUnix: at.Unix(), ExpiresAtUnix: at.Add(time.Minute).Unix()}
-			h, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: sequence, GenerationSequence: child.GenerationSequence, FencingToken: r.FencingToken, IssuedAt: at, Nonce: fmt.Sprintf("%032d", sequence), ProtocolVersion: "v1", SchemaVersion: "v1", ActualGeneration: set.ExpectedGeneration, LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed"})
-			mustNoErr(t, err)
-			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			mustNoErr(t, err)
+			h := testkit.Must(platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: sequence, GenerationSequence: child.GenerationSequence, FencingToken: r.FencingToken, IssuedAt: at, Nonce: fmt.Sprintf("%032d", sequence), ProtocolVersion: "v1", SchemaVersion: "v1", ActualGeneration: set.ExpectedGeneration, LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed"}))(t)
+			h.EvidenceHash = testkit.Must(platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h))(t)
 			token := testkit.Must(platformcontrol.IssuePlatformComponentIdentity(identityKeyring, claims, at, time.Minute))(t)
 			// Wrong authority must not consume the durable sequence cursor.
 			for _, field := range []string{"fence", "sequence"} {

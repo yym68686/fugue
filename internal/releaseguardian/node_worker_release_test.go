@@ -14,13 +14,8 @@ import (
 )
 
 func TestFixedNodeWorkerIsolatedDaemonSetScope(t *testing.T) {
-	j := edgegroupfront.NodeWorkerJournal{
-		FixedTransport: true, FixedRotation: true,
-		Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "node-a"},
-		Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a"},
-	}
-	r := declarativerelease.PlanRelease{ComponentID: "edge-worker-fixture",
-		Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "worker-a", Namespace: "test", Container: "edge", RolloutMode: "on-delete"}}
+	j := edgegroupfront.NodeWorkerJournal{FixedTransport: true, FixedRotation: true, Recipient: edgegroupfront.NativeRecipient{Group: "edge-group-test", Node: "node-a"}, Candidate: edgegroupfront.ActivationRepairRelease{Slot: "a"}}
+	r := declarativerelease.PlanRelease{ComponentID: "edge-worker-fixture", Workload: declarativerelease.Workload{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "worker-a", Namespace: "test", Container: "edge", RolloutMode: "on-delete"}}
 	testkit.Require(t, !(!fixedWorkerReleaseScope(r, j, "worker-a", "test", true) || fixedWorkerReleaseScope(r, j, "different-worker", "test", true) ||
 		fixedWorkerReleaseScope(r, j, "worker-a", "foreign", true)), "isolated release was not bound to its exact controller")
 	legacy := j
@@ -62,10 +57,7 @@ func TestFixedNodeWorkerRevisionAcceptsNumericHashWithExactOwnership(t *testing.
 	controller := true
 	owner := metav1.OwnerReference{Kind: "DaemonSet", Name: "fixture-worker-a", UID: "worker-controller-uid", Controller: &controller}
 	const hash = "57b9c47f56"
-	revision := &appsv1.ControllerRevision{ObjectMeta: metav1.ObjectMeta{
-		Name: owner.Name + "-" + hash, Namespace: "fixture-system", UID: "revision-uid",
-		ResourceVersion: "42", OwnerReferences: []metav1.OwnerReference{owner},
-	}}
+	revision := &appsv1.ControllerRevision{ObjectMeta: metav1.ObjectMeta{Name: owner.Name + "-" + hash, Namespace: "fixture-system", UID: "revision-uid", ResourceVersion: "42", OwnerReferences: []metav1.OwnerReference{owner}}}
 	client := fake.NewSimpleClientset(revision)
 	store, err := NewAuthorityStore(client, revision.Namespace)
 	mustNoErr(t, err)

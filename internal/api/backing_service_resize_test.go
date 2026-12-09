@@ -13,14 +13,12 @@ import (
 
 func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTargetEarly(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
 	target := model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048}
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": target})
 	mustStatus(t, response, http.StatusAccepted)
 	assertResponseOmitsSecrets(t, response.Body.String(), "lifecycle-secret")
-
 	var payload struct {
 		BackingService model.BackingService `json:"backing_service"`
 		Operation      model.Operation      `json:"operation"`
@@ -37,7 +35,6 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 	if payload.BackingService.Spec.Postgres == nil || payload.BackingService.Spec.Postgres.Password != apiRedactedSecretValue {
 		t.Fatalf("resize response leaked backing service password: %+v", payload.BackingService.Spec.Postgres)
 	}
-
 	persisted := testkit.Must(stateStore.GetBackingService(service.ID))(t)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeResources != nil {
 		t.Fatalf("runtime target must not persist before controller verification: %+v", persisted.Spec.Postgres)
@@ -51,7 +48,6 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 
 func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 	apiKey := resourceAdministratorTestKey(t, stateStore)
 	target := model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048}
@@ -61,7 +57,6 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, first, &firstPayload)
-
 	retry := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request, http.StatusAccepted)
 	var retryPayload struct {
 		Operation model.Operation `json:"operation"`
@@ -69,12 +64,10 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 	mustDecodeJSON(t, retry, &retryPayload)
 	testkit.Requiref(t, !(retryPayload.Operation.ID == "" || retryPayload.Operation.ID != firstPayload.Operation.ID), "expected exact retry to reuse %s, got %s", firstPayload.Operation.ID, retryPayload.Operation.ID)
 	assertBackingServiceLifecycleAudit(t, stateStore, app.TenantID, "backing_service.resize", "reused_existing")
-
 	changed := target
 	changed.CPUMilliCores++
 	conflict := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": changed})
 	mustStatus(t, conflict, http.StatusConflict)
-
 	operations := testkit.Must(stateStore.ListOperationsByApp(app.TenantID, false, app.ID))(t)
 	resizeCount := 0
 	for _, operation := range operations {
@@ -88,7 +81,6 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 
 func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 	t.Parallel()
-
 	stateStore, server, tenantKey, app, service := managedPostgresLifecycleFixture(t, 0)
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", tenantKey, map[string]any{
 		"runtime_resources": model.ResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 1536, CPULimitMilliCores: 1500, MemoryLimitMebibytes: 2048},
@@ -102,28 +94,17 @@ func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 
 func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name      string
 		resources map[string]any
 	}{
-		{
-			name:      "missing cpu limit",
-			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "memory_limit_mebibytes": 2048},
-		},
-		{
-			name:      "cpu limit below request",
-			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 999, "memory_limit_mebibytes": 2048},
-		},
-		{
-			name:      "memory limit below request",
-			resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 1500, "memory_limit_mebibytes": 1535},
-		},
+		{name: "missing cpu limit", resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "memory_limit_mebibytes": 2048}},
+		{name: "cpu limit below request", resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 999, "memory_limit_mebibytes": 2048}},
+		{name: "memory limit below request", resources: map[string]any{"cpu_millicores": 1000, "memory_mebibytes": 1536, "cpu_limit_millicores": 1500, "memory_limit_mebibytes": 1535}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-
 			stateStore, server, _, app, service := managedPostgresLifecycleFixture(t, 0)
 			apiKey := resourceAdministratorTestKey(t, stateStore)
 			response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{"runtime_resources": test.resources})
@@ -140,27 +121,14 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 
 func TestResizeBackingServiceReportsExactDatabaseMutationInterlocks(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name    string
 		err     error
 		message string
 	}{
-		{
-			name:    "backup",
-			err:     store.ErrManagedPostgresBackupInProgressConflict,
-			message: store.ManagedPostgresBackupInProgressConflictMessage,
-		},
-		{
-			name:    "import",
-			err:     store.ErrManagedPostgresImportInProgressConflict,
-			message: store.ManagedPostgresImportInProgressConflictMessage,
-		},
-		{
-			name:    "restore",
-			err:     store.ErrManagedPostgresRestoreInProgressConflict,
-			message: store.ManagedPostgresRestoreInProgressConflictMessage,
-		},
+		{name: "backup", err: store.ErrManagedPostgresBackupInProgressConflict, message: store.ManagedPostgresBackupInProgressConflictMessage},
+		{name: "import", err: store.ErrManagedPostgresImportInProgressConflict, message: store.ManagedPostgresImportInProgressConflictMessage},
+		{name: "restore", err: store.ErrManagedPostgresRestoreInProgressConflict, message: store.ManagedPostgresRestoreInProgressConflictMessage},
 	}
 	server := &Server{}
 	for _, test := range tests {

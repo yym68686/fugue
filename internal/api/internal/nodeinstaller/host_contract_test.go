@@ -12,18 +12,15 @@ import (
 
 func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	tmpDir := t.TempDir()
 	imagePath := filepath.Join(tmpDir, "fugue-vg.img")
 	testkit.NoErr(t, os.WriteFile(imagePath, make([]byte, 1024), 0o600), "write LocalPV image fixture")
@@ -43,7 +40,6 @@ func TestNodeUpdaterLocalPVDecommissionDecisionExecutesPathGuard(t *testing.T) {
 	})
 	testkit.NoErrf(t, err, "marshal LocalPV inventory fixture: %v", err)
 	testkit.NoErr(t, os.WriteFile(inventoryPath, inventory, 0o600), "write LocalPV inventory fixture")
-
 	harness := prefix + `
 localpv_decommission_decision_json "${TEST_INVENTORY_PATH}" true false true "" "" "" >"${TEST_DECISION_PATH}"
 python3 - "${TEST_DECISION_PATH}" <<'PY'
@@ -66,18 +62,15 @@ PY
 
 func TestNodeUpdaterLocalPVInventoryLeavesBindingsToControlPlane(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
 	testkit.NoErr(t, os.MkdirAll(binDir, 0o755), "create fake command directory")
@@ -120,7 +113,6 @@ JSON
     ;;
 esac
 `)
-
 	imagePath := filepath.Join(tmpDir, "fugue-vg.img")
 	testkit.NoErr(t, os.WriteFile(imagePath, make([]byte, 1024), 0o600), "write LocalPV image fixture")
 	outputPath := filepath.Join(tmpDir, "inventory.json")
@@ -154,20 +146,16 @@ localpv_inventory_json >"${TEST_OUTPUT_PATH}"
 		t.Fatalf("decode LocalPV inventory output: %v\n%s", err, raw)
 	}
 	testkit.Requiref(t, !(report.Inventory.BoundPVCount != -1 || len(report.Inventory.BoundPVCRefs) != 0 || report.Inventory.SafeToDecommission || !containsNodeUpdaterTestString(report.Inventory.UnsafeReasons, "bound_pv_count_unknown")), "agent invented ownership without control-plane evidence: %+v", report.Inventory)
-
 }
 
 func TestNodeUpdaterK3sConfigReconcileRefreshesNodePolicyLabelsAndTaints(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 FUGUE_NODE_UPDATER_K3S_CONFIG_FILE="${tmpdir}/config.yaml"
@@ -306,15 +294,12 @@ fi
 
 func TestNodeUpdaterK3sConfigKeepsLegacyDNSEdgeStatic(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 FUGUE_NODE_UPDATER_K3S_CONFIG_FILE="${tmpdir}/config.yaml"
@@ -418,15 +403,12 @@ fi
 
 func TestNodeUpdaterK3sConfigReconcileOnlyReportsRealChanges(t *testing.T) {
 	t.Parallel()
-
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
-
 	script := Render("https://api.fugue.pro", "", "")
 	prefix, _, ok := strings.Cut(script, "\ncase \"${1:-run-once}\" in")
 	testkit.Requiref(t, ok, "node updater script missing command dispatch")
-
 	harness := prefix + `
 tmpdir="$(mktemp -d)"
 FUGUE_NODE_UPDATER_K3S_CONFIG_FILE="${tmpdir}/config.yaml"

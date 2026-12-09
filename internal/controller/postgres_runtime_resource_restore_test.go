@@ -25,9 +25,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 			prior := model.Operation{ID: "resize", RequestedByType: model.ActorTypeSystem}
 			evidence := model.OperationEvidence{OperationID: prior.ID, Type: model.OperationEvidenceTypePostgresResizeVerified,
 				SubjectNamespace: o.Namespace, SubjectUID: previousPodUID, PayloadVersion: managedPostgresResizeEvidencePayloadVersion,
-				Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name,
-					"cluster_uid": f.snapshot.Cluster.Metadata.UID, "system_id": f.snapshot.Cluster.Status.SystemID,
-					"pod_uid": previousPodUID, "resources": o.DesiredResources}}
+				Payload: map[string]any{"cluster_name": f.snapshot.Cluster.Metadata.Name, "cluster_uid": f.snapshot.Cluster.Metadata.UID, "system_id": f.snapshot.Cluster.Status.SystemID, "pod_uid": previousPodUID, "resources": o.DesiredResources}}
 			want := false
 			switch name {
 			case "explicit":

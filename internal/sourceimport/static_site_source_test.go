@@ -20,7 +20,6 @@ func TestDetectAutoImportInputsPrefersReadyBuildOutputOverRootFrontendSource(t *
 }`)
 	writeTestFile(t, filepath.Join(repoDir, "vite.config.ts"), `export default {}`)
 	writeTestFile(t, filepath.Join(repoDir, "dist", "index.html"), `<!doctype html><script type="module" src="/assets/app.js"></script>`)
-
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, buildStrategy == "static-site", "expected static-site strategy, got %q", buildStrategy)
@@ -39,7 +38,6 @@ func TestPlanStaticSiteImportBuildsFrontendSource(t *testing.T) {
   "devDependencies":{"vite":"6.0.0"}
 }`)
 	writeTestFile(t, filepath.Join(repoDir, "vite.config.ts"), `export default {}`)
-
 	plan := testkit.Must(planStaticSiteImport(repoDir, "."))(t)
 	testkit.Requiref(t, plan.SourceDir == "", "expected root source dir to normalize to empty string, got %q", plan.SourceDir)
 	testkit.Requiref(t, plan.DetectedProvider == "nodejs", "expected nodejs provider, got %q", plan.DetectedProvider)
@@ -55,7 +53,6 @@ func TestPlanStaticSiteImportBuildsFrontendSource(t *testing.T) {
 func TestPlanStaticSiteImportLeavesReadyOutputUnbuilt(t *testing.T) {
 	repoDir := t.TempDir()
 	writeTestFile(t, filepath.Join(repoDir, "dist", "index.html"), `<!doctype html>`)
-
 	plan := testkit.Must(planStaticSiteImport(repoDir, "dist"))(t)
 	testkit.Requiref(t, plan.SourceDir == "dist", "expected dist source dir, got %q", plan.SourceDir)
 	testkit.Requiref(t, plan.DetectedProvider == "", "expected no detected provider for ready static output, got %q", plan.DetectedProvider)
@@ -67,7 +64,6 @@ func TestShouldBuildStaticSiteSourceSkipsPlainRootStaticSite(t *testing.T) {
 	writeTestFile(t, filepath.Join(repoDir, "index.html"), `<!doctype html><script src="/app.js"></script>`)
 	writeTestFile(t, filepath.Join(repoDir, "app.js"), `console.log("plain")`)
 	writeTestFile(t, filepath.Join(repoDir, "package.json"), `{"name":"demo","scripts":{"lint":"echo ok"}}`)
-
 	testkit.Require(t, !shouldBuildStaticSiteSource(repoDir, "."), "expected plain root static site to skip source build")
 }
 

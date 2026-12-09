@@ -20,10 +20,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	mustNoErr(t, err)
 	requested := *cloneAppSpec(&app.Spec)
 	requested.Env["BUILD_SETTING"] = "requested"
-	parent, err := s.CreateOperation(model.Operation{
-		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &requested,
-		DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/site:new"},
-	})
+	parent, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &requested, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/site:new"}})
 	mustNoErr(t, err)
 	testkit.Require(t, !(parent.ConfigBaseSpec == nil || !reflect.DeepEqual(*parent.ConfigBaseSpec, app.Spec)), "import did not capture its acceptance-time config")
 	changed := *cloneAppSpec(&app.Spec)

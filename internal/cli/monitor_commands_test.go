@@ -12,7 +12,6 @@ import (
 
 func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	t.Parallel()
-
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/operations/op_123" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -20,7 +19,6 @@ func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 		_, _ = w.Write([]byte(`{"operation":{"id":"op_123","tenant_id":"tenant_123","app_id":"app_123","type":"deploy","status":"running","execution_mode":"managed","requested_by_type":"api-key","requested_by_id":"key_123","result_message":"waiting for route","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:01:00Z"}}`))
 	}))
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "operation", "watch", "op_123", "--once", "--sort", "STATUS"))(t)
 	for _, want := range []string{"┌ Operation op_123", "operation_id=op_123", "status=running", "timeline", "q quit", "resume=fugue operation watch op_123"} {
 		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
@@ -30,10 +28,8 @@ func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 
 func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	t.Parallel()
-
 	server := newProjectWatchMonitorServer(t)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "project", "watch", "demo", "--once", "--filter", "web"))(t)
 	for _, want := range []string{"┌ Project demo", "project=demo", "apps=1", "web", "operations", "resume=fugue project watch demo"} {
 		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
@@ -42,19 +38,15 @@ func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
 
 func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 	t.Parallel()
-
 	server := newAdminClusterTopServer(t)
 	defer server.Close()
-
 	stdout, _ := testkit.Must2(runMonitorCommand(server.URL, "admin", "cluster", "top", "--once", "--search", "gcp1"))(t)
 	for _, want := range []string{"┌ Admin cluster top", "nodes=1 ready=1", "control_plane=ready", "gcp1", "node policy", "deploy_workflow=ci.yml"} {
 		testkit.Requiref(t, strings.Contains(stdout, want), "expected stdout to contain %q, got %q", want, stdout)
 	}
-
 	stdout, _ = testkit.Must2(runMonitorCommand(server.URL, "admin", "cluster", "top", "--once"))(t)
 	testkit.Requiref(t, strings.Contains(stdout, "deadbeefcafe"), "expected stdout to contain short control-plane version, got %q", stdout)
 	testkit.Requiref(t, !strings.Contains(stdout, "deadbeefcafebabefeed1234567890abcdef1234"), "expected stdout to hide full control-plane version in human output, got %q", stdout)
-
 	stdout, _ = testkit.Must2(runMonitorCommand(server.URL, "--json", "admin", "cluster", "top"))(t)
 	var payload struct {
 		ClusterNodes []struct {

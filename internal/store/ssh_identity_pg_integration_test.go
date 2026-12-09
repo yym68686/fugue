@@ -45,12 +45,7 @@ func TestAppSSHIdentityPostgresIntegration(test *testing.T) {
 	if err := transaction.Commit(); err != nil {
 		test.Fatal(err)
 	}
-	for _, migrate := range []func(context.Context, string) error{
-		schemamigrate.MigratePlatformState,
-		schemamigrate.MigrateImageCacheManifestGraph,
-		schemamigrate.MigrateEdgeInstanceFencing,
-		schemamigrate.MigrateSourceUploadSessions,
-	} {
+	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
 		if err := migrate(context.Background(), address); err != nil {
 			test.Fatal(err)
 		}

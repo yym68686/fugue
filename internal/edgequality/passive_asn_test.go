@@ -15,10 +15,7 @@ import (
 
 func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdentity, time.Time) {
 	now := time.Date(2026, 1, 1, 0, 20, 0, 0, time.UTC)
-	identities := map[string]PassiveEdgeIdentity{
-		"edge-a": {GroupID: "group-a", IPv4: "192.0.2.2", IPv6: "2001:db8:a::1", Bundle: "bundle-a"},
-		"edge-b": {GroupID: "group-b", IPv4: "192.0.2.3", IPv6: "2001:db8:b::1", Bundle: "bundle-b"},
-	}
+	identities := map[string]PassiveEdgeIdentity{"edge-a": {GroupID: "group-a", IPv4: "192.0.2.2", IPv6: "2001:db8:a::1", Bundle: "bundle-a"}, "edge-b": {GroupID: "group-b", IPv4: "192.0.2.3", IPv6: "2001:db8:b::1", Bundle: "bundle-b"}}
 	samples := []model.EdgeNetworkSample{}
 	for window := 1; window <= 3; window++ {
 		for i, edge := range []string{"edge-a", "edge-b"} {
@@ -29,8 +26,7 @@ func passiveASNFixture() ([]model.EdgeNetworkSample, map[string]PassiveEdgeIdent
 					ID: id, EdgeID: edge, EdgeGroupID: identities[edge].GroupID, Hostname: fmt.Sprintf("route-%d.example.test", i),
 					PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64),
 					BundleVersion: identities[edge].Bundle, Source: "public_front_tcp_info_v1", ObservedAt: at,
-					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24",
-						StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
+					ClientNetwork: &model.EdgeClientNetworkSample{ConnectionID: id, Slot: "a", Scope: "tcp_peer:198.51.100.0/24", StartedAt: at.Add(-time.Second), ObservedAt: at, TCPInfoAvailable: true, RTTMS: &rtt},
 				})
 			}
 		}
@@ -42,8 +38,7 @@ func TestPassiveASNReusesOnlyVerifiedTransportAcrossBundles(t *testing.T) {
 	samples, ids, now := passiveASNFixture()
 	second := ids["edge-b"]
 	second.Front = &PassiveFrontIdentity{
-		Backend: model.EdgeClientNetworkBackend{Namespace: "edge", PodName: "front", PodUID: "uid", PodVersion: "10",
-			ServiceName: "public", ServiceUID: "service-uid", ServiceVersion: "8", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
+		Backend:          model.EdgeClientNetworkBackend{Namespace: "edge", PodName: "front", PodUID: "uid", PodVersion: "10", ServiceName: "public", ServiceUID: "service-uid", ServiceVersion: "8", EndpointsDigest: "sha256:" + strings.Repeat("a", 64)},
 		ProcessStartedAt: now.Add(-time.Hour), IPv4: second.IPv4,
 	}
 	second.Bundle = "updated"

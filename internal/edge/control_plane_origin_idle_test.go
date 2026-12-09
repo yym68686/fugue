@@ -92,7 +92,6 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 	backend.Start()
 	defer backend.Close()
 	defer cancel()
-
 	dialStarted, returnDial := make(chan struct{}), make(chan struct{})
 	second := make(chan *delayedOriginEOFConn, 1)
 	var dials atomic.Int32

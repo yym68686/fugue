@@ -57,10 +57,7 @@ func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 
 func TestAdministratorMigrationLowLevelScopeCannotEscapeAppIdentity(t *testing.T) {
 	t.Parallel()
-	object := map[string]any{"metadata": map[string]any{
-		"labels":      map[string]string{runtime.FugueLabelAppID: "sample", runtime.FugueLabelTenantID: "owner"},
-		"annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"},
-	}}
+	object := map[string]any{"metadata": map[string]any{"labels": map[string]string{runtime.FugueLabelAppID: "sample", runtime.FugueLabelTenantID: "owner"}, "annotations": map[string]string{runtime.FugueAnnotationZeroDowntimeRequired: "true"}}}
 	ctx := context.WithValue(context.Background(), adminMigrationApplyKey{}, adminMigrationApplyIdentity{appID: "sample", tenantID: "owner"})
 	testkit.Require(t, !deploymentRequiresZeroDowntimeForApply(ctx, object), "operation maintenance authority lost")
 	for _, identity := range []adminMigrationApplyIdentity{{appID: "other", tenantID: "owner"}, {appID: "sample", tenantID: "other"}, {}} {

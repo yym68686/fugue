@@ -11,7 +11,6 @@ import (
 
 func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing.T) {
 	t.Parallel()
-
 	for _, testCase := range []struct {
 		name    string
 		prepare func(*testing.T, *Store, model.App, model.BackingService)
@@ -36,7 +35,6 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 			t.Parallel()
 			stateStore, app, service, upload := appDatabaseImportLifecycleFixture(t)
 			testCase.prepare(t, stateStore, app, service)
-
 			if err := stateStore.ValidateAppDatabaseImportRunnable(app.ID); !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
 				t.Fatalf("ValidateAppDatabaseImportRunnable error = %v, want managed postgres import conflict", err)
 			}
@@ -50,7 +48,6 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 
 func TestManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(t *testing.T) {
 	t.Parallel()
-
 	for _, claim := range []bool{false, true} {
 		name := "pending"
 		if claim {

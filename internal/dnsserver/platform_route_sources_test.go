@@ -330,11 +330,7 @@ func TestDNSRouteSourceSchedulerPrioritizesAliasAcrossPublicationVariants(t *tes
 		name, first string
 		hint        model.PlatformConsumerAssignment
 		at          time.Time
-	}{
-		{"current", host, assignment, now},
-		{"old assignment", background, model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", Revision: 2}, now},
-		{"expired", background, assignment, now.Add(-time.Minute)},
-	} {
+	}{{"current", host, assignment, now}, {"old assignment", background, model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", Revision: 2}, now}, {"expired", background, assignment, now.Add(-time.Minute)}} {
 		t.Run(tc.name, func(t *testing.T) {
 			scheduler := (&dnsReadinessScheduler{}).bind(assignment, nil)
 			scheduler.noteQueryBlocker(tc.hint, alias+".", tc.at)

@@ -40,8 +40,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			fingerprint := importBuildReuseFingerprint(source, originalSpec, svc.effectiveImportBuilderPolicy(svc.importBuilderMemoryCeilingBytes(tenant.ID)))
 			var saved model.Operation
 			for i := 0; i < 3; i++ {
-				op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSource: &source, DesiredSpec: &originalSpec})
-				mustNoErr(t, err)
+				op := testkit.Must(state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSource: &source, DesiredSpec: &originalSpec}))(t)
 				if i == 2 {
 					finalSpec := cloneImportSpec(originalSpec)
 					finalSpec.Image = "registry.example/service:build"
@@ -51,8 +50,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					}
 					finalSource := source
 					finalSource.ResolvedImageRef = finalSpec.Image
-					op, err = state.RecordImportBuildResult(op, finalSpec, finalSource, &finalSource)
-					mustNoErr(t, err)
+					op = testkit.Must(state.RecordImportBuildResult(op, finalSpec, finalSource, &finalSource))(t)
 					saved = op
 					mustNoErr(t, svc.saveImportBuildLocator(ctx, app, op, fingerprint, importImageDestination{CacheEndpoint: "http://192.0.2.10:5000"}))
 				}

@@ -45,13 +45,7 @@ func TestPlatformSequencePostgresPreservesRecoveryAndRollback(t *testing.T) {
 		counter int64
 		history []int64
 		want    int64
-	}{
-		{"empty", 0, nil, 1},
-		{"legacy_unallocated", 0, []int64{0, 0, -1}, 1},
-		{"restored_history", 0, []int64{0, 5, 12}, 13},
-		{"counter_behind_restore", 4, []int64{5, 12}, 13},
-		{"counter_ahead_of_retained_history", 42, []int64{5, 12}, 43},
-	} {
+	}{{"empty", 0, nil, 1}, {"legacy_unallocated", 0, []int64{0, 0, -1}, 1}, {"restored_history", 0, []int64{0, 5, 12}, 13}, {"counter_behind_restore", 4, []int64{5, 12}, 13}, {"counter_ahead_of_retained_history", 42, []int64{5, 12}, 43}} {
 		t.Run(tc.name, func(t *testing.T) {
 			for i, sequence := range tc.history {
 				testkit.NoErr(t, testkit.Err(db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation_sequence) VALUES($1,'route',$2,$3)`, fmt.Sprintf("%s-%d", tc.name, i), tc.name, sequence)))
@@ -124,7 +118,6 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 	inspect(plans[0]["Plan"].(map[string]any))
 	testkit.Requiref(t, !(!indexed || examined != 1), "100000 history rows required %v reads (indexed=%t): %s", examined, indexed, raw)
 	t.Logf("100000 history rows: allocator index rows=%v, execution_ms=%v", examined, plans[0]["Execution Time"])
-
 	type allocation struct {
 		sequence int64
 		backend  int

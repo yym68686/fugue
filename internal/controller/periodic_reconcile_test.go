@@ -20,10 +20,7 @@ type periodicLoopStartWriter struct {
 }
 
 func TestPassiveASNInputPublisherRequiresLeaderElectionAndDatabase(t *testing.T) {
-	for _, c := range []config.ControllerConfig{
-		{PassiveASNInputPublisherEnabled: true, DatabaseURL: "postgres://unused"},
-		{PassiveASNInputPublisherEnabled: true, LeaderElectionEnabled: true},
-	} {
+	for _, c := range []config.ControllerConfig{{PassiveASNInputPublisherEnabled: true, DatabaseURL: "postgres://unused"}, {PassiveASNInputPublisherEnabled: true, LeaderElectionEnabled: true}} {
 		if err := (&Service{Config: c}).Run(t.Context()); err == nil || !strings.Contains(err.Error(), "requires controller leader election and PostgreSQL") {
 			t.Fatalf("started publisher without both prerequisites: %v", err)
 		}
@@ -41,17 +38,12 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 	state := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, state, "Periodic scheduling "+fmt.Sprint(time.Now().UnixNano()))
 	project := mustCreateProject(t, state, tenant.ID, "periodic-apps", "")
-	_, key, err := state.CreateNodeKey(tenant.ID, "periodic-source")
-	mustNoErr(t, err)
+	_, key := testkit.Must2(state.CreateNodeKey(tenant.ID, "periodic-source"))(t)
 	suffix := fmt.Sprint(time.Now().UnixNano())
-	_, source, err := state.BootstrapClusterNode(key, "source-"+suffix, "https://source.example.test", nil, "source-"+suffix, "source-"+suffix)
-	mustNoErr(t, err)
-	_, targetKey, err := state.CreateNodeKey(tenant.ID, "periodic-target-"+suffix)
-	mustNoErr(t, err)
-	_, target, err := state.BootstrapClusterNode(targetKey, "target-"+suffix, "https://target.example.test", nil, "target-"+suffix, "target-"+suffix)
-	mustNoErr(t, err)
-	app, err := state.CreateApp(tenant.ID, project.ID, "periodic-app", "", model.AppSpec{Image: "registry.example.test/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID, Failover: &model.AppFailoverSpec{TargetRuntimeID: target.ID, Auto: true}})
-	mustNoErr(t, err)
+	_, source := testkit.Must2(state.BootstrapClusterNode(key, "source-"+suffix, "https://source.example.test", nil, "source-"+suffix, "source-"+suffix))(t)
+	_, targetKey := testkit.Must2(state.CreateNodeKey(tenant.ID, "periodic-target-"+suffix))(t)
+	_, target := testkit.Must2(state.BootstrapClusterNode(targetKey, "target-"+suffix, "https://target.example.test", nil, "target-"+suffix, "target-"+suffix))(t)
+	app := testkit.Must(state.CreateApp(tenant.ID, project.ID, "periodic-app", "", model.AppSpec{Image: "registry.example.test/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID, Failover: &model.AppFailoverSpec{TargetRuntimeID: target.ID, Auto: true}}))(t)
 	writer := &periodicLoopStartWriter{started: make(chan struct{})}
 	svc := New(state, config.ControllerConfig{DatabaseURL: "postgres://127.0.0.1:1/unavailable?sslmode=disable", PollInterval: 10 * time.Millisecond, RuntimeOfflineAfter: 40 * time.Millisecond, FallbackPollInterval: time.Hour, ManagedAppReconcileFallbackInterval: time.Hour, RenderDir: t.TempDir()}, log.New(writer, "", 0))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -75,8 +67,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 	// Both changes happen after the only startup reconciliation, while LISTEN
 	// remains unavailable. No notification or leader restart can hide the gap.
 	testkit.NoErr(t, testkit.Err(state.SyncManagedOwnedClusterRuntimeStatuses(map[string]bool{source.ClusterNodeName: false, target.ClusterNodeName: true})))
-	updater, _, err := state.EnrollNodeUpdater(key, "updater-"+suffix, "https://updater.example.test", nil, "updater-"+suffix, "updater-"+suffix, "v1", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeUpgradeUpdater})
-	mustNoErr(t, err)
+	updater, _ := testkit.Must2(state.EnrollNodeUpdater(key, "updater-"+suffix, "https://updater.example.test", nil, "updater-"+suffix, "updater-"+suffix, "v1", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeUpgradeUpdater}))(t)
 	failovers, upgrades := 0, 0
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -143,7 +134,6 @@ func TestPeriodicReconcileRetriesFailuresAndStopsSlowTask(t *testing.T) {
 	gotCalls, gotMax := calls, maxActive
 	mu.Unlock()
 	testkit.Requiref(t, !(gotCalls < 2 || gotMax != 1), "periodic task calls=%d maxActive=%d", gotCalls, gotMax)
-
 	blocked := make(chan struct{})
 	stopSlow := (&Service{}).startPeriodicReconcile(ctx, 5*time.Millisecond, "slow-test", func(taskCtx context.Context) error {
 		select {

@@ -31,10 +31,7 @@ func TestOrdinaryHostedBaselineDoesNotFollowItsOwnParent(t *testing.T) {
 		r     platformconfig.CompileRequest
 		a, c  string
 		holds []platformconfig.HostedAddressHold
-	}{
-		{other, "policy", "compiler", nil}, {req, "new-policy", "compiler", nil}, {req, "policy", "new-compiler", nil},
-		{req, "policy", "compiler", []platformconfig.HostedAddressHold{{EdgeID: "edge-a", EdgeGroupID: "group", Address: "192.0.2.1"}}},
-	} {
+	}{{other, "policy", "compiler", nil}, {req, "new-policy", "compiler", nil}, {req, "policy", "new-compiler", nil}, {req, "policy", "compiler", []platformconfig.HostedAddressHold{{EdgeID: "edge-a", EdgeGroupID: "group", Address: "192.0.2.1"}}}} {
 		nextKey, e := isolatedBaselineDigest(v.r, v.a, v.c, v.holds)
 		testkit.Require(t, !(e != nil || nextKey == key || same(next, nextKey, true, time.Second, time.Hour)), "suppressed unrelated change or new hold", e)
 	}

@@ -21,11 +21,7 @@ func TestRequestExplainBufferFailureAndSuccessfulFallback(t *testing.T) {
 		status   int
 		fallback bool
 		want     string
-	}{
-		{"historical-buffer-rejection", 503, false, "edge.body_buffer_error"},
-		{"recovered", 200, true, "none"},
-		{"origin-early-auth", 401, true, "http.error_response"},
-	} {
+	}{{"historical-buffer-rejection", 503, false, "edge.body_buffer_error"}, {"recovered", 200, true, "none"}, {"origin-early-auth", 401, true, "http.error_response"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 			at := time.Now().UTC().Add(-time.Minute)
@@ -88,12 +84,7 @@ func TestRequestExplainDistinguishesUnavailableAbsentAmbiguousAndUnauthorized(t 
 	for _, tc := range []struct {
 		name, body, status string
 		httpStatus         int
-	}{
-		{"empty", "", "not_found", 200},
-		{"failed-backend", "password=private", "backend_unavailable", 500},
-		{"ambiguous", "{}\n{}\n", "ambiguous", 200},
-		{"invalid-record", "{}\n", "invalid_record", 200},
-	} {
+	}{{"empty", "", "not_found", 200}, {"failed-backend", "password=private", "backend_unavailable", 500}, {"ambiguous", "{}\n{}\n", "ambiguous", 200}, {"invalid-record", "{}\n", "invalid_record", 200}} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, server, apiKey, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 			calls := 0

@@ -43,8 +43,7 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 			if err != nil || !reflect.DeepEqual(single, batch[ref]) {
 				t.Fatal("batch changed scoped promotion policy", indexed, single, batch[ref], err)
 			}
-			want := inputarchive.HotReference{Kind: "generation", ID: "shared-policy-generation", ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
-				ScopeKey: []string{"scope-neutral-a", "scope-neutral-b"}[i]}
+			want := inputarchive.HotReference{Kind: "generation", ID: "shared-policy-generation", ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: []string{"scope-neutral-a", "scope-neutral-b"}[i]}
 			found := false
 			for _, dependency := range single.References {
 				found = found || dependency == want

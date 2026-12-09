@@ -17,7 +17,6 @@ import (
 func TestControllerUsesDefaultInClusterKubeClient(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
 	t.Setenv("KUBERNETES_SERVICE_PORT", "443")
-
 	defaultSvc := &Service{newKubeClient: newKubeClient}
 	testkit.Require(t, defaultSvc.usesDefaultInClusterKubeClient(), "expected default newKubeClient to qualify for shared controller informer")
 	nilSvc := &Service{}
@@ -41,10 +40,7 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 		},
 		Spec: corev1.PodSpec{
 			NodeName: "worker-1",
-			Volumes: []corev1.Volume{{
-				Name:         "data",
-				VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "web-data"}},
-			}},
+			Volumes:  []corev1.Volume{{Name: "data", VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "web-data"}}}},
 			InitContainers: []corev1.Container{{
 				Name:          "sidecar",
 				Image:         "registry.invalid/sidecar:v1",
@@ -52,21 +48,13 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 				Resources:     corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("16Mi")}},
 			}},
 			Containers: []corev1.Container{{
-				Name:  "web",
-				Image: "registry.invalid/web:v1",
-				Resources: corev1.ResourceRequirements{
-					Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("128Mi")},
-					Limits:   corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")},
-				},
+				Name:      "web",
+				Image:     "registry.invalid/web:v1",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("50m"), corev1.ResourceMemory: resource.MustParse("128Mi")}, Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("256Mi")}},
 			}},
 		},
-		Status: corev1.PodStatus{
-			Phase:             corev1.PodRunning,
-			StartTime:         &started,
-			ContainerStatuses: []corev1.ContainerStatus{{Name: "web", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}},
-		},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning, StartTime: &started, ContainerStatuses: []corev1.ContainerStatus{{Name: "web", Ready: true, State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: started}}}}},
 	}
-
 	gotPod := convertCorePodToControllerPod(pod)
 	testkit.Requiref(t, !(gotPod.Metadata.Name != "web-0" || gotPod.Spec.NodeName != "worker-1" || gotPod.ObservedUID != "pod-uid-1"), "unexpected controller pod conversion: %+v", gotPod)
 	testkit.Requiref(t, !(len(gotPod.Spec.Volumes) != 1 || gotPod.Spec.Volumes[0].PersistentVolumeClaim == nil || gotPod.Spec.Volumes[0].PersistentVolumeClaim.ClaimName != "web-data"), "unexpected pod volumes: %+v", gotPod.Spec.Volumes)
@@ -74,14 +62,10 @@ func TestConvertCorePodAndNodeToControllerTypes(t *testing.T) {
 	if gotPod.ObservedResizeState == nil || gotPod.ObservedResizeState.Metadata.Namespace != "fg-tenant-a" || len(gotPod.ObservedResizeState.Status.ContainerStatuses) != 1 {
 		t.Fatalf("unexpected pod resize state: %+v", gotPod.ObservedResizeState)
 	}
-
 	node := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "worker-1", UID: types.UID("node-uid-1"), Labels: map[string]string{"fugue.io/shared-pool": "internal"}},
 		Spec:       corev1.NodeSpec{PodCIDR: "10.42.1.0/24", Taints: []corev1.Taint{{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}}},
-		Status: corev1.NodeStatus{
-			Conditions:  []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
-			Allocatable: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")},
-		},
+		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}, Allocatable: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("8Gi")}},
 	}
 	gotNode := convertCoreNodeToControllerNode(node)
 	testkit.Requiref(t, !(gotNode.Metadata.Name != "worker-1" || gotNode.Spec.PodCIDR != "10.42.1.0/24" || gotNode.Status.Allocatable["memory"] != "8Gi" || !kubeNodeReady(gotNode)), "unexpected controller node conversion: %+v", gotNode)
@@ -94,7 +78,6 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 	maxUnavail := intstr.FromInt32(0)
 	maxSurge := intstr.FromString("25%")
 	created := metav1.NewTime(time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC))
-
 	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:            "sample-app",
@@ -103,20 +86,11 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 			ResourceVersion: "55",
 			Generation:      4,
 			Annotations:     map[string]string{"fugue.pro/release-key": "rel-1"},
-			OwnerReferences: []metav1.OwnerReference{{
-				APIVersion: "fugue.pro/v1alpha1",
-				Kind:       "ManagedApp",
-				Name:       "sample-app",
-				UID:        types.UID("ma-uid-1"),
-				Controller: &ctrlTrue,
-			}},
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "fugue.pro/v1alpha1", Kind: "ManagedApp", Name: "sample-app", UID: types.UID("ma-uid-1"), Controller: &ctrlTrue}},
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
-			Strategy: appsv1.DeploymentStrategy{
-				Type:          appsv1.RollingUpdateDeploymentStrategyType,
-				RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &maxUnavail, MaxSurge: &maxSurge},
-			},
+			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RollingUpdateDeploymentStrategyType, RollingUpdate: &appsv1.RollingUpdateDeployment{MaxUnavailable: &maxUnavail, MaxSurge: &maxSurge}},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"app": "sample"}, Annotations: map[string]string{"checksum": "abc"}},
 				Spec: corev1.PodSpec{
@@ -126,10 +100,7 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 						Name:      "app",
 						Image:     "registry.invalid/app:v2",
 						Lifecycle: &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"/bin/sleep", "5"}}}},
-						Env: []corev1.EnvVar{{
-							Name:      "SECRET_TOKEN",
-							ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "app-secret"}, Key: "token"}},
-						}},
+						Env:       []corev1.EnvVar{{Name: "SECRET_TOKEN", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: "app-secret"}, Key: "token"}}}},
 					}},
 				},
 			},
@@ -140,15 +111,9 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 			UpdatedReplicas:    2,
 			ReadyReplicas:      2,
 			AvailableReplicas:  2,
-			Conditions: []appsv1.DeploymentCondition{{
-				Type:               appsv1.DeploymentAvailable,
-				Status:             corev1.ConditionTrue,
-				Reason:             "MinimumReplicasAvailable",
-				LastTransitionTime: created,
-			}},
+			Conditions:         []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue, Reason: "MinimumReplicasAvailable", LastTransitionTime: created}},
 		},
 	}
-
 	gotDep := convertAppsDeploymentToControllerDeployment(dep)
 	testkit.Requiref(t, !(gotDep.Metadata.Name != "sample-app" || gotDep.Metadata.UID != "dep-uid-1" || gotDep.Metadata.Generation != 4), "unexpected deployment metadata: %+v", gotDep.Metadata)
 	if gotDep.Spec.Replicas == nil || *gotDep.Spec.Replicas != 2 || gotDep.Spec.Strategy.Type != "RollingUpdate" {
@@ -161,7 +126,6 @@ func TestConvertAppsDeploymentAndReplicaSetToControllerTypes(t *testing.T) {
 		t.Fatalf("expected env valueFrom preserved: %+v", gotDep.Spec.Template.Spec.Containers[0].Env)
 	}
 	testkit.Requiref(t, !(gotDep.Status.ReadyReplicas != 2 || len(gotDep.Status.Conditions) != 1 || gotDep.Status.Conditions[0].Type != "Available"), "unexpected deployment status: %+v", gotDep.Status)
-
 	rs := &appsv1.ReplicaSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:              "sample-app-7c6d",
@@ -193,12 +157,7 @@ func TestConvertDiscoveryEndpointSliceToControllerEndpointSlice(t *testing.T) {
 	terminating := false
 	in := &discoveryv1.EndpointSlice{
 		ObjectMeta: metav1.ObjectMeta{Name: "svc-demo-abcde", Labels: map[string]string{discoveryv1.LabelServiceName: "svc-demo"}},
-		Endpoints: []discoveryv1.Endpoint{
-			{
-				Addresses:  []string{"10.0.0.12"},
-				Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating},
-			},
-		},
+		Endpoints:  []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.12"}, Conditions: discoveryv1.EndpointConditions{Ready: &ready, Serving: &serving, Terminating: &terminating}}},
 	}
 	out := convertDiscoveryEndpointSliceToControllerEndpointSlice(in)
 	testkit.Requiref(t, !(out.Metadata.Name != "svc-demo-abcde" || out.Metadata.Labels[discoveryv1.LabelServiceName] != "svc-demo"), "unexpected metadata: %+v", out.Metadata)

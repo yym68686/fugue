@@ -11,8 +11,7 @@ import (
 )
 
 func TestAlignedReleaseRevisionContractKeepsServingRelease(t *testing.T) {
-	r := model.AppRelease{Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing,
-		DeploymentName: "canonical", ServiceName: "canonical", RevisionWorkload: &model.AppReleaseWorkload{DeploymentName: "original", ServiceName: "original"}}
+	r := model.AppRelease{Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, DeploymentName: "canonical", ServiceName: "canonical", RevisionWorkload: &model.AppReleaseWorkload{DeploymentName: "original", ServiceName: "original"}}
 	testkit.Require(t, !(retirement.AwaitingDrain(r) || !retirement.HasAlignedRevision(r)), "workload withdrawal was confused with release retirement")
 	for _, scenario := range []string{"same_target", "same_service", "not_serving", "unbound", "empty_target"} {
 		copy := r

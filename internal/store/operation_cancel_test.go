@@ -23,11 +23,7 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 	mustNoErr(t, err)
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, TargetRuntimeID: runtimeObj.ID})
 	mustNoErr(t, err)
-	for _, actor := range []model.Principal{
-		{TenantID: tenant.ID},
-		{TenantID: "other-tenant", Scopes: map[string]struct{}{"app.write": {}}},
-		{TenantID: tenant.ID, ProjectID: "other-project", Scopes: map[string]struct{}{"project.write": {}}},
-	} {
+	for _, actor := range []model.Principal{{TenantID: tenant.ID}, {TenantID: "other-tenant", Scopes: map[string]struct{}{"app.write": {}}}, {TenantID: tenant.ID, ProjectID: "other-project", Scopes: map[string]struct{}{"project.write": {}}}} {
 		if _, err := s.OperationCancellation(actor).Cancel(op.ID, "not authorized"); !errors.Is(err, operationcancel.ErrNotVisible) {
 			t.Fatalf("expected scope rejection, got %v", err)
 		}
@@ -43,7 +39,6 @@ func TestCancelOperationOnlyCancelsPendingOperationsOrRunningDeploys(t *testing.
 	if _, err := cancelOperationForTest(s, op, "retry"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected terminal cancel retry conflict, got %v", err)
 	}
-
 	running := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, TargetRuntimeID: runtimeObj.ID, DesiredSpec: &app.Spec}))(t)
 	testkit.NoErr(t, testkit.Err2(s.TryClaimPendingOperation(running.ID)), "claim second operation")
 	if canceledRunning, err := cancelOperationForTest(s, running, "deploy superseded"); err != nil || canceledRunning.Status != model.OperationStatusCanceled {

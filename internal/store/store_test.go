@@ -51,7 +51,6 @@ func recordTestMigrationCutover(t *testing.T, s *Store, op model.Operation, app 
 
 func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Agent Refusal")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
@@ -61,13 +60,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = externalRuntime.ID
-	op, err := s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeMigrate,
-		AppID:           app.ID,
-		TargetRuntimeID: externalRuntime.ID,
-		DesiredSpec:     &desired,
-	})
+	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID, DesiredSpec: &desired})
 	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
 	testkit.Requiref(t, !(err != nil || !found), "claim operation: found=%v err=%v", found, err)
@@ -83,7 +76,6 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 		Status:            model.ReleaseAttemptStatusDeploying,
 	})
 	mustNoErr(t, err)
-
 	failed, won, err := s.FailAssignedAgentOperation(op.ID, externalRuntime.ID, "zero-downtime migrate refused")
 	testkit.Requiref(t, !(err != nil || !won), "fail assigned operation: won=%v err=%v", won, err)
 	testkit.Requiref(t, !(failed.Status != model.OperationStatusFailed || failed.CompletedAt == nil), "expected failed terminal operation, got %+v", failed)
@@ -103,7 +95,6 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 	if steps[0].Type != model.ReleaseStepTypeFinalize || steps[0].Status != model.ReleaseStepStatusFailed || steps[0].EvidenceID != evidence[0].ID {
 		t.Fatalf("unexpected release finalization step: %+v", steps[0])
 	}
-
 	if _, won, err := s.FailAssignedAgentOperation(op.ID, externalRuntime.ID, "retry"); err != nil || won {
 		t.Fatalf("terminal operation must reject a duplicate failure: won=%v err=%v", won, err)
 	}
@@ -114,7 +105,6 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 
 func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant, _ := s.CreateTenant("Agent CAS")
 	project, _ := s.CreateProject(tenant.ID, "web", "")
@@ -126,7 +116,6 @@ func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
 	}
-
 	const contenders = 8
 	results := make(chan bool, contenders)
 	errors := make(chan error, contenders)
@@ -157,44 +146,35 @@ func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 
 func TestManagedAndExternalOperationFlow(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Acme")
 	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "nginx", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	deploySpec := app.Spec
 	deploySpec.Replicas = 2
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected pending operation")
 	testkit.Requiref(t, !(claimed.ID != deployOp.ID || claimed.Status != model.OperationStatusRunning), "unexpected claimed deploy operation: %+v", claimed)
-
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/nginx.yaml", "done"); err != nil {
 		t.Fatalf("complete managed operation: %v", err)
 	}
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.CurrentReplicas != 2 || app.Spec.Replicas != 2), "expected replicas=2 after deploy, got status=%d spec=%d", app.Status.CurrentReplicas, app.Spec.Replicas)
-
 	token, secret := testkit.Must2(s.CreateEnrollmentToken(tenant.ID, "worker", time.Hour))(t)
 	testkit.Require(t, !(token.ID == "" || secret == ""), "expected enrollment token secret")
 	externalRuntime, runtimeKey := testkit.Must2(s.ConsumeEnrollmentToken(secret, "tenant-vps-1", "https://vps.example.com", nil, "", ""))(t)
 	testkit.Require(t, runtimeKey != "", "expected runtime key")
-
 	migrateOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID}))(t)
 	claimed, found = testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected migrate operation")
 	testkit.Requiref(t, !(claimed.ID != migrateOp.ID || claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "unexpected claimed migrate operation: %+v", claimed)
-
 	ops := testkit.Must(s.ListAssignedOperations(externalRuntime.ID))(t)
 	testkit.Requiref(t, !(len(ops) != 1 || ops[0].ID != migrateOp.ID), "expected migrate operation assigned to runtime, got %+v", ops)
 	recordTestMigrationCutover(t, s, migrateOp, app, externalRuntime.ID)
-
 	if _, err := s.CompleteAgentOperation(migrateOp.ID, externalRuntime.ID, "/tmp/nginx-external.yaml", "migrated"); err != nil {
 		t.Fatalf("complete agent operation: %v", err)
 	}
@@ -204,7 +184,6 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 
 func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Autoscaling Active Guard")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -245,7 +224,6 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 
 func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Autoscaling Noop Guard")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -307,7 +285,6 @@ func TestCreateImageRebuildOperationReusesActiveOperation(t *testing.T) {
 
 func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Right-Sizing Policy Isolation")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
@@ -321,7 +298,6 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 		RuntimeID:   "runtime_managed_shared",
 		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeAuto, WindowHours: 168, MinSamples: 12},
 	}))(t)
-
 	staleDesired := app.Spec
 	staleDesired.Replicas = 2
 	deploy := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &staleDesired}))(t)
@@ -329,7 +305,6 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend {
 		t.Fatalf("unexpected independently updated policy: %+v", got)
 	}
-
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -348,12 +323,10 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 
 func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
 	mustNoErr(t, err)
-
 	updater, token, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -369,11 +342,9 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(updater.ID == "" || token == ""), "expected updater id and token, got updater=%+v token=%q", updater, token)
 	testkit.Requiref(t, updater.TokenHash == "", "expected redacted updater token hash, got %q", updater.TokenHash)
 	testkit.Requiref(t, !(updater.RuntimeID == "" || updater.MachineID == ""), "expected runtime and machine linkage, got %+v", updater)
-
 	authenticated, principal, err := s.AuthenticateNodeUpdater(token)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(authenticated.ID != updater.ID || principal.ActorType != model.ActorTypeNodeUpdater || principal.ActorID != updater.ID), "unexpected authenticated updater=%+v principal=%+v", authenticated, principal)
-
 	heartbeat, err := s.UpdateNodeUpdaterHeartbeat(updater.ID, model.NodeUpdater{
 		Capabilities:      []string{"diagnose-node", "heartbeat", "restart-k3s-agent"},
 		UpdaterVersion:    "v2",
@@ -385,33 +356,26 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 	})
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(heartbeat.UpdaterVersion != "v2" || heartbeat.K3SVersion == "" || heartbeat.LastHeartbeatAt == nil), "unexpected heartbeat updater: %+v", heartbeat)
-
 	requester := model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "apikey_test", TenantID: tenant.ID}
 	firstTask, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"reason": "first"})
 	mustNoErr(t, err)
 	secondTask, err := s.CreateNodeUpdateTask(requester, "", updater.ClusterNodeName, "", model.NodeUpdateTaskTypeRestartK3SAgent, nil)
 	mustNoErr(t, err)
-
 	pending, err := s.ListPendingNodeUpdateTasks(updater.ID, 1)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(pending) != 1 || pending[0].ID != firstTask.ID), "expected first pending task, got %+v", pending)
-
 	claimed, err := s.ClaimNodeUpdateTask(firstTask.ID, updater.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(claimed.Status != model.NodeUpdateTaskStatusRunning || claimed.ClaimedAt == nil), "expected running claimed task, got %+v", claimed)
-
 	logged, err := s.AppendNodeUpdateTaskLog(firstTask.ID, updater.ID, "diagnosis complete")
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(logged.Logs) != 1 || logged.Logs[0].Message != "diagnosis complete"), "expected task log, got %+v", logged.Logs)
-
 	completed, err := s.CompleteNodeUpdateTask(firstTask.ID, updater.ID, model.NodeUpdateTaskStatusCompleted, "ok", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(completed.Status != model.NodeUpdateTaskStatusCompleted || completed.CompletedAt == nil), "expected completed task, got %+v", completed)
-
 	pending, err = s.ListPendingNodeUpdateTasks(updater.ID, 10)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(len(pending) != 1 || pending[0].ID != secondTask.ID), "expected second task to remain pending, got %+v", pending)
-
 	otherTenant := mustCreateTenant(t, s, "Other Tenant")
 	_, err = s.CreateNodeUpdateTask(model.Principal{ActorType: model.ActorTypeAPIKey, ActorID: "apikey_other", TenantID: otherTenant.ID}, updater.ID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, nil)
 	testkit.Requiref(t, errors.Is(err, ErrNotFound), "expected cross-tenant task creation to be hidden, got %v", err)
@@ -419,7 +383,6 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 
 func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageMaintenance(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater Priority Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -450,10 +413,8 @@ func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageM
 	prune := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePruneImageCache, map[string]string{"dry_run": "true"}))(t)
 	decommission := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeDecommissionLocalPV, map[string]string{"dry_run": "true"}))(t)
 	upgrade := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeUpgradeUpdater, nil))(t)
-
 	pending := testkit.Must(s.ListPendingNodeUpdateTasks(updater.ID, 1))(t)
 	testkit.Requiref(t, !(len(pending) != 1 || pending[0].ID != upgrade.ID), "expected updater upgrade to be delivered first, got %+v", pending)
-
 	pending = testkit.Must(s.ListPendingNodeUpdateTasks(updater.ID, 10))(t)
 	testkit.Requiref(t, !(len(pending) != 6 ||
 		pending[0].ID != upgrade.ID ||
@@ -466,7 +427,6 @@ func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageM
 
 func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Database Import Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "demo", "")
@@ -494,7 +454,6 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 	testkit.Requiref(t, !(len(logged.Logs) != 1 || logged.Logs[0].Message != "loaded dump"), "unexpected job logs: %+v", logged.Logs)
 	completed := testkit.Must(s.CompleteAppDatabaseImportJob(job.ID, model.OperationStatusCompleted, "done", ""))(t)
 	testkit.Requiref(t, !(completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil || completed.ResultMessage != "done"), "unexpected completed job: %+v", completed)
-
 	expiresAt := time.Now().UTC().Add(time.Hour)
 	grant, secret := testkit.Must2(s.CreateAppDatabaseAccessGrant(model.AppDatabaseAccessGrant{AppID: app.ID, TenantID: tenant.ID, Label: "legacy-vps", Mode: model.AppDatabaseAccessModeReadWrite, ExpiresAt: &expiresAt}))(t)
 	testkit.Requiref(t, !(secret == "" || grant.TokenHash != "" || grant.TokenPrefix == ""), "expected one-time secret and redacted grant, got grant=%+v secret=%q", grant, secret)
@@ -509,7 +468,6 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 
 func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater Capability Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -543,7 +501,6 @@ func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T)
 
 func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Node Updater Dedup Tenant")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
@@ -565,7 +522,6 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 	testkit.Requiref(t, second.ID == first.ID, "expected duplicate prepull task to reuse %s, got %s", first.ID, second.ID)
 	tasks := testkit.Must(s.ListNodeUpdateTasks(tenant.ID, false, updater.ID, ""))(t)
 	testkit.Requiref(t, len(tasks) == 1, "expected one deduplicated task, got %+v", tasks)
-
 	claimed := testkit.Must(s.ClaimNodeUpdateTask(first.ID, updater.ID))(t)
 	third := testkit.Must(s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, payload))(t)
 	testkit.Requiref(t, third.ID == claimed.ID, "expected running duplicate prepull task to reuse %s, got %s", claimed.ID, third.ID)
@@ -578,7 +534,6 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 
 func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Default Runtime Tenant")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2_000, MemoryMebibytes: 4_096, StorageGibibytes: 20}); err != nil {
@@ -588,16 +543,13 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 	otherRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "secondary-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	project := mustCreateProject(t, s, tenant.ID, "apps", "", defaultRuntime.ID)
 	testkit.Requiref(t, project.DefaultRuntimeID == defaultRuntime.ID, "expected project default runtime %q, got %q", defaultRuntime.ID, project.DefaultRuntimeID)
-
 	defaultedApp := testkit.Must(s.CreateApp(tenant.ID, project.ID, "defaulted", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1}))(t)
 	testkit.Requiref(t, defaultedApp.Spec.RuntimeID == defaultRuntime.ID, "expected app runtime %q, got %q", defaultRuntime.ID, defaultedApp.Spec.RuntimeID)
 	if defaultedApp.Spec.RightSizing == nil || defaultedApp.Spec.RightSizing.Mode != model.AppRightSizingModeAuto {
 		t.Fatalf("expected new app to default to automatic right-sizing, got %+v", defaultedApp.Spec.RightSizing)
 	}
-
 	movedApp := testkit.Must(s.CreateApp(tenant.ID, project.ID, "moved", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: otherRuntime.ID}))(t)
 	testkit.Requiref(t, movedApp.Spec.RuntimeID == otherRuntime.ID, "expected explicit runtime %q, got %q", otherRuntime.ID, movedApp.Spec.RuntimeID)
-
 	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "app", User: "app"}}))(t)
 	if service.Spec.Postgres == nil || service.Spec.Postgres.RuntimeID != defaultRuntime.ID {
 		t.Fatalf("expected service runtime %q, got %+v", defaultRuntime.ID, service.Spec.Postgres)
@@ -611,7 +563,6 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 
 func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Dedicated Runtime Tenant")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4_000, MemoryMebibytes: 8_192, StorageGibibytes: 40}); err != nil {
@@ -621,40 +572,23 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 	projectB := mustCreateProject(t, s, tenant.ID, "beta", "")
 	dedicatedRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "alpha-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
 	sharedRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "beta-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
-
 	reservation := testkit.Must(s.ReserveProjectRuntime(projectA.ID, dedicatedRuntime.ID))(t)
 	testkit.Requiref(t, !(reservation.ProjectID != projectA.ID || reservation.RuntimeID != dedicatedRuntime.ID), "unexpected reservation: %+v", reservation)
 	if _, err := s.ReserveProjectRuntime(projectA.ID, dedicatedRuntime.ID); err != nil {
 		t.Fatalf("repeat reservation should be idempotent: %v", err)
 	}
-
 	if _, err := s.CreateApp(tenant.ID, projectA.ID, "alpha-app", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: dedicatedRuntime.ID}); err != nil {
 		t.Fatalf("create app on reserved runtime for owning project: %v", err)
 	}
 	alphaMovable := testkit.Must(s.CreateApp(tenant.ID, projectA.ID, "alpha-movable", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: sharedRuntime.ID}))(t)
-	if _, err := s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeMigrate,
-		AppID:           alphaMovable.ID,
-		TargetRuntimeID: dedicatedRuntime.ID,
-	}); err != nil {
+	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: alphaMovable.ID, TargetRuntimeID: dedicatedRuntime.ID}); err != nil {
 		t.Fatalf("same-project migrate to dedicated runtime should be allowed: %v", err)
 	}
 	betaApp := testkit.Must(s.CreateApp(tenant.ID, projectB.ID, "beta-app", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: sharedRuntime.ID}))(t)
-	if _, err := s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeMigrate,
-		AppID:           betaApp.ID,
-		TargetRuntimeID: dedicatedRuntime.ID,
-	}); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: betaApp.ID, TargetRuntimeID: dedicatedRuntime.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected beta migrate to dedicated runtime to conflict, got %v", err)
 	}
-	if _, err := s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeFailover,
-		AppID:           betaApp.ID,
-		TargetRuntimeID: dedicatedRuntime.ID,
-	}); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: betaApp.ID, TargetRuntimeID: dedicatedRuntime.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected beta failover to dedicated runtime to conflict, got %v", err)
 	}
 	if _, err := s.CreateApp(tenant.ID, projectB.ID, "beta-on-alpha", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: dedicatedRuntime.ID}); !errors.Is(err, ErrConflict) {
@@ -670,13 +604,11 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 
 func TestProjectRuntimeReservationRejectsSharedRuntimeAndExistingBlockers(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Dedicated Runtime Blocker Tenant")
 	projectA := mustCreateProject(t, s, tenant.ID, "alpha", "")
 	projectB := mustCreateProject(t, s, tenant.ID, "beta", "")
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "used-vps", model.RuntimeTypeManagedOwned, "", nil))(t)
-
 	if _, err := s.ReserveProjectRuntime(projectA.ID, model.DefaultManagedRuntimeID); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected managed shared reservation to be invalid, got %v", err)
 	}
@@ -690,18 +622,14 @@ func TestProjectRuntimeReservationRejectsSharedRuntimeAndExistingBlockers(t *tes
 
 func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Acme")
 	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
 	externalRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "tenant-vps-1", model.RuntimeTypeExternalOwned, "https://vps.example.com", nil))(t)
-
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-new"
 	desiredSpec.Ports = []int{8080}
@@ -714,25 +642,14 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-new",
 		ComposeDependsOn: []string{"redis"},
 	}
-
-	migrateOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeMigrate,
-		AppID:           app.ID,
-		TargetRuntimeID: externalRuntime.ID,
-		DesiredSpec:     &desiredSpec,
-		DesiredSource:   &desiredSource,
-	}))(t)
-
+	migrateOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID, DesiredSpec: &desiredSpec, DesiredSource: &desiredSource}))(t)
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected migrate operation")
 	testkit.Requiref(t, !(claimed.ID != migrateOp.ID || claimed.Status != model.OperationStatusWaitingAgent || claimed.AssignedRuntimeID != externalRuntime.ID), "unexpected claimed migrate operation: %+v", claimed)
 	recordTestMigrationCutover(t, s, migrateOp, app, externalRuntime.ID)
-
 	if _, err := s.CompleteAgentOperation(migrateOp.ID, externalRuntime.ID, "/tmp/nginx-external.yaml", "migrated"); err != nil {
 		t.Fatalf("complete agent migrate operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if got := app.Spec.RuntimeID; got != externalRuntime.ID {
 		t.Fatalf("expected runtime %q, got %q", externalRuntime.ID, got)
@@ -755,11 +672,8 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 
 func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Acme")
-
 	_, secretReady := testkit.Must2(s.CreateNodeKey(tenant.ID, "ready"))(t)
 	_, runtimeReady := testkit.Must2(s.BootstrapClusterNode(secretReady, "cluster-ready", "https://ready.example.com", nil, "cluster-ready", "cluster-ready"))(t)
 	_, secretNotReady := testkit.Must2(s.CreateNodeKey(tenant.ID, "not-ready"))(t)
@@ -775,12 +689,9 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 	beforeSeenAt := runtimeReady.LastSeenAt
 	beforeHeartbeatAt := runtimeReady.LastHeartbeatAt
 	testkit.Require(t, !(beforeSeenAt == nil || beforeHeartbeatAt == nil), "expected bootstrap runtime timestamps to be set")
-
 	time.Sleep(10 * time.Millisecond)
-
 	changed := testkit.Must(s.SyncManagedOwnedClusterRuntimeStatuses(map[string]bool{readyNodeName: true, notReadyNodeName: false}))(t)
 	testkit.Requiref(t, changed == 2, "expected 2 runtime status changes, got %d", changed)
-
 	runtimeReady = testkit.Must(s.GetRuntime(runtimeReady.ID))(t)
 	testkit.Requiref(t, runtimeReady.Status == model.RuntimeStatusActive, "expected ready runtime active, got %q", runtimeReady.Status)
 	if runtimeReady.LastSeenAt == nil || !runtimeReady.LastSeenAt.After(*beforeSeenAt) {
@@ -793,7 +704,6 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 	testkit.Requiref(t, runtimeNotReady.Status == model.RuntimeStatusOffline, "expected not-ready runtime offline, got %q", runtimeNotReady.Status)
 	notReadyMachine := testkit.Must(s.GetMachineByClusterNodeName(notReadyNodeName))(t)
 	testkit.Requiref(t, notReadyMachine.Status == model.RuntimeStatusOffline, "expected not-ready machine offline, got %q", notReadyMachine.Status)
-
 	changed = testkit.Must(s.SyncManagedOwnedClusterRuntimeStatuses(map[string]bool{readyNodeName: false, notReadyNodeName: true}))(t)
 	testkit.Requiref(t, changed == 2, "expected 2 runtime status changes, got %d", changed)
 	readyMachine := testkit.Must(s.GetMachineByClusterNodeName(readyNodeName))(t)
@@ -804,9 +714,7 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 
 func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Failover Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -820,7 +728,6 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "demo"},
 		Failover:  &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true},
 	}))(t)
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
 	if got := op.SourceRuntimeID; got != sourceRuntime.ID {
 		t.Fatalf("expected source runtime %q, got %q", sourceRuntime.ID, got)
@@ -828,7 +735,6 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 	if got := op.TargetRuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected target runtime %q, got %q", targetRuntime.ID, got)
 	}
-
 	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected failover conflict while another operation is in flight, got %v", err)
 	}
@@ -836,9 +742,7 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 
 func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppStatus(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Database Switchover")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -857,38 +761,23 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	if got := currentDatabase.RuntimeID; got != databaseSource.ID {
 		t.Fatalf("expected owned managed postgres runtime %q, got %q", databaseSource.ID, got)
 	}
-
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
-	switchoverOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:        tenant.ID,
-		Type:            model.OperationTypeDatabaseSwitchover,
-		AppID:           app.ID,
-		TargetRuntimeID: databaseTarget.ID,
-	}))(t)
+	switchoverOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDatabaseSwitchover, AppID: app.ID, TargetRuntimeID: databaseTarget.ID}))(t)
 	if got := switchoverOp.SourceRuntimeID; got != databaseSource.ID {
 		t.Fatalf("expected database source runtime %q, got %q", databaseSource.ID, got)
 	}
 	if got := switchoverOp.TargetRuntimeID; got != databaseTarget.ID {
 		t.Fatalf("expected database target runtime %q, got %q", databaseTarget.ID, got)
 	}
-
 	finalSpec := deploySpec
-	finalSpec.Postgres = &model.AppPostgresSpec{
-		Database:                "demo",
-		RuntimeID:               databaseTarget.ID,
-		FailoverTargetRuntimeID: databaseSource.ID,
-		Instances:               2,
-		SynchronousReplicas:     1,
-	}
+	finalSpec.Postgres = &model.AppPostgresSpec{Database: "demo", RuntimeID: databaseTarget.ID, FailoverTargetRuntimeID: databaseSource.ID, Instances: 2, SynchronousReplicas: 1}
 	if _, err := s.CompleteManagedOperationWithResult(switchoverOp.ID, "/tmp/demo-db.yaml", "managed postgres switched over", &finalSpec, nil); err != nil {
 		t.Fatalf("complete database switchover operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "deployed", "expected app phase to remain deployed, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == deployOp.ID, "expected last operation to stay %q, got %q", deployOp.ID, app.Status.LastOperationID)
@@ -915,9 +804,7 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 
 func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Failover Postgres Continuity")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -930,7 +817,6 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 		Postgres:  &model.AppPostgresSpec{Database: "demo"},
 		Failover:  &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true},
 	}))(t)
-
 	failoverSpec := FailoverDesiredSpec(app, targetRuntime.ID)
 	testkit.Require(t, failoverSpec != nil, "expected failover desired spec")
 	testkit.Requiref(t, failoverSpec.RuntimeID == targetRuntime.ID, "expected failover desired runtime %q, got %q", targetRuntime.ID, failoverSpec.RuntimeID)
@@ -941,13 +827,10 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	if got := failoverSpec.Postgres.RuntimeID; got != sourceRuntime.ID {
 		t.Fatalf("expected failover desired postgres runtime %q, got %q", sourceRuntime.ID, got)
 	}
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
-
 	if _, err := s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil); err != nil {
 		t.Fatalf("complete failover operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if got := app.Spec.RuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected app runtime %q after failover, got %q", targetRuntime.ID, got)
@@ -964,7 +847,6 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	if got := app.Status.CurrentRuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected current runtime %q, got %q", targetRuntime.ID, got)
 	}
-
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected managed postgres spec after failover")
 	if got := currentDatabase.RuntimeID; got != sourceRuntime.ID {
@@ -981,9 +863,7 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 
 func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Failover Continuity Consume")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -1003,7 +883,6 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 		},
 		Failover: &model.AppFailoverSpec{TargetRuntimeID: targetRuntime.ID, Auto: true},
 	}))(t)
-
 	failoverSpec := FailoverDesiredSpec(app, targetRuntime.ID)
 	testkit.Require(t, failoverSpec != nil, "expected failover desired spec")
 	if failoverSpec.Failover != nil {
@@ -1023,13 +902,10 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 		t.Fatalf("expected failover desired postgres synchronous replicas 0, got %d", got)
 	}
 	testkit.Requiref(t, !failoverSpec.Postgres.PrimaryPlacementPendingRebalance, "expected failover desired postgres pending rebalance to clear, got %+v", failoverSpec.Postgres)
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeFailover, AppID: app.ID}))(t)
-
 	if _, err := s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil); err != nil {
 		t.Fatalf("complete failover operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if app.Spec.Failover != nil {
 		t.Fatalf("expected app failover config to be consumed after failover, got %+v", app.Spec.Failover)
@@ -1060,14 +936,11 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 
 func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Postgres Pending Rebalance")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
 	targetRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil))(t)
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: sourceRuntime.ID,
@@ -1082,7 +955,6 @@ func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t
 			PrimaryPlacementPendingRebalance: true,
 		},
 	}))(t)
-
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected owned managed postgres spec")
 	testkit.Requiref(t, currentDatabase.PrimaryPlacementPendingRebalance, "expected pending placement hold to survive normalization, got %+v", currentDatabase)
@@ -1090,7 +962,6 @@ func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t
 
 func TestOwnedManagedPostgresSpecUsesBoundServiceWhenOwnerMissing(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_123",
 		Name:     "demo",
@@ -1106,11 +977,9 @@ func TestOwnedManagedPostgresSpecUsesBoundServiceWhenOwnerMissing(t *testing.T) 
 			Spec:        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", ServiceName: "demo-postgres", RuntimeID: "runtime_a"}},
 		}},
 	}
-
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	testkit.Require(t, currentDatabase != nil, "expected bound managed postgres spec")
 	testkit.Requiref(t, !(currentDatabase.Database != "demo" || currentDatabase.User != "demo" || currentDatabase.ServiceName != "demo-postgres"), "unexpected bound managed postgres spec %+v", currentDatabase)
-
 	target := testkit.Must(ManagedPostgresOperationTargetForApp(app, ""))(t)
 	testkit.Require(t, target != nil, "expected operation target for bound managed postgres")
 	testkit.Requiref(t, target.ServiceID == "svc_pg", "expected service target svc_pg, got %+v", target)
@@ -1119,15 +988,8 @@ func TestOwnedManagedPostgresSpecUsesBoundServiceWhenOwnerMissing(t *testing.T) 
 
 func TestApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.T) {
 	t.Parallel()
-
 	state := &storeProjection{
-		Apps: []model.App{{
-			ID:        "app_123",
-			Name:      "demo",
-			TenantID:  "tenant_123",
-			ProjectID: "project_123",
-			Spec:      model.AppSpec{RuntimeID: "runtime_a"},
-		}},
+		Apps: []model.App{{ID: "app_123", Name: "demo", TenantID: "tenant_123", ProjectID: "project_123", Spec: model.AppSpec{RuntimeID: "runtime_a"}}},
 		BackingServices: []model.BackingService{{
 			ID:        "svc_pg",
 			TenantID:  "tenant_123",
@@ -1151,16 +1013,8 @@ func TestApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.
 	}
 	desired := &model.AppSpec{
 		RuntimeID: "runtime_a",
-		Postgres: &model.AppPostgresSpec{
-			Database:    "demo",
-			User:        "demo",
-			Password:    "secret",
-			ServiceName: "demo-postgres",
-			RuntimeID:   "runtime_a",
-			Resources:   &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536},
-		},
+		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", ServiceName: "demo-postgres", RuntimeID: "runtime_a", Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536}},
 	}
-
 	mustNoErr(t, applyDesiredSpecBackingServicesState(state, &state.Apps[0], desired))
 	if desired.Postgres != nil {
 		t.Fatalf("expected backing-service postgres spec to be consumed, got %+v", desired.Postgres)
@@ -1171,32 +1025,21 @@ func TestApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.
 
 func TestOverlayDesiredManagedPostgresUpdatesBoundServiceWhenOwnerMissing(t *testing.T) {
 	t.Parallel()
-
 	app := model.App{
 		ID:       "app_123",
 		Name:     "demo",
 		TenantID: "tenant_123",
 		Spec: model.AppSpec{
 			RuntimeID: "runtime_a",
-			Postgres: &model.AppPostgresSpec{
-				Database:  "demo",
-				User:      "demo",
-				Password:  "secret",
-				RuntimeID: "runtime_a",
-				Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536},
-			},
+			Postgres:  &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", RuntimeID: "runtime_a", Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 128, MemoryLimitMebibytes: 1536}},
 		},
 		Bindings: []model.ServiceBinding{{AppID: "app_123", ServiceID: "svc_pg"}},
 		BackingServices: []model.BackingService{{
 			ID: "svc_pg", Name: "demo-db", Type: model.BackingServiceTypePostgres,
 			Provisioner: model.BackingServiceProvisionerManaged, Status: model.BackingServiceStatusActive,
-			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{
-				Database: "demo", User: "demo", Password: "secret", RuntimeID: "runtime_a",
-				Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1536},
-			}},
+			Spec: model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", RuntimeID: "runtime_a", Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1536}}},
 		}},
 	}
-
 	got := testkit.Must(OverlayDesiredManagedPostgres(app))(t)
 	if got.Spec.Postgres != nil {
 		t.Fatalf("expected postgres app spec to be consumed, got %+v", got.Spec.Postgres)
@@ -1207,9 +1050,7 @@ func TestOverlayDesiredManagedPostgresUpdatesBoundServiceWhenOwnerMissing(t *tes
 
 func TestMigrateOperationRejectsExternalRuntimeWhenAppHasBoundManagedPostgres(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Bound Managed Postgres")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil))(t)
@@ -1219,7 +1060,6 @@ func TestMigrateOperationRejectsExternalRuntimeWhenAppHasBoundManagedPostgres(t 
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
-
 	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: externalRuntime.ID}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected invalid input for external runtime with bound managed postgres, got %v", err)
 	}
@@ -1227,69 +1067,52 @@ func TestMigrateOperationRejectsExternalRuntimeWhenAppHasBoundManagedPostgres(t 
 
 func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Shared Nodes")
-
 	key, secret, err := s.CreateNodeKey(tenant.ID, "default")
 	mustNoErr(t, err)
 	testkit.Require(t, !(key.ID == "" || secret == ""), "expected node key secret")
 	testkit.Require(t, key.Hash == "", "expected redacted node key hash")
-
 	issuedKey, nodeA, runtimeKeyA, err := s.BootstrapNode(secret, "worker", "https://a.example.com", map[string]string{"zone": "a"}, "", "")
 	mustNoErr(t, err)
 	testkit.Requiref(t, issuedKey.ID == key.ID, "expected issued key id %s, got %s", key.ID, issuedKey.ID)
 	testkit.Require(t, runtimeKeyA != "", "expected first runtime key")
 	testkit.Requiref(t, nodeA.NodeKeyID == key.ID, "expected nodeA NodeKeyID=%s, got %s", key.ID, nodeA.NodeKeyID)
 	testkit.Requiref(t, nodeA.Name == "worker", "expected first node name worker, got %s", nodeA.Name)
-
 	_, nodeB, runtimeKeyB, err := s.BootstrapNode(secret, "worker", "https://b.example.com", map[string]string{"zone": "b"}, "", "")
 	mustNoErr(t, err)
 	testkit.Require(t, runtimeKeyB != "", "expected second runtime key")
 	testkit.Require(t, nodeB.ID != nodeA.ID, "expected distinct node ids")
 	testkit.Requiref(t, nodeB.Name == "worker-2", "expected second node name worker-2, got %s", nodeB.Name)
-
 	keys, err := s.ListNodeKeys(tenant.ID, false)
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(keys) == 1, "expected 1 node key, got %d", len(keys))
 	testkit.Require(t, keys[0].LastUsedAt != nil, "expected node key last_used_at to be populated")
-
 	nodes, err := s.ListNodes(tenant.ID, false)
 	mustNoErr(t, err)
 	testkit.Requiref(t, len(nodes) == 2, "expected 2 nodes, got %d", len(nodes))
-
 	revoked, err := s.RevokeNodeKey(key.ID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, !(revoked.Status != model.NodeKeyStatusRevoked || revoked.RevokedAt == nil), "expected revoked node key, got %+v", revoked)
-
 	_, _, _, err = s.BootstrapNode(secret, "worker", "https://c.example.com", nil, "", "")
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ErrConflict after revoke, got %v", err)
 }
 
 func TestNodeAndKeyDefaultsWhenNamesAreOmitted(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	clusterTenant := mustCreateTenant(t, s, "Cluster Tenant")
-	clusterKey, clusterSecret, err := s.CreateNodeKey(clusterTenant.ID, "")
-	mustNoErr(t, err)
+	clusterKey, clusterSecret := testkit.Must2(s.CreateNodeKey(clusterTenant.ID, ""))(t)
 	testkit.Requiref(t, clusterKey.Label == "default", "expected default node key label, got %q", clusterKey.Label)
-	_, clusterRuntime, err := s.BootstrapClusterNode(clusterSecret, "", "https://cluster.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, clusterRuntime := testkit.Must2(s.BootstrapClusterNode(clusterSecret, "", "https://cluster.example.com", nil, "", ""))(t)
 	testkit.Requiref(t, clusterRuntime.Name == "node", "expected default cluster runtime name node, got %q", clusterRuntime.Name)
 	testkit.Requiref(t, clusterRuntime.AccessMode == model.RuntimeAccessModePrivate, "expected private access mode for joined cluster runtime, got %q", clusterRuntime.AccessMode)
-
 	externalTenant := mustCreateTenant(t, s, "External Tenant")
-	_, externalSecret, err := s.CreateNodeKey(externalTenant.ID, "")
-	mustNoErr(t, err)
-	_, externalRuntime, runtimeKey, err := s.BootstrapNode(externalSecret, "", "https://external.example.com", nil, "", "")
-	mustNoErr(t, err)
+	_, externalSecret := testkit.Must2(s.CreateNodeKey(externalTenant.ID, ""))(t)
+	_, externalRuntime, runtimeKey := testkit.Must3(s.BootstrapNode(externalSecret, "", "https://external.example.com", nil, "", ""))(t)
 	testkit.Require(t, runtimeKey != "", "expected runtime key from bootstrap node")
 	testkit.Requiref(t, externalRuntime.Name == "node", "expected default external runtime name node, got %q", externalRuntime.Name)
 	testkit.Requiref(t, externalRuntime.AccessMode == model.RuntimeAccessModePrivate, "expected private access mode for joined external runtime, got %q", externalRuntime.AccessMode)
-
 	enrollTenant := mustCreateTenant(t, s, "Enroll Tenant")
 	_, enrollSecret := testkit.Must2(s.CreateEnrollmentToken(enrollTenant.ID, "worker", time.Hour))(t)
 	enrolledRuntime, enrolledKey := testkit.Must2(s.ConsumeEnrollmentToken(enrollSecret, "", "https://enroll.example.com", nil, "", ""))(t)
@@ -1300,27 +1123,20 @@ func TestNodeAndKeyDefaultsWhenNamesAreOmitted(t *testing.T) {
 
 func TestEnsureDefaultProjectReusesExistingProject(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Default Project Tenant")
-
 	projectA := testkit.Must(s.EnsureDefaultProject(tenant.ID))(t)
 	testkit.Requiref(t, projectA.Name == "default", "expected default project name, got %q", projectA.Name)
 	testkit.Requiref(t, projectA.Description == "default project", "expected default project description, got %q", projectA.Description)
-
 	projectB := testkit.Must(s.EnsureDefaultProject(tenant.ID))(t)
 	testkit.Requiref(t, projectA.ID == projectB.ID, "expected same default project id, got %s and %s", projectA.ID, projectB.ID)
-
 	projects := testkit.Must(s.ListProjects(tenant.ID))(t)
 	testkit.Requiref(t, len(projects) == 1, "expected 1 project after ensure default project, got %d", len(projects))
 }
 
 func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Create")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	cap := model.DefaultManagedPostgresBillingResources()
@@ -1328,7 +1144,6 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	if _, err := s.UpdateTenantBilling(tenant.ID, cap); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
@@ -1336,7 +1151,6 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 		Postgres:  &model.AppPostgresSpec{Database: "demo", User: "root", Password: "secret"},
 	}))(t)
-
 	testkit.Require(t, app.Spec.Postgres == nil, "expected inline postgres to be removed from app spec")
 	testkit.Requiref(t, len(app.BackingServices) == 1, "expected 1 backing service, got %d", len(app.BackingServices))
 	testkit.Requiref(t, len(app.Bindings) == 1, "expected 1 binding, got %d", len(app.Bindings))
@@ -1361,7 +1175,6 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	if got := app.Bindings[0].Env["DB_HOST"]; got != service.Spec.Postgres.ServiceName {
 		t.Fatalf("expected binding DB_HOST=%q, got %q", service.Spec.Postgres.ServiceName, got)
 	}
-
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, persisted.Spec.Postgres == nil, "expected persisted app spec without inline postgres")
 	testkit.Requiref(t, !(len(persisted.BackingServices) != 1 || len(persisted.Bindings) != 1), "expected persisted backing resources, got services=%d bindings=%d", len(persisted.BackingServices), len(persisted.Bindings))
@@ -1369,15 +1182,12 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 
 func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Create Password")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.DefaultManagedPostgresBillingResources()); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
@@ -1397,12 +1207,9 @@ func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 
 func TestCreateAppRejectsReservedCNPGPostgresUser(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Create Validation")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	_, err := s.CreateApp(tenant.ID, project.ID, "fugue-web", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
@@ -1415,31 +1222,24 @@ func TestCreateAppRejectsReservedCNPGPostgresUser(t *testing.T) {
 
 func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Deploy")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1536, StorageGibibytes: 30}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	desiredSpec := app.Spec
 	desiredSpec.Postgres = &model.AppPostgresSpec{Image: "postgres:17.6-alpine", Database: "demo", User: "root", Password: "secret"}
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
 		t.Fatal("expected deploy operation")
 	}
-
 	completed := testkit.Must(s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed"))(t)
 	testkit.Require(t, completed.DesiredSpec != nil, "expected desired spec on completed operation")
 	testkit.Require(t, completed.DesiredSpec.Postgres == nil, "expected completed operation desired spec without inline postgres")
-
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, persisted.Spec.Postgres == nil, "expected persisted app spec without inline postgres after deploy")
 	testkit.Requiref(t, len(persisted.BackingServices) == 1, "expected 1 backing service after deploy, got %d", len(persisted.BackingServices))
@@ -1458,22 +1258,17 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 
 func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Deploy Password")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	cap := model.DefaultManagedPostgresBillingResources()
 	cap.CPUMilliCores += model.DefaultManagedAppCPUMilliCores
 	if _, err := s.UpdateTenantBilling(tenant.ID, cap); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	desiredSpec := app.Spec
 	desiredSpec.Postgres = &model.AppPostgresSpec{Database: "demo", User: "root"}
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}))(t)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on deploy operation, got %+v", op.DesiredSpec)
@@ -1490,7 +1285,6 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	persisted := testkit.Must(s.GetApp(app.ID))(t)
 	redeploySpec := persisted.Spec
 	redeploySpec.Postgres = &model.AppPostgresSpec{Database: "demo", User: "root"}
@@ -1518,30 +1312,22 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 
 func TestDeployOperationRejectsReservedCNPGPostgresUser(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Deploy Validation")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8000}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	mustNoErr(t, err)
-
 	desiredSpec := app.Spec
 	desiredSpec.Postgres = &model.AppPostgresSpec{User: "postgres", Password: "secret"}
-
 	_, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec})
 	testkit.Requiref(t, errors.Is(err, ErrInvalidInput), "expected ErrInvalidInput, got %v", err)
 }
 
 func TestCreateAppRejectsManagedPostgresFailoverTargetMatchingPrimary(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Stateful Failover Validation")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	_, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
@@ -1554,101 +1340,72 @@ func TestCreateAppRejectsManagedPostgresFailoverTargetMatchingPrimary(t *testing
 
 func TestBootstrapNodeReusesRuntimeByFingerprint(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Machine Reuse")
-	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	mustNoErr(t, err)
-
-	_, runtimeA, runtimeKeyA, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", map[string]string{"zone": "a"}, "alicehk2", "fingerprint-1")
-	mustNoErr(t, err)
-	_, runtimeB, runtimeKeyB, err := s.BootstrapNode(nodeSecret, "worker", "https://b.example.com", map[string]string{"zone": "b"}, "alicehk2-renamed", "fingerprint-1")
-	mustNoErr(t, err)
-
+	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
+	_, runtimeA, runtimeKeyA := testkit.Must3(s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", map[string]string{"zone": "a"}, "alicehk2", "fingerprint-1"))(t)
+	_, runtimeB, runtimeKeyB := testkit.Must3(s.BootstrapNode(nodeSecret, "worker", "https://b.example.com", map[string]string{"zone": "b"}, "alicehk2-renamed", "fingerprint-1"))(t)
 	testkit.Requiref(t, runtimeA.ID == runtimeB.ID, "expected same runtime id, got %s and %s", runtimeA.ID, runtimeB.ID)
 	testkit.Require(t, runtimeKeyA != runtimeKeyB, "expected runtime key rotation on machine re-bootstrap")
 	testkit.Requiref(t, runtimeB.Endpoint == "https://b.example.com", "expected updated runtime endpoint, got %q", runtimeB.Endpoint)
 	testkit.Requiref(t, runtimeB.MachineName == "alicehk2-renamed", "expected updated machine_name, got %q", runtimeB.MachineName)
 	testkit.Requiref(t, runtimeB.ConnectionMode == model.MachineConnectionModeAgent, "expected agent connection mode, got %q", runtimeB.ConnectionMode)
 	testkit.Require(t, !(runtimeB.FingerprintPrefix == "" || runtimeB.FingerprintHash == ""), "expected fingerprint metadata on reused runtime")
-
 	nodes := testkit.Must(s.ListNodes(tenant.ID, false))(t)
 	testkit.Requiref(t, len(nodes) == 1, "expected 1 compatibility node runtime, got %d", len(nodes))
 }
 
 func TestListRuntimesByNodeKey(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Node Key Usage")
 	key, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker-a", "https://a.example.com", nil, "worker-a", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap machine a: %v", err)
 	}
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker-b", "https://b.example.com", nil, "worker-b", "fingerprint-b"); err != nil {
 		t.Fatalf("bootstrap machine b: %v", err)
 	}
-
 	runtimes := testkit.Must(s.ListRuntimesByNodeKey(key.ID, tenant.ID, false))(t)
 	testkit.Requiref(t, len(runtimes) == 2, "expected 2 runtimes for node key, got %d", len(runtimes))
 }
 
 func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
-	seeded, err := s.EnsurePlatformMachineForClusterNode("gcp1", "203.0.113.10", map[string]string{"node-role.kubernetes.io/control-plane": ""}, "gcp1", "machine-id-gcp1")
-	mustNoErr(t, err)
+	seeded := testkit.Must(s.EnsurePlatformMachineForClusterNode("gcp1", "203.0.113.10", map[string]string{"node-role.kubernetes.io/control-plane": ""}, "gcp1", "machine-id-gcp1"))(t)
 	testkit.Requiref(t, seeded.Scope == model.MachineScopePlatformNode, "expected seeded machine scope %q, got %q", model.MachineScopePlatformNode, seeded.Scope)
 	testkit.Requiref(t, strings.TrimSpace(seeded.NodeKeyID) == "", "expected seeded machine to have no node key id, got %q", seeded.NodeKeyID)
 	testkit.Requiref(t, seeded.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleMember, "expected seeded control-plane role %q, got %q", model.MachineControlPlaneRoleMember, seeded.Policy.DesiredControlPlaneRole)
-
-	key, secret, err := s.CreateScopedNodeKey("", "bootstrap-control-plane", model.NodeKeyScopePlatformNode)
-	mustNoErr(t, err)
-
-	returnedKey, attached, runtimeObj, err := s.BootstrapClusterAttachment(
+	key, secret := testkit.Must2(s.CreateScopedNodeKey("", "bootstrap-control-plane", model.NodeKeyScopePlatformNode))(t)
+	returnedKey, attached, runtimeObj := testkit.Must3(s.BootstrapClusterAttachment(
 		secret,
 		"gcp1",
 		"https://gcp1.example.com",
 		map[string]string{"node-role.kubernetes.io/control-plane": ""},
 		"gcp1-renamed",
 		"machine-id-gcp1",
-	)
-	mustNoErr(t, err)
+	))(t)
 	testkit.Requiref(t, runtimeObj == nil, "expected no runtime for platform machine attach, got %#v", runtimeObj)
 	testkit.Requiref(t, returnedKey.ID == key.ID, "expected returned key id %q, got %q", key.ID, returnedKey.ID)
 	testkit.Requiref(t, attached.ID == seeded.ID, "expected attach to reuse machine %q, got %q", seeded.ID, attached.ID)
 	testkit.Requiref(t, attached.NodeKeyID == key.ID, "expected attached machine node key id %q, got %q", key.ID, attached.NodeKeyID)
 	testkit.Requiref(t, attached.Name == "gcp1-renamed", "expected attached machine name to update, got %q", attached.Name)
-
 	machines := testkit.Must(s.ListMachines("", true))(t)
 	testkit.Requiref(t, len(machines) == 1, "expected 1 platform machine after attach, got %d", len(machines))
 }
 
 func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	seeded := testkit.Must(s.EnsurePlatformMachineForClusterNode("gcp1", "203.0.113.10", map[string]string{"node-role.kubernetes.io/control-plane": ""}, "gcp1", "machine-id-gcp1"))(t)
-
 	time.Sleep(10 * time.Millisecond)
-
 	edited := testkit.Must(s.SetMachinePolicyByClusterNodeName("gcp1", model.MachinePolicy{AllowBuilds: false, AllowSharedPool: false, DesiredControlPlaneRole: model.MachineControlPlaneRoleNone}))(t)
 	testkit.Requiref(t, edited.UpdatedAt.After(seeded.UpdatedAt), "expected edited machine updated_at to advance, seeded=%s edited=%s", seeded.UpdatedAt, edited.UpdatedAt)
-
 	preserved := testkit.Must(s.EnsurePlatformMachineForClusterNode(
 		"gcp1",
 		"203.0.113.10",
-		map[string]string{
-			"node-role.kubernetes.io/control-plane": "",
-			runtimepkg.BuildNodeLabelKey:            runtimepkg.BuildNodeLabelValue,
-			runtimepkg.SharedPoolLabelKey:           runtimepkg.SharedPoolLabelValue,
-		},
+		map[string]string{"node-role.kubernetes.io/control-plane": "", runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue},
 		"gcp1",
 		"machine-id-gcp1",
 	))(t)
@@ -1659,19 +1416,11 @@ func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *test
 
 func TestBootstrapClusterNodeSeedsMachinePolicyFromJoinLabels(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Builder Tenant")
 	_, secret := testkit.Must2(s.CreateNodeKey(tenant.ID, "builder"))(t)
-
-	labels := map[string]string{
-		runtimepkg.BuildNodeLabelKey:          runtimepkg.BuildNodeLabelValue,
-		runtimepkg.ControlPlaneDesiredRoleKey: model.MachineControlPlaneRoleCandidate,
-	}
-
+	labels := map[string]string{runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.ControlPlaneDesiredRoleKey: model.MachineControlPlaneRoleCandidate}
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(secret, "builder-1", "https://builder-1.example.com", labels, "builder-1", "builder-1-fingerprint"))(t)
-
 	machine := testkit.Must(s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName))(t)
 	testkit.Requiref(t, machine.Policy.AllowBuilds, "expected machine builds enabled from join labels, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.DesiredControlPlaneRole == model.MachineControlPlaneRoleCandidate, "expected desired control-plane role %q, got %q", model.MachineControlPlaneRoleCandidate, machine.Policy.DesiredControlPlaneRole)
@@ -1679,12 +1428,9 @@ func TestBootstrapClusterNodeSeedsMachinePolicyFromJoinLabels(t *testing.T) {
 
 func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Edge Tenant")
 	_, secret := testkit.Must2(s.CreateNodeKey(tenant.ID, "edge"))(t)
-
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(
 		secret,
 		"edge-1",
@@ -1693,7 +1439,6 @@ func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing
 		"edge-1",
 		"edge-1-fingerprint",
 	))(t)
-
 	machine := testkit.Must(s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName))(t)
 	testkit.Requiref(t, !machine.Policy.AllowAppRuntime, "expected edge-only join labels to disable app runtime, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowEdge, "expected edge role enabled from join labels, got %#v", machine.Policy)
@@ -1704,15 +1449,12 @@ func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing
 
 func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	owner := mustCreateTenant(t, s, "Runtime Owner")
 	grantee := mustCreateTenant(t, s, "Runtime Grantee")
 	project := mustCreateProject(t, s, grantee.ID, "shared-apps", "")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", ""))(t)
-
 	visible := testkit.Must(s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false))(t)
 	testkit.Require(t, !visible, "expected runtime to be hidden before grant")
 	if _, err := s.CreateApp(grantee.ID, project.ID, "before-share", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: runtimeObj.ID}); !errors.Is(err, ErrNotFound) {
@@ -1721,10 +1463,8 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 	if _, err := s.ReserveProjectRuntime(project.ID, runtimeObj.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound reserving hidden runtime before grant, got %v", err)
 	}
-
 	grant := testkit.Must(s.GrantRuntimeAccess(runtimeObj.ID, owner.ID, grantee.ID))(t)
 	testkit.Requiref(t, !(grant.RuntimeID != runtimeObj.ID || grant.TenantID != grantee.ID), "unexpected runtime grant: %+v", grant)
-
 	visible = testkit.Must(s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false))(t)
 	testkit.Require(t, visible, "expected runtime to be visible after grant")
 	nodes := testkit.Must(s.ListNodes(grantee.ID, false))(t)
@@ -1734,7 +1474,6 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 	}
 	reservation := testkit.Must(s.ReserveProjectRuntime(project.ID, runtimeObj.ID))(t)
 	testkit.Requiref(t, !(reservation.ProjectID != project.ID || reservation.RuntimeID != runtimeObj.ID), "unexpected runtime reservation: %+v", reservation)
-
 	removed := testkit.Must(s.RevokeRuntimeAccess(runtimeObj.ID, owner.ID, grantee.ID))(t)
 	testkit.Require(t, removed, "expected runtime grant to be removed")
 	visible = testkit.Must(s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false))(t)
@@ -1748,18 +1487,14 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 
 func TestRuntimePlatformSharedVisibleToAllTenants(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	owner := mustCreateTenant(t, s, "Platform Shared Owner")
 	consumer := mustCreateTenant(t, s, "Platform Shared Consumer")
 	project := mustCreateProject(t, s, consumer.ID, "shared-project", "")
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(owner.ID, "default"))(t)
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "cluster-public", "https://cluster-public.example.com", nil, "", ""))(t)
-
 	runtimeObj = testkit.Must(s.SetRuntimeAccessMode(runtimeObj.ID, owner.ID, model.RuntimeAccessModePlatformShared))(t)
 	testkit.Requiref(t, runtimeObj.AccessMode == model.RuntimeAccessModePlatformShared, "expected platform-shared access mode, got %q", runtimeObj.AccessMode)
-
 	visible := testkit.Must(s.RuntimeVisibleToTenant(runtimeObj.ID, consumer.ID, false))(t)
 	testkit.Require(t, visible, "expected platform-shared runtime to be visible")
 	runtimes := testkit.Must(s.ListRuntimes(consumer.ID, false))(t)
@@ -1782,26 +1517,17 @@ func TestRuntimePlatformSharedVisibleToAllTenants(t *testing.T) {
 
 func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
-	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{
-		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
-		{runtimepkg.LocationCountryCodeLabelKey: "JP"},
-		{runtimepkg.LocationCountryCodeLabelKey: "hk"},
-	}), "sync managed shared location runtimes")
-
+	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "HK"}, {runtimepkg.LocationCountryCodeLabelKey: "JP"}, {runtimepkg.LocationCountryCodeLabelKey: "hk"}}), "sync managed shared location runtimes")
 	baseRuntime := testkit.Must(s.GetRuntime(model.DefaultManagedRuntimeID))(t)
 	if got := baseRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "" {
 		t.Fatalf("expected base managed shared runtime to stay unconstrained, got country code %q", got)
 	}
-
 	hkRuntime := testkit.Must(s.GetRuntime("runtime_managed_shared_loc_country-hk-56a83941"))(t)
 	testkit.Requiref(t, hkRuntime.Type == model.RuntimeTypeManagedShared, "expected hong kong runtime type %q, got %q", model.RuntimeTypeManagedShared, hkRuntime.Type)
 	if got := hkRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "hk" {
 		t.Fatalf("expected hong kong runtime country code %q, got %q", "hk", got)
 	}
-
 	jpRuntime := testkit.Must(s.GetRuntime("runtime_managed_shared_loc_country-jp-a0543d60"))(t)
 	if got := jpRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "jp" {
 		t.Fatalf("expected japan runtime country code %q, got %q", "jp", got)
@@ -1810,18 +1536,10 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 
 func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferencedOnesOffline(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
-	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{
-		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
-		{runtimepkg.LocationCountryCodeLabelKey: "JP"},
-		{runtimepkg.LocationCountryCodeLabelKey: "US"},
-	}), "initial sync managed shared location runtimes")
-
+	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "HK"}, {runtimepkg.LocationCountryCodeLabelKey: "JP"}, {runtimepkg.LocationCountryCodeLabelKey: "US"}}), "initial sync managed shared location runtimes")
 	const (
 		hkRuntimeID = "runtime_managed_shared_loc_country-hk-56a83941"
 		jpRuntimeID = "runtime_managed_shared_loc_country-jp-a0543d60"
@@ -1835,16 +1553,13 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 		runtimeObj, err := s.GetRuntime(runtimeID)
 		testkit.Requiref(t, !(err != nil || runtimeObj.Status != model.RuntimeStatusActive), "point observation changed unrelated location %s: status=%q err=%v", runtimeID, runtimeObj.Status, err)
 	}
-
 	testkit.NoErr(t, s.SyncManagedSharedLocationRuntimes([]map[string]string{{runtimepkg.LocationCountryCodeLabelKey: "HK"}}), "resync managed shared location runtimes")
-
 	if _, err := s.GetRuntime(hkRuntimeID); err != nil {
 		t.Fatalf("expected hong kong runtime to remain active: %v", err)
 	}
 	if _, err := s.GetRuntime(usRuntimeID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected unreferenced united states runtime to be removed, got %v", err)
 	}
-
 	jpRuntime, err := s.GetRuntime(jpRuntimeID)
 	mustNoErr(t, err)
 	testkit.Requiref(t, jpRuntime.Status == model.RuntimeStatusOffline, "expected referenced japan runtime to become offline, got %q", jpRuntime.Status)
@@ -1857,9 +1572,7 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 
 func TestBootstrapNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	ownerA := mustCreateTenant(t, s, "Owner A")
 	ownerB := mustCreateTenant(t, s, "Owner B")
 	viewer := mustCreateTenant(t, s, "Viewer")
@@ -1867,18 +1580,15 @@ func TestBootstrapNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	mustNoErr(t, err)
 	_, secretB, err := s.CreateNodeKey(ownerB.ID, "default")
 	mustNoErr(t, err)
-
 	_, runtimeA, runtimeKeyA, err := s.BootstrapNode(secretA, "worker", "https://owner-a.example.com", map[string]string{"zone": "a"}, "worker-a", "transfer-fingerprint")
 	mustNoErr(t, err)
 	testkit.Require(t, runtimeKeyA != "", "expected runtime key for owner A bootstrap")
 	if _, err := s.GrantRuntimeAccess(runtimeA.ID, ownerA.ID, viewer.ID); err != nil {
 		t.Fatalf("grant runtime access before transfer: %v", err)
 	}
-
 	visible, err := s.RuntimeVisibleToTenant(runtimeA.ID, viewer.ID, false)
 	mustNoErr(t, err)
 	testkit.Require(t, visible, "expected viewer to see granted runtime before transfer")
-
 	_, _, _, err = s.BootstrapNode(secretB, "worker", "https://owner-b.example.com", map[string]string{"zone": "b"}, "worker-b", "transfer-fingerprint")
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ownership conflict, got %v", err)
 	preserved, err := s.GetRuntime(runtimeA.ID)
@@ -1889,14 +1599,10 @@ func TestBootstrapNodePreservesOwnershipAcrossTenants(t *testing.T) {
 
 func TestBootstrapClusterNodeNormalizesKubernetesNodeName(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Cluster Name Tenant")
 	_, secret := testkit.Must2(s.CreateNodeKey(tenant.ID, "default"))(t)
-
 	_, runtimeObj := testkit.Must2(s.BootstrapClusterNode(secret, "VM-0-17-ubuntu-2", "https://cluster.example.com", nil, "VM-0-17-ubuntu", "cluster-name-fingerprint"))(t)
-
 	testkit.Requiref(t, runtimeObj.Name == "vm-0-17-ubuntu-2", "expected normalized runtime name, got %q", runtimeObj.Name)
 	testkit.Requiref(t, runtimeObj.ClusterNodeName == "vm-0-17-ubuntu-2", "expected normalized cluster node name, got %q", runtimeObj.ClusterNodeName)
 	testkit.Requiref(t, runtimeObj.MachineName == "VM-0-17-ubuntu", "expected original machine name to be preserved, got %q", runtimeObj.MachineName)
@@ -1904,15 +1610,12 @@ func TestBootstrapClusterNodeNormalizesKubernetesNodeName(t *testing.T) {
 
 func TestDeleteRuntimeRemovesOfflineOwnedRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Runtime Tenant")
 	runtimeObj, _ := testkit.Must2(s.CreateRuntime(tenant.ID, "orphaned-node", model.RuntimeTypeManagedOwned, "", nil))(t)
 	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
 		t.Fatalf("detach runtime ownership: %v", err)
 	}
-
 	deletedRuntime := testkit.Must(s.DeleteRuntime(runtimeObj.ID))(t)
 	testkit.Requiref(t, deletedRuntime.ID == runtimeObj.ID, "expected deleted runtime %q, got %q", runtimeObj.ID, deletedRuntime.ID)
 	if _, err := s.GetRuntime(runtimeObj.ID); !errors.Is(err, ErrNotFound) {
@@ -1922,9 +1625,7 @@ func TestDeleteRuntimeRemovesOfflineOwnedRuntime(t *testing.T) {
 
 func TestDeleteRuntimeRejectsReferencedOfflineRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Runtime Blocked Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "blocked-runtime", "blocked runtime project")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
@@ -1938,7 +1639,6 @@ func TestDeleteRuntimeRejectsReferencedOfflineRuntime(t *testing.T) {
 	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
 		t.Fatalf("detach runtime ownership: %v", err)
 	}
-
 	_, err = s.DeleteRuntime(runtimeObj.ID)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected conflict deleting referenced runtime, got %v", err)
 	testkit.Requiref(t, strings.Contains(err.Error(), "apps, services, or active operations"), "expected delete blocker message, got %v", err)
@@ -1946,15 +1646,12 @@ func TestDeleteRuntimeRejectsReferencedOfflineRuntime(t *testing.T) {
 
 func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "App Metadata Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "metadata", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2_000, MemoryMebibytes: 4_096, StorageGibibytes: 20}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	created := testkit.Must(s.CreateApp(tenant.ID, project.ID, "metadata-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/metadata:latest",
 		Ports:     []int{8080},
@@ -1962,13 +1659,11 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 		Postgres:  &model.AppPostgresSpec{Database: "metadata", User: "metadata", Password: "secret", RuntimeID: "runtime_managed_shared"},
 	}))(t)
-
 	fullApps := testkit.Must(s.ListApps(tenant.ID, false))(t)
 	testkit.Requiref(t, len(fullApps) == 1, "expected one full app, got %+v", fullApps)
 	if len(fullApps[0].BackingServices) != 1 {
 		t.Fatalf("expected hydrated backing service in full view, got %+v", fullApps[0].BackingServices)
 	}
-
 	metadataApps := testkit.Must(s.ListAppsMetadata(tenant.ID, false))(t)
 	testkit.Requiref(t, len(metadataApps) == 1, "expected one metadata app, got %+v", metadataApps)
 	if metadataApps[0].ID != created.ID {
@@ -1980,7 +1675,6 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	if metadataApps[0].Spec.Image != created.Spec.Image {
 		t.Fatalf("expected metadata view to preserve spec image %q, got %q", created.Spec.Image, metadataApps[0].Spec.Image)
 	}
-
 	metadataByID := testkit.Must(s.ListAppsMetadataByIDs([]string{"", created.ID, created.ID}))(t)
 	testkit.Requiref(t, len(metadataByID) == 1, "expected one metadata app by id, got %+v", metadataByID)
 	if metadataByID[0].ID != created.ID {
@@ -1989,7 +1683,6 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	if len(metadataByID[0].BackingServices) != 0 {
 		t.Fatalf("expected metadata by id view to omit backing services, got %+v", metadataByID[0].BackingServices)
 	}
-
 	metadataByProject := testkit.Must(s.ListAppsMetadataByProjectIDs([]string{"", project.ID, project.ID}))(t)
 	testkit.Requiref(t, len(metadataByProject) == 1, "expected one metadata app by project, got %+v", metadataByProject)
 	if metadataByProject[0].ID != created.ID {
@@ -2002,9 +1695,7 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 
 func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	ownerA := mustCreateTenant(t, s, "Cluster Owner A")
 	ownerB := mustCreateTenant(t, s, "Cluster Owner B")
 	viewer := mustCreateTenant(t, s, "Cluster Viewer")
@@ -2012,7 +1703,6 @@ func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	mustNoErr(t, err)
 	_, secretB, err := s.CreateNodeKey(ownerB.ID, "default")
 	mustNoErr(t, err)
-
 	_, runtimeA, err := s.BootstrapClusterNode(secretA, "worker", "https://cluster-a.example.com", map[string]string{"zone": "a"}, "worker-a", "cluster-transfer-fingerprint")
 	mustNoErr(t, err)
 	if _, err := s.GrantRuntimeAccess(runtimeA.ID, ownerA.ID, viewer.ID); err != nil {
@@ -2024,11 +1714,9 @@ func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	if _, err := s.SetRuntimePoolMode(runtimeA.ID, model.RuntimePoolModeInternalShared); err != nil {
 		t.Fatalf("set cluster runtime shared-pool mode before transfer: %v", err)
 	}
-
 	visible, err := s.RuntimeVisibleToTenant(runtimeA.ID, viewer.ID, false)
 	mustNoErr(t, err)
 	testkit.Require(t, visible, "expected viewer to see cluster runtime before transfer")
-
 	_, _, err = s.BootstrapClusterNode(secretB, "worker", "https://cluster-b.example.com", map[string]string{"zone": "b"}, "worker-b", "cluster-transfer-fingerprint")
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ownership conflict, got %v", err)
 	preserved, err := s.GetRuntime(runtimeA.ID)
@@ -2039,15 +1727,12 @@ func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 
 func TestSetRuntimePoolModeOnlyAllowsManagedOwnedRuntimes(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Pool Mode Tenant")
 	_, clusterSecret, err := s.CreateNodeKey(tenant.ID, "cluster")
 	mustNoErr(t, err)
 	_, managedRuntime, err := s.BootstrapClusterNode(clusterSecret, "worker", "https://worker.example.com", nil, "", "")
 	mustNoErr(t, err)
-
 	updatedRuntime, err := s.SetRuntimePoolMode(managedRuntime.ID, model.RuntimePoolModeInternalShared)
 	mustNoErr(t, err)
 	testkit.Requiref(t, updatedRuntime.PoolMode == model.RuntimePoolModeInternalShared, "expected managed runtime pool mode %q, got %q", model.RuntimePoolModeInternalShared, updatedRuntime.PoolMode)
@@ -2055,7 +1740,6 @@ func TestSetRuntimePoolModeOnlyAllowsManagedOwnedRuntimes(t *testing.T) {
 	mustNoErr(t, err)
 	testkit.Requiref(t, !machine.Policy.AllowBuilds, "pool membership must preserve saved build permission, got %#v", machine.Policy)
 	testkit.Requiref(t, machine.Policy.AllowSharedPool, "expected shared-pool runtime machine workloads enabled, got %#v", machine.Policy)
-
 	_, externalSecret, err := s.CreateNodeKey(tenant.ID, "external")
 	mustNoErr(t, err)
 	_, externalRuntime, _, err := s.BootstrapNode(externalSecret, "agent", "https://agent.example.com", nil, "", "")
@@ -2070,12 +1754,9 @@ func TestSetRuntimePoolModeOnlyAllowsManagedOwnedRuntimes(t *testing.T) {
 
 func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Me")
 	otherTenant := mustCreateTenant(t, s, "Keep Me")
-
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	if _, _, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"project.write"}); err != nil {
 		t.Fatalf("create api key: %v", err)
@@ -2087,59 +1768,37 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	} else if runtimeKey == "" {
 		t.Fatal("expected runtime key")
 	}
-
 	_, nodeSecret := testkit.Must2(s.CreateNodeKey(tenant.ID, "cluster"))(t)
 	_, managedRuntime := testkit.Must2(s.BootstrapClusterNode(nodeSecret, "worker-1", "https://node1.example.com", map[string]string{"zone": "a"}, "", ""))(t)
-
 	app := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
-
 	desiredSpec := app.Spec
 	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}); err != nil {
 		t.Fatalf("create operation: %v", err)
 	}
-	testkit.NoErr(t, s.AppendAuditEvent(model.AuditEvent{
-		TenantID:   tenant.ID,
-		ActorType:  model.ActorTypeBootstrap,
-		ActorID:    "bootstrap",
-		Action:     "tenant.test",
-		TargetType: "tenant",
-		TargetID:   tenant.ID,
-	}), "append audit event")
-
+	testkit.NoErr(t, s.AppendAuditEvent(model.AuditEvent{TenantID: tenant.ID, ActorType: model.ActorTypeBootstrap, ActorID: "bootstrap", Action: "tenant.test", TargetType: "tenant", TargetID: tenant.ID}), "append audit event")
 	deletedTenant := testkit.Must(s.DeleteTenant(tenant.ID))(t)
 	testkit.Requiref(t, deletedTenant.ID == tenant.ID, "expected deleted tenant id %s, got %s", tenant.ID, deletedTenant.ID)
-
 	if _, err := s.GetTenant(tenant.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected ErrNotFound for deleted tenant, got %v", err)
 	}
-
 	tenants := testkit.Must(s.ListTenants())(t)
 	testkit.Requiref(t, !(len(tenants) != 1 || tenants[0].ID != otherTenant.ID), "expected only other tenant to remain, got %+v", tenants)
-
 	projects := testkit.Must(s.ListProjects(tenant.ID))(t)
 	testkit.Requiref(t, len(projects) == 0, "expected no projects for deleted tenant, got %+v", projects)
-
 	keys := testkit.Must(s.ListAPIKeys(tenant.ID, false))(t)
 	testkit.Requiref(t, len(keys) == 0, "expected no api keys for deleted tenant, got %+v", keys)
-
 	tokens := testkit.Must(s.ListEnrollmentTokens(tenant.ID))(t)
 	testkit.Requiref(t, len(tokens) == 0, "expected no enrollment tokens for deleted tenant, got %+v", tokens)
-
 	nodeKeys := testkit.Must(s.ListNodeKeys(tenant.ID, false))(t)
 	testkit.Requiref(t, len(nodeKeys) == 0, "expected no node keys for deleted tenant, got %+v", nodeKeys)
-
 	nodes := testkit.Must(s.ListNodes(tenant.ID, false))(t)
 	testkit.Requiref(t, len(nodes) == 0, "expected no nodes for deleted tenant, got %+v", nodes)
-
 	apps := testkit.Must(s.ListApps(tenant.ID, false))(t)
 	testkit.Requiref(t, len(apps) == 0, "expected no apps for deleted tenant, got %+v", apps)
-
 	ops := testkit.Must(s.ListOperations(tenant.ID, false))(t)
 	testkit.Requiref(t, len(ops) == 0, "expected no operations for deleted tenant, got %+v", ops)
-
 	events := testkit.Must(s.ListAuditEvents("", true, 0))(t)
 	testkit.Requiref(t, len(events) == 0, "expected tenant audit events to be deleted, got %+v", events)
-
 	runtimes := testkit.Must(s.ListRuntimes("", true))(t)
 	foundShared := false
 	for _, runtime := range runtimes {
@@ -2153,50 +1812,34 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 
 func TestCreateImportedAppRejectsDuplicateHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Imported Apps")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	spec := model.AppSpec{Image: "127.0.0.1:30500/fugue-apps/demo:latest", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
-	source := model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-	}
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite}
 	route := model.AppRoute{Hostname: "demo.app.example.com", BaseDomain: "app.example.com", PublicURL: "https://demo.app.example.com", ServicePort: 80}
-
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route)
 	mustNoErr(t, err)
 	if app.Route == nil || app.Route.Hostname != route.Hostname {
 		t.Fatalf("expected route hostname %s, got %+v", route.Hostname, app.Route)
 	}
-
 	_, err = s.CreateImportedApp(tenant.ID, project.ID, "demo-2", "", spec, source, route)
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ErrConflict for duplicate hostname, got %v", err)
-
 	found := testkit.Must(s.GetAppByHostname(route.Hostname))(t)
 	testkit.Requiref(t, found.ID == app.ID, "expected app id %s, got %s", app.ID, found.ID)
 }
 
 func TestUpdateAppRouteReleasesPreviousHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Route Updates")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	app := testkit.Must(s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "127.0.0.1:30500/fugue-apps/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 8080}))(t)
-
 	updated := testkit.Must(s.UpdateAppRoute(app.ID, model.AppRoute{Hostname: "fresh.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://fresh.apps.example.com"}))(t)
 	if updated.Route == nil || updated.Route.Hostname != "fresh.apps.example.com" {
 		t.Fatalf("expected updated hostname fresh.apps.example.com, got %+v", updated.Route)
 	}
 	testkit.Requiref(t, updated.Route.ServicePort == 8080, "expected service port 8080 to be preserved, got %d", updated.Route.ServicePort)
-
 	found := testkit.Must(s.GetAppByHostname("fresh.apps.example.com"))(t)
 	testkit.Requiref(t, found.ID == app.ID, "expected updated hostname to resolve to app %s, got %s", app.ID, found.ID)
 	if _, err := s.GetAppByHostname("demo.apps.example.com"); !errors.Is(err, ErrNotFound) {
@@ -2206,30 +1849,23 @@ func TestUpdateAppRouteReleasesPreviousHostname(t *testing.T) {
 
 func TestUpdateAppRouteRejectsDuplicateHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Route Conflicts")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	spec := model.AppSpec{Image: "127.0.0.1:30500/fugue-apps/demo:latest", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", spec, model.AppRoute{Hostname: "demo.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://demo.apps.example.com", ServicePort: 80})
 	mustNoErr(t, err)
 	_, err = s.CreateAppWithRoute(tenant.ID, project.ID, "taken", "", spec, model.AppRoute{Hostname: "taken.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://taken.apps.example.com", ServicePort: 80})
 	mustNoErr(t, err)
-
 	_, err = s.UpdateAppRoute(app.ID, model.AppRoute{Hostname: "taken.apps.example.com", BaseDomain: "apps.example.com", PublicURL: "https://taken.apps.example.com"})
 	testkit.Requiref(t, errors.Is(err, ErrConflict), "expected ErrConflict for duplicate hostname update, got %v", err)
 }
 
 func TestCreateImportedAppAllowsPendingImportPlaceholder(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Pending Import")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
@@ -2242,12 +1878,9 @@ func TestCreateImportedAppAllowsPendingImportPlaceholder(t *testing.T) {
 
 func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Rebuild")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "127.0.0.1:30500/fugue-apps/demo:git-old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
@@ -2256,30 +1889,18 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 		BuildStrategy: model.AppBuildStrategyStaticSite,
 		CommitSHA:     "oldcommit",
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
-
 	spec := app.Spec
 	spec.Image = "127.0.0.1:30500/fugue-apps/demo:git-new"
-	source := model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		SourceDir:     "dist",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-		CommitSHA:     "newcommit",
-	}
-
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", SourceDir: "dist", BuildStrategy: model.AppBuildStrategyStaticSite, CommitSHA: "newcommit"}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
 		t.Fatal("expected pending operation")
 	}
-
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "rebuilt"); err != nil {
 		t.Fatalf("complete managed operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Spec.Image == spec.Image, "expected image %s, got %s", spec.Image, app.Spec.Image)
 	testkit.Require(t, app.Source != nil, "expected source to be preserved")
@@ -2289,26 +1910,21 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 
 func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "External Import")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	token, secret := testkit.Must2(s.CreateEnrollmentToken(tenant.ID, "worker", time.Hour))(t)
 	testkit.Require(t, token.ID != "", "expected enrollment token id")
 	externalRuntime, _ := testkit.Must2(s.ConsumeEnrollmentToken(secret, "tenant-vps-1", "https://vps.example.com", nil, "", ""))(t)
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "", Ports: []int{3000}, Replicas: 1, RuntimeID: externalRuntime.ID}, model.AppSource{
 		Type:          model.AppSourceTypeGitHubPublic,
 		RepoURL:       "https://github.com/example/demo",
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 3000}))(t)
-
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected claimed import operation")
 	testkit.Requiref(t, claimed.ID == op.ID, "expected claimed id %s, got %s", op.ID, claimed.ID)
@@ -2318,9 +1934,7 @@ func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 
 func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Route Port")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2329,7 +1943,6 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
-
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:new"
 	spec.Ports = []int{3000}
@@ -2342,7 +1955,6 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Require(t, app.Route != nil, "expected route to remain present")
 	testkit.Requiref(t, app.Route.ServicePort == 3000, "expected route service port 3000, got %d", app.Route.ServicePort)
@@ -2350,9 +1962,7 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 
 func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Background Route")
 	project := mustCreateProject(t, s, tenant.ID, "workers", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2361,7 +1971,6 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
-
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:new"
 	spec.NetworkMode = model.AppNetworkModeBackground
@@ -2375,7 +1984,6 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	if app.Route != nil {
 		t.Fatalf("expected background deploy to clear route, got %+v", app.Route)
@@ -2384,9 +1992,7 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 
 func TestFailedOperationMarksAppFailed(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Failed Operation")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2395,21 +2001,17 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyAuto,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com"}))(t)
-
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
-
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
 		t.Fatal("expected operation to be claimed")
 	}
-
 	if _, err := s.FailOperation(op.ID, "git clone failed"); err != nil {
 		t.Fatalf("fail operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "failed", "expected app phase failed, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == op.ID, "expected last operation %s, got %s", op.ID, app.Status.LastOperationID)
@@ -2418,9 +2020,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 
 func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Progress Test")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:old", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2429,22 +2029,18 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{}))(t)
-
 	spec := app.Spec
 	source := *app.Source
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &spec, DesiredSource: &source}))(t)
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected operation to be claimed")
-
 	progressMessage := "import still running (2m); waiting for source build or image push"
 	progress := testkit.Must(s.UpdateOperationProgress(op.ID, progressMessage))(t)
 	testkit.Requiref(t, progress.UpdatedAt.After(claimed.UpdatedAt), "expected progress update to advance updated_at, claimed=%s progress=%s", claimed.UpdatedAt, progress.UpdatedAt)
 	testkit.Requiref(t, progress.ResultMessage == progressMessage, "unexpected progress message %q", progress.ResultMessage)
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.LastMessage == progressMessage, "expected app last message to track progress, got %q", app.Status.LastMessage)
 	testkit.Requiref(t, app.Status.Phase == "importing", "expected app phase importing, got %q", app.Status.Phase)
-
 	if _, err := s.CompleteManagedOperation(op.ID, "", "done"); err != nil {
 		t.Fatalf("complete operation: %v", err)
 	}
@@ -2455,9 +2051,7 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 
 func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Failed Rebuild")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:old", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2466,16 +2060,9 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 3000}))(t)
-
 	deploySpec := app.Spec
 	deploySource := *app.Source
-	deployOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &deploySpec,
-		DesiredSource: &deploySource,
-	}))(t)
+	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -2484,16 +2071,9 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	rebuildSpec := app.Spec
 	rebuildSource := *app.Source
-	rebuildOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeImport,
-		AppID:         app.ID,
-		DesiredSpec:   &rebuildSpec,
-		DesiredSource: &rebuildSource,
-	}))(t)
+	rebuildOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &rebuildSpec, DesiredSource: &rebuildSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim rebuild import operation: %v", err)
 	} else if !found {
@@ -2502,7 +2082,6 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	if _, err := s.FailOperation(rebuildOp.ID, "kaniko failed"); err != nil {
 		t.Fatalf("fail rebuild import operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "unknown", "expected unknown phase until fresh runtime evidence, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == rebuildOp.ID, "expected last operation %s, got %s", rebuildOp.ID, app.Status.LastOperationID)
@@ -2513,9 +2092,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 
 func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Observed Baseline")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.pull.example/fugue-apps/demo:git-old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2524,14 +2101,12 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 8080}))(t)
-
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-newcommit"
 	desiredSpec.Env = map[string]string{"APP_ENV": "prod", "FUGUE_PROJECT_ID": project.ID, "FUGUE_TOKEN": "runtime-token", "FUGUE_ONLY": "user-defined"}
 	desiredSource := *app.Source
 	desiredSource.CommitSHA = "newcommit"
 	desiredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:git-newcommit"
-
 	updated := testkit.Must(s.SyncObservedManagedAppBaseline(app.ID, desiredSpec, &desiredSource))(t)
 	if got := updated.Spec.Image; got != desiredSpec.Image {
 		t.Fatalf("expected updated spec image %q, got %q", desiredSpec.Image, got)
@@ -2558,12 +2133,10 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 
 func TestCreateOperationStripsInjectedFugueEnvFromDesiredSpec(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Operation Env")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-
 	desiredSpec := app.Spec
 	desiredSpec.Env = map[string]string{"APP_ENV": "prod", "FUGUE_APP_ID": app.ID, "FUGUE_TOKEN": "runtime-token", "FUGUE_ONLY": "user-defined"}
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desiredSpec}))(t)
@@ -2583,9 +2156,7 @@ func TestCreateOperationStripsInjectedFugueEnvFromDesiredSpec(t *testing.T) {
 
 func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Immediate Refresh")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example.com/demo:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{
@@ -2594,16 +2165,9 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyStaticSite,
 	}, model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}))(t)
-
 	importSpec := app.Spec
 	importSource := *app.Source
-	failedOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeImport,
-		AppID:         app.ID,
-		DesiredSpec:   &importSpec,
-		DesiredSource: &importSource,
-	}))(t)
+	failedOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: &importSpec, DesiredSource: &importSource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed import operation: %v", err)
 	} else if !found {
@@ -2612,11 +2176,9 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 	if _, err := s.FailOperation(failedOp.ID, "old build failed"); err != nil {
 		t.Fatalf("fail old operation: %v", err)
 	}
-
 	deploySpec := app.Spec
 	deploySpec.Image = "registry.example.com/demo:new"
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "deploying", "expected phase deploying after create, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == deployOp.ID, "expected last operation %s, got %s", deployOp.ID, app.Status.LastOperationID)
@@ -2625,7 +2187,6 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 
 func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Failure history")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
@@ -2646,7 +2207,6 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 	if app.ObservedStatus != nil {
 		t.Fatalf("store must not synthesize runtime evidence from a failed operation: %#v", app.ObservedStatus)
 	}
-
 	// Re-open/repair proves the history is also backfilled for pre-existing
 	// failed operations rather than depending on the failure transition hook.
 	mustNoErr(t, s.Init())
@@ -2658,35 +2218,27 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 
 func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Claim Refresh")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	replicas := 2
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas}))(t)
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.Phase != "scaling" || app.Status.LastMessage != "scale queued"), "expected scaling/scale queued after create, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
-
 	claimed, found := testkit.Must2(s.ClaimNextPendingOperation())(t)
 	testkit.Require(t, found, "expected claimed scale operation")
 	testkit.Requiref(t, claimed.ID == op.ID, "expected claimed id %s, got %s", op.ID, claimed.ID)
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Status.Phase != "scaling" || app.Status.LastMessage != "scale in progress"), "expected scaling/scale in progress after claim, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
-
 	requeued := testkit.Must(s.RequeueManagedOperation(op.ID, "operation requeued after controller restart"))(t)
 	testkit.Requiref(t, requeued.Status == model.OperationStatusPending, "expected requeued status pending, got %q", requeued.Status)
 	if requeued.StartedAt != nil || requeued.CompletedAt != nil {
 		t.Fatalf("expected cleared timestamps after requeue, got started=%v completed=%v", requeued.StartedAt, requeued.CompletedAt)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, app.Status.Phase == "scaling", "expected phase scaling after requeue, got %q", app.Status.Phase)
 	testkit.Requiref(t, app.Status.LastOperationID == op.ID, "expected last operation %s after requeue, got %s", op.ID, app.Status.LastOperationID)
@@ -2695,13 +2247,10 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 
 func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Disable App")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-
 	replicas := 0
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
@@ -2712,7 +2261,6 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo-disabled.yaml", "disabled"); err != nil {
 		t.Fatalf("complete operation: %v", err)
 	}
-
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, !(app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0), "expected replicas=0 after disable, got spec=%d status=%d", app.Spec.Replicas, app.Status.CurrentReplicas)
 	testkit.Requiref(t, app.Status.Phase == "disabled", "expected phase disabled, got %s", app.Status.Phase)
@@ -2720,23 +2268,13 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 
 func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete App")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	spec := model.AppSpec{Image: "registry.example.com/demo:latest", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
-	source := model.AppSource{
-		Type:          model.AppSourceTypeGitHubPublic,
-		RepoURL:       "https://github.com/example/demo",
-		RepoBranch:    "main",
-		BuildStrategy: model.AppBuildStrategyStaticSite,
-	}
+	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyStaticSite}
 	route := model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route))(t)
-
 	op := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
@@ -2746,47 +2284,35 @@ func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/demo-delete.yaml", "deleted"); err != nil {
 		t.Fatalf("complete delete operation: %v", err)
 	}
-
 	if _, err := s.GetApp(app.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected deleted app to be hidden, got %v", err)
 	}
 	if _, err := s.GetAppByHostname(route.Hostname); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected deleted app hostname to be released, got %v", err)
 	}
-
 	apps := testkit.Must(s.ListApps(tenant.ID, false))(t)
 	testkit.Requiref(t, len(apps) == 0, "expected no visible apps after delete, got %+v", apps)
-
 	recreated := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route))(t)
 	testkit.Requiref(t, recreated.ID != app.ID, "expected recreated app to have a new id, got %s", recreated.ID)
 }
 
 func TestIdempotencyRecordLifecycle(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Idempotency")
-
 	project := mustCreateProject(t, s, tenant.ID, "example", "")
 	app := testkit.Must(s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "example", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/source"}))(t)
-
 	record, fresh := testkit.Must2(s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a"))(t)
 	testkit.Requiref(t, !(!fresh || record.Status != model.IdempotencyStatusPending), "expected fresh pending reservation, got fresh=%v record=%+v", fresh, record)
-
 	record, fresh = testkit.Must2(s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a"))(t)
 	testkit.Requiref(t, !fresh, "expected existing reservation, got fresh=%v", fresh)
-
 	if _, _, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-b"); !errors.Is(err, ErrIdempotencyMismatch) {
 		t.Fatalf("expected ErrIdempotencyMismatch, got %v", err)
 	}
-
 	record = testkit.Must(s.CompleteIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", app.ID, "op_demo"))(t)
 	testkit.Requiref(t, !(record.Status != model.IdempotencyStatusCompleted || record.AppID != app.ID || record.OperationID != "op_demo"), "unexpected completed idempotency record: %+v", record)
-
 	record, fresh = testkit.Must2(s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a"))(t)
 	testkit.Requiref(t, !(fresh || record.Status != model.IdempotencyStatusCompleted), "expected completed record replay, got fresh=%v record=%+v", fresh, record)
-
 	if _, fresh, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-2", "hash-z"); err != nil {
 		t.Fatalf("reserve second key: %v", err)
 	} else if !fresh {
@@ -2802,20 +2328,11 @@ func TestIdempotencyRecordLifecycle(t *testing.T) {
 
 func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Project Delete Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		Resources: &appResources,
-		RuntimeID: "runtime_managed_shared",
-	}))(t)
-
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"}))(t)
 	const recreateKey = "example-recreate"
 	if _, _, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, recreateKey, "request-hash"); err != nil {
 		t.Fatal(err)
@@ -2823,11 +2340,9 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	if _, err := s.CompleteIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, recreateKey, app.ID, "operation-import"); err != nil {
 		t.Fatal(err)
 	}
-
 	if _, err := s.DeleteProject(project.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict while app exists, got %v", err)
 	}
-
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
@@ -2837,62 +2352,40 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted"); err != nil {
 		t.Fatalf("complete delete operation: %v", err)
 	}
-
 	deletedProject := testkit.Must(s.DeleteProject(project.ID))(t)
 	testkit.Requiref(t, deletedProject.ID == project.ID, "expected deleted project id %s, got %s", project.ID, deletedProject.ID)
-
 	projects := testkit.Must(s.ListProjects(tenant.ID))(t)
 	testkit.Requiref(t, len(projects) == 0, "expected project to be removed, got %+v", projects)
 	if _, fresh, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, recreateKey, "request-hash"); err != nil || !fresh {
 		t.Fatalf("deleted project's import result blocks recreation: fresh=%v err=%v", fresh, err)
 	}
-
 }
 
 func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Project Delete Request Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "stack", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-
 	appResources := model.DefaultManagedAppResources()
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
-		Image:     "ghcr.io/example/api:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		Resources: &appResources,
-		RuntimeID: "runtime_managed_shared",
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api:latest", Ports: []int{8080}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"}))(t)
 	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", Password: "secret", User: "demo"}}))(t)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
-
 	if _, alreadyRequested, err := s.MarkProjectDeleteRequested(project.ID); err != nil {
 		t.Fatalf("mark project delete requested: %v", err)
 	} else if alreadyRequested {
 		t.Fatal("expected first project delete request to be new")
 	}
-
-	if _, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
-		Image:     "ghcr.io/example/worker:latest",
-		Ports:     []int{8081},
-		Replicas:  1,
-		Resources: &appResources,
-		RuntimeID: "runtime_managed_shared",
-	}); !errors.Is(err, ErrConflict) {
+	if _, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "ghcr.io/example/worker:latest", Ports: []int{8081}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict when creating app in deleting project, got %v", err)
 	}
-
 	if _, err := s.CreateBackingService(tenant.ID, project.ID, "cache", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "cache", Password: "secret", User: "cache"}}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict when creating backing service in deleting project, got %v", err)
 	}
-
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
@@ -2902,7 +2395,6 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(deleteOp.ID, "/tmp/api-delete.yaml", "deleted"); err != nil {
 		t.Fatalf("complete delete operation: %v", err)
 	}
-
 	if _, err := s.GetProject(project.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected project to be deleted after last app delete, got %v", err)
 	}
@@ -2930,12 +2422,9 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 
 func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Delete Tombstone Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "web", "")
-
 	spec := model.AppSpec{Image: "registry.example.com/demo:latest", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	source := model.AppSource{
 		Type:            model.AppSourceTypeGitHubPublic,
@@ -2947,9 +2436,7 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 		ImageNameSuffix: "gateway",
 	}
 	route := model.AppRoute{Hostname: "demo.example.com", BaseDomain: "example.com", PublicURL: "https://demo.example.com", ServicePort: 80}
-
 	app := testkit.Must(s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route))(t)
-
 	deleteOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDelete, AppID: app.ID}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
@@ -2959,18 +2446,11 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	if _, err := s.CompleteManagedOperation(deleteOp.ID, "/tmp/demo-delete.yaml", "deleted"); err != nil {
 		t.Fatalf("complete delete operation: %v", err)
 	}
-
 	deploySpec := spec
 	deploySpec.Image = "registry.example.com/demo:git-next"
 	deploySource := source
 	deploySource.CommitSHA = "newcommit"
-	failedDeploy := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         app.ID,
-		DesiredSpec:   &deploySpec,
-		DesiredSource: &deploySource,
-	}))(t)
+	failedDeploy := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec, DesiredSource: &deploySource}))(t)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed deploy: %v", err)
 	} else if !found {
@@ -2979,14 +2459,11 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	if _, err := s.FailOperation(failedDeploy.ID, "registry missing"); err != nil {
 		t.Fatalf("fail deploy on tombstone: %v", err)
 	}
-
 	if _, err := s.GetApp(app.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected deleted tombstone to stay hidden, got %v", err)
 	}
-
 	apps := testkit.Must(s.ListAppsMetadataByProjectIDs([]string{project.ID}))(t)
 	testkit.Requiref(t, len(apps) == 0, "expected deleted tombstone to be excluded from project app metadata, got %+v", apps)
-
 	if _, err := s.DeleteProject(project.ID); err != nil {
 		t.Fatalf("delete project after tombstone deploy failure: %v", err)
 	}
@@ -2994,9 +2471,7 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 
 func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Purge Import Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "imports", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 1536, StorageGibibytes: 30}); err != nil {
@@ -3009,19 +2484,11 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 	}, model.AppRoute{}))(t)
 	specCopy := cloneAppSpec(&app.Spec)
 	sourceCopy := cloneAppSource(app.Source)
-	if _, err := s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeImport,
-		AppID:         app.ID,
-		DesiredSpec:   specCopy,
-		DesiredSource: sourceCopy,
-	}); err != nil {
+	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeImport, AppID: app.ID, DesiredSpec: specCopy, DesiredSource: sourceCopy}); err != nil {
 		t.Fatalf("create import operation: %v", err)
 	}
-
 	purgedApp := testkit.Must(s.PurgeApp(app.ID))(t)
 	testkit.Requiref(t, purgedApp.ID == app.ID, "expected purged app id %s, got %s", app.ID, purgedApp.ID)
-
 	if _, err := s.GetApp(app.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected app to be removed, got %v", err)
 	}
@@ -3033,40 +2500,23 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 
 func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Image Usage Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	firstApp := testkit.Must(s.CreateApp(tenant.ID, project.ID, "first", "", model.AppSpec{Image: "registry.example.com/first:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	secondApp := testkit.Must(s.CreateApp(tenant.ID, project.ID, "second", "", model.AppSpec{Image: "registry.example.com/second:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	thirdApp := testkit.Must(s.CreateApp(tenant.ID, project.ID, "third", "", model.AppSpec{Image: "registry.example.com/third:old", Ports: []int{80}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
-
 	firstSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: "registry.example.com/first:new"}
 	firstSpec := firstApp.Spec
 	secondSource := model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: "registry.example.com/second:new"}
 	secondSpec := secondApp.Spec
-	firstOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         firstApp.ID,
-		DesiredSpec:   &firstSpec,
-		DesiredSource: &firstSource,
-	}))(t)
-	secondOp := testkit.Must(s.CreateOperation(model.Operation{
-		TenantID:      tenant.ID,
-		Type:          model.OperationTypeDeploy,
-		AppID:         secondApp.ID,
-		DesiredSpec:   &secondSpec,
-		DesiredSource: &secondSource,
-	}))(t)
+	firstOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: firstApp.ID, DesiredSpec: &firstSpec, DesiredSource: &firstSource}))(t)
+	secondOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: secondApp.ID, DesiredSpec: &secondSpec, DesiredSource: &secondSource}))(t)
 	thirdSpec := thirdApp.Spec
 	if _, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: thirdApp.ID, DesiredSpec: &thirdSpec}); err != nil {
 		t.Fatalf("create operation without source: %v", err)
 	}
-
 	opsByAppID := testkit.Must(s.ListOperationsWithDesiredSourceByApps(tenant.ID, false, []string{firstApp.ID, secondApp.ID, thirdApp.ID, "", firstApp.ID}))(t)
-
 	if got := opsByAppID[firstApp.ID]; len(got) != 1 || got[0].ID != firstOp.ID {
 		t.Fatalf("expected first app operation %s, got %#v", firstOp.ID, got)
 	}
@@ -3080,20 +2530,16 @@ func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 
 func TestManagedPostgresBindingIsExclusivePerService(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Binding Exclusivity Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appA := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo-a", "", model.AppSpec{Image: "ghcr.io/example/demo-a:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	appB := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo-b", "", model.AppSpec{Image: "ghcr.io/example/demo-b:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
-
 	bindingA := testkit.Must(s.BindBackingService(tenant.ID, appA.ID, service.ID, "", nil))(t)
 	if _, err := s.BindBackingService(tenant.ID, appB.ID, service.ID, "", nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for second managed postgres binding, got %v", err)
 	}
-
 	if _, err := s.UnbindBackingService(bindingA.ID); err != nil {
 		t.Fatalf("unbind service from app a: %v", err)
 	}
@@ -3103,9 +2549,7 @@ func TestManagedPostgresBindingIsExclusivePerService(t *testing.T) {
 
 func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Project Move Tenant")
 	sourceProject := mustCreateProject(t, s, tenant.ID, "default", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048, StorageGibibytes: 30}); err != nil {
@@ -3122,13 +2566,11 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	testkit.Requiref(t, !(len(app.BackingServices) != 1 || len(app.Bindings) != 1), "expected owned postgres and binding, got services=%d bindings=%d", len(app.BackingServices), len(app.Bindings))
 	ownedServiceID := app.BackingServices[0].ID
 	bindingID := app.Bindings[0].ID
-
 	plan := testkit.Must(s.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectName: "dataocean", CreateProject: true, IncludeOwnedServices: true, OnConflict: ProjectMoveConflictFail}))(t)
 	testkit.Require(t, !plan.DryRun, "expected write plan")
 	testkit.Requiref(t, !(len(plan.CreatedProjects) != 1 || plan.CreatedProjects[0].Slug != "dataocean"), "expected created dataocean project, got %+v", plan.CreatedProjects)
 	testkit.Requiref(t, !(len(plan.Apps) != 1 || plan.Apps[0].ProjectID != plan.CreatedProjects[0].ID), "expected moved app in created project, got %+v", plan.Apps)
 	testkit.Requiref(t, !(len(plan.BackingServices) != 1 || plan.BackingServices[0].ID != ownedServiceID || plan.BackingServices[0].ProjectID != plan.CreatedProjects[0].ID), "expected owned service moved with app, got %+v", plan.BackingServices)
-
 	movedApp := testkit.Must(s.GetApp(app.ID))(t)
 	if movedApp.ProjectID != plan.CreatedProjects[0].ID {
 		t.Fatalf("expected app project %s, got %s", plan.CreatedProjects[0].ID, movedApp.ProjectID)
@@ -3143,41 +2585,26 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 
 func TestCreateAppAllowsPersistentWorkspaceOnManagedSharedRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Workspace Validation Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		RuntimeID: "runtime_managed_shared",
-		Workspace: &model.AppWorkspaceSpec{},
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Workspace: &model.AppWorkspaceSpec{}}))(t)
 	testkit.Requiref(t, app.Spec.RuntimeID == "runtime_managed_shared", "expected runtime_managed_shared, got %q", app.Spec.RuntimeID)
 	testkit.Require(t, app.Spec.Workspace != nil, "expected workspace to be preserved")
 }
 
 func TestCreateAppAllowsPersistentStorageOnManagedSharedRuntime(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Persistent Storage Validation Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mounts: []model.AppPersistentStorageMount{
-				{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"},
-				{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"},
-			},
+			Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindFile, Path: "/home/api.yaml", SeedContent: "providers: []\n"}, {Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
 		},
 	}))(t)
 	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
@@ -3187,12 +2614,9 @@ func TestCreateAppAllowsPersistentStorageOnManagedSharedRuntime(t *testing.T) {
 
 func TestCreateAppDefaultsSmallCPURequestGuaranteeWhenNotSpecified(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Unbounded App Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-
 	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"}))(t)
 	if app.Spec.Resources == nil || app.Spec.Resources.CPUMilliCores != model.DefaultManagedAppCPUMilliCores {
 		t.Fatalf("expected default app CPU request guarantee, got %+v", app.Spec.Resources)
@@ -3204,14 +2628,10 @@ func TestCreateAppDefaultsSmallCPURequestGuaranteeWhenNotSpecified(t *testing.T)
 
 func TestCreateCriticalAppDefaultsCriticalCPURequestGuarantee(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Critical App Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "critical", "", model.AppSpec{
-		Image: "ghcr.io/example/critical:latest", Ports: []int{8080}, Replicas: 1,
-		RuntimeID: "runtime_managed_shared", WorkloadClass: model.WorkloadClassCritical,
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "critical", "", model.AppSpec{Image: "ghcr.io/example/critical:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", WorkloadClass: model.WorkloadClassCritical}))(t)
 	if app.Spec.Resources == nil || app.Spec.Resources.CPUMilliCores != 100 || app.Spec.Resources.CPULimitMilliCores != 0 {
 		t.Fatalf("expected 100m critical CPU guarantee without implicit limit, got %+v", app.Spec.Resources)
 	}
@@ -3219,67 +2639,42 @@ func TestCreateCriticalAppDefaultsCriticalCPURequestGuarantee(t *testing.T) {
 
 func TestBillingPriceBookCalibratesTwoCPUFourGiThirtyGiNearFourDollars(t *testing.T) {
 	t.Parallel()
-
-	monthlyEstimate := billingMonthlyEstimateMicroCents(model.TenantBilling{
-		ManagedCap: model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30},
-		PriceBook:  model.DefaultBillingPriceBook(),
-	})
-
+	monthlyEstimate := billingMonthlyEstimateMicroCents(model.TenantBilling{ManagedCap: model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30}, PriceBook: model.DefaultBillingPriceBook()})
 	testkit.Requiref(t, !(monthlyEstimate < 399_000_000 || monthlyEstimate > 401_000_000), "expected 2 cpu / 4 GiB / 30 GiB monthly estimate near $4.00, got %d microcents", monthlyEstimate)
 }
 
 func TestAppEffectiveResourcesIncludeWorkspaceStorage(t *testing.T) {
 	t.Parallel()
-
 	compute := model.DefaultManagedAppResources()
 	got := appEffectiveResources(model.AppSpec{Resources: &compute, Workspace: &model.AppWorkspaceSpec{}})
-
 	want := model.BillingResourceSpec{CPUMilliCores: compute.CPUMilliCores, MemoryMebibytes: compute.MemoryMebibytes, StorageGibibytes: 10}
 	testkit.Requiref(t, got == want, "expected workspace billing resources %+v, got %+v", want, got)
 }
 
 func TestAppEffectiveResourcesIncludePersistentStorage(t *testing.T) {
 	t.Parallel()
-
 	compute := model.DefaultManagedAppResources()
-	got := appEffectiveResources(model.AppSpec{
-		Resources: &compute,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			StorageSize: "12Gi",
-			Mounts:      []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}},
-		},
-	})
-
+	got := appEffectiveResources(model.AppSpec{Resources: &compute, PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "12Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/home/data"}}}})
 	want := model.BillingResourceSpec{CPUMilliCores: compute.CPUMilliCores, MemoryMebibytes: compute.MemoryMebibytes, StorageGibibytes: 12}
 	testkit.Requiref(t, got == want, "expected persistent storage billing resources %+v, got %+v", want, got)
 }
 
 func TestAppEffectiveResourcesDoNotChargeSharedProjectRWXPerApp(t *testing.T) {
 	t.Parallel()
-
 	compute := model.DefaultManagedAppResources()
 	got := appEffectiveResources(model.AppSpec{
-		Resources: &compute,
-		PersistentStorage: &model.AppPersistentStorageSpec{
-			Mode:        model.AppPersistentStorageModeSharedProjectRWX,
-			StorageSize: "12Gi",
-			Mounts:      []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}},
-		},
+		Resources:         &compute,
+		PersistentStorage: &model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeSharedProjectRWX, StorageSize: "12Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/workspace"}}},
 	})
-
 	want := model.BillingResourceSpec{CPUMilliCores: compute.CPUMilliCores, MemoryMebibytes: compute.MemoryMebibytes, StorageGibibytes: 0}
 	testkit.Requiref(t, got == want, "expected shared project RWX storage to avoid per-app billing %+v, got %+v", want, got)
 }
 
 func TestSyncTenantBillingImageStorageContributesToCommittedStorageAndEstimate(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Image Billing Tenant")
-
 	summary := testkit.Must(s.syncTenantBillingImageStorage(tenant.ID, 5))(t)
-
 	if got := summary.ManagedCommitted.StorageGibibytes; got != 5 {
 		t.Fatalf("expected committed image storage 5 GiB, got %d", got)
 	}
@@ -3294,17 +2689,12 @@ func TestSyncTenantBillingImageStorageContributesToCommittedStorageAndEstimate(t
 
 func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Balance Adjustment Tenant")
-
 	metadata := map[string]string{"source": "platform-admin", "actor_type": model.ActorTypeBootstrap, "actor_id": "bootstrap-admin"}
-
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{}); err != nil {
 		t.Fatalf("pause managed billing before balance adjustments: %v", err)
 	}
-
 	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, metadata); err != nil {
 		t.Fatalf("set balance to zero: %v", err)
 	}
@@ -3312,21 +2702,17 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 		t.Fatalf("set balance to 1000 cents: %v", err)
 	}
 	summary := testkit.Must(s.SetTenantBillingBalance(tenant.ID, 300, metadata))(t)
-
 	testkit.Requiref(t, summary.BalanceMicroCents == 300*microCentsPerCent, "expected final balance 300 cents, got %d microcents", summary.BalanceMicroCents)
 	testkit.Requiref(t, len(summary.Events) >= 3, "expected at least 3 billing events, got %+v", summary.Events)
-
 	latest := summary.Events[0]
 	testkit.Requiref(t, latest.Type == model.BillingEventTypeBalanceAdjusted, "expected latest event type %q, got %q", model.BillingEventTypeBalanceAdjusted, latest.Type)
 	testkit.Requiref(t, latest.AmountMicroCents == -700*microCentsPerCent, "expected latest delta -700 cents, got %d microcents", latest.AmountMicroCents)
 	testkit.Requiref(t, latest.BalanceAfterMicroCents == 300*microCentsPerCent, "expected latest balance after 300 cents, got %d microcents", latest.BalanceAfterMicroCents)
 	testkit.Requiref(t, latest.Metadata["source"] == "platform-admin", "expected latest event source metadata, got %+v", latest.Metadata)
-
 	previous := summary.Events[1]
 	testkit.Requiref(t, previous.Type == model.BillingEventTypeBalanceAdjusted, "expected previous event type %q, got %q", model.BillingEventTypeBalanceAdjusted, previous.Type)
 	testkit.Requiref(t, previous.AmountMicroCents == 1000*microCentsPerCent, "expected previous delta +1000 cents, got %d microcents", previous.AmountMicroCents)
 	testkit.Requiref(t, previous.BalanceAfterMicroCents == 1000*microCentsPerCent, "expected previous balance after 1000 cents, got %d microcents", previous.BalanceAfterMicroCents)
-
 	noOpSummary := testkit.Must(s.SetTenantBillingBalance(tenant.ID, 300, metadata))(t)
 	testkit.Requiref(t, len(noOpSummary.Events) == len(summary.Events), "expected no-op balance set to avoid creating a new event, got %+v", noOpSummary.Events)
 	if noOpSummary.Events[0].ID != latest.ID {
@@ -3336,38 +2722,24 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 
 func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Billing Overcap Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		Resources: &appResources,
-		RuntimeID: "runtime_managed_shared",
-	}))(t)
-
-	doubleAppCap := model.BillingResourceSpec{
-		CPUMilliCores:   model.DefaultManagedAppResources().CPUMilliCores * 2,
-		MemoryMebibytes: model.DefaultManagedAppResources().MemoryMebibytes * 2,
-	}
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"}))(t)
+	doubleAppCap := model.BillingResourceSpec{CPUMilliCores: model.DefaultManagedAppResources().CPUMilliCores * 2, MemoryMebibytes: model.DefaultManagedAppResources().MemoryMebibytes * 2}
 	if _, err := s.UpdateTenantBilling(tenant.ID, doubleAppCap); err != nil {
 		t.Fatalf("update billing: %v", err)
 	}
 	if _, err := s.TopUpTenantBilling(tenant.ID, 500, "seed"); err != nil {
 		t.Fatalf("top up billing: %v", err)
 	}
-
 	deploySpec := app.Spec
 	deploySpec.Replicas = 2
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpecFromResourceSpec(model.DefaultManagedAppResources())); !errors.Is(err, ErrBillingCapExceeded) {
 		t.Fatalf("expected ErrBillingCapExceeded when lowering cap below committed resources, got %v", err)
 	}
@@ -3375,15 +2747,12 @@ func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 
 func TestCreateBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Backing Service Billing Cap Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{}); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}
-
 	if _, err := s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret", RuntimeID: "runtime_managed_shared"}}); !errors.Is(err, ErrBillingCapExceeded) {
 		t.Fatalf("expected ErrBillingCapExceeded, got %v", err)
 	}
@@ -3391,31 +2760,20 @@ func TestCreateBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 
 func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Binding Billing Cap Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
-	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
-		Image:     "ghcr.io/example/demo:latest",
-		Ports:     []int{8080},
-		Replicas:  1,
-		Resources: &appResources,
-		RuntimeID: "runtime_managed_shared",
-	}))(t)
+	app := testkit.Must(s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, Resources: &appResources, RuntimeID: "runtime_managed_shared"}))(t)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpecFromResourceSpec(appResources)); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}
-
 	deploySpec := app.Spec
 	deployOp := testkit.Must(s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &deploySpec}))(t)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
-
 	service := testkit.Must(s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}}))(t)
-
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); !errors.Is(err, ErrBillingCapExceeded) {
 		t.Fatalf("expected ErrBillingCapExceeded, got %v", err)
 	}
@@ -3423,15 +2781,12 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 
 func TestCreateAppWithInlineManagedPostgresRejectsManagedCapacityBeyondCap(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
-
 	tenant := mustCreateTenant(t, s, "Inline Postgres Billing Cap Tenant")
 	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{}); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}
-
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},

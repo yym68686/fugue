@@ -26,7 +26,6 @@ func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges
 		Metadata:     map[string]string{"intent_digest": "sha256:aaa", "policy_digest": "sha256:bbb"},
 		Content:      map[string]any{"artifact_ids": []any{child.ID}, "artifact_kinds": []any{child.ArtifactKind}},
 	}
-
 	reads := 0
 	read := func(id string) (model.PlatformArtifact, error) {
 		reads++
@@ -38,7 +37,6 @@ func TestValidateReleaseSetReferencesCachedReusesVerifiedResultAndDetectsChanges
 	second := validateReleaseSetReferencesCached(parent, read)
 	testkit.Requiref(t, second.Pass, "expected pass on cache hit, got %+v", second)
 	testkit.Requiref(t, reads == 2, "expected fresh child read even on cache hit, got %d", reads)
-
 	// Mutating child envelope must invalidate cache entry and fail validation.
 	corrupted := child
 	corrupted.Status = model.PlatformArtifactStatusRejected

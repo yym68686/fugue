@@ -13,21 +13,13 @@ func TestOOMRightSizingWritePortRejectsMalformedOrUnscopedRequest(t *testing.T) 
 	s := &Store{}
 	app := model.App{ID: "app", TenantID: "tenant"}
 	exact := oomRightSizingPrefix + "0123456789abcdef01234567"
-	for _, id := range []string{
-		model.OperationRequestedByOOMRightSizing, oomRightSizingPrefix + "0123",
-		oomRightSizingPrefix + "0123456789ABCDEF01234567",
-		oomRightSizingPrefix + "0123456789abcdef0123456z",
-		" " + exact, exact + " ",
-	} {
+	for _, id := range []string{model.OperationRequestedByOOMRightSizing, oomRightSizingPrefix + "0123", oomRightSizingPrefix + "0123456789ABCDEF01234567", oomRightSizingPrefix + "0123456789abcdef0123456z", " " + exact, exact + " "} {
 		if _, err := s.EnqueueOOMRightSizingDeploy(app, id, app.Spec, nil); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("malformed event ID %q returned %v", id, err)
 		}
 	}
 	for _, id := range []string{model.OperationRequestedByOOMRightSizing, exact} {
-		if _, err := s.CreateOperation(model.Operation{
-			AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy,
-			RequestedByID: id, RequestedByType: model.ActorTypeSystem, DesiredSpec: &app.Spec,
-		}); !errors.Is(err, ErrInvalidInput) {
+		if _, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, RequestedByID: id, RequestedByType: model.ActorTypeSystem, DesiredSpec: &app.Spec}); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("generic write with OOM actor %q returned %v", id, err)
 		}
 	}

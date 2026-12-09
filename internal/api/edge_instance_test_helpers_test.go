@@ -6,6 +6,7 @@ import (
 
 	"fugue/internal/model"
 	"fugue/internal/store"
+	"fugue/internal/testkit"
 )
 
 type edgeRouteHeartbeatStore interface {
@@ -15,10 +16,9 @@ type edgeRouteHeartbeatStore interface {
 
 func activateExactEpochForAPITest(t *testing.T, storeState *store.Store, instances ...model.EdgeNodeInstance) {
 	t.Helper()
-	state, err := storeState.GetEdgeActivationState()
-	mustNoErr(t, err)
+	state := testkit.Must(storeState.GetEdgeActivationState())(t)
 	advance := func(phase string, expected []model.EdgeExpectedInstance, epochs []model.EdgeActiveEpoch, apiGeneration string) {
-		state, err = storeState.AdvanceEdgeActivation(model.EdgeActivationAdvance{
+		state = testkit.Must(storeState.AdvanceEdgeActivation(model.EdgeActivationAdvance{
 			ExpectedGeneration: state.Generation, ToPhase: phase,
 			PlanDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", EvidenceDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 			ReleaseID: "test-release", ReleaseRecordUID: "test-record", ReleaseRecordVersion: "1", ReleaseRecordDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
@@ -27,8 +27,7 @@ func activateExactEpochForAPITest(t *testing.T, storeState *store.Store, instanc
 			ReleaseFence: "github:test/repo:1:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			PhaseNonce:   fmt.Sprintf("sha256:%064x", state.Generation), AuthorizationDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 			AuthorizationKeyID: "test-key", AuthorizationKeyGeneration: "generation-test", AuthorizationRunnerObservedSecretUID: "secret-uid", AuthorizationRunnerObservedSecretVersion: "1",
-		})
-		mustNoErr(t, err)
+		}))(t)
 	}
 	advance(model.EdgeActivationPhaseShadow, nil, nil, "")
 	expected := make([]model.EdgeExpectedInstance, 0, len(instances))
@@ -54,10 +53,7 @@ func recordActiveEdgeHeartbeatForAPITest(t *testing.T, storeState edgeRouteHeart
 	if node.TLSStatus == "" {
 		node.TLSStatus = model.EdgeTLSStatusReady
 	}
-	instance := model.EdgeNodeInstance{
-		EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, Slot: model.EdgeSlotDirect,
-		InstanceUID: "test-" + node.ID, ReleaseEpoch: epoch, Node: node,
-	}
+	instance := model.EdgeNodeInstance{EdgeID: node.ID, EdgeGroupID: node.EdgeGroupID, Slot: model.EdgeSlotDirect, InstanceUID: "test-" + node.ID, ReleaseEpoch: epoch, Node: node}
 	for observation := 0; observation < 2; observation++ {
 		if _, err := storeState.UpdateEdgeInstanceHeartbeat(instance); err != nil {
 			return err

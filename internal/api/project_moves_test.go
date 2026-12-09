@@ -12,7 +12,6 @@ import (
 
 func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "Project Move API Tenant")
 	sourceProject := mustCreateProject(t, s, tenant.ID, "default", "")
@@ -26,14 +25,11 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 	}))(t)
 	app = testkit.Must(s.GetApp(app.ID))(t)
 	ownedServiceID := app.BackingServices[0].ID
-
 	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "project.write"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/move-project", apiKey, map[string]any{"target_project_name": "dataocean", "create_project": true, "include_owned_services": true})
 	mustStatus(t, recorder, http.StatusOK)
 	testkit.Requiref(t, strings.Contains(recorder.Body.String(), "\"plan\""), "expected plan response, got %s", recorder.Body.String())
-
 	movedApp := testkit.Must(s.GetApp(app.ID))(t)
 	testkit.Requiref(t, movedApp.ProjectID != sourceProject.ID, "expected app to move out of source project, got %s", movedApp.ProjectID)
 	testkit.Requiref(t, !(len(movedApp.BackingServices) != 1 || movedApp.BackingServices[0].ID != ownedServiceID), "expected owned service to follow app, got %+v", movedApp.BackingServices)

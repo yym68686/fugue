@@ -13,7 +13,6 @@ import (
 
 func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 	t.Parallel()
-
 	tests := []struct {
 		name          string
 		listenAddr    string
@@ -24,11 +23,9 @@ func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 		{name: "blue green worker slot", listenAddr: ":18443", tlsMode: caddyTLSModeInternal, proxyProtocol: true},
 		{name: "plain HTTP development listener", listenAddr: "127.0.0.1:18080", tlsMode: caddyTLSModeOff},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-
 			service := NewService(config.EdgeConfig{
 				APIURL:                         "https://api.example.invalid",
 				EdgeToken:                      "edge-secret",
@@ -42,9 +39,7 @@ func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 				CaddyProxyProtocolEnabled:      tt.proxyProtocol,
 				CaddyProxyProtocolTrustedCIDRs: []string{"127.0.0.1/32"},
 			}, log.New(ioDiscard{}, "", 0))
-
 			configBody, _ := testkit.Must2(service.buildCaddyConfig(testBundle("routegen_tcp_only")))(t)
-
 			var document map[string]any
 			mustNoErr(t, json.Unmarshal(configBody, &document))
 			apps := document["apps"].(map[string]any)

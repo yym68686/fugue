@@ -10,7 +10,6 @@ import (
 
 func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
 	t.Parallel()
-
 	s := newStoreTestDatabase(t, "")
 	tenant := mustCreateTenant(t, s, "image-replica-lease")
 	image := testkit.Must(s.UpsertImage(model.Image{
@@ -33,7 +32,6 @@ func TestMarkStaleImageReplicasHonorsLeaseBeforeVerifyFallback(t *testing.T) {
 		LastVerifiedAt:  &verifiedAt,
 		LeaseExpiresAt:  &leaseExpiresAt,
 	})), "upsert leased replica")
-
 	stale := testkit.Must(s.MarkStaleImageReplicas(now, now.Add(-10*time.Minute)))(t)
 	testkit.Requiref(t, stale == 0, "valid lease must prevent staleness, got %d", stale)
 	stale = testkit.Must(s.MarkStaleImageReplicas(now.Add(2*time.Hour), now.Add(2*time.Hour-10*time.Minute)))(t)

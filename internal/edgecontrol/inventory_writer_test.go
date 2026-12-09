@@ -20,7 +20,6 @@ import (
 
 func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 16, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-us"
 	stateDir := privateStateDir(t)
@@ -68,7 +67,6 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	mustNoErr(t, err)
 	producer, exists, err := restarted.ReadGroupInventoryProducerState(context.Background(), groupID)
 	testkit.Requiref(t, !(err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID), "restarted producer cursor=%+v exists=%t err=%v", producer, exists, err)
-
 	replay := performAuthorityInventoryHeartbeat(t, handler, envelope, token)
 	if replay.Code != http.StatusConflict {
 		t.Fatalf("replay status=%d body=%s", replay.Code, replay.Body.String())
@@ -79,7 +77,6 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 
 func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(t *testing.T) {
 	t.Parallel()
-
 	current := time.Date(2026, 8, 4, 18, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
@@ -105,7 +102,6 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 			t.Fatalf("%s initial status=%d body=%s", groupID, recorder.Code, recorder.Body.String())
 		}
 	}
-
 	de := fixtures[groups[0]]
 	deReplay := authorityInventoryHeartbeatFixture(groups[0], de.nodeID, 0, 1, current, "heartbeat-initial-"+groups[0])
 	if recorder := performAuthorityInventoryHeartbeat(t, de.handler, deReplay, de.token); recorder.Code != http.StatusConflict {
@@ -121,7 +117,6 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 	if recorder := performAuthorityInventoryHeartbeat(t, us.handler, inactiveSlot, us.token); recorder.Code != http.StatusForbidden {
 		t.Fatalf("inactive-slot producer status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-
 	current = current.Add(3 * time.Minute)
 	usAdvance := authorityInventoryHeartbeatFixture(groups[1], us.nodeID, 1, 2, current, "heartbeat-us-fresh-000002")
 	if recorder := performAuthorityInventoryHeartbeat(t, us.handler, usAdvance, us.token); recorder.Code != http.StatusCreated {
@@ -131,7 +126,6 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 	testkit.Requiref(t, !(err != nil || deInventory.Sequence != 1), "DE replay/cross-group request changed state: %+v err=%v", deInventory, err)
 	usInventory, err := store.ReadGroupInventory(context.Background(), groups[1])
 	testkit.Requiref(t, !(err != nil || usInventory.Sequence != 2), "US independent producer did not advance: %+v err=%v", usInventory, err)
-
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return current }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), groups)
 	testkit.Requiref(t, !(err != nil || batch.Succeeded != 1 || batch.Failed != 1), "stale group isolation batch=%+v err=%v", batch, err)
@@ -141,7 +135,6 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 
 func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(t *testing.T) {
 	t.Parallel()
-
 	ctx := context.Background()
 	now := time.Date(2026, 8, 4, 9, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
@@ -161,7 +154,6 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 	}
 	deBefore, err := store.ReadGroupAuthority(ctx, groups[0])
 	testkit.Requiref(t, !(err != nil || !deBefore.PublishedExists), "legacy DE publication=%+v err=%v", deBefore, err)
-
 	now = now.Add(3 * time.Minute)
 	usNodeID := "edge-us-node-1"
 	keyringDir, token := writeInventoryPlatformIdentityGroupFixture(t, now, groups[1], usNodeID)
@@ -178,7 +170,6 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 	if _, exists, err := store.ReadGroupInventoryProducerState(ctx, groups[0]); err != nil || exists {
 		t.Fatalf("unreported legacy DE gained a producer cursor: exists=%t err=%v", exists, err)
 	}
-
 	intent := routeIntentFixture()
 	intent.Generation = "route-intents-legacy-cutover-2"
 	intent.Routes[0].Generation = "route-all-legacy-cutover-2"
@@ -194,7 +185,6 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 
 func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 16, 15, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	for _, test := range []struct {
@@ -234,7 +224,6 @@ func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 
 func TestGroupInventoryHeartbeatKeyringProjectionRotatesAndRevokes(t *testing.T) {
 	t.Parallel()
-
 	now := time.Date(2026, 8, 4, 16, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-us"
 	store := testkit.Must(OpenPersistentGroupStore(privateStateDir(t)))(t)
@@ -315,16 +304,10 @@ func authorityInventoryHeartbeatFixture(groupID, nodeID string, expectedSequence
 
 func TestInventoryTopologyRequiresCompleteCanonicalPair(t *testing.T) {
 	t.Parallel()
-
 	for _, value := range []struct {
 		faultDomainID string
 		edgePoolID    string
-	}{
-		{},
-		{faultDomainID: "fault-domain-primary"},
-		{edgePoolID: "edge-pool-public"},
-		{faultDomainID: "Country/DE", edgePoolID: "edge-pool-public"},
-	} {
+	}{{}, {faultDomainID: "fault-domain-primary"}, {edgePoolID: "edge-pool-public"}, {faultDomainID: "Country/DE", edgePoolID: "edge-pool-public"}} {
 		testkit.Requiref(t, validateInventoryTopology(value.faultDomainID, value.edgePoolID) != nil, "invalid topology pair was accepted: %+v", value)
 	}
 	mustNoErr(t, validateInventoryTopology("fault-domain-primary", "edge-pool-public"))
@@ -339,10 +322,7 @@ func TestAuthorityBootstrapEligibilityIsExactlyBoundAndNeverServingHealthy(t *te
 	instance := &value.Inventory.Instances[0]
 	instance.EffectiveHealthy = false
 	instance.ServingHealthy = &serving
-	instance.BootstrapEligibility = &GroupBootstrapEligibility{
-		GroupID: groupID, ReleaseEpoch: instance.ReleaseEpoch, ProducerGeneration: value.ProducerGeneration,
-		ValidUntil: time.Unix(value.ExpiresAtUnix, 0).UTC(),
-	}
+	instance.BootstrapEligibility = &GroupBootstrapEligibility{GroupID: groupID, ReleaseEpoch: instance.ReleaseEpoch, ProducerGeneration: value.ProducerGeneration, ValidUntil: time.Unix(value.ExpiresAtUnix, 0).UTC()}
 	identity := GroupInventoryProducerIdentity{NodeID: nodeID, GroupID: groupID}
 	mustNoErr(t, validateAuthorityInventoryProducerHeartbeat(value, identity, now))
 	mutations := []func(*GroupInventoryHeartbeat){
@@ -382,7 +362,6 @@ func TestGroupInventoryHeartbeatBindsFaultDomainAndPoolAcrossEnvelope(t *testing
 	value.Inventory.Instances[0].FaultDomainID = value.FaultDomainID
 	value.Inventory.Instances[0].EdgePoolID = value.EdgePoolID
 	mustNoErr(t, validateGroupInventoryHeartbeat(value, value.GroupID))
-
 	mutations := []func(*GroupInventoryHeartbeat){
 		func(v *GroupInventoryHeartbeat) { v.Inventory.EdgePoolID = "edge-pool-other" },
 		func(v *GroupInventoryHeartbeat) { v.Inventory.ActiveEpoch.FaultDomainID = "fault-domain-other" },
@@ -428,10 +407,7 @@ func writeInventoryKeyringVersion(t *testing.T, root, name string, now time.Time
 	value := map[string]any{
 		"schema":     InventoryWriterKeyringSchemaV1,
 		"generation": 1,
-		"keys": []map[string]any{{
-			"key_id": keyID, "secret": base64.RawURLEncoding.EncodeToString(secret),
-			"not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix(), "revoked": revoked,
-		}},
+		"keys":       []map[string]any{{"key_id": keyID, "secret": base64.RawURLEncoding.EncodeToString(secret), "not_before_unix": now.Add(-time.Minute).Unix(), "not_after_unix": now.Add(time.Hour).Unix(), "revoked": revoked}},
 	}
 	data := testkit.Must(json.Marshal(value))(t)
 	mustNoErr(t, os.WriteFile(filepath.Join(directory, "keyring.json"), data, 0o600))

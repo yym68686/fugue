@@ -75,8 +75,7 @@ func TestNodeSSHIsolatedContainerd(t *testing.T) {
 			t.Fatal(ctx.Err())
 		case <-time.After(200 * time.Millisecond):
 		}
-		pod, err = pods.Get(ctx, pod.Name, metav1.GetOptions{})
-		testkit.NoErr(t, err)
+		pod = testkit.Must(pods.Get(ctx, pod.Name, metav1.GetOptions{}))(t)
 	}
 	target := managedssh.Target{TenantID: "tenant_fixture", AppID: "app_fixture", Namespace: namespace.Name,
 		PodName: pod.Name, PodUID: string(pod.UID), Container: "workspace", ContainerID: pod.Status.ContainerStatuses[0].ContainerID,

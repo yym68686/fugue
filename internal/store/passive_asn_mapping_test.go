@@ -28,9 +28,7 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 	exec(schemamigrate.PassiveASNWorkerSQL)
 	create := func(scope, generation string, content map[string]any) model.PlatformArtifact {
 		t.Helper()
-		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
-			Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation,
-			Status: model.PlatformArtifactStatusValidated, Content: content}))(t)
+		a := testkit.Must(s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Status: model.PlatformArtifactStatusValidated, Content: content}))(t)
 		return a
 	}
 	want := []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}

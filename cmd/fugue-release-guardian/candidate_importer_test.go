@@ -184,7 +184,6 @@ func TestCandidateImporterAcceptsExactCompensatedServingAuthorityWitness(t *test
 		BundleVersion: current.CurrentBundleGeneration, WorkerSlot: current.CurrentWorkerSlot, WorkerSourceSHA: current.CurrentWorkerSourceSHA,
 		WorkerImageDigest: current.CurrentWorkerImageDigest}
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983"), "exact compensated serving authority was rejected")
-
 	envelope.ServingAuthority.FrontGeneration = 78
 	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID("current-authority"), "78226983") != nil, "odd same-slot compensated serving authority was accepted")
 	envelope.ServingAuthority.FrontGeneration = 79
@@ -216,7 +215,6 @@ func TestCandidateImporterAcceptsCommittedFrontPreviousLKGRecoveryWitness(t *tes
 		WorkerImageDigest: current.PreviousWorkerImageDigest}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "recovery candidate envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front previous-LKG witness was rejected")
-
 	envelope.ServingAuthority.FrontGeneration = 140
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "repeated compensated Front recovery generation was rejected")
 	envelope.ServingAuthority.FrontGeneration = 139
@@ -247,7 +245,6 @@ func TestCandidateImporterAcceptsCommittedFrontDeclaredLKGRecoveryWitness(t *tes
 		WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "declared LKG recovery envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "committed Front declared-LKG witness was rejected")
-
 	envelope.AllowDegradedPrevious = false
 	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "declared LKG recovery witness without authorization was accepted")
 	envelope.AllowDegradedPrevious = true
@@ -281,7 +278,6 @@ func TestCandidateImporterAcceptsSameSlotAfterRepeatedFrontRecovery(t *testing.T
 		WorkerSourceSHA: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("2", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "same-slot recovery envelope was rejected")
 	testkit.NoErr(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV), "same-slot repeated recovery witness was rejected")
-
 	envelope.ServingAuthority.FrontGeneration--
 	testkit.Require(t, validateCandidateServingAuthorityBinding(envelope, current, types.UID(envelope.ServingAuthority.CurrentAuthorityUID), envelope.ServingAuthority.CurrentAuthorityRV) != nil, "same-slot recovery with odd generation delta was accepted")
 	envelope.ServingAuthority.FrontGeneration++
@@ -499,7 +495,6 @@ func TestCandidateImporterAcceptsDegradedServingAuthorityAcrossRecoveryEpochs(t 
 		BundleVersion: "routes-pruned.p3.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "degraded serving publication in current recovery window was rejected")
-
 	envelope.ServingAuthority.BundleVersion = "routes-future.p4.r0"
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized degraded serving publication was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-previous-recovery.p3.r1"
@@ -525,7 +520,6 @@ func TestCandidateImporterAcceptsNormalizedServingAuthorityAheadOfControl(t *tes
 		BundleVersion: "routes-normalized.p8.r0", WorkerSlot: envelope.CurrentWorkerSlot, WorkerSourceSHA: strings.Repeat("b", 40),
 		WorkerImageDigest: "sha256:" + strings.Repeat("c", 64)}
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority ahead of Control was rejected")
-
 	envelope.ServingAuthority.BundleVersion = "routes-recovery.p8.r1"
 	testkit.NoErr(t, validateCandidateEnvelope(envelope.GroupID, envelope, now), "normalized serving authority in a newer recovery epoch was rejected")
 	envelope.ServingAuthority.BundleVersion = "routes-normalized.p4.r0"

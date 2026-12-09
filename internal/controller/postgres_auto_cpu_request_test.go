@@ -22,10 +22,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
 		Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled},
-		Postgres: &model.AppPostgresSpec{
-			Database: "app", User: "app", Password: "test", StorageSize: "1Gi",
-			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
-		},
+		Postgres:    &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768}},
 	})
 	mustNoErr(t, err)
 	service := app.BackingServices[0]
@@ -62,10 +59,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 					"name": observation.PodName, "namespace": namespace, "uid": observation.PodUID, "resourceVersion": observation.ResourceVersion,
 					"generation": observation.Generation, "labels": observation.Labels, "ownerReferences": observation.OwnerReferences,
 				},
-				"spec": map[string]any{
-					"nodeName":   observation.NodeName,
-					"containers": []kubeResizeContainerSpec{{Name: observation.ContainerName, Resources: observation.DesiredResources}},
-				},
+				"spec": map[string]any{"nodeName": observation.NodeName, "containers": []kubeResizeContainerSpec{{Name: observation.ContainerName, Resources: observation.DesiredResources}}},
 				"status": map[string]any{
 					"phase": observation.Phase, "observedGeneration": observation.Generation,
 					"conditions": []kubePodCondition{{Type: "Ready", Status: "True"}},
